@@ -4,7 +4,7 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
-- **active**: C/C++ parity, converting planned inventory into blocking cases and fixing the exposed gaps (KACH-26).
+- **active** (owner direction 2026-11-28): [Chromium build cache](#campaign-chromium-build-cache), CBC-01 first. C/C++ parity (KACH-26) is paused behind it; its state below is unchanged.
 - Last accepted revision: `fc43a9a005ecfe122a8db72fdb64889d3f631a39`; the ledger reports earlier integrated main checks green, but integration at this revision is not established here.
 - No parked branch or retry condition is recorded for the current slice. Earlier work branches are historical; check Git before reuse.
 - Next: choose the first dependency-ready planned case in `campaigns/cpp/cases.toml`, add its oracle and fix any correctness failure on L3.
@@ -14,6 +14,11 @@ This is the single plan for this repository: all current and future work, and th
 
 | ID | Campaign | Owned files | Prerequisites | Acceptance command |
 |---|---|---|---|---|
+| CBC-01 | Chromium build cache | `src/args.rs`, `src/compiler/rustc.rs`, `tests/` | none | GN-style `rustc --emit=dep-info=PATH,link -o OUT` misses then hits with byte-identical rlib and dep-info (KACH-78) |
+| CBC-02 | Chromium build cache | `src/compiler/cc.rs`, `campaigns/cpp/` | none | the KACH-79 compiles miss then hit with raw-identical objects |
+| CBC-03 | Chromium build cache | `src/compiler/cc.rs` | none | warm pass under `KACHE_CC_SOURCE_DATE_EPOCH=passthrough` reports `preprocessor_runs=0` for time-free inputs; a `__TIME__` case still misses (KACH-77) |
+| CBC-04 | Chromium build cache | test fixtures | none | `make check` passes with `TMPDIR` under `.work/tmp` and `KACHE_CACHE_DIR` exported (KACH-50), and the KACH-53/51 tests pass under host load |
+| CBC-05 | Chromium build cache | `docs/roadmap.md` | CBC-01–03 | warm Chromium rebuild with a release built from the integrated revision reports C/C++ and Rust hit rates; Rust targets no longer pass through |
 | CCP-02 | C/C++ parity | `src/cache_key/`, `src/compiler/`, `campaigns/cpp/` | CCP-01 runner | `make cc-oracle CASE=<id>` |
 | CCP-03 | C/C++ parity | `src/compiler/`, `campaigns/cpp/` | CCP-01 and relevant CCP-02 guards | `make cc-oracle CASE=<id>` |
 | CCP-04 | C/C++ parity | `src/compiler/`, `campaigns/cpp/` | CCP-02; CCP-03 for response cases | `make cc-oracle CASE=<id>` |
@@ -21,6 +26,10 @@ This is the single plan for this repository: all current and future work, and th
 | CCP-06 | C/C++ parity | `src/compiler/`, `campaigns/cpp/` | CCP-02, CCP-03, CCP-05 | `make cc-oracle CASE=<id>` |
 | CCP-07 | C/C++ parity | `campaigns/cpp/`, `scenarios/`, launcher and compiler paths | applicable CCP-03–06 | `make cc-project-autotools TOOLCHAINS="gcc clang cc"` and applicable project gates |
 | CCP-08 | C/C++ parity | `src/`, `crates/kache-store/`, `campaigns/cpp/` | CCP-01; alongside CCP-02–07 | `make cc-oracle CASE=<id>` and affected store/wrapper tests |
+
+## Campaign: Chromium build cache
+
+Make kache fully cache the Manganese/Chromium build, Rust included, with a test suite that is reliable on the hosts that build it. The accepted Chromium measurement (99.73% warm hits) counts C/C++ only; every Rust target passes through (KACH-78). Items CBC-01 to CBC-03 are independent; CBC-04 can run beside them; CBC-05 measures the integrated result and is the campaign's acceptance. Its consumer is Manganese, which pins the resulting release in `scripts/setup-dev` and `oracle/capture/kache.patch` and resumes its own roadmap afterwards. Full ccache parity is out of scope here and stays with KACH-26.
 
 ## Campaign: C/C++ parity
 
