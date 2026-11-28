@@ -3620,9 +3620,13 @@ fn cc_vfs_overlay_digest(parsed: &CcArgs, overlay: &str) -> Result<String> {
 /// form reads `default.profdata` in the working directory. A directory is
 /// keyed as every file name and content under it, which covers whichever file
 /// GCC picks. An absent profile is keyed too, because the compile differs.
+/// GCC takes the last `-fprofile-use=` operand; a bare `-fprofile-use` does
+/// not reset it. The walk follows the named root but refuses symlinked
+/// directories and non-regular files beneath it, so it cannot cycle or block
+/// on a FIFO, and it bounds every entry it visits.
 fn cc_profile_use_digest(parsed: &CcArgs) -> Result<Option<String>> {
     let gnu = parsed.family == ToolFamily::Gnu;
-    let named = parsed.rest.iter().find_map(|arg| arg.strip_prefix("-fprofile-use=")).filter(|_| gnu);
+    let named = parsed.rest.iter().rev().find_map(|arg| arg.strip_prefix("-fprofile-use=")).filter(|_| gnu);
     let bare = parsed.rest.iter().any(|arg| arg == "-fprofile-use");
     if named.is_none() && !bare {
         return Ok(None);
@@ -3638,15 +3642,38 @@ fn cc_profile_use_digest(parsed: &CcArgs) -> Result<Option<String>> {
     };
     let resolved = parsed.invocation_env.resolve(&profile).context("resolving cc profile")?;
     let mut hasher = blake3::Hasher::new();
-    let mut files = 0usize;
+    let mut visited = 0usize;
     let mut stack = vec![resolved.clone()];
     while let Some(path) = stack.pop() {
-        let Ok(metadata) = std::fs::metadata(&path) else {
+        visited += 1;
+        anyhow::ensure!(visited <= 100_000, "cc profile directory holds too many entries to key");
+        let is_root = path == resolved;
+        let Ok(link) = std::fs::symlink_metadata(&path) else {
             hasher.update(b"absent\0");
             hasher.update(path.strip_prefix(&resolved).unwrap_or(&path).as_os_str().as_encoded_bytes());
             continue;
         };
+        let symlink = link.file_type().is_symlink();
+        let metadata = if symlink {
+            match std::fs::metadata(&path) {
+                Ok(target) => target,
+                Err(_) if is_root => {
+                    hasher.update(b"absent\0");
+                    continue;
+                }
+                Err(error) => {
+                    return Err(error).with_context(|| format!("cc profile symlink {} is dangling", path.display()));
+                }
+            }
+        } else {
+            link
+        };
         if metadata.is_dir() {
+            anyhow::ensure!(
+                is_root || !symlink,
+                "cc profile directory {} contains a symlinked directory",
+                resolved.display()
+            );
             let mut entries = std::fs::read_dir(&path)
                 .with_context(|| format!("reading cc profile directory {}", path.display()))?
                 .map(|entry| entry.map(|entry| entry.path()))
@@ -3655,8 +3682,7 @@ fn cc_profile_use_digest(parsed: &CcArgs) -> Result<Option<String>> {
             stack.extend(entries.into_iter().rev());
             continue;
         }
-        files += 1;
-        anyhow::ensure!(files <= 100_000, "cc profile directory holds too many files to key");
+        anyhow::ensure!(metadata.is_file(), "cc profile {} is not a regular file", path.display());
         let bytes = std::fs::read(&path).with_context(|| format!("reading cc profile {}", path.display()))?;
         hasher.update(path.strip_prefix(&resolved).unwrap_or(&path).as_os_str().as_encoded_bytes());
         hasher.update(b"\0");
@@ -10374,7 +10400,7 @@ impl CcCompiler {
         }
 
         if let Some(digest) = cc_profile_use_digest(parsed)? {
-            hasher.update(b"cc_profile_use:");
+            hasher.update(b"cc_profile_use.v2:");
             hasher.update(digest.as_bytes());
             hasher.update(b"\n");
         }

@@ -897,6 +897,14 @@ ccache.suite = "profiling_clang.bash"
 status = "oracle"
 
 [[case]]
+id = "cc-flag-profile-use-last-dir"
+package = "CCP-03"
+summary = "GCC's last -fprofile-use= directory is the one keyed"
+profiles = ["both"]
+compilers = ["gcc"]
+status = "oracle"
+
+[[case]]
 id = "cc-flag-crash-diagnostics-dir"
 package = "CCP-03"
 summary = "-fcrash-diagnostics-dir accepted; no effect on outputs; never stale-restore material"
