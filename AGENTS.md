@@ -10,7 +10,7 @@
 - Change (config component): `cargo test -p kache-config --all-features`; 117 tests, 0.05s execution / 1.73s total
   on Linux x86_64, capped to 4 of 8 CPUs. Explicit invocation snapshots and private temp files; no live-env tests added.
 - Change (consumers): `make check` is the pre-PR gate: lint, client graph, resource guard, workspace tests.
-  Use system `TMPDIR`, unset `KACHE_CACHE_DIR`: checkout-local temp roots / ambient cache roots fail tests.
+  Verify both system `TMPDIR` and checkout-local `TMPDIR` with `KACHE_CACHE_DIR` exported.
 - Scenario: PR CI runs workspace `make test` (`ci.yml`, Linux musl and macOS), `make lint` (`lint.yml`), and e2e/oracles.
   macOS jobs run only while the repository variable `KACHE_MACOS_CI` is not `off`
   (`gh variable set KACHE_MACOS_CI --body on` re-enables them); each macOS negative control is its own job.

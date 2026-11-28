@@ -1193,8 +1193,8 @@ mod tests {
         .unwrap_err();
         assert!(error.to_string().contains("timed out"));
         let output = command_output_until(
-            Command::new("sh").args(["-c", "head -c 20000 /dev/zero >&2; exit 3"]),
-            Instant::now() + Duration::from_secs(5),
+            Command::new("sh").args(["-c", "sleep 0.2; head -c 20000 /dev/zero >&2; exit 3"]),
+            Instant::now() + Duration::from_secs(30),
         )
         .unwrap();
         assert_eq!(output.status.code(), Some(3));

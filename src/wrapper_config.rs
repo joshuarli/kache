@@ -214,7 +214,7 @@ mod tests {
         std::fs::write(&config_path, "[build]\nrustc-wrapper = \"kache\"\n").unwrap();
 
         let setting = cargo_wrapper_setting_from(
-            Some(dir.path()),
+            None,
             Some(cargo_home),
             Some(dir.path().to_path_buf()),
         )

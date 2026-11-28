@@ -1147,7 +1147,7 @@ mod tests {
     }
 
     fn fixture() -> (TempDir, RustcArgs, AdaptiveUnit) {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = tempfile::tempdir_in("/tmp").unwrap();
         let profile = temp.path().join("target/debug");
         let deps = profile.join("deps");
         let incremental = profile.join("incremental");
