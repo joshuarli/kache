@@ -12119,6 +12119,43 @@ fn profile_use_walk_refuses_directory_symlinks_and_special_files() {
 }
 
 #[test]
+fn vfs_overlays_outside_the_external_name_subset_refuse() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = InvocationEnv::from_parts(
+        [("PATH", "/absent")], Some(dir.path().into()), None, dir.path().into(),
+    );
+    let parsed = CcArgs::parse_for(&s(&["clang", "-ivfsoverlay", "vfs.json", "-c", "u.c", "-o", "u.o"]), &env).unwrap();
+    let file = |extra: &str| format!(r#"{{"name": "h.h", "type": "file", "external-contents": "real/h.h"{extra}}}"#);
+    let overlay = |top: &str, entry: &str| {
+        format!(r#"{{"version": 0{top}, "roots": [{{"name": "virt", "type": "directory", "contents": [{entry}]}}]}}"#)
+    };
+    for refused in [
+        overlay("", &file(r#", "use-external-name": false"#)),
+        overlay("", &format!(r#"{{"name": "d", "type": "directory", "contents": [{}]}}"#, file(r#", "use-external-name": false"#))),
+        overlay("", &file(r#", "use-external-name": "true""#)),
+        overlay(r#", "use-external-names": "true""#, &file("")),
+        overlay(r#", "fallthrough": false"#, &file("")),
+        overlay(r#", "redirecting-with": "fallback""#, &file("")),
+        overlay("", &file(r#", "bogus": 1"#)),
+        overlay("", r#"{"name": "h.h", "type": "symlink"}"#),
+        r#"{"version": 1, "roots": []}"#.to_string(),
+        "version: 0\nroots: []\n".to_string(),
+        "[]".to_string(),
+    ] {
+        fs::write(dir.path().join("vfs.json"), &refused).unwrap();
+        assert!(cc_vfs_overlay_digest(&parsed, "vfs.json").is_err(), "{refused}");
+    }
+    for accepted in [
+        overlay("", &file("")),
+        overlay("", &file(r#", "use-external-name": true"#)),
+        overlay(r#", "use-external-names": true, "case-sensitive": false, "overlay-relative": true"#, &file("")),
+    ] {
+        fs::write(dir.path().join("vfs.json"), &accepted).unwrap();
+        assert!(cc_vfs_overlay_digest(&parsed, "vfs.json").is_ok(), "{accepted}");
+    }
+}
+
+#[test]
 fn vfs_overlays_are_keyed_by_content_and_virtual_names_refuse() {
     let dir = tempfile::tempdir().unwrap();
     let env = InvocationEnv::from_parts(
