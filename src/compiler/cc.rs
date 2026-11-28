@@ -6697,7 +6697,7 @@ fn cc_preprocess_memo_key_for_driver(
     compiler_version: &str,
     native: bool,
 ) -> Option<String> {
-    let epoch = effective_source_date_epoch_for(&parsed.invocation_env)?;
+    let epoch = effective_source_date_epoch_for(&parsed.invocation_env);
     let cwd = parsed.invocation_env.cwd()?;
     let compiler_path = parsed
         .invocation_env
@@ -6762,8 +6762,11 @@ fn cc_preprocess_memo_key_for_driver(
     fold_cc_memo_field(
         &mut hasher,
         b"source-date-epoch",
-        crate::cache_key::env_os_key_bytes(&epoch).as_slice(),
+        epoch.as_ref().map(|epoch| crate::cache_key::env_os_key_bytes(epoch)).unwrap_or_default().as_slice(),
     );
+    if epoch.is_none() {
+        fold_cc_memo_field(&mut hasher, b"source-date-epoch-absent", b"1");
+    }
     // Likewise the argv: `-I` and the source path carry the checkout root.
     // The maps are folded below, so two trees agree here only when they agree
     // about what the mapping means.
@@ -10644,6 +10647,11 @@ impl CcCompiler {
         };
         let memo_hit = memo_hit
             .map(|(hash, inputs)| -> Result<_> {
+                if effective_source_date_epoch_for(&parsed.invocation_env).is_none()
+                    && cc_time_macro_free_read_set(parsed, Some(&resolved), &inputs, ctx.file_hasher).is_none()
+                {
+                    return Ok(None);
+                }
                 let Some((hash, expected_resolution)) = hash.split_once('@') else {
                     return Ok(None);
                 };
@@ -10758,6 +10766,19 @@ impl CcCompiler {
                     "cc: dependency capture gave no read set to key; the expansion alone loses column positions"
                 );
             };
+            let memo_key = memo_key.filter(|_| {
+                effective_source_date_epoch_for(&parsed.invocation_env).is_some()
+                    || cc_time_macro_free_read_set(
+                        parsed,
+                        Some(&resolved),
+                        &fingerprints.iter().map(|input| PathBuf::from(input.local_path())).collect::<Vec<_>>(),
+                        ctx.file_hasher,
+                    ).is_some_and(|scanned| {
+                        fingerprints.len() == scanned.len() && fingerprints.iter().all(|input| {
+                            scanned.get(Path::new(input.local_path())) == Some(&input.content)
+                        })
+                    })
+            });
             let digest = cc_direct_inputs_digest(fingerprints);
             let hash = if memo_key.is_some() {
                 digest

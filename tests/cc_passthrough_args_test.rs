@@ -1044,6 +1044,71 @@ fn coverage_preprocess_fallback_restores_object_and_notes() {
 }
 
 #[test]
+fn cc_passthrough_epoch_reuses_time_free_header_scan() {
+    if !Command::new("clang").arg("--version").output().is_ok_and(|output| output.status.success()) {
+        eprintln!("skipping time-free memo regression: clang unavailable");
+        return;
+    }
+    let dir = FixtureDir::new();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("kache.toml"), "").unwrap();
+    fs::write(root.join("unit.c"), "#include \"value.h\"\nint value = VALUE;\n").unwrap();
+    fs::write(root.join("value.h"), "#define VALUE 42\n").unwrap();
+    for expected in ["miss", "local_hit"] {
+        let output = cacheable_cc_command(&root)
+            .args(["clang", "-c", "unit.c", "-o", "unit.o"])
+            .env_remove("SOURCE_DATE_EPOCH")
+            .env("KACHE_CC_SOURCE_DATE_EPOCH", "passthrough")
+            .env("KACHE_CC_PATH_NORMALIZE", "0")
+            .output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let event = last_cc_event(&root);
+        assert_eq!(event["result"], expected, "{event:?}");
+        if expected == "local_hit" {
+            assert_eq!(event["preprocessor_runs"], 0, "{event:?}");
+        }
+    }
+    fs::write(root.join("value.h"), "#define VALUE 77\n").unwrap();
+    let output = cacheable_cc_command(&root)
+        .args(["clang", "-c", "unit.c", "-o", "unit.o"])
+        .env_remove("SOURCE_DATE_EPOCH")
+        .env("KACHE_CC_SOURCE_DATE_EPOCH", "passthrough")
+        .env("KACHE_CC_PATH_NORMALIZE", "0")
+        .output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(last_cc_event(&root)["result"], "miss");
+}
+
+#[test]
+fn cc_passthrough_epoch_never_reuses_time_macro_in_header() {
+    if !Command::new("clang").arg("--version").output().is_ok_and(|output| output.status.success()) {
+        eprintln!("skipping time-macro regression: clang unavailable");
+        return;
+    }
+    let dir = FixtureDir::new();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("kache.toml"), "").unwrap();
+    fs::write(root.join("unit.c"), "#include \"value.h\"\nconst char value[] = VALUE;\n").unwrap();
+    fs::write(root.join("value.h"), "#define VALUE __TIME__\n").unwrap();
+    let compile = || {
+        let output = cacheable_cc_command(&root)
+            .args(["clang", "-c", "unit.c", "-o", "unit.o"])
+            .env_remove("SOURCE_DATE_EPOCH")
+            .env("KACHE_CC_SOURCE_DATE_EPOCH", "passthrough")
+            .env("KACHE_CC_PATH_NORMALIZE", "0")
+            .output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        (last_cc_event(&root), fs::read(root.join("unit.o")).unwrap())
+    };
+    let (_, first) = compile();
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    fs::remove_file(root.join("unit.o")).unwrap();
+    let (event, second) = compile();
+    assert_ne!(first, second, "{event:?}");
+    assert_ne!(event["result"], "local_hit", "{event:?}");
+}
+
+#[test]
 fn cc_ignoring_source_date_epoch_does_not_restore_a_stale_time() {
     let dir = FixtureDir::new();
     let root = dir.path().canonicalize().unwrap();
