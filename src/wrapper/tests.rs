@@ -5842,7 +5842,7 @@ fn a_declined_hand_off_yields_to_a_peer_that_took_the_key() {
         &rebuilt_test_artifacts(),
         Some("native-package".into()),
     );
-    let outcome = hand_off_cc_store(&config, &store, &mut lock, handoff);
+    let outcome = hand_off_cc_store(&config, &store, &mut lock, &mut None, handoff);
     peer.join().unwrap();
 
     assert!(matches!(outcome, CcHandoffOutcome::Done));
@@ -5892,6 +5892,7 @@ fn a_declined_hand_off_publishes_when_the_holder_releases_without_storing() {
         &config,
         &store,
         &mut lock,
+        &mut None,
         cc_handoff(&key, &files, std::time::Instant::now()),
     );
     daemon.join().unwrap();
@@ -5928,6 +5929,7 @@ fn cc_hand_off_carries_the_executable_mtime_and_release() {
         &config,
         &store,
         &mut lock,
+        &mut None,
         cc_handoff(&key, &files, std::time::Instant::now()),
     );
 
@@ -6242,7 +6244,7 @@ fn local_hit_demand_reaches_event() {
     );
     let events = crate::events::read_events(&config.event_log_path()).unwrap();
     assert_eq!(events.len(), 1);
-    assert_eq!(events[0].schema, 27);
+    assert_eq!(events[0].schema, 28);
     let demands = &events[0].demands;
     assert_eq!(demands.len(), 1);
     assert_eq!(demands[0].cache_key, "local-demand-key");
@@ -6292,7 +6294,7 @@ fn log_event_with_store_stats_persists_timing_hash_and_store_fields() {
     assert_eq!(event.compile_time_ms, 20);
     assert_eq!(event.size, 30);
     assert_eq!(event.cache_key, "cache-key");
-    assert_eq!(event.schema, 27);
+    assert_eq!(event.schema, 28);
     assert_eq!(event.key_ms, 40);
     assert_eq!(event.key_hash_hits, 4);
     assert_eq!(event.key_hash_misses, 5);
@@ -6410,7 +6412,7 @@ fn log_event_records_the_wrapper_phase_accumulators() {
 
     let events = crate::events::read_events(&config.event_log_path()).unwrap();
     let event = &events[0];
-    assert_eq!(event.schema, 27);
+    assert_eq!(event.schema, 28);
     // Whatever other tests add is real time, far under the next band.
     for (name, value, floor, fed) in [
         ("startup_ms", event.startup_ms, before[0], STARTUP_MS),
@@ -6536,7 +6538,7 @@ fn log_event_persists_same_key_lookup_rejection() {
     let event = &events[0];
     assert_eq!(event.result, EventResult::Miss);
     assert_eq!(event.cache_key, "same-key");
-    assert_eq!(event.schema, 27);
+    assert_eq!(event.schema, 28);
     assert_eq!(
         event.lookup_rejection,
         "matching entry lacks dep-info required by this invocation"
@@ -6607,7 +6609,7 @@ fn log_event_persists_verify_compare_class_on_hit() {
             .keyed("hit-key", 0, FileHashStats::default()),
     );
     let events = crate::events::read_events(&config.event_log_path()).unwrap();
-    assert_eq!(events[0].schema, 27);
+    assert_eq!(events[0].schema, 28);
     assert_eq!(events[0].result, EventResult::LocalHit);
     assert!(
         events[0].verify_compare.is_empty(),
@@ -6625,7 +6627,7 @@ fn log_event_persists_verify_compare_class_on_hit() {
     );
     let events = crate::events::read_events(&config.event_log_path()).unwrap();
     assert_eq!(events.len(), 2);
-    assert_eq!(events[1].schema, 27);
+    assert_eq!(events[1].schema, 28);
     assert_eq!(
         events[1].verify_compare,
         "content: libfoo.rlib (byte mismatch)"
@@ -9184,7 +9186,7 @@ fn a_passthrough_reason_is_classified_on_the_event() {
         EventInputs::new("/repo", "foo.c", EventResult::Passthrough, 10)
             .passthrough_reason("unsupported|cc link mode".to_string()),
     );
-    assert_eq!(event.schema, 27);
+    assert_eq!(event.schema, 28);
     assert_eq!(event.miss_reason, crate::events::MissReason::Unsupported);
     let hit = super::build_event_details(
         &config,
@@ -9465,7 +9467,7 @@ fn rebuilt_event_uses_actual_outputs_for_success_even_without_store() {
                 .store_error("cannot store".into())
                 .rebuilt(true, &artifacts, Some("cargo-package-name".into())),
         );
-        assert_eq!(event.schema, 27);
+        assert_eq!(event.schema, 28);
         assert_eq!(event.rebuilt_package.as_deref(), Some("cargo-package-name"));
         assert_eq!(
             event.rebuilt_fingerprint.as_deref(),
@@ -10711,4 +10713,65 @@ fn cc_publication_failure_and_retry_are_recorded_and_recover() {
     assert!(events[1].store_error.is_empty());
     assert_eq!(events[1].store_retries, 2);
     assert_eq!(events[2].result, EventResult::LocalHit);
+}
+
+#[cfg(unix)]
+#[test]
+fn later_wrapper_publication_supersedes_failed_daemon_attempt() {
+    let _lock = crate::test_support::process_state_test_lock();
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("handoff.c");
+    let object = dir.path().join("handoff.o");
+    std::fs::write(&source, "int handoff(void) { return 7; }\n").unwrap();
+    crate::test_support::settle_writes(&[&source]);
+    let config = test_config(dir.path().join("cache"));
+    std::fs::create_dir_all(&config.cache_dir).unwrap();
+    let run_lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(config.socket_path().with_extension("run.lock")).unwrap();
+    run_lock.lock().unwrap();
+    let listener = std::os::unix::net::UnixListener::bind(config.socket_path()).unwrap();
+    let server_config = config.clone();
+    let server = std::thread::spawn(move || {
+        use std::io::BufRead;
+        loop {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            std::io::BufReader::new(&stream).read_line(&mut line).unwrap();
+            if line.is_empty() { continue; }
+            let value: deser_value::Value = deser_json::from_str(&line).unwrap();
+            let Some(request) = value.get("publish_cc_v2") else {
+                let _ = stream.write_all(b"{\"ok\":false}\n");
+                continue;
+            };
+            let mut request: crate::daemon_publish::PublishCcRequest = deser_value::from_value(request).unwrap();
+            let store = Store::open(&server_config).unwrap();
+            let BuildClaim::Acquired(lock) = store.claim_build(&request.cache_key).unwrap() else { panic!("daemon must claim the key") };
+            let pending = Path::new(&request.files[0].path).parent().unwrap().join("pending");
+            let source_files = request.files.iter().map(|file| (PathBuf::from(&file.path), file.store_name.clone())).collect::<Vec<_>>();
+            request.files = crate::daemon_publish::snapshot_for_handoff(&server_config, &source_files).unwrap();
+            let start = std::time::Instant::now();
+            while pending.exists() {
+                assert!(start.elapsed() < std::time::Duration::from_secs(5));
+                std::thread::yield_now();
+            }
+            crate::daemon_publish::publish_cancelled_test_job(&server_config, request, lock);
+            break;
+        }
+    });
+    let cc = crate::compiler::resolve_program_on_path("cc").unwrap();
+    let argv = vec![cc.display().to_string(), "-c".into(), source.display().to_string(), "-o".into(), object.display().to_string()];
+    kache_store::set_put_fault(kache_store::PutStage::Index, 2);
+    assert_eq!(run_cc(&config, &argv).unwrap(), 0);
+    server.join().unwrap();
+    let since = UtcTime::now() - std::time::Duration::from_secs(60);
+    let events = crate::events::read_events_since(&config.event_log_path(), since).unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].result, EventResult::Dup);
+    assert!(events[0].publication_succeeded);
+    assert!(events[0].store_error.is_empty());
+    assert_eq!(events[0].store_retries, 7);
+    let stats = crate::events::event_stats_since(&config.event_log_path(), since).unwrap();
+    assert_eq!(stats.misses + stats.dups, 1);
+    assert_eq!(stats.store_failures, 0);
+    assert_eq!(stats.store_retries, 7);
+    run_lock.unlock().unwrap();
 }

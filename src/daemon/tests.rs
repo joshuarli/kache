@@ -485,6 +485,7 @@ fn compile_started_wire_tags_and_stats_default() {
         store_failures: 0,
         store_retries: 0,
         passthroughs: 0,
+        skipped: 0,
         },
         blob_stats: None,
         version: String::new(),

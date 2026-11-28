@@ -282,6 +282,8 @@ pub struct BuildEvent {
     pub store_retries: u32,
     #[deser(default, skip_serializing_if = is_false)]
     pub publication_update: bool,
+    #[deser(default, skip_serializing_if = is_false)]
+    pub publication_succeeded: bool,
     #[deser(default, skip_serializing_if = String::is_empty)]
     pub publication_id: String,
     /// The store put ran in the daemon, either after a publication handoff
@@ -543,6 +545,7 @@ impl BuildEvent {
             store_error: String::new(),
             store_retries: 0,
             publication_update: false,
+            publication_succeeded: false,
             publication_id: String::new(),
             store_handed_off: false,
             daemon_store_ms: 0,

@@ -683,6 +683,7 @@ impl Daemon {
             store_failures: es.store_failures + es.passthrough_store_failures,
             store_retries: es.store_retries,
             passthroughs: es.passthroughs,
+            skipped: es.skipped,
             },
             blob_stats: Some(inventory.blob_stats),
             version: self.version.clone(),

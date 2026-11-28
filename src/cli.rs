@@ -59,6 +59,7 @@ impl Default for StatsSnapshot {
                 store_failures: 0,
                 store_retries: 0,
                 passthroughs: 0,
+                skipped: 0,
             },
             daemon_connected: false,
             daemon_version: String::new(),
@@ -191,6 +192,7 @@ pub(crate) fn snapshot_from_direct_reads(
             store_failures: es.store_failures + es.passthrough_store_failures,
             store_retries: es.store_retries,
             passthroughs: es.passthroughs,
+            skipped: es.skipped,
         },
         daemon_connected: false,
         daemon_version: String::new(),
@@ -550,6 +552,9 @@ pub fn stats(
             dups: usize,
             misses: usize,
             passthroughs: usize,
+            skipped: usize,
+            errors: usize,
+            eligible: usize,
             store_failures: usize,
             store_retries: u64,
             daemon_connected: bool,
@@ -589,6 +594,9 @@ pub fn stats(
                 dups: snap.event_stats.dups,
                 misses: snap.event_stats.misses,
                 passthroughs: snap.event_stats.passthroughs,
+                skipped: snap.event_stats.skipped,
+                errors: snap.event_stats.errors,
+                eligible: snap.event_stats.local_hits + snap.event_stats.dups + snap.event_stats.misses + snap.event_stats.passthroughs + snap.event_stats.skipped + snap.event_stats.errors,
                 store_failures: snap.event_stats.store_failures,
                 store_retries: snap.event_stats.store_retries,
                 daemon_connected: snap.daemon_connected,
@@ -809,6 +817,7 @@ fn build_rows(snap: &StatsSnapshot) -> Vec<StatsRow> {
             String::new(),
         ),
     ];
+    rows.push(("Eligible", term::count((es.local_hits + es.dups + es.misses + es.passthroughs + es.skipped + es.errors) as u64), format!("{} skipped · {} errors", es.skipped, es.errors)));
     rows.push(("Publications", format!("{} failed · {} retries", term::count(es.store_failures as u64), term::count(es.store_retries)), String::new()));
     if let Some(weighted) = compile_weighted_hit_rate(es) {
         rows.push((

@@ -22,16 +22,16 @@ pub struct StorePutResult {
 }
 
 #[derive(Debug)]
-struct PutRetries(u32, String);
+struct PutRetries(u32);
 
 impl std::fmt::Display for PutRetries {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.1)
+        write!(f, "publication failed after {} retries", self.0)
     }
 }
 
-pub fn is_put_error(error: &anyhow::Error) -> bool {
-    error.downcast_ref::<PutRetries>().is_some()
+fn annotate_put_error(error: anyhow::Error, retries: u32) -> anyhow::Error {
+    if retries == 0 { error } else { error.context(PutRetries(retries)) }
 }
 
 pub fn put_error_retries(error: &anyhow::Error) -> u32 {
@@ -40,11 +40,16 @@ pub fn put_error_retries(error: &anyhow::Error) -> u32 {
 
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PutStage { Staging, Blob, Metadata, Index, Commit, CommitRollback }
+pub enum PutStage { Staging, Blob, BeforeMetadata, Metadata, Index, Commit, CommitRollback, CommitForeign, CommitSucceeded, CleanupCommit }
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static PUT_FAULT: std::cell::Cell<Option<(PutStage, u32)>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    static PUT_BEGIN_HOOK: std::cell::RefCell<Option<Box<dyn FnMut()>>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -3087,10 +3092,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
                     result.retries = attempt - 1;
                     return Ok(result);
                 }
-                Err(error) => {
-                    let message = error.to_string();
-                    return Err(error.context(PutRetries(attempt - 1, message)));
-                }
+                Err(error) => return Err(annotate_put_error(error, attempt - 1)),
             }
         }
     }
@@ -3252,7 +3254,9 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
         // its refcounts until doctor or an index rebuild.
         let crate_type_str = crate_types.join(",");
         let num_features = features.len() as i64;
-        let tx = rusqlite::Transaction::new_unchecked(&self.db, rusqlite::TransactionBehavior::Immediate)?;
+        let tx = self.db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        #[cfg(test)]
+        PUT_BEGIN_HOOK.with(|hook| { if let Some(hook) = hook.borrow_mut().as_mut() { hook(); } });
         // A prior generation of this cache_key may still hold blob
         // references, most commonly a stranded row whose removal was
         // refused (#276) and that this put is about to overwrite via
@@ -3296,10 +3300,22 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
         // partially written meta.json, and the rename's parent-directory
         // fsync makes the new name durable alongside the contents.
         let metadata_hash = compute_metadata_hash(&meta);
+        let previous_metadata = match fs::read(&meta_path) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        let previous_hash: Option<Option<String>> = tx.query_row(
+            "SELECT metadata_hash FROM entries WHERE cache_key = ?1", params![cache_key], |row| row.get(0),
+        ).optional()?;
         fs::create_dir_all(&entry_dir).context("creating entry directory")?;
+        let mut metadata_published = false;
         let publication = (|| -> Result<()> {
+        #[cfg(any(test, feature = "test-support"))]
+        inject_put_fault(PutStage::BeforeMetadata).context("writing entry metadata")?;
         crate::atomic::atomic_replace_deferrable(&meta_path, meta_json.as_bytes(), false)
             .context("writing entry metadata")?;
+        metadata_published = true;
         #[cfg(any(test, feature = "test-support"))]
         inject_put_fault(PutStage::Metadata)?;
         tx.execute(
@@ -3325,6 +3341,19 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
         #[cfg(any(test, feature = "test-support"))]
         if let Err(error) = inject_put_fault(PutStage::CommitRollback) {
             tx.execute_batch("ROLLBACK")?;
+            return Err(error);
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        if let Err(error) = inject_put_fault(PutStage::CommitForeign) {
+            tx.execute_batch("ROLLBACK")?;
+            if let Some(bytes) = &previous_metadata {
+                crate::atomic::atomic_replace_deferrable(&meta_path, bytes, false)?;
+            }
+            return Err(error);
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        if let Err(error) = inject_put_fault(PutStage::CommitSucceeded) {
+            tx.execute_batch("COMMIT")?;
             return Err(error);
         }
         tx.execute_batch("COMMIT")?;
@@ -3356,6 +3385,15 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
                     }
                 } else {
                     tx.execute_batch("ROLLBACK TO put_attempt; RELEASE put_attempt")?;
+                    let on_disk = match fs::read(&meta_path) {
+                        Ok(bytes) => Some(bytes),
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                        Err(error) => return Err(error.into()),
+                    };
+                    if !metadata_published || on_disk.as_deref() != Some(meta_json.as_bytes()) {
+                        tx.execute_batch("COMMIT")?;
+                        return Ok(false);
+                    }
                 }
                 release_entry_blob_refs(&tx, cache_key)?;
                 tx.execute("DELETE FROM entries WHERE cache_key = ?1", params![cache_key])?;
@@ -3364,7 +3402,28 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
                     Err(cleanup) if cleanup.kind() == std::io::ErrorKind::NotFound => {}
                     Err(cleanup) => return Err(cleanup.into()),
                 }
-                tx.execute_batch("COMMIT")?;
+                let commit = (|| -> Result<()> {
+                    #[cfg(any(test, feature = "test-support"))]
+                    inject_put_fault(PutStage::CleanupCommit)?;
+                    tx.execute_batch("COMMIT")?;
+                    Ok(())
+                })();
+                if let Err(commit_error) = commit {
+                    if !tx.is_autocommit() {
+                        tx.execute_batch("ROLLBACK")?;
+                    }
+                    tx.execute_batch("BEGIN IMMEDIATE")?;
+                    let current_hash: Option<Option<String>> = tx.query_row(
+                        "SELECT metadata_hash FROM entries WHERE cache_key = ?1", params![cache_key], |row| row.get(0),
+                    ).optional()?;
+                    if current_hash == previous_hash && current_hash.is_some() && !meta_path.exists()
+                        && let Some(bytes) = &previous_metadata
+                    {
+                        crate::atomic::atomic_replace_deferrable(&meta_path, bytes, false)?;
+                    }
+                    tx.execute_batch("COMMIT")?;
+                    return Err(commit_error);
+                }
                 Ok(false)
             })();
             match cleanup {

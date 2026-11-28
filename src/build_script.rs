@@ -2043,7 +2043,7 @@ impl Run {
             "",
             "",
             compile_ms,
-        )?;
+        ).map_err(|error| error.context(PublicationFailure))?;
         let store_ms = store_start.elapsed().as_millis() as u64;
         self.record_prediction(&prediction)?;
         self.log(
@@ -2087,7 +2087,8 @@ impl Run {
                 .lookup_ms(lookup_ms)
                 .restore_ms(restore_ms)
                 .store_ms(store_ms)
-                .store_put(put),
+                .store_put(put)
+                .publication_succeeded(result == EventResult::Miss),
         );
     }
 
@@ -2102,7 +2103,7 @@ impl Run {
         let elapsed_ms = self.start.elapsed().as_millis() as u64;
         let mut put = StorePutResult::default();
         let mut store_error = String::new();
-        if let Some(error) = error.filter(|error| kache_store::is_put_error(error)) {
+        if let Some(error) = error.filter(|error| error.downcast_ref::<PublicationFailure>().is_some()) {
             put.retries = kache_store::put_error_retries(error);
             store_error = crate::wrapper::store_error_for_event(error);
         }
@@ -2120,6 +2121,15 @@ impl Run {
 
 fn package_name() -> String {
     std::env::var("CARGO_PKG_NAME").unwrap_or_default()
+}
+
+#[derive(Debug)]
+struct PublicationFailure;
+
+impl std::fmt::Display for PublicationFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("build script publication failed")
+    }
 }
 
 fn unrecorded_reason(why: &str) -> String {
@@ -3705,7 +3715,7 @@ mod tests {
         let output = dir.path().join("output.o");
         std::fs::write(&output, b"output").unwrap();
         kache_store::set_put_fault(kache_store::PutStage::Index, 6);
-        let error = run.store.put_with_compile_time_independent("build-script-key", CRATE_NAME, &[], &[], "target", "dev", &[(output, "output.o".into())], "", "", 1).unwrap_err();
+        let error = run.store.put_with_compile_time_independent("build-script-key", CRATE_NAME, &[], &[], "target", "dev", &[(output, "output.o".into())], "", "", 1).unwrap_err().context(PublicationFailure);
         run.log_unrecorded(&format!("{error:#}"), 1, Some(&error));
         let events = crate::events::read_events(&config.event_log_path()).unwrap();
         assert_eq!(events.len(), 1);

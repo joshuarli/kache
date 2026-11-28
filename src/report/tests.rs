@@ -304,6 +304,7 @@ fn test_event(
         store_error: String::new(),
             store_retries: 0,
             publication_update: false,
+            publication_succeeded: false,
             publication_id: String::new(),
         store_handed_off: false,
         daemon_store_ms: 0,

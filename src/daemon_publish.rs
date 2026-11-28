@@ -426,6 +426,17 @@ pub(crate) fn run_publish_worker(daemon: Arc<Daemon>, rx: std::sync::mpsc::Recei
     }
 }
 
+#[cfg(test)]
+pub(crate) fn publish_cancelled_test_job(config: &Config, request: PublishCcRequest, lock: KeyLock) {
+    let daemon = Arc::new(Daemon::new(config.clone()));
+    let slots = Arc::new(crate::lifecycle::Semaphore::new(1));
+    let slot = slots.try_acquire().unwrap();
+    daemon.publish_queue().progress.accepted();
+    let store = Store::open(config).unwrap();
+    kache_store::set_put_fault(kache_store::PutStage::Index, 6);
+    publish_one(&daemon, config, &store, PublishJob { request, owns_event: false, _lock: lock, _slot: slot });
+}
+
 /// Store one handed-off compile, log its event, and release what the job
 /// held. Store failures are logged and included in events owned by the daemon;
 /// none of them can reach a build.
@@ -464,6 +475,7 @@ fn publish_one(daemon: &Arc<Daemon>, config: &Config, store: &Store, job: Publis
     crate::wrapper::after_store(config, store, put.as_ref().err());
     match put {
         Ok(put) => {
+            event.publication_succeeded = true;
             event.result = if put.is_full_dup() {
                 EventResult::Dup
             } else {
@@ -1144,6 +1156,7 @@ mod tests {
             std::fs::create_dir(&source_dir).unwrap();
             let mut request = handoff_request(&config, &key(&format!("worker-{i}")), &source_dir);
             request.event.cache_key = request.cache_key.clone();
+            request.event.publication_id = format!("worker-{i}");
             let _receipt = HandoffReceipt::new(&request).unwrap();
             assert!(daemon.handle_publish_cc(request).ok);
             jobs.push(rx.recv().unwrap());
@@ -1181,9 +1194,21 @@ mod tests {
         assert_eq!(succeeded, 12);
         assert_eq!(failed, 4);
         crate::wrapper::write_event(&config, &BuildEvent::new_for_test("pass", EventResult::Passthrough));
-        let all = crate::events::read_events(&config.event_log_path()).unwrap();
-        let stats = crate::events::compute_stats(&all);
-        assert_eq!(all.len(), stats.local_hits + stats.misses + stats.dups + stats.passthroughs);
+        crate::wrapper::write_event(&config, &BuildEvent::new_for_test("skipped", EventResult::Skipped));
+        crate::wrapper::write_event(&config, &BuildEvent::new_for_test("error", EventResult::Error));
+        let mut update = events.iter().find(|event| event.publication_succeeded).unwrap().clone();
+        update.result = EventResult::Skipped;
+        update.publication_update = true;
+        update.store_error = "failed earlier attempt".into();
+        update.store_retries = 3;
+        crate::wrapper::write_event(&config, &update);
+        let since = kache_core::time::UtcTime::now() - Duration::from_secs(60);
+        let all = crate::events::read_events_since(&config.event_log_path(), since).unwrap();
+        let stats = crate::events::event_stats_since(&config.event_log_path(), since).unwrap();
+        assert_eq!(stats, crate::events::compute_stats(&all));
+        assert_eq!(all.len(), stats.local_hits + stats.misses + stats.dups + stats.passthroughs + stats.skipped + stats.errors);
+        assert_eq!(stats.skipped, 1);
+        assert_eq!(stats.errors, 1);
         assert_eq!(stats.misses + stats.dups, succeeded + failed);
         assert_eq!(stats.store_failures, failed);
         assert!(stats.store_retries >= 32);
