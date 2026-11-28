@@ -1,0 +1,24 @@
+summary = "cc-flag-prefer-vector-width values do not share cache entries"
+cohort = "blocking"
+families = ["clang"]
+profiles = ["transparent", "reproducible"]
+outputs = ["u.o"]
+
+[[compile]]
+argv = ["{cc}", "-O2", "@args.rsp", "-c", "u.c", "-o", "u.o"]
+source = "u.c"
+also_names = ["@args.rsp"]
+
+[[step]]
+name = "populate"
+reuse = "miss"
+
+[[step]]
+name = "restore"
+reuse = "hit"
+action = [{ op = "delete-outputs" }]
+
+[[step]]
+name = "change-value"
+reuse = "miss"
+action = [{ op = "write", path = "args.rsp", content = "-mprefer-vector-width=256\n" }, { op = "delete-outputs" }]

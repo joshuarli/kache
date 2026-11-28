@@ -2020,3 +2020,25 @@ fn a_compiler_killed_by_a_signal_dies_of_it_and_is_never_cached() {
         "a killed compile must never be stored or restored: {events}"
     );
 }
+
+#[test]
+fn unknown_mllvm_pair_passes_through_unchanged() {
+    let dir = FixtureDir::new();
+    let fake = dir.path().join("cc");
+    let dump = dir.path().join("argv.txt");
+    kache_fs::testutil::write_executable(
+        &fake,
+        format!("#!/bin/sh\n: > '{}'\nfor a in \"$@\"; do printf '%s\\n' \"$a\" >> '{}'; done\n", dump.display(), dump.display()),
+    );
+    fs::write(dir.path().join("unit.c"), "int x;\n").unwrap();
+    let args = ["-mllvm", "-vp-counters-per-site=1", "-c", "unit.c", "-o", "unit.o"];
+    let output = Command::new(kache_binary())
+        .arg(&fake)
+        .args(args)
+        .current_dir(dir.path())
+        .env("KACHE_CACHE_DIR", dir.path().join("cache"))
+        .env("KACHE_CONFIG", dir.path().join("kache.toml"))
+        .output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(fs::read_to_string(dump).unwrap().lines().collect::<Vec<_>>(), args);
+}

@@ -3822,6 +3822,7 @@ pub static CC_FLAGS: &[FlagSpec] = &[
     FlagSpec { matcher: Matcher::Exact("-fcomplete-member-pointers"), class: FlagClass::RawKeyed, source: "clang compile flag", dialect: Some(Dialect::Gnu) },
     FlagSpec { matcher: Matcher::Exact("-mno-outline"), class: FlagClass::RawKeyed, source: "clang compile flag", dialect: Some(Dialect::Gnu) },
     FlagSpec { matcher: Matcher::Exact("-no-canonical-prefixes"), class: FlagClass::RawKeyed, source: "clang compile flag", dialect: Some(Dialect::Gnu) },
+    FlagSpec { matcher: Matcher::Prefix("-mprefer-vector-width="), class: FlagClass::RawKeyed, source: "clang vector width preference", dialect: Some(Dialect::Gnu) },
     FlagSpec { matcher: Matcher::Prefix("-mmacos-version-min="), class: FlagClass::RawKeyed, source: "clang compile flag", dialect: Some(Dialect::Gnu) },
     FlagSpec { matcher: Matcher::Prefix("-fsanitize="), class: FlagClass::RawKeyed, source: "clang compile flag", dialect: Some(Dialect::Gnu) },
     FlagSpec { matcher: Matcher::Prefix("-fno-sanitize="), class: FlagClass::RawKeyed, source: "clang compile flag", dialect: Some(Dialect::Gnu) },
@@ -5629,7 +5630,7 @@ const WA_DEBUG_PREFIX_MAP_PREFIX: &str = "-Wa,--debug-prefix-map=";
 /// order-sensitive. For GNU as's `--debug-prefix-map=OLD=NEW`, normalize only
 /// the location-dependent `OLD`; `NEW` is object material and stays verbatim.
 fn cc_supported_mllvm_value(value: &str) -> bool {
-    ["-instcombine-lower-dbg-declare=", "-split-threshold-for-reg-with-hint=", "-inlinehint-threshold="]
+    ["-instcombine-lower-dbg-declare=", "-split-threshold-for-reg-with-hint=", "-inlinehint-threshold=", "-enable-ext-tsp-block-placement="]
         .iter().any(|prefix| value.strip_prefix(prefix).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
 }
 
@@ -7763,10 +7764,10 @@ fn cc_resolve_read_set_probes(
             .probes.as_ref()
             .and_then(|scan| cc_resolve_header_probes(scan, &aliases))
         else {
+            let detail = cc_header_probe_rejection(input, &aliases)?;
             anyhow::bail!(
-                "cc: a header availability probe (__has_include) in {} cannot be resolved \
-                 from literal source text",
-                input.display()
+                "cc: a header availability probe in {}{} cannot be resolved from literal source text",
+                input.display(), detail
             );
         };
         if !probes.is_empty() && seen.insert(content.as_str()) {
@@ -8053,22 +8054,63 @@ fn cc_header_probes(text: &[u8]) -> Option<Vec<CcHeaderProbe>> {
         .then(|| cc_resolve_header_probes(&scan, &aliases))?
 }
 
+fn cc_header_probe_rejection(input: &Path, aliases: &HashSet<String>) -> Result<String> {
+    let bytes = fs::read(input).with_context(|| format!("reading {}", input.display()))?;
+    let spliced = cc_splice_lines(&bytes);
+    let Err(offset) = cc_header_probe_scan_detail(&spliced, Some(aliases)) else {
+        return Ok(String::from(": location unavailable"));
+    };
+    let mut original = 0;
+    let mut mapped = 0;
+    while mapped < offset && original < bytes.len() {
+        if bytes[original..].starts_with(b"\\\n") {
+            original += 2;
+        } else if bytes[original..].starts_with(b"\\\r\n") {
+            original += 3;
+        } else {
+            original += 1;
+            mapped += 1;
+        }
+    }
+    let line = bytes[..original].iter().filter(|&&b| b == b'\n').count() + 1;
+    let start = bytes[..original].iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+    let end = bytes[original..].iter().position(|&b| b == b'\n').map_or(bytes.len(), |i| original + i);
+    let text = String::from_utf8_lossy(&bytes[start..end]);
+    let truncated: String = text.trim().chars().take(200).collect();
+    let suffix = if text.trim().chars().count() > 200 { "…" } else { "" };
+    Ok(format!(":{line}: {truncated}{suffix}"))
+}
+
 fn cc_header_probe_scan(text: &[u8]) -> Option<CcHeaderProbeScan> {
-    // A trigraph may splice an otherwise invisible operator or alias.
-    if memchr::memmem::find(text, b"??/").is_some() || memchr::memmem::find(text, b"??=").is_some()
-    {
-        return None;
+    cc_header_probe_scan_detail(text, None).ok()
+}
+
+fn cc_header_probe_scan_detail(
+    text: &[u8],
+    aliases: Option<&HashSet<String>>,
+) -> std::result::Result<CcHeaderProbeScan, usize> {
+    if let Some(at) = memchr::memmem::find(text, b"??/").or_else(|| memchr::memmem::find(text, b"??=")) {
+        return Err(at);
     }
     let mut scan = CcHeaderProbeScan::default();
-    let mut line = Vec::new();
+    let mut line: Vec<std::ops::Range<usize>> = Vec::new();
     let mut scanned_to = 0;
+    let scan_line = |line: &[std::ops::Range<usize>], scan: &mut CcHeaderProbeScan| {
+        let at = line.first().map_or(0, |span| span.start);
+        let prior = scan.uses.len();
+        cc_scan_header_probe_line(text, line, scan).ok_or(at)?;
+        if aliases.is_some_and(|aliases| scan.uses[prior..].iter().any(|(name, probe)| aliases.contains(name) && probe.is_none())) {
+            return Err(at);
+        }
+        Ok(())
+    };
     for (i, &byte) in text.iter().enumerate() {
         if i < scanned_to {
             continue;
         }
         if byte.is_ascii_whitespace() {
             if byte == b'\n' {
-                cc_scan_header_probe_line(text, &line, &mut scan)?;
+                scan_line(&line, &mut scan)?;
                 line.clear();
             }
             continue;
@@ -8076,11 +8118,9 @@ fn cc_header_probe_scan(text: &[u8]) -> Option<CcHeaderProbeScan> {
         if byte == b'/' && matches!(text.get(i + 1), Some(b'*' | b'/')) {
             let end = cc_skip_comment(text, i);
             if text.get(i + 1) == Some(&b'/') {
-                cc_scan_header_probe_line(text, &line, &mut scan)?;
+                scan_line(&line, &mut scan)?;
                 line.clear();
             }
-            // Do not discard a directive when its block comment spans lines.
-            // Keeping its tokens together can only add conservative uses.
             scanned_to = end;
             continue;
         }
@@ -8088,8 +8128,8 @@ fn cc_header_probe_scan(text: &[u8]) -> Option<CcHeaderProbeScan> {
         line.push(i..end);
         scanned_to = end;
     }
-    cc_scan_header_probe_line(text, &line, &mut scan)?;
-    Some(scan)
+    scan_line(&line, &mut scan)?;
+    Ok(scan)
 }
 
 fn cc_scan_header_probe_line(
