@@ -21,14 +21,6 @@ Next: 84
 - **Design:** [C/C++ parity](docs/roadmap.md#campaign-cc-parity)
 
 
-### KACH-77 · P2 · KACHE_CC_SOURCE_DATE_EPOCH=passthrough preprocesses every hit twice
-
-- **Area:** C/C++ performance
-- **Where:** src/compiler/cc.rs (time-macro handling on the memo path)
-- **Problem:** With KACHE_CC_SOURCE_DATE_EPOCH=passthrough, every C/C++ hit runs the preprocessor twice (events report preprocessor_runs=2) even for translation units the header scan has proven time-free. On 59 Chromium compiles the second warm pass took 5 s against 1 s with the default epoch handling; ccache keeps direct mode unless the source actually uses __DATE__ or __TIME__.
-- **Recommendation:** Let proven time-free translation units use the direct memo under passthrough, and preprocess only those whose scan finds a time macro. Acceptance: a warm pass under passthrough reports preprocessor_runs=0 for time-free inputs, and an oracle case with __TIME__ still misses when the time changes.
-- **Fix with:** make-it-fast
-- **Effort:** M
 
 ### KACH-82 · P2 · Prove store publication retries are safe and count failed publications
 
@@ -230,12 +222,12 @@ Next: 84
 - **Fix with:** error-model
 - **Effort:** M
 
-### KACH-79 · P3 · Chromium's last cc passthroughs: unresolvable probes, -mllvm, -mprefer-vector-width
+### KACH-79 · P3 · Chromium's last cc passthroughs: unresolved header-availability probes
 
 - **Area:** C/C++ compatibility
-- **Where:** src/compiler/cc.rs (cc_resolve_read_set_probes, CC_FLAGS)
-- **Problem:** A warm Chromium 156 chrome build at 91ae65b passes 30 of 44,255 C/C++ compiles through: header availability probes the scanner cannot resolve from literal text in v8/src/parsing/parser-base.h and scanner-inl.h, the crubit support headers, a chromium_crates_io cxx header, Skia's GrGLUtil, device_signals and unrar's ulinks.cpp; and the unmodeled flags -mllvm (two compiles) and -mprefer-vector-width=512 (two).
-- **Recommendation:** Classify each probe shape the scanner rejects from those files and resolve the ones that are provably literal; key -mprefer-vector-width= raw and model the -mllvm options Chromium passes individually, refusing unknown ones. Acceptance: those compiles miss then hit with raw-identical objects.
+- **Where:** src/compiler/cc.rs (cc_resolve_read_set_probes, cc_header_probe_rejection)
+- **Problem:** A warm Chromium 156 chrome build at 91ae65b passed 30 of 44,255 C/C++ compiles through. The flag cases (-mllvm -enable-ext-tsp-block-placement, -mprefer-vector-width=512; four compiles) are keyed since #176. The rest are probe rejections in v8/src/parsing/parser-base.h and scanner-inl.h, the crubit support headers, a chromium_crates_io cxx header, Skia's GrGLUtil, device_signals and unrar's ulinks.cpp. The v8 files contain no literal `__has_include`, so the rejected shape is not yet identified; since #176 the rejection log names the line and directive text.
+- **Recommendation:** Read the rejection lines from the CBC-05 warm Chromium rebuild, classify each shape, and resolve only those provably literal; keep token-pasted or macro-computed probes as passthrough. Acceptance: those compiles miss then hit with raw-identical objects.
 - **Fix with:** reference-parity
 - **Effort:** M
 
