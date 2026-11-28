@@ -2181,7 +2181,7 @@ mod tests {
         /// [`layout`] in Cargo's legacy layout, or with `per_unit` in the
         /// layout Cargo 1.100 gives every unit.
         fn layout_in(crate_type: &str, per_unit: bool) -> Layout {
-            let tmp = tempfile::tempdir().unwrap();
+            let tmp = tempfile::tempdir_in("/tmp").unwrap();
             let base = std::fs::canonicalize(tmp.path()).unwrap();
             let manifest = base.join("registry/src/index/dmac");
             let target = base.join("w/target");

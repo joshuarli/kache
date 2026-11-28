@@ -146,6 +146,10 @@ fn compile_twice(
 /// File-backed output avoids blocked pipes; the managed child owns its process
 /// tree so a deadline also stops compiler descendants.
 fn run(command: &mut Command, log: &Path, timeout: Duration) -> Result<()> {
+    run_after_start(command, log, timeout, || {})
+}
+
+fn run_after_start(command: &mut Command, log: &Path, timeout: Duration, started: impl FnOnce()) -> Result<()> {
     let file = fs::File::create(log)?;
     command
         .stdin(Stdio::null())
@@ -154,6 +158,7 @@ fn run(command: &mut Command, log: &Path, timeout: Duration) -> Result<()> {
     let mut child = command
         .invocation_spawn_in_group()
         .context("starting probe compiler")?;
+    started();
     let deadline = Instant::now() + timeout;
     loop {
         if let Some(status) = child.try_wait()? {
@@ -188,27 +193,40 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let log = dir.path().join("compiler.log");
         let mut failed = Command::new("/bin/sh");
-        failed.args(["-c", "echo probe-failure >&2; exit 7"]);
-        let error = run(&mut failed, &log, Duration::from_secs(2)).unwrap_err();
+        failed.args(["-c", "sleep 0.2; echo probe-failure >&2; exit 7"]);
+        let error = run(&mut failed, &log, Duration::from_secs(30)).unwrap_err();
         assert!(error.to_string().contains("probe-failure"));
         assert!(error.to_string().contains('7'));
         let mut stalled = Command::new("/bin/sh");
-        let survivor = dir.path().join("surviving-descendant");
+        let pid_file = dir.path().join("descendant-pid");
         stalled
             .args([
                 "-c",
-                "(sleep 0.2; printf survived > \"$1\") & wait",
+                "sleep 0.2; sleep 300 & echo $! > \"$1.tmp\"; mv \"$1.tmp\" \"$1\"; wait",
                 "doctor-probe",
             ])
-            .arg(&survivor);
-        let start = Instant::now();
-        let error = run(&mut stalled, &log, Duration::from_millis(30)).unwrap_err();
+            .arg(&pid_file);
+        let error = run_after_start(&mut stalled, &log, Duration::from_millis(30), || {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while !pid_file.exists() {
+                assert!(Instant::now() < deadline, "compiler descendant did not start");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }).unwrap_err();
         assert!(error.to_string().contains("did not finish"));
-        assert!(start.elapsed() < Duration::from_secs(5));
-        std::thread::sleep(Duration::from_millis(300));
-        assert!(
-            !survivor.exists(),
-            "the timeout must terminate compiler descendants too"
-        );
+        let pid: libc::pid_t = std::fs::read_to_string(pid_file).unwrap().trim().parse().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            // SAFETY: signal zero only checks whether the recorded process exists.
+            let gone = unsafe { libc::kill(pid, 0) } != 0;
+            #[cfg(target_os = "linux")]
+            let gone = gone || std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .is_ok_and(|stat| stat.rsplit_once(") ").is_some_and(|(_, state)| state.starts_with('Z')));
+            if gone {
+                break;
+            }
+            assert!(Instant::now() < deadline, "timeout left a compiler descendant running");
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }

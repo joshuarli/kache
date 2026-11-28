@@ -251,6 +251,11 @@ fn probe_key_from_parts_for_mode(
 /// reported family without its own executable changing.
 #[cfg(test)]
 pub fn probe_key_isolated(prober_id: &str, program: &str) -> Option<String> {
+    probe_key_isolated_with_env(prober_id, program, &InvocationEnv::capture())
+}
+
+#[cfg(test)]
+fn probe_key_isolated_with_env(prober_id: &str, program: &str, env: &InvocationEnv) -> Option<String> {
     probe_key_for(
         prober_id,
         &ProbeRequest {
@@ -262,7 +267,7 @@ pub fn probe_key_isolated(prober_id: &str, program: &str) -> Option<String> {
             windows_aware: true,
             base_dirs: &[],
         },
-        &InvocationEnv::capture(),
+        env,
     )
 }
 
@@ -757,17 +762,24 @@ mod tests {
     fn probe_key_isolated_returns_valid_hash_and_bails_on_missing() {
         let compiler = NamedTempFile::new().unwrap();
         let path_str = compiler.path().to_str().unwrap();
+        let root = compiler.path().parent().unwrap().to_path_buf();
+        let env = InvocationEnv::from_parts(
+            [("PATH", std::ffi::OsString::from("/bin"))],
+            Some(root.clone()),
+            Some(root.clone()),
+            root,
+        );
 
-        let k1 = probe_key_isolated("cc-family", path_str).unwrap();
+        let k1 = probe_key_isolated_with_env("cc-family", path_str, &env).unwrap();
         assert_eq!(k1.len(), 64, "Blake3 hex digest must be 64 characters");
 
-        let k2 = probe_key_isolated("cc-family", path_str).unwrap();
+        let k2 = probe_key_isolated_with_env("cc-family", path_str, &env).unwrap();
         assert_eq!(k1, k2);
 
-        let k_other = probe_key_isolated("other-id", path_str).unwrap();
+        let k_other = probe_key_isolated_with_env("other-id", path_str, &env).unwrap();
         assert_ne!(k1, k_other, "different prober_id must yield different key");
 
-        assert!(probe_key_isolated("cc-family", "/nonexistent/kache-cc-xyz").is_none());
+        assert!(probe_key_isolated_with_env("cc-family", "/nonexistent/kache-cc-xyz", &env).is_none());
     }
 
     #[test]

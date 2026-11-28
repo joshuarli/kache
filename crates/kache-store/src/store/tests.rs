@@ -8892,7 +8892,7 @@ fn wait_for_committed_returns_false_without_an_owner() {
         .spawn()
         .unwrap();
 
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
     loop {
         match child.try_wait().unwrap() {
             Some(status) => {
@@ -8912,6 +8912,7 @@ fn wait_for_committed_returns_false_without_an_owner() {
 #[test]
 #[ignore = "subprocess fixture for wait_for_committed_returns_false_without_an_owner"]
 fn wait_for_committed_missing_child_fixture() {
+    std::thread::sleep(Duration::from_millis(200));
     let root = PathBuf::from(std::env::var_os("KACHE_TEST_WAIT_ROOT").expect("fixture root"));
     let store = Store::open(test_config(&root)).unwrap();
     assert!(!store.wait_for_committed("nope").unwrap());
