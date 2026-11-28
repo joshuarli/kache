@@ -476,6 +476,16 @@ fn spawn(command: &mut Command, force_group: bool, io: Option<ChildIo>) -> io::R
 mod tests {
     use super::*;
 
+    fn guarded(test: impl FnOnce() + Send + 'static) {
+        let (done, finished) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            test();
+            done.send(()).unwrap();
+        });
+        finished.recv_timeout(std::time::Duration::from_secs(30)).expect("test did not finish");
+        worker.join().unwrap();
+    }
+
     #[test]
     fn checking_cancellation_does_not_wait_for_child_shutdown() {
         let cancellation = Cancellation::default();
@@ -486,7 +496,8 @@ mod tests {
             let checking = cancellation.clone();
             let (ready, observed) = std::sync::mpsc::channel();
             let checker = threads.spawn(move || {
-                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+                std::thread::sleep(std::time::Duration::from_millis(2100));
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
                 while checking.check().is_ok() {
                     if std::time::Instant::now() >= deadline {
                         return;
@@ -495,7 +506,7 @@ mod tests {
                 }
                 ready.send(()).unwrap();
             });
-            let result = observed.recv_timeout(std::time::Duration::from_secs(1));
+            let result = observed.recv_timeout(std::time::Duration::from_secs(30));
             drop(children);
             cancel.join().unwrap();
             checker.join().unwrap();
@@ -554,15 +565,15 @@ mod tests {
 
     #[test]
     fn captured_output_cancellation_does_not_wait_for_inherited_writers() {
-        let (mut reader, _writer) = std::os::unix::net::UnixStream::pair().unwrap();
-        let cancellation = Cancellation::default();
-        cancellation.cancel();
-        let start = std::time::Instant::now();
-        assert_eq!(
-            read_output(&mut reader, &mut Vec::new(), Some(&cancellation)).unwrap(),
-            0
-        );
-        assert!(start.elapsed() < std::time::Duration::from_secs(2));
+        guarded(|| {
+            let (mut reader, _writer) = std::os::unix::net::UnixStream::pair().unwrap();
+            let cancellation = Cancellation::default();
+            cancellation.cancel();
+            assert_eq!(
+                read_output(&mut reader, &mut Vec::new(), Some(&cancellation)).unwrap(),
+                0
+            );
+        });
     }
 
     #[test]
@@ -610,39 +621,39 @@ mod tests {
 
     #[test]
     fn cancelling_one_request_kills_its_descendants_and_keeps_another_running() {
-        let root = tempfile::tempdir().unwrap();
-        let ready_a = root.path().join("a.ready");
-        let ready_b = root.path().join("b.ready");
-        let release_b = root.path().join("b.release");
-        let first = Cancellation::default();
-        let second = Cancellation::default();
-        std::thread::scope(|threads| {
-            let first_worker = threads.spawn(|| {
-                let _scope = CancellationScope::enter(Some(first.clone()));
-                let output = shell("printf 'a-start\\n'; (sleep 4; printf 'a-descendant\\n') & printf ready > \"$READY\"; wait; printf 'a-end\\n'")
-                    .env("READY", &ready_a).invocation_output().unwrap();
-                assert!(!output.status.success());
-                assert_eq!(output.stdout, b"a-start\n");
-                assert!(output.stderr.is_empty());
-                assert_eq!(shell("exit 0").invocation_spawn().err().unwrap().kind(), io::ErrorKind::Interrupted);
+        guarded(|| {
+            let root = tempfile::tempdir().unwrap();
+            let ready_a = root.path().join("a.ready");
+            let ready_b = root.path().join("b.ready");
+            let release_b = root.path().join("b.release");
+            let first = Cancellation::default();
+            let second = Cancellation::default();
+            std::thread::scope(|threads| {
+                let first_worker = threads.spawn(|| {
+                    let _scope = CancellationScope::enter(Some(first.clone()));
+                    let output = shell("printf 'a-start\\n'; (sleep 300; printf 'a-descendant\\n') & printf ready > \"$READY\"; wait; printf 'a-end\\n'")
+                        .env("READY", &ready_a).invocation_output().unwrap();
+                    assert!(!output.status.success());
+                    assert_eq!(output.stdout, b"a-start\n");
+                    assert!(output.stderr.is_empty());
+                    assert_eq!(shell("exit 0").invocation_spawn().err().unwrap().kind(), io::ErrorKind::Interrupted);
+                });
+                let second_worker = threads.spawn(|| {
+                    let _scope = CancellationScope::enter(Some(second.clone()));
+                    shell("printf ready > \"$READY\"; while [ ! -e \"$RELEASE\" ]; do sleep .1; done; printf 'b-output\\n'; printf 'b-error\\n' >&2; exit 7")
+                        .env("READY", &ready_b).env("RELEASE", &release_b).invocation_output().unwrap()
+                });
+                wait_for_file(&ready_a);
+                wait_for_file(&ready_b);
+                first.cancel();
+                first_worker.join().unwrap();
+                second.check().unwrap();
+                std::fs::write(&release_b, b"go").unwrap();
+                let output = second_worker.join().unwrap();
+                assert_eq!(output.status.code(), Some(7));
+                assert_eq!(output.stdout, b"b-output\n");
+                assert_eq!(output.stderr, b"b-error\n");
             });
-            let second_worker = threads.spawn(|| {
-                let _scope = CancellationScope::enter(Some(second.clone()));
-                shell("printf ready > \"$READY\"; i=0; while [ ! -e \"$RELEASE\" ] && [ $i -lt 40 ]; do sleep .1; i=$((i+1)); done; printf 'b-output\\n'; printf 'b-error\\n' >&2; exit 7")
-                    .env("READY", &ready_b).env("RELEASE", &release_b).invocation_output().unwrap()
-            });
-            wait_for_file(&ready_a);
-            wait_for_file(&ready_b);
-            let cancelled_at = std::time::Instant::now();
-            first.cancel();
-            first_worker.join().unwrap();
-            assert!(cancelled_at.elapsed() < std::time::Duration::from_secs(2));
-            second.check().unwrap();
-            std::fs::write(&release_b, b"go").unwrap();
-            let output = second_worker.join().unwrap();
-            assert_eq!(output.status.code(), Some(7));
-            assert_eq!(output.stdout, b"b-output\n");
-            assert_eq!(output.stderr, b"b-error\n");
         });
     }
 
@@ -804,45 +815,46 @@ mod tests {
 
     #[test]
     fn dropping_a_child_kills_and_reaps_it_without_cancelling_the_request() {
-        let _counts = crate::opcounts::InvocationScope::enter(std::time::Instant::now());
-        let token = Cancellation::default();
-        let _scope = CancellationScope::enter(Some(token.clone()));
-        let started = std::time::Instant::now();
-        let child = shell("exec sleep 4").invocation_spawn().unwrap();
-        let pid = child.id();
-        drop(child);
-        assert!(crate::opcounts::invocation_child_rss().unwrap().unwrap() > 0);
-        assert!(started.elapsed() < std::time::Duration::from_secs(2));
-        let mut wait_status = 0;
-        assert_eq!(
-            unsafe { libc::waitpid(pid as libc::pid_t, &mut wait_status, libc::WNOHANG) },
-            -1
-        );
-        assert_eq!(
-            io::Error::last_os_error().raw_os_error(),
-            Some(libc::ECHILD)
-        );
-        token.check().unwrap();
-        assert!(status(&mut shell("exit 0")).unwrap().success());
+        guarded(|| {
+            let _counts = crate::opcounts::InvocationScope::enter(std::time::Instant::now());
+            let token = Cancellation::default();
+            let _scope = CancellationScope::enter(Some(token.clone()));
+            let child = shell("exec sleep 300").invocation_spawn().unwrap();
+            let pid = child.id();
+            drop(child);
+            assert!(crate::opcounts::invocation_child_rss().unwrap().unwrap() > 0);
+            let mut wait_status = 0;
+            assert_eq!(
+                unsafe { libc::waitpid(pid as libc::pid_t, &mut wait_status, libc::WNOHANG) },
+                -1
+            );
+            assert_eq!(
+                io::Error::last_os_error().raw_os_error(),
+                Some(libc::ECHILD)
+            );
+            token.check().unwrap();
+            assert!(status(&mut shell("exit 0")).unwrap().success());
+        });
     }
 
     #[test]
     fn cancellation_interrupts_a_blocking_wait() {
-        let root = tempfile::tempdir().unwrap();
-        let ready = root.path().join("ready");
-        let token = Cancellation::default();
-        std::thread::scope(|threads| {
-            let worker = threads.spawn(|| {
-                let _scope = CancellationScope::enter(Some(token.clone()));
-                status(shell("printf ready > \"$READY\"; exec sleep 4").env("READY", &ready))
-                    .unwrap()
+        guarded(|| {
+            use std::os::unix::process::ExitStatusExt;
+            let root = tempfile::tempdir().unwrap();
+            let ready = root.path().join("ready");
+            let token = Cancellation::default();
+            std::thread::scope(|threads| {
+                let worker = threads.spawn(|| {
+                    let _scope = CancellationScope::enter(Some(token.clone()));
+                    status(shell("printf ready > \"$READY\"; exec sleep 300").env("READY", &ready))
+                        .unwrap()
+                });
+                wait_for_file(&ready);
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                token.cancel();
+                assert_eq!(worker.join().unwrap().signal(), Some(libc::SIGKILL));
             });
-            wait_for_file(&ready);
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            let started = std::time::Instant::now();
-            token.cancel();
-            assert!(!worker.join().unwrap().success());
-            assert!(started.elapsed() < std::time::Duration::from_secs(2));
         });
     }
 

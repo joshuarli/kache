@@ -1,5 +1,14 @@
 Prefix: KACH
-Next: 83
+Next: 84
+
+### KACH-83 · P3 · A workspace test leaks the installed kache-engine daemon with the test's cache dir
+
+- **Area:** Tests · daemon lifecycle
+- **Where:** a test that self-spawns `kache-engine daemon run` (`KACHE_SELF_SPAWN=daemon`); src/platform.rs resolves the engine
+- **Problem:** After `TMPDIR=$PWD/.work/tmp KACHE_CACHE_DIR=$PWD/.work/tmp/ambient-cache make check` on 2026-11-28, `~/.cargo/bin/kache-engine daemon run` (the installed engine, not the build under test) survived the run, reparented to init, with the test's KACHE_CACHE_DIR and TMPDIR, and kept recreating `daemon.state.json` and `index.db` in the deleted checkout. Tests can exercise the installed binary instead of the one being tested, and leaked daemons hold test state.
+- **Recommendation:** Find the spawning test; make it resolve the engine under test and reap the daemon on every exit path. Assert that no daemon whose environment carries the test cache dir survives the suite.
+- **Fix with:** root-cause
+- **Effort:** S
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -11,14 +20,6 @@ Next: 83
 - **Effort:** L
 - **Design:** [C/C++ parity](docs/roadmap.md#campaign-cc-parity)
 
-### KACH-50 · P2 · Make workspace tests independent of checkout-local temporary roots and ambient KACHE_CACHE_DIR (was DSLP-88)
-
-- **Area:** Needs environment · test isolation
-- **Where:** src/cache_key/tests.rs, src/cli/tests.rs, src/out_dir_alias.rs, src/incremental_policy.rs, crates/kache-config/src/config/tests.rs
-- **Problem:** With TMPDIR inside the checkout, library tests fail because scratch paths inherit workspace, toolchain and path-normalization context; deep worktrees can also exceed Unix socket path limits. With KACHE_CACHE_DIR exported, config::tests::probe_memos_live_under_the_configured_cache_dir reads the ambient value instead of the expected default.
-- **Recommendation:** Make test fixtures explicitly control workspace ancestry, path-normalization roots and socket path length while keeping caches and configuration isolated; run make test with TMPDIR under .work/tmp.
-- **Fix with:** test-audit
-- **Effort:** M
 
 ### KACH-77 · P2 · KACHE_CC_SOURCE_DATE_EPOCH=passthrough preprocesses every hit twice
 
@@ -128,14 +129,6 @@ Next: 83
 - **Fix with:** dead-code-archaeology
 - **Effort:** S
 
-### KACH-51 · P3 · Process promptness tests use 2 s bounds sized for an idle host (was DSLP-93)
-
-- **Area:** Tests · invocation
-- **Where:** src/invocation/process.rs:489, :565, :639, :815, :845
-- **Problem:** Process promptness tests use tight elapsed-time bounds that can fail on a loaded host even when child cleanup succeeds.
-- **Recommendation:** Assert the behaviour (child reaped, signal observed) with a generous hang guard instead of a tight elapsed-time bound.
-- **Fix with:** root-cause
-- **Effort:** S
 
 ### KACH-52 · P3 · 28 test early returns skip silently when a prerequisite is missing (was DSLP-96)
 
@@ -146,14 +139,6 @@ Next: 83
 - **Fix with:** test-audit
 - **Effort:** S
 
-### KACH-53 · P3 · Lib tests fail under host load through wall-clock waits rather than readiness signals (was DSLP-97)
-
-- **Area:** Tests
-- **Where:** src/invocation/, src/probe/, src/service.rs, src/daemon_execution.rs, src/daemon_lifecycle.rs, src/probe/cache.rs (probe_key_isolated_returns_valid_hash_and_bails_on_missing), kache-store wait_for_committed_returns_false_without_an_owner
-- **Problem:** Under heavy load, process and daemon tests have failed with spawn timeouts and EAGAIN while passing alone. Affected tests include manager_command_deadline_bounds_wait_and_caps_diagnostics, execution_handoff_streams_two_compilers_without_serializing_or_mixing_clients, abandoned_startup_reaps_the_child_without_terminating_it, and failed_and_stalled_compilers_return_details_and_finish. probe_key_isolated_returns_valid_hash_and_bails_on_missing also failed once in make check on 2026-11-28 (two keys for one file) and passed 5/5 alone: probe_key_isolated hashes InvocationEnv::capture(), the live process environment other tests mutate.
-- **Recommendation:** Replace the waits with readiness signals or generous condition-wait bounds; prove each with a deterministic delay.
-- **Fix with:** root-cause
-- **Effort:** M
 
 ### KACH-58 · P3 · CLI reference and mutants config drift from the binary (was DSLP-99)
 
