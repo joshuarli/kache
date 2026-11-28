@@ -10775,3 +10775,43 @@ fn later_wrapper_publication_supersedes_failed_daemon_attempt() {
     assert_eq!(stats.store_retries, 7);
     run_lock.unlock().unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn reclaim_error_preserves_handoff_identity_for_publication() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = test_config(dir.path().join("cache"));
+    let _writer = Store::open(&config).unwrap();
+    let store = Store::open_read_only(&config).unwrap();
+    let daemon = FakeDaemon::with_reply(config.socket_path(), deser_value::value!({"ok": false, "error": "declined"}));
+    let key = blake3::hash(b"reclaim-error").to_hex().to_string();
+    let object = dir.path().join("foo.o");
+    std::fs::write(&object, b"object bytes").unwrap();
+    let files = vec![(object, "foo.o".to_string())];
+    let mut identity = None;
+    let outcome = hand_off_cc_store(&config, &store, &mut None, &mut identity, cc_handoff(&key, &files, std::time::Instant::now()));
+    assert!(matches!(outcome, CcHandoffOutcome::Publish));
+    assert!(identity.is_some());
+    let requests = daemon.recorded.lock().unwrap();
+    let request = requests.iter().find_map(|value| value.get("publish_cc_v2")).unwrap();
+    let request: crate::daemon_publish::PublishCcRequest = deser_value::from_value(request).unwrap();
+    let mut update = request.event;
+    update.result = EventResult::Skipped;
+    update.publication_update = true;
+    update.store_error = "sqlite busy".into();
+    update.store_retries = 5;
+    write_event(&config, &update);
+    log_event(&config, EventInputs::new("", "foo.c", EventResult::Miss, 1)
+        .keyed(&key, 0, FileHashStats::default())
+        .publication_identity(identity)
+        .publication_succeeded(true));
+    let since = update.ts - std::time::Duration::from_secs(1);
+    let events = crate::events::read_events_since(&config.event_log_path(), since).unwrap();
+    assert_eq!(events.len(), 1);
+    assert!(events[0].store_error.is_empty());
+    assert_eq!(events[0].store_retries, 5);
+    let stats = crate::events::event_stats_since(&config.event_log_path(), since).unwrap();
+    assert_eq!(stats.misses, 1);
+    assert_eq!(stats.store_failures, 0);
+    assert_eq!(stats.store_retries, 5);
+}

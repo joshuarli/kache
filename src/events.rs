@@ -350,27 +350,91 @@ pub fn read_events_since(event_log_path: &Path, since: UtcTime) -> Result<Vec<Bu
 /// again. The segment the window starts in, and the log, are read each time.
 pub fn event_stats_since(event_log_path: &Path, since: UtcTime) -> Result<EventStats> {
     static MEMO: std::sync::Mutex<InsideStatsMemo> = std::sync::Mutex::new(Vec::new());
+    event_stats_since_with_memo(event_log_path, since, &MEMO)
+}
+
+fn event_stats_since_with_memo(
+    event_log_path: &Path,
+    since: UtcTime,
+    memo: &std::sync::Mutex<InsideStatsMemo>,
+) -> Result<EventStats> {
     // A segment's times are whole seconds: one whose oldest event is in the
     // window's first second may still hold an event before `since`.
     let (inside, edge): (Vec<_>, Vec<_>) = archive_segments_since(event_log_path, since)
         .into_iter()
         .partition(|segment| segment.oldest > since.timestamp());
-    let mut stats = memoized_inside_stats(&MEMO, event_archive_dir(event_log_path), &inside);
-
-    for segment in edge {
+    let archive_dir = event_archive_dir(event_log_path);
+    let (mut archive, names) = memoized_inside_stats(memo, archive_dir.clone(), &inside);
+    let mut stats = archive.clone();
+    let mut readable_edge = Vec::new();
+    for segment in &edge {
         match segment_stats_onto(stats.clone(), &segment.path, Some(since)) {
-            Ok(updated) => stats = updated,
-            Err(error) => log::debug!(
-                "skipping unreadable event archive {}: {error:#}",
-                segment.path.display()
-            ),
+            Ok(updated) => {
+                stats = updated;
+                readable_edge.push(segment);
+            }
+            Err(error) => log::debug!("skipping unreadable event archive {}: {error:#}", segment.path.display()),
         }
     }
-    let live: Vec<_> = read_events(event_log_path)?
-        .into_iter()
-        .filter(|e| e.ts >= since)
-        .collect();
-    Ok(finalize_publications(accumulate_stats_onto(stats, &live)))
+    let live: Vec<_> = read_events(event_log_path)?.into_iter()
+        .filter(|event| event.ts >= since).collect();
+    stats = accumulate_stats_onto(stats, &live);
+    archive.publication_events.retain(|key, publication| {
+        !publication.updates.is_empty() || stats.publication_events.get(key)
+            .is_some_and(|current| !current.updates.is_empty())
+    });
+    let missing: std::collections::HashSet<_> = stats.publication_events.iter()
+        .filter(|(_, publication)| !publication.updates.is_empty() && publication.base.is_none())
+        .map(|(key, _)| key.clone()).collect();
+    if !missing.is_empty() {
+        for segment in readable_edge {
+            if missing.iter().all(|key| stats.publication_events[key].base.is_some()) { break; }
+            let records = read_segment(&segment.path)
+                .with_context(|| format!("resolving publication in {}", segment.path.display()))?;
+            for record in records {
+                let event = record.with_context(|| format!("resolving publication in {}", segment.path.display()))?;
+                if event.ts >= since && !event.publication_update && !event.publication_id.is_empty() {
+                    let key = publication_key(&event);
+                    if missing.contains(&key) {
+                        stats.publication_events.get_mut(&key).unwrap().base = Some(publication_base(&event));
+                    }
+                }
+            }
+        }
+    }
+    let unresolved: std::collections::HashSet<_> = missing.into_iter()
+        .filter(|key| {
+            let publication = &stats.publication_events[key];
+            publication.base.is_none() && !publication.searched_inside
+        }).collect();
+    if !unresolved.is_empty() {
+        for segment in &inside {
+            if unresolved.iter().all(|key| stats.publication_events[key].base.is_some()) {
+                break;
+            }
+            let records = read_segment(&segment.path)
+                .with_context(|| format!("resolving publication in {}", segment.path.display()))?;
+            for record in records {
+                let event = record.with_context(|| format!("resolving publication in {}", segment.path.display()))?;
+                if !event.publication_update && !event.publication_id.is_empty() {
+                    let key = publication_key(&event);
+                    if unresolved.contains(&key) {
+                        stats.publication_events.get_mut(&key).unwrap().base = Some(publication_base(&event));
+                    }
+                }
+            }
+        }
+        for key in unresolved {
+            let resolved = stats.publication_events.get_mut(&key).unwrap();
+            resolved.searched_inside = true;
+            let cached = archive.publication_events.entry(key).or_default();
+            cached.base = resolved.base;
+            cached.searched_inside = resolved.searched_inside;
+        }
+    }
+    let mut memo = memo.lock().unwrap_or_else(|p| p.into_inner());
+    remember_stats(&mut memo, archive_dir, names, archive);
+    Ok(finalize_publications(stats))
 }
 
 /// Recent archive/window totals. Keeping several windows prevents repeated
@@ -384,17 +448,17 @@ fn memoized_inside_stats(
     memo: &std::sync::Mutex<InsideStatsMemo>,
     dir: PathBuf,
     inside: &[ArchiveSegment],
-) -> EventStats {
+) -> (EventStats, Vec<String>) {
     let mut snapshot = memo.lock().unwrap_or_else(|p| p.into_inner()).clone();
     let stats = inside_segments_stats(&mut snapshot, dir, inside);
     let (dir, names, total) = snapshot.pop().expect("inside stats records its window");
     remember_stats(
         &mut memo.lock().unwrap_or_else(|p| p.into_inner()),
         dir,
-        names,
+        names.clone(),
         total,
     );
-    stats
+    (stats, names)
 }
 
 /// Reuse the largest cached subset, then read only the missing segments.
@@ -417,6 +481,9 @@ fn inside_segments_stats(
     for segment in inside {
         if names.contains(&segment.name) {
             continue;
+        }
+        for publication in stats.publication_events.values_mut() {
+            if publication.base.is_none() { publication.searched_inside = false; }
         }
         match segment_stats_onto(stats.clone(), &segment.path, None) {
             Ok(updated) => {
@@ -1225,10 +1292,16 @@ pub struct EventStats {
 struct PublicationAggregate {
     base: Option<(bool, bool, bool, u32)>,
     updates: Vec<(bool, u64, u32, u32, u32)>,
+    searched_inside: bool,
 }
 
 fn publication_key(event: &BuildEvent) -> (UtcTime, String, String, String) {
     (event.ts, event.publication_id.clone(), event.cache_key.clone(), event.crate_name.clone())
+}
+
+fn publication_base(event: &BuildEvent) -> (bool, bool, bool, u32) {
+    (matches!(event.result, EventResult::Miss | EventResult::Dup),
+        event.publication_succeeded, !event.store_error.is_empty(), event.store_output_blobs)
 }
 
 fn finalize_publications(mut stats: EventStats) -> EventStats {
@@ -1261,6 +1334,9 @@ pub fn compute_stats_onto(stats: EventStats, events: &[BuildEvent]) -> EventStat
 }
 
 fn accumulate_stats_onto(mut stats: EventStats, events: &[BuildEvent]) -> EventStats {
+    for event in events.iter().filter(|event| event.publication_update) {
+        stats.publication_events.entry(publication_key(event)).or_default();
+    }
     for event in events {
         if event.publication_update {
             stats.publication_events.entry(publication_key(event)).or_default().updates.push((
@@ -1269,11 +1345,10 @@ fn accumulate_stats_onto(mut stats: EventStats, events: &[BuildEvent]) -> EventS
             ));
             continue;
         }
-        if !event.publication_id.is_empty() {
-            stats.publication_events.entry(publication_key(event)).or_default().base = Some((
-                matches!(event.result, EventResult::Miss | EventResult::Dup),
-                event.publication_succeeded, !event.store_error.is_empty(), event.store_output_blobs,
-            ));
+        if !event.publication_id.is_empty() && !stats.publication_events.is_empty()
+            && let Some(publication) = stats.publication_events.get_mut(&publication_key(event))
+        {
+            publication.base = Some(publication_base(event));
         }
         if event.result == EventResult::Miss && event.skip_reason == "peer-already-committed" {
             stats.passthroughs += 1;
@@ -1616,6 +1691,160 @@ mod tests {
         assert_eq!(stats.total_flight_wait_ms, 7);
         assert_eq!(stats.total_permit_wait_ms, 11);
         assert_eq!(stats.total_unattributed_ms, 47);
+    }
+
+    #[test]
+    fn event_stats_retries_an_unreadable_inside_segment() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        let now = UtcTime::now();
+        let since = now - std::time::Duration::from_secs(60);
+        let memo = std::sync::Mutex::new(Vec::new());
+        let mut event = BuildEvent::new_for_test("cc", EventResult::Miss);
+        event.ts = now;
+        let line = format!("{}\n", deser_json::to_string(&event).unwrap());
+        archive_dropped_events(&path, &[&line], now).unwrap();
+        let segments = archive_segments_since(&path, since);
+        let bytes = fs::read(&segments[0].path).unwrap();
+        fs::write(&segments[0].path, b"unreadable").unwrap();
+        assert_eq!(event_stats_since_with_memo(&path, since, &memo).unwrap().misses, 0);
+        fs::write(&segments[0].path, bytes).unwrap();
+        assert_eq!(event_stats_since_with_memo(&path, since, &memo).unwrap().misses, 1);
+    }
+
+    #[test]
+    fn archive_memo_does_not_retain_update_free_publications() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        let now = UtcTime::now();
+        let mut event = BuildEvent::new_for_test("cc", EventResult::Miss);
+        event.ts = now;
+        event.publication_succeeded = true;
+        let mut lines = Vec::new();
+        for i in 0..10_000 {
+            event.publication_id = format!("publication-{i}");
+            lines.push(format!("{}\n", deser_json::to_string(&event).unwrap()));
+        }
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        archive_dropped_events(&path, &refs, now).unwrap();
+        let segments = archive_segments_since(&path, now - std::time::Duration::from_secs(60));
+        let mut memo = Vec::new();
+        let stats = inside_segments_stats(&mut memo, event_archive_dir(&path), &segments);
+        assert_eq!(stats.misses, 10_000);
+        assert_eq!(stats.publication_events.len(), 0);
+        assert_eq!(memo[0].2.publication_events.len(), 0);
+        let memo = std::sync::Mutex::new(memo);
+        event.publication_id = "publication-5000".into();
+        event.publication_update = true;
+        event.publication_succeeded = false;
+        event.result = EventResult::Skipped;
+        event.store_error = "failed earlier".into();
+        event.store_retries = 5;
+        log_event(&path, &event).unwrap();
+        let since = now - std::time::Duration::from_secs(60);
+        let stats = event_stats_since_with_memo(&path, since, &memo).unwrap();
+        assert_eq!(stats.misses, 10_000);
+        assert_eq!(stats.store_failures, 0);
+        assert_eq!(stats.store_retries, 5);
+        assert_eq!(memo.lock().unwrap()[0].2.publication_events.len(), 1);
+    }
+
+    #[test]
+    fn late_update_reconciles_with_cached_archived_base_without_rereading() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        let now = UtcTime::now();
+        let mut event = BuildEvent::new_for_test("cc", EventResult::Miss);
+        event.ts = now;
+        event.publication_id = "late".into();
+        event.publication_succeeded = true;
+        let line = format!("{}\n", deser_json::to_string(&event).unwrap());
+        archive_dropped_events(&path, &[&line], now).unwrap();
+        let since = now - std::time::Duration::from_secs(60);
+        let memo = std::sync::Mutex::new(Vec::new());
+        assert_eq!(event_stats_since_with_memo(&path, since, &memo).unwrap().misses, 1);
+        let mut update = event.clone();
+        update.publication_update = true;
+        update.publication_succeeded = false;
+        update.result = EventResult::Skipped;
+        update.store_error = "failed earlier".into();
+        update.store_retries = 5;
+        log_event(&path, &update).unwrap();
+        let before = event_stats_since_with_memo(&path, since, &memo).unwrap();
+        assert_eq!(before.misses, 1);
+        assert_eq!(before.store_failures, 0);
+        assert_eq!(before.store_retries, 5);
+        let segments = archive_segments_since(&path, since);
+        fs::write(&segments[0].path, b"unreadable").unwrap();
+        assert_eq!(event_stats_since_with_memo(&path, since, &memo).unwrap(), before);
+        fs::write(&path, b"").unwrap();
+        let after = event_stats_since_with_memo(&path, since, &memo).unwrap();
+        assert_eq!(after.misses, 1);
+        assert_eq!(after.store_retries, 0);
+        assert_eq!(memo.lock().unwrap()[0].2.publication_events.len(), 0);
+        log_event(&path, &update).unwrap();
+        assert!(event_stats_since_with_memo(&path, since, &memo).is_err());
+    }
+
+    #[test]
+    fn live_update_reconciles_with_base_in_window_edge_segment() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        let now = UtcTime::now();
+        let memo = std::sync::Mutex::new(Vec::new());
+        let mut event = BuildEvent::new_for_test("cc", EventResult::Miss);
+        event.ts = now;
+        event.publication_id = "edge".into();
+        event.publication_succeeded = true;
+        let line = format!("{}\n", deser_json::to_string(&event).unwrap());
+        archive_dropped_events(&path, &[&line], now).unwrap();
+        let mut update = event.clone();
+        update.result = EventResult::Skipped;
+        update.publication_update = true;
+        update.publication_succeeded = false;
+        update.store_error = "failed earlier".into();
+        update.store_retries = 5;
+        log_event(&path, &update).unwrap();
+        let stats = event_stats_since_with_memo(&path, now, &memo).unwrap();
+        assert_eq!(stats.misses, 1);
+        assert_eq!(stats.store_failures, 0);
+        assert_eq!(stats.store_retries, 5);
+        assert_eq!(memo.lock().unwrap()[0].2.publication_events.len(), 0);
+    }
+
+    #[test]
+    fn archived_publication_updates_reconcile_across_new_segments_in_both_orders() {
+        for update_first in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("events.jsonl");
+            let now = UtcTime::now();
+            let since = now - std::time::Duration::from_secs(60);
+            let memo = std::sync::Mutex::new(Vec::new());
+            let mut event = BuildEvent::new_for_test("cc", EventResult::Miss);
+            event.ts = now;
+            event.publication_id = "cross-segment".into();
+            event.publication_succeeded = true;
+            let mut update = event.clone();
+            update.publication_succeeded = false;
+            update.publication_update = true;
+            update.result = EventResult::Skipped;
+            update.store_error = "failed earlier".into();
+            update.store_retries = 5;
+            let (first, second) = if update_first { (&update, &event) } else { (&event, &update) };
+            let first = format!("{}\n", deser_json::to_string(first).unwrap());
+            archive_dropped_events(&path, &[&first], now).unwrap();
+            event_stats_since_with_memo(&path, since, &memo).unwrap();
+            let second = format!("{}\n", deser_json::to_string(second).unwrap());
+            archive_dropped_events(&path, &[&second], now + std::time::Duration::from_secs(1)).unwrap();
+            let stats = event_stats_since_with_memo(&path, since, &memo).unwrap();
+            assert_eq!(stats.misses, 1, "update_first={update_first}");
+            assert_eq!(stats.store_failures, 0, "update_first={update_first}");
+            assert_eq!(stats.store_retries, 5, "update_first={update_first}");
+            for segment in archive_segments_since(&path, since) {
+                fs::write(segment.path, b"unreadable").unwrap();
+            }
+            assert_eq!(event_stats_since_with_memo(&path, since, &memo).unwrap(), stats);
+        }
     }
 
     #[test]
@@ -2572,12 +2801,12 @@ mod tests {
         let segments = archive_segments(&log);
         let memo = std::sync::Mutex::new(Vec::new());
         assert_eq!(
-            memoized_inside_stats(&memo, event_archive_dir(&log), &segments).misses,
+            memoized_inside_stats(&memo, event_archive_dir(&log), &segments).0.misses,
             1
         );
         fs::write(&segments[0].path, b"not a frame").unwrap();
         assert_eq!(
-            memoized_inside_stats(&memo, event_archive_dir(&log), &segments).misses,
+            memoized_inside_stats(&memo, event_archive_dir(&log), &segments).0.misses,
             1
         );
     }

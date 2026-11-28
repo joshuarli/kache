@@ -4298,6 +4298,7 @@ fn hand_off_cc_store(
                         "reclaiming {} after a declined hand-off failed: {error:#}; storing without a lock",
                         handoff.crate_name
                     );
+                    *publication_identity = Some((request.event.ts, request.event.publication_id.clone()));
                     CcHandoffOutcome::Publish
                 }
             }
