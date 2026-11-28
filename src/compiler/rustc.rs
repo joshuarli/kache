@@ -287,6 +287,7 @@ impl RustcCompiler {
             parsed.crate_name.as_deref(),
             parsed.extra_filename.as_deref(),
             &parsed.emit,
+            &parsed.emit_destination_paths(),
             parsed.is_user_facing_executable() && parsed.emits_link(),
             skip_remap,
             &path_normalizer,
@@ -399,7 +400,7 @@ fn rustc_refuse_reasons(
             "rustc response file could not be safely expanded — not yet supported",
         ));
     }
-    if parsed.explicit_emit_output {
+    if parsed.has_unplaceable_emit_destination() {
         reasons.push(RefuseReason::Unsupported(
             "rustc explicit --emit output path — not cacheable",
         ));
@@ -1009,7 +1010,7 @@ mod tests {
             )
             .unwrap();
             let parsed = compiler.parse(&s(&["rustc", "@rustc.args"])).unwrap();
-            assert_eq!(parsed.explicit_emit_output, explicit);
+            assert_eq!(!parsed.emit_destinations.is_empty(), explicit);
             assert_eq!(parsed.invocation_env().cwd(), Some(dir.path()));
             assert_eq!(
                 compiler
