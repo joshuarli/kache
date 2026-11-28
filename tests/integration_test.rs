@@ -440,6 +440,24 @@ fn kache_perfetto_report(cache_dir: &Path, root: &Path) -> deser_value::Value {
     deser_json::from_slice(&output.stdout).expect("perfetto report should be valid json")
 }
 
+/// Waits until the store holds `entries` committed entries. A miss hands its
+/// put to the daemon, so the event can land before the entry commits; a
+/// same-key compile in that window passes through as `peer-already-committed`.
+fn wait_for_store_entries(cache_dir: &Path, entries: u64) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let report = kache_report(cache_dir);
+        if report["storage"]["store_entries"].as_u64() == Some(entries) {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "store never reached {entries} entries: {report:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 fn assert_cc_report_counts(report: &deser_value::Value, expected_misses: u64, expected_hits: u64) {
     let summary = &report["summary"];
     assert_eq!(summary["misses"].as_u64(), Some(expected_misses));
@@ -2863,6 +2881,7 @@ fn test_cc_merge_all_constants_keys_on_probe_issue_856() {
         "default merge-constants mode must not hit the \
          -fmerge-all-constants entry: {report:?}"
     );
+    wait_for_store_entries(cache_dir.path(), 2);
 
     // Disabled polarity must classify (not passthrough) and must not reuse
     // the enabled key. It may share the default key when the probe emits no
