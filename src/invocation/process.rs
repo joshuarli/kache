@@ -479,7 +479,6 @@ mod tests {
     fn guarded(test: impl FnOnce() + Send + 'static) {
         let (done, finished) = std::sync::mpsc::channel();
         let worker = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(2100));
             test();
             done.send(()).unwrap();
         });
