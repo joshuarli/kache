@@ -11,24 +11,6 @@ Next: 83
 - **Effort:** L
 - **Design:** [C/C++ parity](docs/roadmap.md#campaign-cc-parity)
 
-### KACH-80 · P1 · VFS overlay guard misses per-file use-external-name: false
-
-- **Area:** C/C++ correctness · cache key
-- **Where:** src/compiler/cc.rs (cc_vfs_overlay_digest)
-- **Problem:** The guard textually searches for the plural use-external-names key, but Clang also accepts a per-entry singular use-external-name: false. Clang 17 then reads real/h.h while its dep file names virt/h.h, so editing only real/h.h changes the object without changing the overlay bytes or the keyed read set: a stale hit (reported by an external review; raw-compiler behavior verified there, the kache stale-hit sequence not yet reproduced).
-- **Recommendation:** Reproduce populate, hit, physical-header edit, hit, revert through the public wrapper. Replace the text search with a bounded parse of the overlay that accepts only the already-supported subset (external names reported for every entry) and refuses anything else, covering global and per-entry settings, YAML boolean spellings, stacked overlays, path collisions and symlink retargets. Acceptance: the edit misses and the supported subset still hits.
-- **Fix with:** reference-parity
-- **Effort:** M
-
-### KACH-81 · P1 · GCC -fprofile-use digest keys the first operand and walks profile trees unbounded
-
-- **Area:** C/C++ correctness · cache key
-- **Where:** src/compiler/cc.rs (cc_profile_use_digest)
-- **Problem:** find_map selects the first -fprofile-use=DIR, but GCC uses the last (verified externally with GCC 14), so changing the effective profile leaves the key unchanged. Mixed bare and named forms are not ordered either. The directory walker follows directory symlinks through metadata() and bounds only regular files, so a symlink cycle of directories never terminates, and FIFOs or devices are read as files.
-- **Recommendation:** Apply GCC's last-wins precedence across bare and named forms (or refuse combinations whose precedence is not established), walk with symlink_metadata, refuse symlinked directories and non-regular files, and bound total entries visited. Acceptance: an end-to-end case that changes only the last profile directory misses; a directory-symlink cycle and a FIFO refuse promptly.
-- **Fix with:** reference-parity
-- **Effort:** S
-
 ### KACH-50 · P2 · Make workspace tests independent of checkout-local temporary roots and ambient KACHE_CACHE_DIR (was DSLP-88)
 
 - **Area:** Needs environment · test isolation
@@ -45,15 +27,6 @@ Next: 83
 - **Problem:** With KACHE_CC_SOURCE_DATE_EPOCH=passthrough, every C/C++ hit runs the preprocessor twice (events report preprocessor_runs=2) even for translation units the header scan has proven time-free. On 59 Chromium compiles the second warm pass took 5 s against 1 s with the default epoch handling; ccache keeps direct mode unless the source actually uses __DATE__ or __TIME__.
 - **Recommendation:** Let proven time-free translation units use the direct memo under passthrough, and preprocess only those whose scan finds a time macro. Acceptance: a warm pass under passthrough reports preprocessor_runs=0 for time-free inputs, and an oracle case with __TIME__ still misses when the time changes.
 - **Fix with:** make-it-fast
-- **Effort:** M
-
-### KACH-78 · P2 · rustc --emit=dep-info=PATH,link from GN passes through
-
-- **Area:** Rust compatibility
-- **Where:** src/args.rs (explicit_emit_output), src/compiler/rustc.rs (rustc_refuse_reasons)
-- **Problem:** Chromium GN rust rules call rustc (through build/rust/gni_impl/rustc_wrapper.py, with kache as --rustc-wrapper) as --emit=dep-info=D/libX.rlib.d,link,metadata=D/libX.rmeta -o D/libX.rlib for rlibs and --emit=dep-info=D/X.d,link -o D/X for executables and shared objects (read from the oracle toolchain.ninja, Chromium 156). Any explicit kind=path destination is refused, so every Rust target passes through with rustc explicit --emit output path — not cacheable: 337 events in the 2026-11-25 oracle build (profiler_builtins, alloc_error_handler_impl_ffi, serde, hashbrown and the rest of the graph). The -o sibling discovery would already find libX.rmeta but not libX.rlib.d.
-- **Recommendation:** Accept explicit dep-info and metadata destinations only when -o is present and each destination sits in the -o directory under a distinct file name; keep every other explicit kind or placement refused. Collect those destinations as outputs, retarget them in the staging rewrite, and restore them to their exact paths. Check that dep-info contents stay correct under path normalization and relocation (refuse if they would name another checkout). Acceptance: GN-shaped rlib and executable invocations miss then hit with byte-identical rlib, rmeta and dep-info at the requested paths, a transitive rlib dependency hits through its restored rmeta, and other explicit destinations still pass through.
-- **Fix with:** reference-parity
 - **Effort:** M
 
 ### KACH-82 · P2 · Prove store publication retries are safe and count failed publications
@@ -176,8 +149,8 @@ Next: 83
 ### KACH-53 · P3 · Lib tests fail under host load through wall-clock waits rather than readiness signals (was DSLP-97)
 
 - **Area:** Tests
-- **Where:** src/invocation/, src/probe/, src/service.rs, src/daemon_execution.rs, src/daemon_lifecycle.rs, kache-store wait_for_committed_returns_false_without_an_owner
-- **Problem:** Under heavy load, process and daemon tests have failed with spawn timeouts and EAGAIN while passing alone. Affected tests include manager_command_deadline_bounds_wait_and_caps_diagnostics, execution_handoff_streams_two_compilers_without_serializing_or_mixing_clients, abandoned_startup_reaps_the_child_without_terminating_it, and failed_and_stalled_compilers_return_details_and_finish.
+- **Where:** src/invocation/, src/probe/, src/service.rs, src/daemon_execution.rs, src/daemon_lifecycle.rs, src/probe/cache.rs (probe_key_isolated_returns_valid_hash_and_bails_on_missing), kache-store wait_for_committed_returns_false_without_an_owner
+- **Problem:** Under heavy load, process and daemon tests have failed with spawn timeouts and EAGAIN while passing alone. Affected tests include manager_command_deadline_bounds_wait_and_caps_diagnostics, execution_handoff_streams_two_compilers_without_serializing_or_mixing_clients, abandoned_startup_reaps_the_child_without_terminating_it, and failed_and_stalled_compilers_return_details_and_finish. probe_key_isolated_returns_valid_hash_and_bails_on_missing also failed once in make check on 2026-11-28 (two keys for one file) and passed 5/5 alone: probe_key_isolated hashes InvocationEnv::capture(), the live process environment other tests mutate.
 - **Recommendation:** Replace the waits with readiness signals or generous condition-wait bounds; prove each with a deterministic delay.
 - **Fix with:** root-cause
 - **Effort:** M

@@ -4,7 +4,7 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
-- **active** (owner direction 2026-11-28): [Chromium build cache](#campaign-chromium-build-cache), CBC-00 first. C/C++ parity (KACH-26) is paused behind it; its state below is unchanged.
+- **active** (owner direction 2026-11-28): [Chromium build cache](#campaign-chromium-build-cache). CBC-00 and CBC-01 are integrated at `a29bd60`: KACH-81 (#172) and KACH-80 (#173) close the review's two underkeying bugs, each with a blocking oracle case that fails on `8dc2286`; KACH-78 (#174) caches GN's explicit dep-info/metadata destinations and fixes store's missing dep-info anchor outside Cargo. Merged by owner direction without waiting for CI; local `make check` passed on each branch, Linux CI on main is still to be read. Next: CBC-03 (KACH-77), CBC-02 (KACH-79), CBC-06 (KACH-82) and CBC-04 (KACH-50/53/51), then CBC-05, the warm Chromium rebuild that pins the release Manganese consumes. C/C++ parity (KACH-26) is paused behind it; its state below is unchanged.
 - Last accepted revision: `fc43a9a005ecfe122a8db72fdb64889d3f631a39`; the ledger reports earlier integrated main checks green, but integration at this revision is not established here.
 - No parked branch or retry condition is recorded for the current slice. Earlier work branches are historical; check Git before reuse.
 - Next: choose the first dependency-ready planned case in `campaigns/cpp/cases.toml`, add its oracle and fix any correctness failure on L3.
@@ -14,8 +14,8 @@ This is the single plan for this repository: all current and future work, and th
 
 | ID | Campaign | Owned files | Prerequisites | Acceptance command |
 |---|---|---|---|---|
-| CBC-00 | Chromium build cache | `src/compiler/cc.rs`, `campaigns/cpp/` | none | VFS per-file `use-external-name: false` (KACH-80) and the last `-fprofile-use=` directory (KACH-81) each miss after an edit through the public wrapper; a profile directory symlink cycle refuses |
-| CBC-01 | Chromium build cache | `src/args.rs`, `src/compiler/rustc.rs`, `tests/` | none | GN-style `rustc --emit=dep-info=PATH,link -o OUT` misses then hits with byte-identical rlib and dep-info (KACH-78) |
+| CBC-00 (done) | Chromium build cache | `src/compiler/cc.rs`, `campaigns/cpp/` | none | VFS per-file `use-external-name: false` (KACH-80) and the last `-fprofile-use=` directory (KACH-81) each miss after an edit through the public wrapper; a profile directory symlink cycle refuses |
+| CBC-01 (done) | Chromium build cache | `src/args.rs`, `src/compiler/rustc.rs`, `tests/` | none | GN-style `rustc --emit=dep-info=PATH,link -o OUT` misses then hits with byte-identical rlib and dep-info (KACH-78) |
 | CBC-02 | Chromium build cache | `src/compiler/cc.rs`, `campaigns/cpp/` | none | the KACH-79 compiles miss then hit with raw-identical objects |
 | CBC-03 | Chromium build cache | `src/compiler/cc.rs` | none | warm pass under `KACHE_CC_SOURCE_DATE_EPOCH=passthrough` reports `preprocessor_runs=0` for time-free inputs; a `__TIME__` case still misses (KACH-77) |
 | CBC-04 | Chromium build cache | test fixtures | none | `make check` passes with `TMPDIR` under `.work/tmp` and `KACHE_CACHE_DIR` exported (KACH-50), and the KACH-53/51 tests pass under host load |
