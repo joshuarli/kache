@@ -1,0 +1,28 @@
+summary = "GCC reads the last -fprofile-use= directory: editing only that directory misses, editing only the first still hits, and reverting hits"
+cohort = "blocking"
+families = ["gcc"]
+profiles = ["transparent", "reproducible"]
+outputs = ["u.o"]
+
+[[compile]]
+argv = ["{cc}", "-O2", "-fprofile-use=first", "-fprofile-use=second", "-c", "u.c", "-o", "u.o"]
+source = "u.c"
+
+[[step]]
+name = "populate"
+reuse = "miss"
+
+[[step]]
+name = "restore"
+reuse = "hit"
+action = [{ op = "delete-outputs" }]
+
+[[step]]
+name = "edit-last-directory"
+reuse = "miss"
+action = [{ op = "write", path = "second/u.gcda", content = "second-2\n", keep_mtime = true }, { op = "delete-outputs" }]
+
+[[step]]
+name = "revert-last-directory"
+reuse = "hit"
+action = [{ op = "write", path = "second/u.gcda", content = "second-1\n", keep_mtime = true }, { op = "delete-outputs" }]

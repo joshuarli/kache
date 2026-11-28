@@ -12066,6 +12066,59 @@ fn profile_use_keys_the_profile_the_driver_reads() {
 }
 
 #[test]
+fn profile_use_keys_the_last_named_directory_gcc_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = InvocationEnv::from_parts(
+        [("PATH", "/absent")], Some(dir.path().into()), None, dir.path().into(),
+    );
+    let digest = |args: &[&str]| cc_profile_use_digest(&CcArgs::parse_for(&s(args), &env).unwrap());
+    for name in ["first", "second"] {
+        fs::create_dir(dir.path().join(name)).unwrap();
+        fs::write(dir.path().join(name).join("u.gcda"), "counts").unwrap();
+    }
+    let both = ["gcc", "-fprofile-use=first", "-fprofile-use=second", "-c", "u.c", "-o", "u.o"];
+    let then_bare = ["gcc", "-fprofile-use=first", "-fprofile-use=second", "-fprofile-use", "-c", "u.c", "-o", "u.o"];
+    let before = digest(&both).unwrap().unwrap();
+    assert_eq!(digest(&then_bare).unwrap().unwrap(), before);
+    fs::write(dir.path().join("second/u.gcda"), "edited").unwrap();
+    assert_ne!(digest(&both).unwrap().unwrap(), before);
+    assert_ne!(digest(&then_bare).unwrap().unwrap(), before);
+    let first_only = digest(&["gcc", "-fprofile-use=second", "-fprofile-use=first", "-c", "u.c", "-o", "u.o"]).unwrap().unwrap();
+    fs::write(dir.path().join("second/u.gcda"), "edited-again").unwrap();
+    assert_eq!(
+        digest(&["gcc", "-fprofile-use=second", "-fprofile-use=first", "-c", "u.c", "-o", "u.o"]).unwrap().unwrap(),
+        first_only,
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn profile_use_walk_refuses_directory_symlinks_and_special_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = InvocationEnv::from_parts(
+        [("PATH", "/absent")], Some(dir.path().into()), None, dir.path().into(),
+    );
+    let digest = || {
+        cc_profile_use_digest(&CcArgs::parse_for(&s(&["gcc", "-fprofile-use=prof", "-c", "u.c", "-o", "u.o"]), &env).unwrap())
+    };
+    fs::create_dir_all(dir.path().join("real")).unwrap();
+    fs::write(dir.path().join("real/u.gcda"), "counts").unwrap();
+    std::os::unix::fs::symlink("real", dir.path().join("prof")).unwrap();
+    let through_root = digest().unwrap().unwrap();
+    fs::write(dir.path().join("real/u.gcda"), "edited").unwrap();
+    assert_ne!(digest().unwrap().unwrap(), through_root);
+    std::os::unix::fs::symlink(dir.path().join("real"), dir.path().join("real/loop")).unwrap();
+    let cycle = digest().unwrap_err().to_string();
+    assert!(cycle.contains("symlinked directory"), "{cycle}");
+    fs::remove_file(dir.path().join("real/loop")).unwrap();
+    let fifo = dir.path().join("real/pipe.gcda");
+    let status = std::process::Command::new("mkfifo").arg(&fifo).status().unwrap();
+    assert!(status.success());
+    let special = digest().unwrap_err().to_string();
+    assert!(special.contains("not a regular file"), "{special}");
+}
+
+#[test]
 fn vfs_overlays_are_keyed_by_content_and_virtual_names_refuse() {
     let dir = tempfile::tempdir().unwrap();
     let env = InvocationEnv::from_parts(
