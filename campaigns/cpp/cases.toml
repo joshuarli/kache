@@ -851,6 +851,24 @@ ccache.suite = "direct.bash"
 status = "oracle"
 
 [[case]]
+id = "cc-flag-prefer-vector-width"
+package = "CCP-03"
+summary = "-mprefer-vector-width values are keyed"
+profiles = ["both"]
+compilers = ["clang", "apple-clang"]
+ccache.suite = "kache-observed (Chromium flag set)"
+status = "oracle"
+
+[[case]]
+id = "cc-flag-mllvm-ext-tsp"
+package = "CCP-03"
+summary = "-mllvm ext-tsp block placement values are keyed"
+profiles = ["both"]
+compilers = ["clang", "apple-clang"]
+ccache.suite = "kache-observed (Chromium flag set)"
+status = "oracle"
+
+[[case]]
 id = "cc-flag-mllvm-pairs"
 package = "CCP-03"
 summary = "-mllvm option pairs are keyed as groups (order-dependent)"

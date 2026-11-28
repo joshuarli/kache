@@ -1044,6 +1044,71 @@ fn coverage_preprocess_fallback_restores_object_and_notes() {
 }
 
 #[test]
+fn cc_passthrough_epoch_reuses_time_free_header_scan() {
+    if !Command::new("clang").arg("--version").output().is_ok_and(|output| output.status.success()) {
+        eprintln!("skipping time-free memo regression: clang unavailable");
+        return;
+    }
+    let dir = FixtureDir::new();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("kache.toml"), "").unwrap();
+    fs::write(root.join("unit.c"), "#include \"value.h\"\nint value = VALUE;\n").unwrap();
+    fs::write(root.join("value.h"), "#define VALUE 42\n").unwrap();
+    for expected in ["miss", "local_hit"] {
+        let output = cacheable_cc_command(&root)
+            .args(["clang", "-c", "unit.c", "-o", "unit.o"])
+            .env_remove("SOURCE_DATE_EPOCH")
+            .env("KACHE_CC_SOURCE_DATE_EPOCH", "passthrough")
+            .env("KACHE_CC_PATH_NORMALIZE", "0")
+            .output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let event = last_cc_event(&root);
+        assert_eq!(event["result"], expected, "{event:?}");
+        if expected == "local_hit" {
+            assert_eq!(event["preprocessor_runs"], 0, "{event:?}");
+        }
+    }
+    fs::write(root.join("value.h"), "#define VALUE 77\n").unwrap();
+    let output = cacheable_cc_command(&root)
+        .args(["clang", "-c", "unit.c", "-o", "unit.o"])
+        .env_remove("SOURCE_DATE_EPOCH")
+        .env("KACHE_CC_SOURCE_DATE_EPOCH", "passthrough")
+        .env("KACHE_CC_PATH_NORMALIZE", "0")
+        .output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(last_cc_event(&root)["result"], "miss");
+}
+
+#[test]
+fn cc_passthrough_epoch_never_reuses_time_macro_in_header() {
+    if !Command::new("clang").arg("--version").output().is_ok_and(|output| output.status.success()) {
+        eprintln!("skipping time-macro regression: clang unavailable");
+        return;
+    }
+    let dir = FixtureDir::new();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("kache.toml"), "").unwrap();
+    fs::write(root.join("unit.c"), "#include \"value.h\"\nconst char value[] = VALUE;\n").unwrap();
+    fs::write(root.join("value.h"), "#define VALUE __TIME__\n").unwrap();
+    let compile = || {
+        let output = cacheable_cc_command(&root)
+            .args(["clang", "-c", "unit.c", "-o", "unit.o"])
+            .env_remove("SOURCE_DATE_EPOCH")
+            .env("KACHE_CC_SOURCE_DATE_EPOCH", "passthrough")
+            .env("KACHE_CC_PATH_NORMALIZE", "0")
+            .output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        (last_cc_event(&root), fs::read(root.join("unit.o")).unwrap())
+    };
+    let (_, first) = compile();
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    fs::remove_file(root.join("unit.o")).unwrap();
+    let (event, second) = compile();
+    assert_ne!(first, second, "{event:?}");
+    assert_ne!(event["result"], "local_hit", "{event:?}");
+}
+
+#[test]
 fn cc_ignoring_source_date_epoch_does_not_restore_a_stale_time() {
     let dir = FixtureDir::new();
     let root = dir.path().canonicalize().unwrap();
@@ -1954,4 +2019,26 @@ fn a_compiler_killed_by_a_signal_dies_of_it_and_is_never_cached() {
         !events.contains("\"local_hit\"") && !events.contains("\"miss\""),
         "a killed compile must never be stored or restored: {events}"
     );
+}
+
+#[test]
+fn unknown_mllvm_pair_passes_through_unchanged() {
+    let dir = FixtureDir::new();
+    let fake = dir.path().join("cc");
+    let dump = dir.path().join("argv.txt");
+    kache_fs::testutil::write_executable(
+        &fake,
+        format!("#!/bin/sh\n: > '{}'\nfor a in \"$@\"; do printf '%s\\n' \"$a\" >> '{}'; done\n", dump.display(), dump.display()),
+    );
+    fs::write(dir.path().join("unit.c"), "int x;\n").unwrap();
+    let args = ["-mllvm", "-vp-counters-per-site=1", "-c", "unit.c", "-o", "unit.o"];
+    let output = Command::new(kache_binary())
+        .arg(&fake)
+        .args(args)
+        .current_dir(dir.path())
+        .env("KACHE_CACHE_DIR", dir.path().join("cache"))
+        .env("KACHE_CONFIG", dir.path().join("kache.toml"))
+        .output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(fs::read_to_string(dump).unwrap().lines().collect::<Vec<_>>(), args);
 }
