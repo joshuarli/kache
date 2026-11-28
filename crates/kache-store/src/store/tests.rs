@@ -14805,3 +14805,112 @@ fn a_put_that_loses_the_write_lock_retries_instead_of_dropping_the_entry() {
     release.join().unwrap();
     assert!(store.get("contended").unwrap().is_some());
 }
+
+fn publication_fault_recovery(stage: PutStage) {
+    let dir = tempfile::tempdir().unwrap();
+    let config = test_config(dir.path());
+    let store = Store::open(&config).unwrap();
+    let output = dir.path().join("output.o");
+    fs::write(&output, b"publication output").unwrap();
+    let files = [(output, "output.o".to_string())];
+    let put = || store.put("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "test", &[], &[], "target", "dev", &files, "", "");
+    PUT_FAULT.with(|fault| fault.set(Some((stage, STORE_OPEN_MAX_ATTEMPTS))));
+    let error = put().unwrap_err();
+    assert_eq!(put_error_retries(&error), STORE_OPEN_MAX_ATTEMPTS - 1);
+    assert!(store.get("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap().is_none());
+    store.sweep_stranded_entries(Duration::ZERO, usize::MAX).unwrap();
+    assert!(store.get("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap().is_none());
+    assert_eq!(store.db.query_row("SELECT count(*) FROM entries", [], |row| row.get::<_, u32>(0)).unwrap(), 0);
+    assert_eq!(store.db.query_row("SELECT count(*) FROM blobs", [], |row| row.get::<_, u32>(0)).unwrap(), 0);
+    PUT_FAULT.with(|fault| fault.set(Some((stage, 2))));
+    let result = put().unwrap();
+    assert_eq!(result.retries, 2);
+    let meta = store.get("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap().unwrap();
+    assert_eq!(fs::read(store.blob_path(&meta.files[0].hash)).unwrap(), b"publication output");
+    assert_eq!(blob_refcount(&store, &meta.files[0].hash), Some(1));
+    assert_eq!(store.blob_index_drift().unwrap(), BlobIndexDrift::default());
+    PUT_FAULT.with(|fault| fault.set(None));
+}
+
+#[test]
+fn publication_retry_after_staging() { publication_fault_recovery(PutStage::Staging); }
+#[test]
+fn publication_retry_after_blob_install() { publication_fault_recovery(PutStage::Blob); }
+#[test]
+fn publication_retry_after_metadata() { publication_fault_recovery(PutStage::Metadata); }
+#[test]
+fn publication_retry_after_index() { publication_fault_recovery(PutStage::Index); }
+#[test]
+fn publication_retry_after_commit_error() { publication_fault_recovery(PutStage::Commit); }
+#[test]
+fn publication_retry_after_commit_rollback() { publication_fault_recovery(PutStage::CommitRollback); }
+
+fn concurrent_publication(same_key: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let config = test_config(dir.path());
+    drop(Store::open(&config).unwrap());
+    let output = dir.path().join("output.o");
+    fs::write(&output, b"shared content").unwrap();
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+    std::thread::scope(|scope| {
+        for i in 0..8 {
+            let config = &config;
+            let output = &output;
+            let barrier = barrier.clone();
+            scope.spawn(move || {
+                let store = Store::open(config).unwrap();
+                barrier.wait();
+                let key = if same_key { "shared".to_string() } else { format!("key-{i}") };
+                store.put_with_compile_time_independent(&key, "test", &[], &[], "target", "dev", &[(output.clone(), "output.o".into())], "", "", 0).unwrap();
+            });
+        }
+    });
+    let store = Store::open(&config).unwrap();
+    for i in 0..if same_key { 1 } else { 8 } {
+        let key = if same_key { "shared".to_string() } else { format!("key-{i}") };
+        let meta = store.get(&key).unwrap().unwrap();
+        assert_eq!(fs::read(store.blob_path(&meta.files[0].hash)).unwrap(), b"shared content");
+        assert_eq!(blob_refcount(&store, &meta.files[0].hash), Some(if same_key { 1 } else { 8 }));
+    }
+    assert_eq!(store.blob_index_drift().unwrap(), BlobIndexDrift::default());
+}
+
+#[test]
+fn concurrent_same_key_puts_preserve_consistency() { concurrent_publication(true); }
+#[test]
+fn concurrent_different_key_puts_preserve_consistency() { concurrent_publication(false); }
+
+fn failed_replacement_cannot_be_adopted_by_index_rebuild(stage: PutStage) {
+    let dir = tempfile::tempdir().unwrap();
+    let config = test_config(dir.path());
+    let store = Store::open(&config).unwrap();
+    let key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let old = dir.path().join("old.o");
+    let new = dir.path().join("new.o");
+    fs::write(&old, b"old content").unwrap();
+    fs::write(&new, b"new content").unwrap();
+    store.put_with_compile_time_independent(key, "old", &[], &[], "target", "dev", &[(old, "output.o".into())], "", "", 0).unwrap();
+    PUT_FAULT.with(|fault| fault.set(Some((stage, STORE_OPEN_MAX_ATTEMPTS))));
+    assert!(store.put_with_compile_time_independent(key, "new", &[], &[], "target", "dev", &[(new.clone(), "output.o".into())], "", "", 0).is_err());
+    assert!(!store.contains(key));
+    assert_eq!(store.blob_index_drift().unwrap(), BlobIndexDrift::default());
+    store.db.execute_batch("DELETE FROM entry_blobs; DELETE FROM entries; DELETE FROM blobs;").unwrap();
+    store.rebuild_index_from_store().unwrap();
+    assert!(store.get(key).unwrap().is_none());
+    assert_eq!(store.blob_index_drift().unwrap(), BlobIndexDrift::default());
+    PUT_FAULT.with(|fault| fault.set(None));
+    store.put_with_compile_time_independent(key, "new", &[], &[], "target", "dev", &[(new, "output.o".into())], "", "", 0).unwrap();
+    let meta = store.get(key).unwrap().unwrap();
+    assert_eq!(fs::read(store.blob_path(&meta.files[0].hash)).unwrap(), b"new content");
+    assert_eq!(blob_refcount(&store, &meta.files[0].hash), Some(1));
+}
+
+#[test]
+fn failed_metadata_replacement_cannot_be_adopted_by_index_rebuild() {
+    failed_replacement_cannot_be_adopted_by_index_rebuild(PutStage::Metadata);
+}
+
+#[test]
+fn failed_rolled_back_replacement_cannot_be_adopted_by_index_rebuild() {
+    failed_replacement_cannot_be_adopted_by_index_rebuild(PutStage::CommitRollback);
+}

@@ -1825,6 +1825,7 @@ fn run_cc_with_store(
                         flush_or_hand_off_durability(config, store, &cache_key);
                     }
                     Err(e) => {
+                        store_put.retries = kache_store::put_error_retries(&e);
                         store_error = store_error_for_event(&e);
                         log::warn!(
                             "failed to store cc cache entry for {}: {}",
@@ -1857,7 +1858,15 @@ fn run_cc_with_store(
 
     let elapsed = start.elapsed().as_millis() as u64;
     let size = result.artifacts.total_size();
-    let event_result = event_result_for_store_admission(store_candidate, admitted, store_put);
+    let event_result = if result.exit_code != 0 {
+        EventResult::Error
+    } else if peer_committed {
+        EventResult::Miss
+    } else if !store_candidate || !memo_publishable {
+        EventResult::Passthrough
+    } else {
+        event_result_for_store_admission(store_candidate, admitted, store_put)
+    };
     log_event(
         config,
         EventInputs::new(event_root, crate_name, event_result, elapsed)
@@ -1870,7 +1879,9 @@ fn run_cc_with_store(
             .store_put(store_put)
             .store_error(store_error)
             .lookup_rejection(lookup_rejection)
-            .skip_reason(if event_result == EventResult::Skipped {
+            .skip_reason(if peer_committed {
+                "peer-already-committed"
+            } else if event_result == EventResult::Skipped {
                 "admission-threshold"
             } else {
                 ""
@@ -4101,6 +4112,7 @@ fn run_parsed_rustc(
         // reason also rides the event, so `report` / `why-miss` can say the miss
         // is permanent rather than cold (#629).
         Err(e) => {
+            store_put.retries = kache_store::put_error_retries(&e);
             store_error = store_error_for_event(&e);
             log::warn!(
                 "failed to store cache entry for {}: {}",
@@ -4207,7 +4219,7 @@ fn hand_off_cc_store(
     };
     let elapsed = handoff.start.elapsed().as_millis() as u64;
     let trace_event = crate::phase_trace::phase("handoff_event");
-    let event = build_event_details(
+    let mut event = build_event_details(
         config,
         EventInputs::new(
             handoff.event_root,
@@ -4223,6 +4235,8 @@ fn hand_off_cc_store(
         .store_ms(handoff.store_start.elapsed().as_millis() as u64)
         .lookup_rejection(handoff.lookup_rejection.to_string()),
     );
+    static HANDOFF_EVENT_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    event.publication_id = format!("{}-{}", std::process::id(), HANDOFF_EVENT_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     drop(trace_event);
     let request = PublishCcRequest {
         client_epoch: crate::daemon::build_epoch(),
@@ -7555,7 +7569,7 @@ impl<'a> EventInputs<'a> {
 
     /// Why `Store::put` failed, so the compile is recorded as the
     /// *repeating* miss it is (kunobi-ninja/kache#629).
-    fn store_error(mut self, store_error: String) -> Self {
+    pub(crate) fn store_error(mut self, store_error: String) -> Self {
         self.store_error = store_error;
         self
     }
@@ -7790,7 +7804,7 @@ pub(crate) fn build_event_details(config: &Config, inputs: EventInputs<'_>) -> B
             .then(|| cache_key.to_string()),
         rebuilt_path: rebuilt.primary,
         rebuilt_paths: rebuilt.paths,
-        schema: 26,
+        schema: 27,
         demands: crate::demand::take(),
         session_id,
         key_ms,
@@ -7837,6 +7851,9 @@ pub(crate) fn build_event_details(config: &Config, inputs: EventInputs<'_>) -> B
         object_output,
         package,
         store_error,
+        store_retries: store_put.retries,
+        publication_update: false,
+        publication_id: String::new(),
         store_handed_off: store_put.output_blobs != 0
             && INVOCATION_SETTINGS.with(|slot| {
                 slot.borrow()

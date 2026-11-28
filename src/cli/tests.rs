@@ -1655,6 +1655,9 @@ fn zero_event_stats() -> daemon::EventStatsResponse {
         store_output_blobs: 0,
         store_duplicate_blobs: 0,
         store_new_blobs: 0,
+        store_failures: 0,
+        store_retries: 0,
+        passthroughs: 0,
     }
 }
 
@@ -3562,6 +3565,9 @@ fn build_event(
         passthrough_reason: String::new(),
         skip_reason: String::new(),
         store_error: String::new(),
+            store_retries: 0,
+            publication_update: false,
+            publication_id: String::new(),
         store_handed_off: false,
         daemon_store_ms: 0,
         lookup_rejection: String::new(),

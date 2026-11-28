@@ -469,6 +469,7 @@ fn publish_one(daemon: &Arc<Daemon>, config: &Config, store: &Store, job: Publis
             } else {
                 EventResult::Miss
             };
+            event.store_retries = put.retries;
             event.store_output_blobs = put.output_blobs;
             event.store_duplicate_blobs = put.duplicate_blobs;
             event.store_new_blobs = put.new_blobs;
@@ -488,6 +489,7 @@ fn publish_one(daemon: &Arc<Daemon>, config: &Config, store: &Store, job: Publis
             }
         }
         Err(error) => {
+            event.store_retries = kache_store::put_error_retries(&error);
             event.store_error = crate::wrapper::store_error_for_event(&error);
             log::warn!(
                 "daemon could not store the cc entry for {}: {}",
@@ -505,6 +507,10 @@ fn publish_one(daemon: &Arc<Daemon>, config: &Config, store: &Store, job: Publis
     // the key next must find a committed entry, and nothing of ours left.
     discard_handoff_files(&request);
     if owns_event {
+        crate::wrapper::write_event(config, &event);
+    } else if !event.store_error.is_empty() || event.store_retries > 0 {
+        event.result = EventResult::Skipped;
+        event.publication_update = true;
         crate::wrapper::write_event(config, &event);
     }
     drop(_lock);
@@ -1075,6 +1081,113 @@ mod tests {
             event: crate::events::BuildEvent::new_for_test("a.c", EventResult::Miss),
             memo: None,
         }
+    }
+
+    #[test]
+    fn cancelled_handoff_failure_is_counted_without_double_counting_the_compile() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::test_support::test_config(dir.path().join("cache"));
+        let daemon = Arc::new(Daemon::new(config.clone()));
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        daemon.publish_queue().set_sender(tx, 1);
+        let mut request = handoff_request(&config, &key("cancelled-failure"), dir.path());
+        request.event.cache_key = request.cache_key.clone();
+        let receipt = HandoffReceipt::new(&request).unwrap();
+        assert!(matches!(finish_handoff(&receipt, Err(anyhow::anyhow!("timeout"))), Handoff::Declined(_)));
+        assert!(daemon.handle_publish_cc(request.clone()).ok);
+        let store = Store::open(&config).unwrap();
+        kache_store::set_put_fault(kache_store::PutStage::Index, 6);
+        publish_one(&daemon, &config, &store, rx.recv().unwrap());
+        crate::wrapper::write_event(&config, &request.event);
+        let stats = crate::events::event_stats_since(&config.event_log_path(), kache_core::time::UtcTime::now() - std::time::Duration::from_secs(60)).unwrap();
+        assert_eq!(stats.misses, 1);
+        assert_eq!(stats.store_failures, 1);
+        assert_eq!(stats.store_retries, 5);
+    }
+
+    #[test]
+    fn daemon_publication_records_failure_and_retries() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::test_support::test_config(dir.path().join("cache"));
+        let daemon = Arc::new(Daemon::new(config.clone()));
+        let (tx, rx) = std::sync::mpsc::sync_channel(2);
+        daemon.publish_queue().set_sender(tx, 2);
+        let store = Store::open(&config).unwrap();
+        for (label, failures) in [("failed", 6), ("retried", 2)] {
+            let request = handoff_request(&config, &key(label), dir.path());
+            let _receipt = HandoffReceipt::new(&request).unwrap();
+            assert!(daemon.handle_publish_cc(request.clone()).ok);
+            kache_store::set_put_fault(kache_store::PutStage::Index, failures);
+            publish_one(&daemon, &config, &store, rx.recv().unwrap());
+            assert_eq!(store.get(&request.cache_key).unwrap().is_some(), failures == 2);
+        }
+        let events = crate::events::read_events(&config.event_log_path()).unwrap();
+        assert_eq!(events.len(), 2);
+        assert!(!events[0].store_error.is_empty());
+        assert_eq!(events[0].store_retries, 5);
+        assert!(events[1].store_error.is_empty());
+        assert_eq!(events[1].store_retries, 2);
+        assert!(events.iter().all(|event| event.store_handed_off));
+    }
+
+    #[test]
+    fn concurrent_publications_reconcile_with_hits_and_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::test_support::test_config(dir.path().join("cache"));
+        let daemon = Arc::new(Daemon::new(config.clone()));
+        let (tx, rx) = std::sync::mpsc::sync_channel(16);
+        daemon.publish_queue().set_sender(tx, 16);
+        drop(Store::open(&config).unwrap());
+        let mut jobs = Vec::new();
+        for i in 0..16 {
+            let source_dir = dir.path().join(format!("worker-{i}"));
+            std::fs::create_dir(&source_dir).unwrap();
+            let mut request = handoff_request(&config, &key(&format!("worker-{i}")), &source_dir);
+            request.event.cache_key = request.cache_key.clone();
+            let _receipt = HandoffReceipt::new(&request).unwrap();
+            assert!(daemon.handle_publish_cc(request).ok);
+            jobs.push(rx.recv().unwrap());
+        }
+        let barrier = Arc::new(std::sync::Barrier::new(jobs.len()));
+        std::thread::scope(|scope| {
+            for (i, job) in jobs.into_iter().enumerate() {
+                let daemon = &daemon;
+                let config = &config;
+                let barrier = barrier.clone();
+                scope.spawn(move || {
+                    let store = Store::open(config).unwrap();
+                    kache_store::set_put_fault(kache_store::PutStage::Index, if i % 4 == 0 { 6 } else { 1 });
+                    barrier.wait();
+                    publish_one(daemon, config, &store, job);
+                });
+            }
+        });
+        let store = Store::open(&config).unwrap();
+        let events = crate::events::read_events(&config.event_log_path()).unwrap();
+        assert_eq!(events.len(), 16);
+        let mut succeeded = 0;
+        let mut failed = 0;
+        for event in &events {
+            if event.store_error.is_empty() {
+                succeeded += 1;
+                assert!(store.get(&event.cache_key).unwrap().is_some());
+                let hit = BuildEvent::new_for_test("hit", EventResult::LocalHit);
+                crate::wrapper::write_event(&config, &hit);
+            } else {
+                failed += 1;
+                assert!(store.get(&event.cache_key).unwrap().is_none());
+            }
+        }
+        assert_eq!(succeeded, 12);
+        assert_eq!(failed, 4);
+        crate::wrapper::write_event(&config, &BuildEvent::new_for_test("pass", EventResult::Passthrough));
+        let all = crate::events::read_events(&config.event_log_path()).unwrap();
+        let stats = crate::events::compute_stats(&all);
+        assert_eq!(all.len(), stats.local_hits + stats.misses + stats.dups + stats.passthroughs);
+        assert_eq!(stats.misses + stats.dups, succeeded + failed);
+        assert_eq!(stats.store_failures, failed);
+        assert!(stats.store_retries >= 32);
+        assert_eq!(store.blob_index_drift().unwrap(), Default::default());
     }
 
     fn key(label: &str) -> String {

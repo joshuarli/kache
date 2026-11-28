@@ -278,6 +278,12 @@ pub struct BuildEvent {
     /// Empty on every normal outcome, so it costs nothing on the wire.
     #[deser(default, skip_serializing_if = String::is_empty)]
     pub store_error: String,
+    #[deser(default)]
+    pub store_retries: u32,
+    #[deser(default, skip_serializing_if = is_false)]
+    pub publication_update: bool,
+    #[deser(default, skip_serializing_if = String::is_empty)]
+    pub publication_id: String,
     /// The store put ran in the daemon, either after a publication handoff
     /// or inside a delegated compile. The store counters describe that put.
     /// Schema 20.
@@ -535,6 +541,9 @@ impl BuildEvent {
             passthrough_reason: String::new(),
             skip_reason: String::new(),
             store_error: String::new(),
+            store_retries: 0,
+            publication_update: false,
+            publication_id: String::new(),
             store_handed_off: false,
             daemon_store_ms: 0,
             lookup_rejection: String::new(),

@@ -212,6 +212,12 @@ pub struct StatsEntry {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct EventStatsResponse {
+    #[deser(default)]
+    pub store_failures: usize,
+    #[deser(default)]
+    pub store_retries: u64,
+    #[deser(default)]
+    pub passthroughs: usize,
     pub local_hits: usize,
     #[deser(default)]
     pub dups: usize,

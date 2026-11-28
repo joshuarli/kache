@@ -5534,6 +5534,7 @@ fn event_result_for_store_put_maps_dup_vs_miss() {
         output_blobs: 2,
         duplicate_blobs: 2,
         new_blobs: 0,
+        retries: 0,
     };
     assert!(matches!(event_result_for_store_put(dup), EventResult::Dup));
     // At least one new blob -> Miss.
@@ -5541,6 +5542,7 @@ fn event_result_for_store_put_maps_dup_vs_miss() {
         output_blobs: 2,
         duplicate_blobs: 1,
         new_blobs: 1,
+        retries: 0,
     };
     assert!(matches!(
         event_result_for_store_put(partial),
@@ -5551,6 +5553,7 @@ fn event_result_for_store_put_maps_dup_vs_miss() {
         output_blobs: 0,
         duplicate_blobs: 0,
         new_blobs: 0,
+        retries: 0,
     };
     assert!(matches!(
         event_result_for_store_put(empty),
@@ -6239,7 +6242,7 @@ fn local_hit_demand_reaches_event() {
     );
     let events = crate::events::read_events(&config.event_log_path()).unwrap();
     assert_eq!(events.len(), 1);
-    assert_eq!(events[0].schema, 26);
+    assert_eq!(events[0].schema, 27);
     let demands = &events[0].demands;
     assert_eq!(demands.len(), 1);
     assert_eq!(demands[0].cache_key, "local-demand-key");
@@ -6259,6 +6262,7 @@ fn log_event_with_store_stats_persists_timing_hash_and_store_fields() {
         output_blobs: 3,
         duplicate_blobs: 1,
         new_blobs: 2,
+        retries: 0,
     };
     let hash_stats = FileHashStats {
         cache_hits: 4,
@@ -6288,7 +6292,7 @@ fn log_event_with_store_stats_persists_timing_hash_and_store_fields() {
     assert_eq!(event.compile_time_ms, 20);
     assert_eq!(event.size, 30);
     assert_eq!(event.cache_key, "cache-key");
-    assert_eq!(event.schema, 26);
+    assert_eq!(event.schema, 27);
     assert_eq!(event.key_ms, 40);
     assert_eq!(event.key_hash_hits, 4);
     assert_eq!(event.key_hash_misses, 5);
@@ -6406,7 +6410,7 @@ fn log_event_records_the_wrapper_phase_accumulators() {
 
     let events = crate::events::read_events(&config.event_log_path()).unwrap();
     let event = &events[0];
-    assert_eq!(event.schema, 26);
+    assert_eq!(event.schema, 27);
     // Whatever other tests add is real time, far under the next band.
     for (name, value, floor, fed) in [
         ("startup_ms", event.startup_ms, before[0], STARTUP_MS),
@@ -6521,6 +6525,7 @@ fn log_event_persists_same_key_lookup_rejection() {
                 output_blobs: 2,
                 duplicate_blobs: 0,
                 new_blobs: 2,
+        retries: 0,
             })
             .lookup_rejection(
                 "matching entry lacks dep-info required by this invocation".to_string(),
@@ -6531,7 +6536,7 @@ fn log_event_persists_same_key_lookup_rejection() {
     let event = &events[0];
     assert_eq!(event.result, EventResult::Miss);
     assert_eq!(event.cache_key, "same-key");
-    assert_eq!(event.schema, 26);
+    assert_eq!(event.schema, 27);
     assert_eq!(
         event.lookup_rejection,
         "matching entry lacks dep-info required by this invocation"
@@ -6558,6 +6563,7 @@ fn daemon_publications_are_counted_only_for_the_request_that_stored_outputs() {
         output_blobs: 1,
         duplicate_blobs: 0,
         new_blobs: 1,
+        retries: 0,
     };
     let write = |result, put| {
         log_event(
@@ -6601,7 +6607,7 @@ fn log_event_persists_verify_compare_class_on_hit() {
             .keyed("hit-key", 0, FileHashStats::default()),
     );
     let events = crate::events::read_events(&config.event_log_path()).unwrap();
-    assert_eq!(events[0].schema, 26);
+    assert_eq!(events[0].schema, 27);
     assert_eq!(events[0].result, EventResult::LocalHit);
     assert!(
         events[0].verify_compare.is_empty(),
@@ -6619,7 +6625,7 @@ fn log_event_persists_verify_compare_class_on_hit() {
     );
     let events = crate::events::read_events(&config.event_log_path()).unwrap();
     assert_eq!(events.len(), 2);
-    assert_eq!(events[1].schema, 26);
+    assert_eq!(events[1].schema, 27);
     assert_eq!(
         events[1].verify_compare,
         "content: libfoo.rlib (byte mismatch)"
@@ -9178,7 +9184,7 @@ fn a_passthrough_reason_is_classified_on_the_event() {
         EventInputs::new("/repo", "foo.c", EventResult::Passthrough, 10)
             .passthrough_reason("unsupported|cc link mode".to_string()),
     );
-    assert_eq!(event.schema, 26);
+    assert_eq!(event.schema, 27);
     assert_eq!(event.miss_reason, crate::events::MissReason::Unsupported);
     let hit = super::build_event_details(
         &config,
@@ -9459,7 +9465,7 @@ fn rebuilt_event_uses_actual_outputs_for_success_even_without_store() {
                 .store_error("cannot store".into())
                 .rebuilt(true, &artifacts, Some("cargo-package-name".into())),
         );
-        assert_eq!(event.schema, 26);
+        assert_eq!(event.schema, 27);
         assert_eq!(event.rebuilt_package.as_deref(), Some("cargo-package-name"));
         assert_eq!(
             event.rebuilt_fingerprint.as_deref(),
@@ -10672,4 +10678,37 @@ fn a_hit_counts_as_the_build_an_edit_seeds_from() {
         .try_seed(&adaptive_key("edit"), &adaptive_fields("source-b"))
         .expect("the first edit after a hit seeds");
     assert_eq!(lease.kind(), crate::incremental_policy::LeaseKind::Seed);
+}
+
+#[cfg(unix)]
+#[test]
+fn cc_publication_failure_and_retry_are_recorded_and_recover() {
+    let _lock = crate::test_support::process_state_test_lock();
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("retry.c");
+    let object = dir.path().join("retry.o");
+    std::fs::write(&source, "int retry(void) { return 7; }\n").unwrap();
+    crate::test_support::settle_writes(&[&source]);
+    let cc = crate::compiler::resolve_program_on_path("cc").unwrap();
+    let config = test_config(dir.path().join("cache"));
+    let argv = vec![cc.display().to_string(), "-c".into(), source.display().to_string(), "-o".into(), object.display().to_string()];
+    kache_store::set_put_fault(kache_store::PutStage::Index, 6);
+    assert_eq!(run_cc(&config, &argv).unwrap(), 0);
+    let expected = std::fs::read(&object).unwrap();
+    std::fs::remove_file(&object).unwrap();
+    kache_store::set_put_fault(kache_store::PutStage::Index, 2);
+    assert_eq!(run_cc(&config, &argv).unwrap(), 0);
+    assert_eq!(std::fs::read(&object).unwrap(), expected);
+    std::fs::remove_file(&object).unwrap();
+    assert_eq!(run_cc(&config, &argv).unwrap(), 0);
+    assert_eq!(std::fs::read(&object).unwrap(), expected);
+    let events = crate::events::read_events(&config.event_log_path()).unwrap();
+    assert_eq!(events.len(), 3);
+    assert_eq!(events[0].result, EventResult::Miss);
+    assert!(!events[0].store_error.is_empty());
+    assert_eq!(events[0].store_retries, 5);
+    assert_eq!(events[1].result, EventResult::Dup);
+    assert!(events[1].store_error.is_empty());
+    assert_eq!(events[1].store_retries, 2);
+    assert_eq!(events[2].result, EventResult::LocalHit);
 }

@@ -301,6 +301,43 @@ pub fn read_events_since(event_log_path: &Path, since: UtcTime) -> Result<Vec<Bu
     }
     let all = read_events(event_log_path)?;
     events.extend(all.into_iter().filter(|e| e.ts >= since));
+    let mut updates = Vec::new();
+    events.retain(|event| {
+        if event.publication_update {
+            updates.push(event.clone());
+            false
+        } else {
+            true
+        }
+    });
+    if !updates.is_empty() {
+        let indexes: std::collections::HashMap<_, _> = events.iter().enumerate().map(|(index, event)| {
+            ((event.ts, event.publication_id.clone(), event.cache_key.clone(), event.crate_name.clone()), index)
+        }).collect();
+        for update in updates {
+            let identity = (update.ts, update.publication_id.clone(), update.cache_key.clone(), update.crate_name.clone());
+            if let Some(&index) = indexes.get(&identity) {
+                let event = &mut events[index];
+                if event.store_error.is_empty() && event.store_output_blobs == 0 {
+                    event.store_error = update.store_error;
+                    event.store_output_blobs = update.store_output_blobs;
+                    event.store_duplicate_blobs = update.store_duplicate_blobs;
+                    event.store_new_blobs = update.store_new_blobs;
+                    event.store_handed_off = update.store_handed_off;
+                    event.daemon_store_ms = update.daemon_store_ms;
+                }
+                event.store_retries += update.store_retries;
+            } else {
+                events.push(update);
+            }
+        }
+    }
+    for event in &mut events {
+        if event.result == EventResult::Miss && event.skip_reason == "peer-already-committed" {
+            event.result = EventResult::Passthrough;
+            event.passthrough_reason = event.skip_reason.clone();
+        }
+    }
     Ok(events)
 }
 
@@ -333,7 +370,11 @@ pub fn event_stats_since(event_log_path: &Path, since: UtcTime) -> Result<EventS
         .into_iter()
         .filter(|e| e.ts >= since)
         .collect();
-    Ok(compute_stats_onto(stats, &live))
+    let stats = compute_stats_onto(stats, &live);
+    if stats.publication_updates != 0 {
+        return Ok(compute_stats(&read_events_since(event_log_path, since)?));
+    }
+    Ok(stats)
 }
 
 /// Recent archive/window totals. Keeping several windows prevents repeated
@@ -1177,6 +1218,10 @@ pub struct EventStats {
     /// upload that then failed is a different condition (cacheable here, likely
     /// a miss on a fresh CI worker) and is not counted here.
     pub store_failures: usize,
+    pub passthrough_store_failures: usize,
+    publication_updates: usize,
+    pub store_retries: u64,
+    pub passthroughs: usize,
 }
 
 pub fn compute_stats(events: &[BuildEvent]) -> EventStats {
@@ -1186,6 +1231,16 @@ pub fn compute_stats(events: &[BuildEvent]) -> EventStats {
 /// [`compute_stats`], adding `events` to `stats`.
 pub fn compute_stats_onto(mut stats: EventStats, events: &[BuildEvent]) -> EventStats {
     for event in events {
+        if event.publication_update {
+            stats.publication_updates += 1;
+            stats.store_failures += usize::from(!event.store_error.is_empty());
+            stats.store_retries += u64::from(event.store_retries);
+            continue;
+        }
+        if event.result == EventResult::Miss && event.skip_reason == "peer-already-committed" {
+            stats.passthroughs += 1;
+            continue;
+        }
         match event.result {
             EventResult::LocalHit => {
                 stats.local_hits += 1;
@@ -1211,7 +1266,13 @@ pub fn compute_stats_onto(mut stats: EventStats, events: &[BuildEvent]) -> Event
                 };
             }
             EventResult::Error => stats.errors += 1,
-            EventResult::Passthrough | EventResult::Skipped => continue,
+            EventResult::Passthrough => {
+                stats.passthroughs += 1;
+                if !event.store_error.is_empty() { stats.passthrough_store_failures += 1; }
+                stats.store_retries += u64::from(event.store_retries);
+                continue;
+            }
+            EventResult::Skipped => continue,
         }
         // Counted on top of the outcome above, not instead of it: the compile
         // is a real miss, and this says it will be one again next build (#629).
@@ -1222,6 +1283,7 @@ pub fn compute_stats_onto(mut stats: EventStats, events: &[BuildEvent]) -> Event
         {
             stats.store_failures += 1;
         }
+        stats.store_retries += u64::from(event.store_retries);
         stats.total_size += event.size;
         stats.total_elapsed_ms += event.elapsed_ms;
         stats.total_key_ms += event.key_ms;
@@ -1337,6 +1399,9 @@ mod tests {
             passthrough_reason: String::new(),
             skip_reason: String::new(),
             store_error: String::new(),
+            store_retries: 0,
+            publication_update: false,
+            publication_id: String::new(),
             store_handed_off: false,
             daemon_store_ms: 0,
             lookup_rejection: String::new(),
@@ -1512,6 +1577,103 @@ mod tests {
         assert_eq!(stats.total_flight_wait_ms, 7);
         assert_eq!(stats.total_permit_wait_ms, 11);
         assert_eq!(stats.total_unattributed_ms, 47);
+    }
+
+    #[test]
+    fn publication_updates_reconcile_across_rotations_by_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        let now = UtcTime::now();
+        let mut first = BuildEvent::new_for_test("cc", EventResult::Miss);
+        first.ts = now;
+        first.cache_key = "same-key".into();
+        first.publication_id = "first".into();
+        let mut second = first.clone();
+        second.publication_id = "second".into();
+        let mut update = first.clone();
+        update.result = EventResult::Skipped;
+        update.publication_update = true;
+        update.store_error = "sqlite busy".into();
+        update.store_retries = 5;
+        let line = format!("{}\n", deser_json::to_string(&update).unwrap());
+        archive_dropped_events(&path, &[&line], now).unwrap();
+        log_event(&path, &first).unwrap();
+        log_event(&path, &second).unwrap();
+        let since = now - std::time::Duration::from_secs(60);
+        let records = read_events_since(&path, since).unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].store_error, "sqlite busy");
+        assert_eq!(records[0].store_retries, 5);
+        assert!(records[1].store_error.is_empty());
+        let stats = event_stats_since(&path, since).unwrap();
+        assert_eq!(stats, compute_stats(&records));
+        assert_eq!(stats.misses, 2);
+        assert_eq!(stats.store_failures, 1);
+        assert_eq!(stats.store_retries, 5);
+    }
+
+    #[test]
+    fn later_wrapper_publication_supersedes_failed_daemon_attempt() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        let mut event = BuildEvent::new_for_test("cc", EventResult::Miss);
+        event.ts = UtcTime::now();
+        event.cache_key = "key".into();
+        event.publication_id = "invocation".into();
+        let mut update = event.clone();
+        update.result = EventResult::Skipped;
+        update.publication_update = true;
+        update.store_error = "sqlite busy".into();
+        update.store_retries = 5;
+        event.store_output_blobs = 1;
+        event.store_new_blobs = 1;
+        event.store_retries = 2;
+        log_event(&path, &update).unwrap();
+        log_event(&path, &event).unwrap();
+        let since = event.ts - std::time::Duration::from_secs(60);
+        let events = read_events_since(&path, since).unwrap();
+        assert_eq!(events.len(), 1);
+        assert!(events[0].store_error.is_empty());
+        assert_eq!(events[0].store_retries, 7);
+        let stats = event_stats_since(&path, since).unwrap();
+        assert_eq!(stats.misses, 1);
+        assert_eq!(stats.store_failures, 0);
+        assert_eq!(stats.store_retries, 7);
+    }
+
+    #[test]
+    fn peer_committed_compile_is_a_passthrough_for_publication_accounting() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        let mut event = BuildEvent::new_for_test("cc", EventResult::Miss);
+        event.skip_reason = "peer-already-committed".into();
+        log_event(&path, &event).unwrap();
+        let stats = compute_stats(&[event.clone()]);
+        assert_eq!(stats.misses, 0);
+        assert_eq!(stats.passthroughs, 1);
+        let since = event.ts - std::time::Duration::from_secs(60);
+        let normalized = read_events_since(&path, since).unwrap();
+        assert_eq!(normalized[0].result, EventResult::Passthrough);
+        assert_eq!(event_stats_since(&path, since).unwrap(), compute_stats(&normalized));
+    }
+
+    #[test]
+    fn publication_retry_counts_include_failed_passthroughs_and_legacy_events() {
+        let mut failed = BuildEvent::new_for_test("failed", EventResult::Miss);
+        failed.store_error = "write failure".into();
+        failed.store_retries = 5;
+        let mut passthrough = BuildEvent::new_for_test("script", EventResult::Passthrough);
+        passthrough.store_error = "write failure".into();
+        passthrough.store_retries = 2;
+        let mut legacy = deser_value::to_value(&failed).unwrap();
+        legacy.as_map_mut().unwrap().remove("store_retries");
+        let legacy: BuildEvent = deser_value::from_value(&legacy).unwrap();
+        assert_eq!(legacy.store_retries, 0);
+        let stats = compute_stats(&[failed, passthrough, legacy]);
+        assert_eq!(stats.store_failures, 2);
+        assert_eq!(stats.passthrough_store_failures, 1);
+        assert_eq!(stats.store_retries, 7);
+        assert_eq!(stats.passthroughs, 1);
     }
 
     #[test]

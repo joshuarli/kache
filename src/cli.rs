@@ -56,6 +56,9 @@ impl Default for StatsSnapshot {
                 store_output_blobs: 0,
                 store_duplicate_blobs: 0,
                 store_new_blobs: 0,
+                store_failures: 0,
+                store_retries: 0,
+                passthroughs: 0,
             },
             daemon_connected: false,
             daemon_version: String::new(),
@@ -185,6 +188,9 @@ pub(crate) fn snapshot_from_direct_reads(
             store_output_blobs: es.store_output_blobs,
             store_duplicate_blobs: es.store_duplicate_blobs,
             store_new_blobs: es.store_new_blobs,
+            store_failures: es.store_failures + es.passthrough_store_failures,
+            store_retries: es.store_retries,
+            passthroughs: es.passthroughs,
         },
         daemon_connected: false,
         daemon_version: String::new(),
@@ -543,6 +549,9 @@ pub fn stats(
             local_hits: usize,
             dups: usize,
             misses: usize,
+            passthroughs: usize,
+            store_failures: usize,
+            store_retries: u64,
             daemon_connected: bool,
             daemon_version: String,
             daemon_epoch: u64,
@@ -579,6 +588,9 @@ pub fn stats(
                 local_hits: snap.event_stats.local_hits,
                 dups: snap.event_stats.dups,
                 misses: snap.event_stats.misses,
+                passthroughs: snap.event_stats.passthroughs,
+                store_failures: snap.event_stats.store_failures,
+                store_retries: snap.event_stats.store_retries,
                 daemon_connected: snap.daemon_connected,
                 daemon_version: snap.daemon_version.clone(),
                 daemon_epoch: snap.daemon_build_epoch,
@@ -797,6 +809,7 @@ fn build_rows(snap: &StatsSnapshot) -> Vec<StatsRow> {
             String::new(),
         ),
     ];
+    rows.push(("Publications", format!("{} failed · {} retries", term::count(es.store_failures as u64), term::count(es.store_retries)), String::new()));
     if let Some(weighted) = compile_weighted_hit_rate(es) {
         rows.push((
             "By time",
