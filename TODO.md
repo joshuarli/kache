@@ -1,5 +1,14 @@
 Prefix: KACH
-Next: 83
+Next: 84
+
+### KACH-83 · P3 · A workspace test leaks the installed kache-engine daemon with the test's cache dir
+
+- **Area:** Tests · daemon lifecycle
+- **Where:** a test that self-spawns `kache-engine daemon run` (`KACHE_SELF_SPAWN=daemon`); src/platform.rs resolves the engine
+- **Problem:** After `TMPDIR=$PWD/.work/tmp KACHE_CACHE_DIR=$PWD/.work/tmp/ambient-cache make check` on 2026-11-28, `~/.cargo/bin/kache-engine daemon run` (the installed engine, not the build under test) survived the run, reparented to init, with the test's KACHE_CACHE_DIR and TMPDIR, and kept recreating `daemon.state.json` and `index.db` in the deleted checkout. Tests can exercise the installed binary instead of the one being tested, and leaked daemons hold test state.
+- **Recommendation:** Find the spawning test; make it resolve the engine under test and reap the daemon on every exit path. Assert that no daemon whose environment carries the test cache dir survives the suite.
+- **Fix with:** root-cause
+- **Effort:** S
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -11,23 +20,7 @@ Next: 83
 - **Effort:** L
 - **Design:** [C/C++ parity](docs/roadmap.md#campaign-cc-parity)
 
-### KACH-50 · P2 · Make workspace tests independent of checkout-local temporary roots and ambient KACHE_CACHE_DIR (was DSLP-88)
 
-- **Area:** Needs environment · test isolation
-- **Where:** src/cache_key/tests.rs, src/cli/tests.rs, src/out_dir_alias.rs, src/incremental_policy.rs, crates/kache-config/src/config/tests.rs
-- **Problem:** With TMPDIR inside the checkout, library tests fail because scratch paths inherit workspace, toolchain and path-normalization context; deep worktrees can also exceed Unix socket path limits. With KACHE_CACHE_DIR exported, config::tests::probe_memos_live_under_the_configured_cache_dir reads the ambient value instead of the expected default.
-- **Recommendation:** Make test fixtures explicitly control workspace ancestry, path-normalization roots and socket path length while keeping caches and configuration isolated; run make test with TMPDIR under .work/tmp.
-- **Fix with:** test-audit
-- **Effort:** M
-
-### KACH-77 · P2 · KACHE_CC_SOURCE_DATE_EPOCH=passthrough preprocesses every hit twice
-
-- **Area:** C/C++ performance
-- **Where:** src/compiler/cc.rs (time-macro handling on the memo path)
-- **Problem:** With KACHE_CC_SOURCE_DATE_EPOCH=passthrough, every C/C++ hit runs the preprocessor twice (events report preprocessor_runs=2) even for translation units the header scan has proven time-free. On 59 Chromium compiles the second warm pass took 5 s against 1 s with the default epoch handling; ccache keeps direct mode unless the source actually uses __DATE__ or __TIME__.
-- **Recommendation:** Let proven time-free translation units use the direct memo under passthrough, and preprocess only those whose scan finds a time macro. Acceptance: a warm pass under passthrough reports preprocessor_runs=0 for time-free inputs, and an oracle case with __TIME__ still misses when the time changes.
-- **Fix with:** make-it-fast
-- **Effort:** M
 
 ### KACH-82 · P2 · Prove store publication retries are safe and count failed publications
 
@@ -128,14 +121,6 @@ Next: 83
 - **Fix with:** dead-code-archaeology
 - **Effort:** S
 
-### KACH-51 · P3 · Process promptness tests use 2 s bounds sized for an idle host (was DSLP-93)
-
-- **Area:** Tests · invocation
-- **Where:** src/invocation/process.rs:489, :565, :639, :815, :845
-- **Problem:** Process promptness tests use tight elapsed-time bounds that can fail on a loaded host even when child cleanup succeeds.
-- **Recommendation:** Assert the behaviour (child reaped, signal observed) with a generous hang guard instead of a tight elapsed-time bound.
-- **Fix with:** root-cause
-- **Effort:** S
 
 ### KACH-52 · P3 · 28 test early returns skip silently when a prerequisite is missing (was DSLP-96)
 
@@ -146,14 +131,6 @@ Next: 83
 - **Fix with:** test-audit
 - **Effort:** S
 
-### KACH-53 · P3 · Lib tests fail under host load through wall-clock waits rather than readiness signals (was DSLP-97)
-
-- **Area:** Tests
-- **Where:** src/invocation/, src/probe/, src/service.rs, src/daemon_execution.rs, src/daemon_lifecycle.rs, src/probe/cache.rs (probe_key_isolated_returns_valid_hash_and_bails_on_missing), kache-store wait_for_committed_returns_false_without_an_owner
-- **Problem:** Under heavy load, process and daemon tests have failed with spawn timeouts and EAGAIN while passing alone. Affected tests include manager_command_deadline_bounds_wait_and_caps_diagnostics, execution_handoff_streams_two_compilers_without_serializing_or_mixing_clients, abandoned_startup_reaps_the_child_without_terminating_it, and failed_and_stalled_compilers_return_details_and_finish. probe_key_isolated_returns_valid_hash_and_bails_on_missing also failed once in make check on 2026-11-28 (two keys for one file) and passed 5/5 alone: probe_key_isolated hashes InvocationEnv::capture(), the live process environment other tests mutate.
-- **Recommendation:** Replace the waits with readiness signals or generous condition-wait bounds; prove each with a deterministic delay.
-- **Fix with:** root-cause
-- **Effort:** M
 
 ### KACH-58 · P3 · CLI reference and mutants config drift from the binary (was DSLP-99)
 
@@ -245,12 +222,12 @@ Next: 83
 - **Fix with:** error-model
 - **Effort:** M
 
-### KACH-79 · P3 · Chromium's last cc passthroughs: unresolvable probes, -mllvm, -mprefer-vector-width
+### KACH-79 · P3 · Chromium's last cc passthroughs: unresolved header-availability probes
 
 - **Area:** C/C++ compatibility
-- **Where:** src/compiler/cc.rs (cc_resolve_read_set_probes, CC_FLAGS)
-- **Problem:** A warm Chromium 156 chrome build at 91ae65b passes 30 of 44,255 C/C++ compiles through: header availability probes the scanner cannot resolve from literal text in v8/src/parsing/parser-base.h and scanner-inl.h, the crubit support headers, a chromium_crates_io cxx header, Skia's GrGLUtil, device_signals and unrar's ulinks.cpp; and the unmodeled flags -mllvm (two compiles) and -mprefer-vector-width=512 (two).
-- **Recommendation:** Classify each probe shape the scanner rejects from those files and resolve the ones that are provably literal; key -mprefer-vector-width= raw and model the -mllvm options Chromium passes individually, refusing unknown ones. Acceptance: those compiles miss then hit with raw-identical objects.
+- **Where:** src/compiler/cc.rs (cc_resolve_read_set_probes, cc_header_probe_rejection)
+- **Problem:** A warm Chromium 156 chrome build at 91ae65b passed 30 of 44,255 C/C++ compiles through. The flag cases (-mllvm -enable-ext-tsp-block-placement, -mprefer-vector-width=512; four compiles) are keyed since #176. The rest are probe rejections in v8/src/parsing/parser-base.h and scanner-inl.h, the crubit support headers, a chromium_crates_io cxx header, Skia's GrGLUtil, device_signals and unrar's ulinks.cpp. The v8 files contain no literal `__has_include`, so the rejected shape is not yet identified; since #176 the rejection log names the line and directive text.
+- **Recommendation:** Read the rejection lines from the CBC-05 warm Chromium rebuild, classify each shape, and resolve only those provably literal; keep token-pasted or macro-computed probes as passthrough. Acceptance: those compiles miss then hit with raw-identical objects.
 - **Fix with:** reference-parity
 - **Effort:** M
 

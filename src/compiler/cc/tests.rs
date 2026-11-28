@@ -12192,3 +12192,40 @@ fn header_probe_scanner_accepts_cxx_dollar_include_guards() {
         assert_eq!(cc_header_probes(text.as_bytes()), None, "{text}");
     }
 }
+
+#[test]
+fn chromium_codegen_flags_are_keyed_and_unknown_mllvm_is_refused() {
+    let env = InvocationEnv::from_parts([("PATH", "/absent")], Some("/".into()), None, "/".into());
+    for (first, second) in [
+        (vec!["-mprefer-vector-width=512"], vec!["-mprefer-vector-width=256"]),
+        (vec!["-mllvm", "-enable-ext-tsp-block-placement=1"], vec!["-mllvm", "-enable-ext-tsp-block-placement=0"]),
+    ] {
+        let parse = |flags: Vec<&str>| {
+            let argv = [&["clang"][..], &flags, &["-c", "unit.c", "-o", "unit.o"]].concat();
+            CcArgs::parse_for(&s(&argv), &env).unwrap()
+        };
+        let a = parse(first);
+        let b = parse(second);
+        assert!(a.refuse_reasons(&[]).is_empty(), "{:?}", a.refuse_reasons(&[]));
+        assert!(b.refuse_reasons(&[]).is_empty(), "{:?}", b.refuse_reasons(&[]));
+        assert_ne!(cc_raw_flags_for_key(&a, &[]), cc_raw_flags_for_key(&b, &[]));
+    }
+    let argv = s(&["clang", "-mllvm", "-vp-counters-per-site=1", "-c", "unit.c", "-o", "unit.o"]);
+    let parsed = CcArgs::parse_for(&argv, &env).unwrap();
+    assert!(!parsed.refuse_reasons(&[]).is_empty());
+}
+
+#[test]
+fn read_set_probe_rejection_names_line_and_directive() {
+    let dir = tempfile::tempdir().unwrap();
+    let header = dir.path().join("probe.h");
+    fs::write(&header, "#define HAS(x) __has_include(x)\n#if HAS(HEADER)\n#endif\n").unwrap();
+    let inputs = [header];
+    let hasher = crate::cache_key::FileHasher::persistent(&dir.path().join("index.sqlite"));
+    let contents = hasher.cc_content_hashes(&inputs).unwrap();
+    let error = match cc_resolve_read_set_probes(&inputs, &contents, "", &hasher) {
+        Ok(_) => panic!("opaque probe was accepted"),
+        Err(error) => error.to_string(),
+    };
+    assert!(error.contains("probe.h:2: #if HAS(HEADER)"), "{error}");
+}

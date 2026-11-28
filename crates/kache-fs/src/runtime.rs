@@ -125,6 +125,7 @@ mod tests {
     #[test]
     fn private_runtime_is_shared_by_concurrent_callers_and_rejects_hostile_entries() {
         let root = crate::testutil::TempDir::new("runtime");
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         let barrier = std::sync::Barrier::new(8);
         let paths = std::thread::scope(|scope| {
             (0..8)

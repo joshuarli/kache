@@ -1422,6 +1422,7 @@ fn probe_memos_live_under_the_configured_cache_dir() {
         let probes = probe_memo_dir();
         assert_eq!(probes, dir.path().join("probes"));
     }
+    let _cache = set_env_for_test("KACHE_CACHE_DIR", None);
     let default = probe_memo_dir();
     assert_eq!(default, default_cache_dir().join("probes"));
     assert!(default.is_absolute());

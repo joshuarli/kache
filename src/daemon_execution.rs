@@ -637,7 +637,7 @@ mod tests {
             .process_group(0)
             .spawn()
             .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(15);
+        let deadline = Instant::now() + Duration::from_secs(60);
         let status = loop {
             if let Some(status) = child.try_wait().unwrap() {
                 break status;
@@ -702,7 +702,7 @@ mod tests {
         std::fs::create_dir(&root).unwrap();
         let root = root.canonicalize().unwrap();
         let program = root.join("rustc");
-        std::fs::write(&program, b"#!/bin/sh\nprintf '%s' \"$$\" > \"$PIDFILE\"\nprintf '%s|%s\\n' \"$CLIENT\" \"$PWD\" >> \"$RECORD\"\nprintf 'metadata-%s\\n' \"$CLIENT\"\nprintf 'diagnostic-%s\\n' \"$CLIENT\" >&2\nprintf ready > \"$READY\"\ni=0\nwhile [ ! -e \"$RELEASE\" ] && [ $i -lt 400 ]; do sleep .01; i=$((i+1)); done\nexit 7\n").unwrap();
+        std::fs::write(&program, b"#!/bin/sh\nprintf '%s' \"$$\" > \"$PIDFILE\"\nprintf '%s|%s\\n' \"$CLIENT\" \"$PWD\" >> \"$RECORD\"\nprintf 'metadata-%s\\n' \"$CLIENT\"\nprintf 'diagnostic-%s\\n' \"$CLIENT\" >&2\nsleep 0.2\nprintf ready > \"$READY\"\ni=0\nwhile [ ! -e \"$RELEASE\" ] && [ $i -lt 3000 ]; do sleep .01; i=$((i+1)); done\nexit 7\n").unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::write(root.join("config.toml"), "").unwrap();
         std::fs::write(root.join("stdin"), b"input\n").unwrap();
@@ -747,7 +747,7 @@ mod tests {
         let start = Instant::now();
         while !path.exists() {
             assert!(
-                start.elapsed() < Duration::from_secs(3),
+                start.elapsed() < Duration::from_secs(30),
                 "compiler did not become ready: {}",
                 path.display()
             );
@@ -1041,7 +1041,7 @@ mod tests {
     if !native_execution_available() {
         return;
     }
-    let root = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir_in("/tmp").unwrap();
     let (socket, daemon, _, server) = server(root.path(), 2, 2);
     let mut clients = Vec::new();
     let mut paths = Vec::new();

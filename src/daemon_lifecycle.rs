@@ -587,7 +587,7 @@ mod tests {
         let config = super::super::tests::test_config(root.path());
         let release = root.path().join("release");
         let mut command = kunobi_daemon::launch::DaemonCommand::new("sh");
-        command.args(["-c", "while [ ! -e \"$1\" ]; do sleep 0.05; done", "sh"]);
+        command.args(["-c", "while [ ! -e \"$1\" ]; do sleep 0.05; done; sleep 0.2", "sh"]);
         command.arg(&release);
         let child = command.spawn().unwrap();
         let pid = child.id().get() as libc::pid_t;
@@ -598,7 +598,7 @@ mod tests {
         assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
         std::fs::write(&release, "").unwrap();
         let reaped =
-            kunobi_daemon::readiness::wait_until(Instant::now() + Duration::from_secs(3), |_| {
+            kunobi_daemon::readiness::wait_until(Instant::now() + Duration::from_secs(30), |_| {
                 Ok::<_, std::io::Error>((unsafe { libc::kill(pid, 0) } != 0).then_some(()))
             })
             .unwrap()

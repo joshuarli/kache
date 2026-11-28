@@ -1418,7 +1418,7 @@ fn env_os_key_bytes_distinguishes_values() {
 #[test]
 fn toolchain_selector_fingerprint_tracks_every_selection_source() {
     use std::ffi::OsStr;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
     let project = dir.path().join("workspace").join("member");
     std::fs::create_dir_all(&project).unwrap();
 
@@ -9668,8 +9668,8 @@ fn out_of_tree_out_dir_env_dep_converges_across_locations() {
         normalize_env_dep_value("test_crate", "OUT_DIR", &value, &[lib, generated], &pn).value
     }
 
-    let cold = tempfile::tempdir().unwrap();
-    let reloc = tempfile::tempdir().unwrap();
+    let cold = tempfile::tempdir_in("/tmp").unwrap();
+    let reloc = tempfile::tempdir_in("/tmp").unwrap();
     let v_cold = normalized(cold.path());
     let v_reloc = normalized(reloc.path());
 
@@ -16377,7 +16377,7 @@ fn scrub_remap_from_prefixes_collapses_from_keeps_to() {
 
 #[test]
 fn normalize_direct_remap_normalizes_known_from_but_keeps_to() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
     let workspace = dir.path().join("workspace");
     std::fs::create_dir_all(&workspace).unwrap();
     let workspace = PathBuf::from(crate::path_normalizer::canonical_string(&workspace).unwrap());
@@ -16404,7 +16404,7 @@ fn normalize_direct_remap_normalizes_known_from_but_keeps_to() {
 #[test]
 fn key_matrix_direct_remap_path_prefix_is_keyed_portably_and_in_order() {
     let _lock = key_test_lock();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
     let source = dir.path().join("lib.rs");
     std::fs::write(&source, b"pub fn hello() {}").unwrap();
 

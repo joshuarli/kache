@@ -4696,7 +4696,7 @@ fn a_target_dir_no_build_has_created_yet_probes_its_nearest_existing_ancestor() 
 
 #[test]
 fn a_project_with_nothing_configured_probes_its_working_directory() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
     let project = dir.path().join("project");
     fs::create_dir_all(project.join("target")).unwrap();
     assert_eq!(
@@ -4894,7 +4894,7 @@ fn an_empty_target_dir_in_a_config_is_rejected() {
 
 #[test]
 fn a_config_without_a_build_table_is_skipped() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
     let project = dir.path().join("project");
     fs::create_dir_all(project.join(".cargo")).unwrap();
     fs::create_dir_all(project.join("target")).unwrap();
@@ -4918,7 +4918,7 @@ fn a_malformed_config_leaves_the_probe_unresolved() {
 
 #[test]
 fn a_package_outside_a_workspace_probes_its_own_target_dir() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
     let package = dir.path().join("package");
     let source = package.join("src");
     fs::create_dir_all(&source).unwrap();
