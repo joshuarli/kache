@@ -584,7 +584,7 @@ fn run_cached(real: &Path, argv: &[std::ffi::OsString]) -> Result<i32> {
     if !first.succeeded() || !out_dir_was_empty {
         first.replay();
         if first.succeeded() {
-            run.log_unrecorded("it ran over an existing OUT_DIR", first.compile_ms);
+            run.log_unrecorded("it ran over an existing OUT_DIR", first.compile_ms, None);
         }
         return Ok(first.exit_code());
     }
@@ -597,7 +597,7 @@ fn run_cached(real: &Path, argv: &[std::ffi::OsString]) -> Result<i32> {
     };
     if !error.is::<InputsChanged>() || !run.reruns_settle() {
         first.replay();
-        run.log_unrecorded(&format!("{error:#}"), first.compile_ms);
+        run.log_unrecorded(&format!("{error:#}"), first.compile_ms, Some(&error));
         return Ok(0);
     }
     // The script wrote into its own inputs, as a generator creating its data
@@ -616,7 +616,7 @@ fn run_cached(real: &Path, argv: &[std::ffi::OsString]) -> Result<i32> {
         if error.is::<InputsChanged>() {
             run.mark_unsettled();
         }
-        run.log_unrecorded(&format!("{error:#}"), second.compile_ms);
+        run.log_unrecorded(&format!("{error:#}"), second.compile_ms, Some(&error));
     }
     Ok(0)
 }
@@ -2043,7 +2043,7 @@ impl Run {
             "",
             "",
             compile_ms,
-        )?;
+        ).map_err(|error| error.context(PublicationFailure))?;
         let store_ms = store_start.elapsed().as_millis() as u64;
         self.record_prediction(&prediction)?;
         self.log(
@@ -2087,22 +2087,31 @@ impl Run {
                 .lookup_ms(lookup_ms)
                 .restore_ms(restore_ms)
                 .store_ms(store_ms)
-                .store_put(put),
+                .store_put(put)
+                .publication_succeeded(result == EventResult::Miss),
         );
     }
 
     /// A run that executed but was not stored is a passthrough, so reports
     /// count it as uncached rather than losing it.
-    fn log_unrecorded(&self, why: &str, compile_ms: u64) {
+    fn log_unrecorded(&self, why: &str, compile_ms: u64, error: Option<&anyhow::Error>) {
         log::debug!("build-script result not recorded: {why}");
         let root = crate::wrapper::build_script_event_root(
             &self.environment.out_dir,
             &self.environment.manifest_dir,
         );
         let elapsed_ms = self.start.elapsed().as_millis() as u64;
+        let mut put = StorePutResult::default();
+        let mut store_error = String::new();
+        if let Some(error) = error.filter(|error| error.downcast_ref::<PublicationFailure>().is_some()) {
+            put.retries = kache_store::put_error_retries(error);
+            store_error = crate::wrapper::store_error_for_event(error);
+        }
         crate::wrapper::log_event(
             &self.config,
             EventInputs::new(&root, CRATE_NAME, EventResult::Passthrough, elapsed_ms)
+                .store_put(put)
+                .store_error(store_error)
                 .compile_time_ms(compile_ms)
                 .package(package_name())
                 .passthrough_reason(unrecorded_reason(why)),
@@ -2112,6 +2121,15 @@ impl Run {
 
 fn package_name() -> String {
     std::env::var("CARGO_PKG_NAME").unwrap_or_default()
+}
+
+#[derive(Debug)]
+struct PublicationFailure;
+
+impl std::fmt::Display for PublicationFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("build script publication failed")
+    }
 }
 
 fn unrecorded_reason(why: &str) -> String {
@@ -3681,6 +3699,32 @@ mod tests {
         assert!(written_before(1));
         assert!(written_before(16), "a default Windows tick");
         assert!(!written_before(1_000));
+    }
+
+    #[test]
+    fn build_script_publication_failure_is_counted_as_a_passthrough() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::test_support::test_config(dir.path().join("cache"));
+        let run = Run {
+            store: Store::open(&config).unwrap(),
+            config: config.clone(),
+            binary_hash: "aaaa".to_string(),
+            environment: checkout_environment(&dir.path().join("target"), &dir.path().join("cargo")),
+            start: std::time::Instant::now(),
+        };
+        let output = dir.path().join("output.o");
+        std::fs::write(&output, b"output").unwrap();
+        kache_store::set_put_fault(kache_store::PutStage::Index, 6);
+        let error = run.store.put_with_compile_time_independent("build-script-key", CRATE_NAME, &[], &[], "target", "dev", &[(output, "output.o".into())], "", "", 1).unwrap_err().context(PublicationFailure);
+        run.log_unrecorded(&format!("{error:#}"), 1, Some(&error));
+        let events = crate::events::read_events(&config.event_log_path()).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].result, EventResult::Passthrough);
+        assert!(!events[0].store_error.is_empty());
+        assert_eq!(events[0].store_retries, 5);
+        let stats = crate::events::compute_stats(&events);
+        assert_eq!(stats.passthrough_store_failures, 1);
+        assert_eq!(stats.store_retries, 5);
     }
 
     #[test]

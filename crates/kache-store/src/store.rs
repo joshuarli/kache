@@ -18,6 +18,56 @@ pub struct StorePutResult {
     pub output_blobs: u32,
     pub duplicate_blobs: u32,
     pub new_blobs: u32,
+    pub retries: u32,
+}
+
+#[derive(Debug)]
+struct PutRetries(u32);
+
+impl std::fmt::Display for PutRetries {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "publication failed after {} retries", self.0)
+    }
+}
+
+fn annotate_put_error(error: anyhow::Error, retries: u32) -> anyhow::Error {
+    if retries == 0 { error } else { error.context(PutRetries(retries)) }
+}
+
+pub fn put_error_retries(error: &anyhow::Error) -> u32 {
+    error.downcast_ref::<PutRetries>().map_or(0, |retries| retries.0)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PutStage { Staging, Blob, BeforeMetadata, Metadata, Index, Commit, CommitRollback, CommitForeign, CommitSucceeded, CleanupCommit }
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static PUT_FAULT: std::cell::Cell<Option<(PutStage, u32)>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    static PUT_BEGIN_HOOK: std::cell::RefCell<Option<Box<dyn FnMut()>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_put_fault(stage: PutStage, failures: u32) {
+    PUT_FAULT.with(|fault| fault.set(Some((stage, failures))));
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn inject_put_fault(stage: PutStage) -> Result<()> {
+    PUT_FAULT.with(|fault| {
+        if let Some((target, remaining)) = fault.get() && target == stage && remaining > 0 {
+            fault.set(Some((target, remaining - 1)));
+            return Err(SqlError::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY), None,
+            ).into());
+        }
+        Ok(())
+    })
 }
 
 /// An entry whose remote bytes and declared artifact hashes were verified in
@@ -3038,7 +3088,11 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
                     std::thread::sleep(sqlite_open_retry_delay(attempt));
                     attempt += 1;
                 }
-                result => return result,
+                Ok(mut result) => {
+                    result.retries = attempt - 1;
+                    return Ok(result);
+                }
+                Err(error) => return Err(annotate_put_error(error, attempt - 1)),
             }
         }
     }
@@ -3110,6 +3164,11 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
                 source_hardlink_allowed::<P>(allow_source_hardlinks, store_name, executable);
 
             let (staged, ingest) = self.stage_blob_from_source(source_path, use_source_hardlink)?;
+            #[cfg(any(test, feature = "test-support"))]
+            if let Err(error) = inject_put_fault(PutStage::Staging) {
+                Self::discard_staged_blob(&staged);
+                return Err(error);
+            }
             let staged_meta = match fs::metadata(&staged) {
                 Ok(meta) => meta,
                 Err(e) => {
@@ -3136,6 +3195,8 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
             }
 
             self.publish_staged_blob(&staged, ingest, &hash, size)?;
+            #[cfg(any(test, feature = "test-support"))]
+            inject_put_fault(PutStage::Blob)?;
 
             cached_files.push(CachedFile {
                 name: store_name.clone(),
@@ -3193,7 +3254,9 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
         // its refcounts until doctor or an index rebuild.
         let crate_type_str = crate_types.join(",");
         let num_features = features.len() as i64;
-        let tx = self.db.unchecked_transaction()?;
+        let tx = self.db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        #[cfg(test)]
+        PUT_BEGIN_HOOK.with(|hook| { if let Some(hook) = hook.borrow_mut().as_mut() { hook(); } });
         // A prior generation of this cache_key may still hold blob
         // references, most commonly a stranded row whose removal was
         // refused (#276) and that this put is about to overwrite via
@@ -3204,6 +3267,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
         // backfill hasn't materialized yet still slip through (there is
         // nothing to decrement by); those remain `doctor --repair` /
         // reconcile territory.
+        tx.execute_batch("SAVEPOINT put_attempt")?;
         release_entry_blob_refs(&tx, cache_key)?;
         for (file, (source, use_source_hardlink)) in meta.files.iter().zip(sources.iter()) {
             let inserted = tx.execute(
@@ -3236,9 +3300,24 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
         // partially written meta.json, and the rename's parent-directory
         // fsync makes the new name durable alongside the contents.
         let metadata_hash = compute_metadata_hash(&meta);
+        let previous_metadata = match fs::read(&meta_path) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        let previous_hash: Option<Option<String>> = tx.query_row(
+            "SELECT metadata_hash FROM entries WHERE cache_key = ?1", params![cache_key], |row| row.get(0),
+        ).optional()?;
         fs::create_dir_all(&entry_dir).context("creating entry directory")?;
+        let mut metadata_published = false;
+        let publication = (|| -> Result<()> {
+        #[cfg(any(test, feature = "test-support"))]
+        inject_put_fault(PutStage::BeforeMetadata).context("writing entry metadata")?;
         crate::atomic::atomic_replace_deferrable(&meta_path, meta_json.as_bytes(), false)
             .context("writing entry metadata")?;
+        metadata_published = true;
+        #[cfg(any(test, feature = "test-support"))]
+        inject_put_fault(PutStage::Metadata)?;
         tx.execute(
             "INSERT OR REPLACE INTO entries (cache_key, crate_name, crate_type, profile, num_features, size, content_hash, metadata_hash, compile_time_ms, key_schema, committed, durable, compile_time_backfilled) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, ?11, 1)",
             params![
@@ -3255,7 +3334,104 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
                 false
             ],
         )?;
-        tx.commit()?;
+        #[cfg(any(test, feature = "test-support"))]
+        inject_put_fault(PutStage::Index)?;
+        #[cfg(any(test, feature = "test-support"))]
+        inject_put_fault(PutStage::Commit)?;
+        #[cfg(any(test, feature = "test-support"))]
+        if let Err(error) = inject_put_fault(PutStage::CommitRollback) {
+            tx.execute_batch("ROLLBACK")?;
+            return Err(error);
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        if let Err(error) = inject_put_fault(PutStage::CommitForeign) {
+            tx.execute_batch("ROLLBACK")?;
+            if let Some(bytes) = &previous_metadata {
+                crate::atomic::atomic_replace_deferrable(&meta_path, bytes, false)?;
+            }
+            return Err(error);
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        if let Err(error) = inject_put_fault(PutStage::CommitSucceeded) {
+            tx.execute_batch("COMMIT")?;
+            return Err(error);
+        }
+        tx.execute_batch("COMMIT")?;
+        Ok(())
+        })();
+        if let Err(error) = publication {
+            let cleanup = (|| -> Result<bool> {
+                let rolled_back = tx.is_autocommit();
+                if rolled_back {
+                    tx.execute_batch("BEGIN IMMEDIATE")?;
+                    let indexed: Option<Option<String>> = tx.query_row(
+                        "SELECT metadata_hash FROM entries WHERE cache_key = ?1",
+                        params![cache_key],
+                        |row| row.get(0),
+                    ).optional()?;
+                    let on_disk = match fs::read(&meta_path) {
+                        Ok(bytes) => Some(bytes),
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                        Err(error) => return Err(error.into()),
+                    };
+                    let ours = on_disk.as_deref() == Some(meta_json.as_bytes());
+                    if ours && indexed.flatten().as_deref() == Some(metadata_hash.as_str()) {
+                        tx.execute_batch("COMMIT")?;
+                        return Ok(true);
+                    }
+                    if !ours {
+                        tx.execute_batch("COMMIT")?;
+                        return Ok(false);
+                    }
+                } else {
+                    tx.execute_batch("ROLLBACK TO put_attempt; RELEASE put_attempt")?;
+                    let on_disk = match fs::read(&meta_path) {
+                        Ok(bytes) => Some(bytes),
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                        Err(error) => return Err(error.into()),
+                    };
+                    if !metadata_published || on_disk.as_deref() != Some(meta_json.as_bytes()) {
+                        tx.execute_batch("COMMIT")?;
+                        return Ok(false);
+                    }
+                }
+                release_entry_blob_refs(&tx, cache_key)?;
+                tx.execute("DELETE FROM entries WHERE cache_key = ?1", params![cache_key])?;
+                match fs::remove_file(&meta_path) {
+                    Ok(()) => {}
+                    Err(cleanup) if cleanup.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(cleanup) => return Err(cleanup.into()),
+                }
+                let commit = (|| -> Result<()> {
+                    #[cfg(any(test, feature = "test-support"))]
+                    inject_put_fault(PutStage::CleanupCommit)?;
+                    tx.execute_batch("COMMIT")?;
+                    Ok(())
+                })();
+                if let Err(commit_error) = commit {
+                    if !tx.is_autocommit() {
+                        tx.execute_batch("ROLLBACK")?;
+                    }
+                    tx.execute_batch("BEGIN IMMEDIATE")?;
+                    let current_hash: Option<Option<String>> = tx.query_row(
+                        "SELECT metadata_hash FROM entries WHERE cache_key = ?1", params![cache_key], |row| row.get(0),
+                    ).optional()?;
+                    if current_hash == previous_hash && current_hash.is_some() && !meta_path.exists()
+                        && let Some(bytes) = &previous_metadata
+                    {
+                        crate::atomic::atomic_replace_deferrable(&meta_path, bytes, false)?;
+                    }
+                    tx.execute_batch("COMMIT")?;
+                    return Err(commit_error);
+                }
+                Ok(false)
+            })();
+            match cleanup {
+                Ok(true) => {}
+                Ok(false) => return Err(error),
+                Err(cleanup) => return Err(error.context(format!("removing uncommitted metadata failed: {cleanup:#}"))),
+            }
+        }
 
         // Both ingest phases may hardlink a compiler output to the immutable
         // blob and mark the shared inode read-only, changing ctime. Seed only

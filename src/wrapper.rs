@@ -1694,6 +1694,8 @@ fn run_cc_with_store(
     let store_start = std::time::Instant::now();
     let mut store_put = StorePutResult::default();
     let mut store_error = String::new();
+    let mut publication_identity = None;
+    let mut publication_succeeded = false;
     let clean = should_store_cc_result(result.exit_code, !result.artifacts.is_empty());
     let store_candidate = cc_store_candidate(clean, inputs_changed, peer_committed);
     let memo_publishable = cc_memo_publishable(clean, inputs_changed, || {
@@ -1789,7 +1791,7 @@ fn run_cc_with_store(
                         ),
                         memo: handoff_memo,
                     };
-                    match hand_off_cc_store(config, store, &mut _build_lock, handoff) {
+                    match hand_off_cc_store(config, store, &mut _build_lock, &mut publication_identity, handoff) {
                         CcHandoffOutcome::Accepted => {
                             compiler.discard_preprocess_memo();
                             return Ok(result.exit_code);
@@ -1822,9 +1824,11 @@ fn run_cc_with_store(
                 match put {
                     Ok(result) => {
                         store_put = result;
+                        publication_succeeded = true;
                         flush_or_hand_off_durability(config, store, &cache_key);
                     }
                     Err(e) => {
+                        store_put.retries = kache_store::put_error_retries(&e);
                         store_error = store_error_for_event(&e);
                         log::warn!(
                             "failed to store cc cache entry for {}: {}",
@@ -1857,7 +1861,15 @@ fn run_cc_with_store(
 
     let elapsed = start.elapsed().as_millis() as u64;
     let size = result.artifacts.total_size();
-    let event_result = event_result_for_store_admission(store_candidate, admitted, store_put);
+    let event_result = if result.exit_code != 0 {
+        EventResult::Error
+    } else if peer_committed {
+        EventResult::Miss
+    } else if !store_candidate || !memo_publishable {
+        EventResult::Passthrough
+    } else {
+        event_result_for_store_admission(store_candidate, admitted, store_put)
+    };
     log_event(
         config,
         EventInputs::new(event_root, crate_name, event_result, elapsed)
@@ -1869,8 +1881,12 @@ fn run_cc_with_store(
             .store_ms(store_ms)
             .store_put(store_put)
             .store_error(store_error)
+            .publication_identity(publication_identity)
+            .publication_succeeded(publication_succeeded)
             .lookup_rejection(lookup_rejection)
-            .skip_reason(if event_result == EventResult::Skipped {
+            .skip_reason(if peer_committed {
+                "peer-already-committed"
+            } else if event_result == EventResult::Skipped {
                 "admission-threshold"
             } else {
                 ""
@@ -4057,6 +4073,7 @@ fn run_parsed_rustc(
     let store_start = std::time::Instant::now();
     let trace_store = crate::phase_trace::phase("store");
     let mut store_put = StorePutResult::default();
+    let mut publication_succeeded = false;
     let mut store_error = String::new();
     let put = store.put_with_compile_time(
         &cache_key,
@@ -4077,6 +4094,7 @@ fn run_parsed_rustc(
     match put {
         Ok(result) => {
             store_put = result;
+            publication_succeeded = true;
             if let Some(unit) = args.get_codegen_opt("metadata")
                 && let Err(e) = store.record_entry_unit(&cache_key, unit)
             {
@@ -4101,6 +4119,7 @@ fn run_parsed_rustc(
         // reason also rides the event, so `report` / `why-miss` can say the miss
         // is permanent rather than cold (#629).
         Err(e) => {
+            store_put.retries = kache_store::put_error_retries(&e);
             store_error = store_error_for_event(&e);
             log::warn!(
                 "failed to store cache entry for {}: {}",
@@ -4127,6 +4146,7 @@ fn run_parsed_rustc(
             .lookup_ms(lookup_ms)
             .store_ms(store_ms)
             .store_put(store_put)
+            .publication_succeeded(publication_succeeded)
             .store_error(store_error)
             .key_record(key_record),
     );
@@ -4190,6 +4210,7 @@ fn hand_off_cc_store(
     config: &Config,
     store: &Store,
     build_lock: &mut Option<KeyLock>,
+    publication_identity: &mut Option<(UtcTime, String)>,
     handoff: CcHandoff<'_>,
 ) -> CcHandoffOutcome {
     use crate::daemon_publish::{Handoff, PublishCcRequest};
@@ -4207,7 +4228,7 @@ fn hand_off_cc_store(
     };
     let elapsed = handoff.start.elapsed().as_millis() as u64;
     let trace_event = crate::phase_trace::phase("handoff_event");
-    let event = build_event_details(
+    let mut event = build_event_details(
         config,
         EventInputs::new(
             handoff.event_root,
@@ -4223,6 +4244,8 @@ fn hand_off_cc_store(
         .store_ms(handoff.store_start.elapsed().as_millis() as u64)
         .lookup_rejection(handoff.lookup_rejection.to_string()),
     );
+    static HANDOFF_EVENT_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    event.publication_id = format!("{}-{}", std::process::id(), HANDOFF_EVENT_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     drop(trace_event);
     let request = PublishCcRequest {
         client_epoch: crate::daemon::build_epoch(),
@@ -4251,6 +4274,7 @@ fn hand_off_cc_store(
             match reclaim_after_declined_handoff(store, handoff.cache_key, HANDOFF_HOLDER_WAIT) {
                 Ok(BuildClaim::Acquired(lock)) => {
                     *build_lock = Some(lock);
+                    *publication_identity = Some((request.event.ts, request.event.publication_id.clone()));
                     CcHandoffOutcome::Publish
                 }
                 Ok(BuildClaim::Committed(_)) | Ok(BuildClaim::Contended) => {
@@ -4274,6 +4298,7 @@ fn hand_off_cc_store(
                         "reclaiming {} after a declined hand-off failed: {error:#}; storing without a lock",
                         handoff.crate_name
                     );
+                    *publication_identity = Some((request.event.ts, request.event.publication_id.clone()));
                     CcHandoffOutcome::Publish
                 }
             }
@@ -7423,6 +7448,8 @@ pub(crate) struct EventInputs<'a> {
     restore_ms: u64,
     store_ms: u64,
     store_put: StorePutResult,
+    publication_identity: Option<(UtcTime, String)>,
+    publication_succeeded: bool,
     passthrough_reason: String,
     skip_reason: String,
     object_output: String,
@@ -7457,6 +7484,8 @@ impl<'a> EventInputs<'a> {
             restore_ms: 0,
             store_ms: 0,
             store_put: StorePutResult::default(),
+            publication_identity: None,
+            publication_succeeded: false,
             passthrough_reason: String::new(),
             skip_reason: String::new(),
             object_output: String::new(),
@@ -7548,6 +7577,16 @@ impl<'a> EventInputs<'a> {
         self
     }
 
+    pub(crate) fn publication_succeeded(mut self, succeeded: bool) -> Self {
+        self.publication_succeeded = succeeded;
+        self
+    }
+
+    fn publication_identity(mut self, identity: Option<(UtcTime, String)>) -> Self {
+        self.publication_identity = identity;
+        self
+    }
+
     pub(crate) fn store_put(mut self, store_put: StorePutResult) -> Self {
         self.store_put = store_put;
         self
@@ -7555,7 +7594,7 @@ impl<'a> EventInputs<'a> {
 
     /// Why `Store::put` failed, so the compile is recorded as the
     /// *repeating* miss it is (kunobi-ninja/kache#629).
-    fn store_error(mut self, store_error: String) -> Self {
+    pub(crate) fn store_error(mut self, store_error: String) -> Self {
         self.store_error = store_error;
         self
     }
@@ -7715,6 +7754,8 @@ pub(crate) fn build_event_details(config: &Config, inputs: EventInputs<'_>) -> B
         restore_ms,
         store_ms,
         store_put,
+        publication_identity,
+        publication_succeeded,
         passthrough_reason,
         skip_reason,
         object_output,
@@ -7775,8 +7816,9 @@ pub(crate) fn build_event_details(config: &Config, inputs: EventInputs<'_>) -> B
     };
     let key_diff = explain_miss_diff(config, root, crate_name, result, cache_key, &key_fields);
     let miss_reason = events::MissReason::classify(&passthrough_reason);
+    let (publication_ts, publication_id) = publication_identity.unwrap_or_else(|| (UtcTime::now(), String::new()));
     BuildEvent {
-        ts: UtcTime::now(),
+        ts: publication_ts,
         crate_name: crate_name.to_string(),
         root: root.to_string(),
         version: crate::VERSION.to_string(),
@@ -7790,7 +7832,7 @@ pub(crate) fn build_event_details(config: &Config, inputs: EventInputs<'_>) -> B
             .then(|| cache_key.to_string()),
         rebuilt_path: rebuilt.primary,
         rebuilt_paths: rebuilt.paths,
-        schema: 26,
+        schema: 28,
         demands: crate::demand::take(),
         session_id,
         key_ms,
@@ -7837,6 +7879,10 @@ pub(crate) fn build_event_details(config: &Config, inputs: EventInputs<'_>) -> B
         object_output,
         package,
         store_error,
+        store_retries: store_put.retries,
+        publication_update: false,
+        publication_succeeded,
+        publication_id,
         store_handed_off: store_put.output_blobs != 0
             && INVOCATION_SETTINGS.with(|slot| {
                 slot.borrow()

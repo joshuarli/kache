@@ -14806,3 +14806,279 @@ fn a_put_that_loses_the_write_lock_retries_instead_of_dropping_the_entry() {
     release.join().unwrap();
     assert!(store.get("contended").unwrap().is_some());
 }
+
+fn publication_fault_recovery(stage: PutStage) {
+    let dir = tempfile::tempdir().unwrap();
+    let config = test_config(dir.path());
+    let store = Store::open(&config).unwrap();
+    let output = dir.path().join("output.o");
+    fs::write(&output, b"publication output").unwrap();
+    let files = [(output, "output.o".to_string())];
+    let put = || store.put("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "test", &[], &[], "target", "dev", &files, "", "");
+    PUT_FAULT.with(|fault| fault.set(Some((stage, STORE_OPEN_MAX_ATTEMPTS))));
+    let error = put().unwrap_err();
+    assert_eq!(put_error_retries(&error), STORE_OPEN_MAX_ATTEMPTS - 1);
+    assert!(store.get("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap().is_none());
+    store.sweep_stranded_entries(Duration::ZERO, usize::MAX).unwrap();
+    assert!(store.get("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap().is_none());
+    assert_eq!(store.db.query_row("SELECT count(*) FROM entries", [], |row| row.get::<_, u32>(0)).unwrap(), 0);
+    assert_eq!(store.db.query_row("SELECT count(*) FROM blobs", [], |row| row.get::<_, u32>(0)).unwrap(), 0);
+    PUT_FAULT.with(|fault| fault.set(Some((stage, 2))));
+    let result = put().unwrap();
+    assert_eq!(result.retries, 2);
+    let meta = store.get("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap().unwrap();
+    assert_eq!(fs::read(store.blob_path(&meta.files[0].hash)).unwrap(), b"publication output");
+    assert_eq!(blob_refcount(&store, &meta.files[0].hash), Some(1));
+    assert_eq!(store.blob_index_drift().unwrap(), BlobIndexDrift::default());
+    PUT_FAULT.with(|fault| fault.set(None));
+}
+
+#[test]
+fn publication_retry_after_staging() { publication_fault_recovery(PutStage::Staging); }
+#[test]
+fn publication_retry_after_blob_install() { publication_fault_recovery(PutStage::Blob); }
+#[test]
+fn publication_retry_after_metadata() { publication_fault_recovery(PutStage::Metadata); }
+#[test]
+fn publication_retry_after_index() { publication_fault_recovery(PutStage::Index); }
+#[test]
+fn publication_retry_after_commit_error() { publication_fault_recovery(PutStage::Commit); }
+#[test]
+fn publication_retry_after_commit_rollback() { publication_fault_recovery(PutStage::CommitRollback); }
+
+fn assert_publication_acquires_writer_lock(config: &Config, dir: &Path) {
+    let output = dir.join("lock-output.o");
+    fs::write(&output, b"lock test").unwrap();
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let config_for_thread = config.clone();
+    let worker = std::thread::spawn(move || {
+        let store = Store::open(&config_for_thread).unwrap();
+        PUT_BEGIN_HOOK.with(|hook| *hook.borrow_mut() = Some(Box::new(move || {
+            entered_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+        })));
+        store.put_with_compile_time_independent("lock-key", "test", &[], &[], "target", "dev", &[(output, "output.o".into())], "", "", 0).unwrap();
+    });
+    entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let competing = rusqlite::Connection::open(config.index_db_path()).unwrap();
+    competing.busy_timeout(Duration::ZERO).unwrap();
+    let attempt = competing.execute_batch("BEGIN IMMEDIATE");
+    if attempt.is_ok() { competing.execute_batch("ROLLBACK").unwrap(); }
+    release_tx.send(()).unwrap();
+    worker.join().unwrap();
+    assert!(matches!(attempt, Err(SqlError::SqliteFailure(code, _)) if code.code == ErrorCode::DatabaseBusy));
+}
+
+fn concurrent_publication(same_key: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let config = test_config(dir.path());
+    drop(Store::open(&config).unwrap());
+    if same_key { assert_publication_acquires_writer_lock(&config, dir.path()); }
+    let output = dir.path().join("output.o");
+    fs::write(&output, b"shared content").unwrap();
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+    std::thread::scope(|scope| {
+        for i in 0..8 {
+            let config = &config;
+            let output = &output;
+            let barrier = barrier.clone();
+            scope.spawn(move || {
+                let store = Store::open(config).unwrap();
+                barrier.wait();
+                let key = if same_key { "shared".to_string() } else { format!("key-{i}") };
+                store.put_with_compile_time_independent(&key, "test", &[], &[], "target", "dev", &[(output.clone(), "output.o".into())], "", "", 0).unwrap();
+            });
+        }
+    });
+    let store = Store::open(&config).unwrap();
+    for i in 0..if same_key { 1 } else { 8 } {
+        let key = if same_key { "shared".to_string() } else { format!("key-{i}") };
+        let meta = store.get(&key).unwrap().unwrap();
+        assert_eq!(fs::read(store.blob_path(&meta.files[0].hash)).unwrap(), b"shared content");
+        assert_eq!(blob_refcount(&store, &meta.files[0].hash), Some(if same_key { 1 } else { 8 }));
+    }
+    assert_eq!(store.blob_index_drift().unwrap(), BlobIndexDrift::default());
+}
+
+#[test]
+fn concurrent_same_key_puts_preserve_consistency() { concurrent_publication(true); }
+#[test]
+fn concurrent_different_key_puts_preserve_consistency() { concurrent_publication(false); }
+
+fn failed_replacement_cannot_be_adopted_by_index_rebuild(stage: PutStage) {
+    let dir = tempfile::tempdir().unwrap();
+    let config = test_config(dir.path());
+    let store = Store::open(&config).unwrap();
+    let key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let old = dir.path().join("old.o");
+    let new = dir.path().join("new.o");
+    fs::write(&old, b"old content").unwrap();
+    fs::write(&new, b"new content").unwrap();
+    store.put_with_compile_time_independent(key, "old", &[], &[], "target", "dev", &[(old, "output.o".into())], "", "", 0).unwrap();
+    PUT_FAULT.with(|fault| fault.set(Some((stage, STORE_OPEN_MAX_ATTEMPTS))));
+    assert!(store.put_with_compile_time_independent(key, "new", &[], &[], "target", "dev", &[(new.clone(), "output.o".into())], "", "", 0).is_err());
+    assert!(!store.contains(key));
+    assert_eq!(store.blob_index_drift().unwrap(), BlobIndexDrift::default());
+    store.db.execute_batch("DELETE FROM entry_blobs; DELETE FROM entries; DELETE FROM blobs;").unwrap();
+    store.rebuild_index_from_store().unwrap();
+    assert!(store.get(key).unwrap().is_none());
+    assert_eq!(store.blob_index_drift().unwrap(), BlobIndexDrift::default());
+    PUT_FAULT.with(|fault| fault.set(None));
+    store.put_with_compile_time_independent(key, "new", &[], &[], "target", "dev", &[(new, "output.o".into())], "", "", 0).unwrap();
+    let meta = store.get(key).unwrap().unwrap();
+    assert_eq!(fs::read(store.blob_path(&meta.files[0].hash)).unwrap(), b"new content");
+    assert_eq!(blob_refcount(&store, &meta.files[0].hash), Some(1));
+}
+
+#[test]
+fn failed_metadata_replacement_cannot_be_adopted_by_index_rebuild() {
+    failed_replacement_cannot_be_adopted_by_index_rebuild(PutStage::Metadata);
+}
+
+#[test]
+fn failed_rolled_back_replacement_cannot_be_adopted_by_index_rebuild() {
+    failed_replacement_cannot_be_adopted_by_index_rebuild(PutStage::CommitRollback);
+}
+
+#[test]
+fn failed_put_marks_monitored_connection_unusable() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = test_config(dir.path());
+    let store = Store::open(&config).unwrap();
+    store.reuse_stamp().unwrap();
+    store.db.execute_batch("CREATE TRIGGER reject_publication BEFORE INSERT ON entries BEGIN SELECT RAISE(ABORT, 'publication rejected'); END;").unwrap();
+    let output = dir.path().join("output.o");
+    fs::write(&output, b"output").unwrap();
+    assert!(store.put_with_compile_time_independent("key", "unit", &[], &[], "target", "dev", &[(output, "output.o".into())], "", "", 0).is_err());
+    store.db.execute_batch("DROP TRIGGER reject_publication").unwrap();
+    assert!(store.reuse_stamp().is_err());
+}
+
+#[test]
+fn failed_metadata_temp_write_preserves_prior_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = test_config(dir.path());
+    let store = Store::open(&config).unwrap();
+    let old = dir.path().join("old.o");
+    let new = dir.path().join("new.o");
+    fs::write(&old, b"old").unwrap();
+    fs::write(&new, b"new").unwrap();
+    let put = |file: PathBuf| store.put_with_compile_time_independent("key", "unit", &[], &[], "target", "dev", &[(file, "output.o".into())], "", "", 0);
+    put(old).unwrap();
+    set_put_fault(PutStage::BeforeMetadata, STORE_OPEN_MAX_ATTEMPTS);
+    assert!(put(new).is_err());
+    let meta = store.get("key").unwrap().unwrap();
+    assert_eq!(fs::read(store.blob_path(&meta.files[0].hash)).unwrap(), b"old");
+    assert_eq!(blob_refcount(&store, &meta.files[0].hash), Some(1));
+    assert_eq!(store.blob_index_drift().unwrap(), BlobIndexDrift::default());
+}
+
+#[test]
+fn identical_metadata_temp_write_failure_preserves_prior_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = test_config(dir.path());
+    let store = Store::open(&config).unwrap();
+    let output = dir.path().join("output.o");
+    fs::write(&output, b"same").unwrap();
+    let put = || store.put_with_compile_time_independent("key", "unit", &[], &[], "target", "dev", &[(output.clone(), "output.o".into())], "", "", 0);
+    put().unwrap();
+    set_put_fault(PutStage::BeforeMetadata, STORE_OPEN_MAX_ATTEMPTS);
+    assert!(put().is_err());
+    let meta = store.get("key").unwrap().unwrap();
+    assert_eq!(fs::read(store.blob_path(&meta.files[0].hash)).unwrap(), b"same");
+    assert_eq!(blob_refcount(&store, &meta.files[0].hash), Some(1));
+}
+
+#[test]
+fn deferred_constraint_commit_failure_is_not_published() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = test_config(dir.path());
+    let store = Store::open(&config).unwrap();
+    store.db.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE put_parent(id INTEGER PRIMARY KEY); CREATE TABLE put_child(id INTEGER REFERENCES put_parent(id) DEFERRABLE INITIALLY DEFERRED); CREATE TRIGGER reject_at_commit AFTER INSERT ON entries BEGIN INSERT INTO put_child VALUES (17); END;").unwrap();
+    let output = dir.path().join("output.o");
+    fs::write(&output, b"result").unwrap();
+    let key = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+    let put = || store.put_with_compile_time_independent(key, "unit", &[], &[], "target", "dev", &[(output.clone(), "output.o".into())], "", "", 0);
+    let error = put().unwrap_err();
+    assert!(format!("{error:#}").contains("FOREIGN KEY"));
+    assert!(store.get(key).unwrap().is_none());
+    store.sweep_stranded_entries(Duration::ZERO, usize::MAX).unwrap();
+    assert!(store.get(key).unwrap().is_none());
+    assert_eq!(store.blob_index_drift().unwrap(), BlobIndexDrift::default());
+    store.db.execute_batch("DROP TRIGGER reject_at_commit").unwrap();
+    put().unwrap();
+    let meta = store.get(key).unwrap().unwrap();
+    assert_eq!(fs::read(store.blob_path(&meta.files[0].hash)).unwrap(), b"result");
+}
+
+#[test]
+fn cleanup_commit_failure_restores_the_prior_generation() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = test_config(dir.path());
+    let store = Store::open(&config).unwrap();
+    let old = dir.path().join("old.o");
+    let new = dir.path().join("new.o");
+    fs::write(&old, b"old").unwrap();
+    fs::write(&new, b"new").unwrap();
+    let put = |file: PathBuf| store.put_with_compile_time_independent("key", "unit", &[], &[], "target", "dev", &[(file, "output.o".into())], "", "", 0);
+    put(old).unwrap();
+    store.db.execute_batch("CREATE TRIGGER reject_publication BEFORE INSERT ON entries BEGIN SELECT RAISE(ABORT, 'publication rejected'); END;").unwrap();
+    set_put_fault(PutStage::CleanupCommit, 1);
+    assert!(put(new).is_err());
+    store.db.execute_batch("DROP TRIGGER reject_publication").unwrap();
+    let meta = store.get("key").unwrap().unwrap();
+    assert_eq!(fs::read(store.blob_path(&meta.files[0].hash)).unwrap(), b"old");
+    assert_eq!(blob_refcount(&store, &meta.files[0].hash), Some(1));
+    assert_eq!(store.blob_index_drift().unwrap(), BlobIndexDrift::default());
+}
+
+#[test]
+fn rolled_back_commit_does_not_remove_a_foreign_generation() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = test_config(dir.path());
+    let store = Store::open(&config).unwrap();
+    let old = dir.path().join("old.o");
+    let new = dir.path().join("new.o");
+    fs::write(&old, b"old").unwrap();
+    fs::write(&new, b"new").unwrap();
+    let put = |file: PathBuf| store.put_with_compile_time_independent("key", "unit", &[], &[], "target", "dev", &[(file, "output.o".into())], "", "", 0);
+    put(old).unwrap();
+    set_put_fault(PutStage::CommitForeign, STORE_OPEN_MAX_ATTEMPTS);
+    assert!(put(new).is_err());
+    let meta = store.get("key").unwrap().unwrap();
+    assert_eq!(fs::read(store.blob_path(&meta.files[0].hash)).unwrap(), b"old");
+    assert_eq!(blob_refcount(&store, &meta.files[0].hash), Some(1));
+}
+
+#[test]
+fn committed_generation_wins_over_commit_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = test_config(dir.path());
+    let store = Store::open(&config).unwrap();
+    let output = dir.path().join("output.o");
+    fs::write(&output, b"committed").unwrap();
+    set_put_fault(PutStage::CommitSucceeded, 1);
+    let result = store.put_with_compile_time_independent("key", "unit", &[], &[], "target", "dev", &[(output, "output.o".into())], "", "", 0).unwrap();
+    assert_eq!(result.retries, 0);
+    let meta = store.get("key").unwrap().unwrap();
+    assert_eq!(fs::read(store.blob_path(&meta.files[0].hash)).unwrap(), b"committed");
+    assert_eq!(blob_refcount(&store, &meta.files[0].hash), Some(1));
+}
+
+#[test]
+fn publication_error_renders_each_cause_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = test_config(dir.path());
+    let store = Store::open(&config).unwrap();
+    let output = dir.path().join("output.o");
+    fs::write(&output, b"output").unwrap();
+    set_put_fault(PutStage::BeforeMetadata, STORE_OPEN_MAX_ATTEMPTS);
+    let error = store.put_with_compile_time_independent("key", "unit", &[], &[], "target", "dev", &[(output, "output.o".into())], "", "", 0).unwrap_err();
+    let text = format!("{error:#}");
+    assert_eq!(text.matches("writing entry metadata").count(), 1, "{text}");
+    assert_eq!(put_error_retries(&error), 5);
+    let nested = anyhow::anyhow!("disk full").context("writing entry metadata");
+    let nested = annotate_put_error(nested, 5);
+    assert_eq!(format!("{nested:#}"), "publication failed after 5 retries: writing entry metadata: disk full");
+}

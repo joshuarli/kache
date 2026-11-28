@@ -1655,6 +1655,10 @@ fn zero_event_stats() -> daemon::EventStatsResponse {
         store_output_blobs: 0,
         store_duplicate_blobs: 0,
         store_new_blobs: 0,
+        store_failures: 0,
+        store_retries: 0,
+        passthroughs: 0,
+        skipped: 0,
     }
 }
 
@@ -3562,6 +3566,10 @@ fn build_event(
         passthrough_reason: String::new(),
         skip_reason: String::new(),
         store_error: String::new(),
+            store_retries: 0,
+            publication_update: false,
+            publication_succeeded: false,
+            publication_id: String::new(),
         store_handed_off: false,
         daemon_store_ms: 0,
         lookup_rejection: String::new(),
@@ -5140,4 +5148,19 @@ fn native_linker_check_reports_the_linker_cc_runs() {
         check.detail,
         format!("{} (LLD 22.1.8)", bin.join("ld.alt").display())
     );
+}
+
+#[test]
+fn stats_eligible_total_includes_skipped_and_failed_invocations() {
+    let mut snapshot = StatsSnapshot::default();
+    snapshot.event_stats.local_hits = 1;
+    snapshot.event_stats.dups = 2;
+    snapshot.event_stats.misses = 3;
+    snapshot.event_stats.passthroughs = 4;
+    snapshot.event_stats.skipped = 5;
+    snapshot.event_stats.errors = 6;
+    let rows = build_rows(&snapshot);
+    let eligible = rows.iter().find(|row| row.0 == "Eligible").unwrap();
+    assert_eq!(eligible.1, "21");
+    assert_eq!(eligible.2, "5 skipped · 6 errors");
 }
