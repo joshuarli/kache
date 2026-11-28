@@ -8089,6 +8089,7 @@ fn cc_header_probe_scan_detail(
     text: &[u8],
     aliases: Option<&HashSet<String>>,
 ) -> std::result::Result<CcHeaderProbeScan, usize> {
+    // A trigraph may splice an otherwise invisible operator or alias.
     if let Some(at) = memchr::memmem::find(text, b"??/").or_else(|| memchr::memmem::find(text, b"??=")) {
         return Err(at);
     }
@@ -8121,6 +8122,8 @@ fn cc_header_probe_scan_detail(
                 scan_line(&line, &mut scan)?;
                 line.clear();
             }
+            // Do not discard a directive when its block comment spans lines.
+            // Keeping its tokens together can only add conservative uses.
             scanned_to = end;
             continue;
         }
