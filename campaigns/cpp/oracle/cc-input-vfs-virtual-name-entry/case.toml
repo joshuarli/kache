@@ -1,0 +1,28 @@
+summary = "a per-entry use-external-name: false overlay reads real/h.h but reports virt/h.h; editing only real/h.h must not serve the old object"
+cohort = "blocking"
+families = ["clang"]
+profiles = ["transparent", "reproducible"]
+outputs = ["u.o"]
+
+[[compile]]
+argv = ["{cc}", "-ivfsoverlay", "vfs.json", "-c", "u.c", "-o", "u.o"]
+source = "u.c"
+
+[[step]]
+name = "populate"
+reuse = "miss"
+
+[[step]]
+name = "restore"
+reuse = "any"
+action = [{ op = "delete-outputs" }]
+
+[[step]]
+name = "edit-physical-header"
+reuse = "miss"
+action = [{ op = "write", path = "real/h.h", content = "#define H 3\n", keep_mtime = true }, { op = "delete-outputs" }]
+
+[[step]]
+name = "revert-physical-header"
+reuse = "miss"
+action = [{ op = "write", path = "real/h.h", content = "#define H 2\n", keep_mtime = true }, { op = "delete-outputs" }]

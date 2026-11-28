@@ -3597,21 +3597,61 @@ fn preprocessed_input_hash(
 
 /// Digest of a Clang VFS overlay. The files it maps reach the read set under
 /// their external names, so the overlay's own bytes are what remains to key.
-/// An overlay that reports virtual names instead (`use-external-names`
-/// false) would put paths the key cannot read into that read set, so it
-/// refuses.
+/// That holds only when every entry reports external names, so the overlay
+/// must parse as JSON within a closed subset: known keys only, and
+/// `use-external-names` / `use-external-name` absent or JSON `true`. Anything
+/// else, including YAML spellings and fallthrough or redirect modes that
+/// change which physical file a lookup reaches, refuses.
 fn cc_vfs_overlay_digest(parsed: &CcArgs, overlay: &str) -> Result<String> {
     let resolved = parsed.invocation_env.resolve(Path::new(overlay)).context("resolving cc VFS overlay")?;
     let bytes = std::fs::read(&resolved).with_context(|| format!("reading cc VFS overlay {}", resolved.display()))?;
-    let text = String::from_utf8_lossy(&bytes);
-    anyhow::ensure!(
-        !text.split("use-external-names").skip(1).any(|rest| {
-            rest.trim_start_matches(|c: char| c == '\'' || c == '"' || c == ':' || c.is_whitespace())
-                .to_ascii_lowercase().starts_with("false")
-        }),
-        "cc VFS overlay reports virtual file names"
-    );
+    let root = deser_json::from_slice::<deser_value::Value>(&bytes)
+        .map_err(|_| anyhow::anyhow!("cc VFS overlay is not JSON the key can validate"))?;
+    cc_vfs_overlay_reports_external_names(&root)?;
     Ok(blake3::hash(&bytes).to_hex().to_string())
+}
+
+fn cc_vfs_overlay_reports_external_names(root: &deser_value::Value) -> Result<()> {
+    let map = root.as_map().context("cc VFS overlay is not an object")?;
+    for (key, value) in map.iter() {
+        match key.as_str() {
+            Some("version") => anyhow::ensure!(value.as_u64() == Some(0), "cc VFS overlay version is not 0"),
+            Some("case-sensitive" | "overlay-relative") => {
+                anyhow::ensure!(value.as_bool().is_some(), "cc VFS overlay flag is not a boolean");
+            }
+            Some("use-external-names") => {
+                anyhow::ensure!(value.as_bool() == Some(true), "cc VFS overlay reports virtual file names");
+            }
+            Some("roots") => {
+                let entries = value.as_seq().context("cc VFS overlay roots is not a list")?;
+                let mut pending: Vec<&deser_value::Value> = entries.iter().collect();
+                let mut visited = 0usize;
+                while let Some(entry) = pending.pop() {
+                    visited += 1;
+                    anyhow::ensure!(visited <= 100_000, "cc VFS overlay has too many entries to validate");
+                    let entry = entry.as_map().context("cc VFS overlay entry is not an object")?;
+                    for (key, value) in entry.iter() {
+                        match key.as_str() {
+                            Some("type") => anyhow::ensure!(
+                                matches!(value.as_str(), Some("file" | "directory" | "directory-remap")),
+                                "cc VFS overlay entry type is not modeled"
+                            ),
+                            Some("name" | "external-contents") => {
+                                anyhow::ensure!(value.is_str(), "cc VFS overlay path is not a string");
+                            }
+                            Some("use-external-name") => {
+                                anyhow::ensure!(value.as_bool() == Some(true), "cc VFS overlay reports virtual file names");
+                            }
+                            Some("contents") => pending.extend(value.as_seq().context("cc VFS overlay contents is not a list")?.iter()),
+                            _ => anyhow::bail!("cc VFS overlay entry has a key the key does not model"),
+                        }
+                    }
+                }
+            }
+            _ => anyhow::bail!("cc VFS overlay has a key the key does not model"),
+        }
+    }
+    Ok(())
 }
 
 /// Digest of the profile data a `-fprofile-use` compile reads, or `None`
@@ -10394,7 +10434,7 @@ impl CcCompiler {
         }
 
         for overlay in parsed.rest.windows(2).filter(|pair| pair[0] == "-ivfsoverlay").map(|pair| &pair[1]) {
-            hasher.update(b"cc_vfs_overlay:");
+            hasher.update(b"cc_vfs_overlay.v2:");
             hasher.update(cc_vfs_overlay_digest(parsed, overlay)?.as_bytes());
             hasher.update(b"\n");
         }

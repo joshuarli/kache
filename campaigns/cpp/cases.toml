@@ -312,6 +312,14 @@ ccache.suite = "ivfsoverlay.bash"
 status = "oracle"
 
 [[case]]
+id = "cc-input-vfs-virtual-name-entry"
+package = "CCP-02"
+summary = "a per-entry use-external-name: false overlay never serves a stale object"
+profiles = ["both"]
+compilers = ["clang"]
+status = "oracle"
+
+[[case]]
 id = "cc-flag-profile-dir"
 package = "CCP-05"
 summary = "coverage/profile generation directories and embedded gcda paths; restore notes and distinguish DIR/object changes"
