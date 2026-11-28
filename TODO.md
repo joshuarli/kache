@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 79
+Next: 83
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -10,6 +10,24 @@ Next: 79
 - **Fix with:** reference-parity
 - **Effort:** L
 - **Design:** [C/C++ parity](docs/roadmap.md#campaign-cc-parity)
+
+### KACH-80 · P1 · VFS overlay guard misses per-file use-external-name: false
+
+- **Area:** C/C++ correctness · cache key
+- **Where:** src/compiler/cc.rs (cc_vfs_overlay_digest)
+- **Problem:** The guard textually searches for the plural use-external-names key, but Clang also accepts a per-entry singular use-external-name: false. Clang 17 then reads real/h.h while its dep file names virt/h.h, so editing only real/h.h changes the object without changing the overlay bytes or the keyed read set: a stale hit (reported by an external review; raw-compiler behavior verified there, the kache stale-hit sequence not yet reproduced).
+- **Recommendation:** Reproduce populate, hit, physical-header edit, hit, revert through the public wrapper. Replace the text search with a bounded parse of the overlay that accepts only the already-supported subset (external names reported for every entry) and refuses anything else, covering global and per-entry settings, YAML boolean spellings, stacked overlays, path collisions and symlink retargets. Acceptance: the edit misses and the supported subset still hits.
+- **Fix with:** reference-parity
+- **Effort:** M
+
+### KACH-81 · P1 · GCC -fprofile-use digest keys the first operand and walks profile trees unbounded
+
+- **Area:** C/C++ correctness · cache key
+- **Where:** src/compiler/cc.rs (cc_profile_use_digest)
+- **Problem:** find_map selects the first -fprofile-use=DIR, but GCC uses the last (verified externally with GCC 14), so changing the effective profile leaves the key unchanged. Mixed bare and named forms are not ordered either. The directory walker follows directory symlinks through metadata() and bounds only regular files, so a symlink cycle of directories never terminates, and FIFOs or devices are read as files.
+- **Recommendation:** Apply GCC's last-wins precedence across bare and named forms (or refuse combinations whose precedence is not established), walk with symlink_metadata, refuse symlinked directories and non-regular files, and bound total entries visited. Acceptance: an end-to-end case that changes only the last profile directory misses; a directory-symlink cycle and a FIFO refuse promptly.
+- **Fix with:** reference-parity
+- **Effort:** S
 
 ### KACH-50 · P2 · Make workspace tests independent of checkout-local temporary roots and ambient KACHE_CACHE_DIR (was DSLP-88)
 
@@ -38,13 +56,13 @@ Next: 79
 - **Fix with:** reference-parity
 - **Effort:** M
 
-### KACH-79 · P3 · Chromium's last cc passthroughs: unresolvable probes, -mllvm, -mprefer-vector-width
+### KACH-82 · P2 · Prove store publication retries are safe and count failed publications
 
-- **Area:** C/C++ compatibility
-- **Where:** src/compiler/cc.rs (cc_resolve_read_set_probes, CC_FLAGS)
-- **Problem:** A warm Chromium 156 chrome build at 91ae65b passes 30 of 44,255 C/C++ compiles through: header availability probes the scanner cannot resolve from literal text in v8/src/parsing/parser-base.h and scanner-inl.h, the crubit support headers, a chromium_crates_io cxx header, Skia's GrGLUtil, device_signals and unrar's ulinks.cpp; and the unmodeled flags -mllvm (two compiles) and -mprefer-vector-width=512 (two).
-- **Recommendation:** Classify each probe shape the scanner rejects from those files and resolve the ones that are provably literal; key -mprefer-vector-width= raw and model the -mllvm options Chromium passes individually, refusing unknown ones. Acceptance: those compiles miss then hit with raw-identical objects.
-- **Fix with:** reference-parity
+- **Area:** Store reliability · concurrency
+- **Where:** crates/kache-store/src/store.rs (put retry from 8f2cc93), event log statistics
+- **Problem:** A Chromium -j32 build lost 69 entries to SQLite write-lock contention. 8f2cc93 retries the whole put, but the put spans staging, blob installation, metadata and index writes, and no test fails it at each boundary. Statistics do not separate failed publications from misses, so a hit rate cannot be reconciled from eligible invocations.
+- **Recommendation:** Inject failures deterministically after each publication stage and under concurrent same-key and different-key puts; prove retries are bounded and idempotent, refcounts and metadata stay consistent, a failed put is never counted or served as a hit, and the next invocation restores correct outputs. Record publication failures and retries as distinct events. Acceptance: these tests, and a high-concurrency workload whose eligible = hits + misses and whose misses reconcile with successful plus failed publications.
+- **Fix with:** root-cause
 - **Effort:** M
 
 ### KACH-22 · P3 · Changed-line mutation testing runs in no gate
@@ -252,6 +270,15 @@ Next: 79
 - **Problem:** Production unwrap and expect calls in benchmark and oracle paths can abort the harness rather than report an error, and block crate-wide checks for these operations.
 - **Recommendation:** Check each call's invariant, propagate recoverable failures, and adopt the applicable lint when the paths are covered.
 - **Fix with:** error-model
+- **Effort:** M
+
+### KACH-79 · P3 · Chromium's last cc passthroughs: unresolvable probes, -mllvm, -mprefer-vector-width
+
+- **Area:** C/C++ compatibility
+- **Where:** src/compiler/cc.rs (cc_resolve_read_set_probes, CC_FLAGS)
+- **Problem:** A warm Chromium 156 chrome build at 91ae65b passes 30 of 44,255 C/C++ compiles through: header availability probes the scanner cannot resolve from literal text in v8/src/parsing/parser-base.h and scanner-inl.h, the crubit support headers, a chromium_crates_io cxx header, Skia's GrGLUtil, device_signals and unrar's ulinks.cpp; and the unmodeled flags -mllvm (two compiles) and -mprefer-vector-width=512 (two).
+- **Recommendation:** Classify each probe shape the scanner rejects from those files and resolve the ones that are provably literal; key -mprefer-vector-width= raw and model the -mllvm options Chromium passes individually, refusing unknown ones. Acceptance: those compiles miss then hit with raw-identical objects.
+- **Fix with:** reference-parity
 - **Effort:** M
 
 ### KACH-35 · P4 · No read-only store mode for shared or CI caches
