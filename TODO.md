@@ -22,14 +22,6 @@ Next: 84
 
 
 
-### KACH-82 · P2 · Prove store publication retries are safe and count failed publications
-
-- **Area:** Store reliability · concurrency
-- **Where:** crates/kache-store/src/store.rs (put retry from 8f2cc93), event log statistics
-- **Problem:** A Chromium -j32 build lost 69 entries to SQLite write-lock contention. 8f2cc93 retries the whole put, but the put spans staging, blob installation, metadata and index writes, and no test fails it at each boundary. Statistics do not separate failed publications from misses, so a hit rate cannot be reconciled from eligible invocations.
-- **Recommendation:** Inject failures deterministically after each publication stage and under concurrent same-key and different-key puts; prove retries are bounded and idempotent, refcounts and metadata stay consistent, a failed put is never counted or served as a hit, and the next invocation restores correct outputs. Record publication failures and retries as distinct events. Acceptance: these tests, and a high-concurrency workload whose eligible = hits + misses and whose misses reconcile with successful plus failed publications.
-- **Fix with:** root-cause
-- **Effort:** M
 
 ### KACH-22 · P3 · Changed-line mutation testing runs in no gate
 
