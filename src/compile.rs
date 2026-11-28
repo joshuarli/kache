@@ -112,6 +112,7 @@ pub(crate) fn run_rustc(
     crate_name: Option<&str>,
     extra_filename: Option<&str>,
     emit: &[String],
+    emit_destinations: &[PathBuf],
     _linked_executable: bool,
     skip_remap: bool,
     path_normalizer: &crate::path_normalizer::PathNormalizer,
@@ -139,6 +140,11 @@ pub(crate) fn run_rustc(
     // kache cache hit. Without this, rustc cannot overwrite the 0444 hardlinked
     // files and fails with "output file is not writeable".
     pre_clean_outputs(output_path, out_dir, crate_name, extra_filename, emit);
+    let emit_destinations = emit_destinations
+        .iter()
+        .map(|path| env.resolve(path).context("resolving rustc emit destination"))
+        .collect::<Result<Vec<_>>>()?;
+    pre_clean_emit_destinations(&emit_destinations);
 
     // A compile that may stop at its dep-info is counted once it is known
     // whether it did: stopped, it did the pre-pass's work and no more, and a
@@ -286,8 +292,9 @@ pub(crate) fn run_rustc(
                 "[kache] no rustc artifact notifications for {}; falling back to candidate path discovery",
                 crate_name.unwrap_or("unknown")
             );
-            let discovered =
+            let mut discovered =
                 discover_output_files(output_path, out_dir, crate_name, extra_filename, emit)?;
+            add_emit_destinations(&mut discovered, &emit_destinations);
             ArtifactSet::from_output_files(discovered, classify_by_filename)
         } else {
             log::debug!(
@@ -295,6 +302,8 @@ pub(crate) fn run_rustc(
                 from_json.len(),
                 crate_name.unwrap_or("unknown")
             );
+            let mut from_json = from_json;
+            add_emit_destinations(&mut from_json, &emit_destinations);
             ArtifactSet::from_output_files(from_json, classify_by_filename)
         }
     } else {
@@ -718,6 +727,27 @@ fn discover_output_files(
     Ok(files)
 }
 
+/// Add explicit `--emit=KIND=PATH` destinations rustc wrote that discovery
+/// did not already find under the same path.
+fn add_emit_destinations(files: &mut Vec<(PathBuf, String)>, destinations: &[PathBuf]) {
+    for path in destinations {
+        if path.is_file()
+            && !files.iter().any(|(found, _)| found == path)
+            && let Some(name) = path_file_name(path)
+        {
+            files.push((path.clone(), name));
+        }
+    }
+}
+
+/// Remove read-only restored copies at explicit `--emit=KIND=PATH`
+/// destinations so rustc can overwrite them (see [`pre_clean_outputs`]).
+pub(crate) fn pre_clean_emit_destinations(destinations: &[PathBuf]) {
+    for path in destinations {
+        remove_if_readonly(path);
+    }
+}
+
 /// Remove read-only hardlinks at known output paths so rustc can overwrite them.
 ///
 /// Cargo's usual emit sets probe a fixed candidate list (no out-dir `read_dir`).
@@ -906,6 +936,7 @@ fi
                             Some(Path::new("out")),
                             Some("sample"),
                             None,
+                            &[],
                             &[],
                             false,
                             false,

@@ -219,8 +219,9 @@ pub struct RustcArgs {
     /// Cargo normally leaves this implicit. Keep it separate from Cargo's
     /// default dep-info path so streaming does not watch a custom output.
     pub dep_info_output: Option<PathBuf>,
-    /// Any explicit per-kind emit destination needs compiler-owned placement.
-    pub explicit_emit_output: bool,
+    /// Every explicit `--emit=KIND=PATH` destination, in argv order. An
+    /// empty path is kept so it refuses like any other unplaceable one.
+    pub emit_destinations: Vec<(String, PathBuf)>,
     /// Source file (positional argument, typically the .rs file)
     pub source_file: Option<PathBuf>,
     /// Extern dependencies (--extern name=path)
@@ -319,13 +320,15 @@ fn parse_emit_value(
     value: &str,
     kinds: &mut Vec<String>,
     dep_info_output: &mut Option<PathBuf>,
-    explicit_emit_output: &mut bool,
+    emit_destinations: &mut Vec<(String, PathBuf)>,
 ) {
     for part in value.split(',') {
         let destination = part.split_once('=');
         let (kind, output) = destination.unwrap_or((part, ""));
         kinds.push(kind.to_string());
-        *explicit_emit_output |= destination.is_some();
+        if destination.is_some() {
+            emit_destinations.push((kind.to_string(), PathBuf::from(output)));
+        }
         if kind == "dep-info" && !output.is_empty() {
             *dep_info_output = Some(PathBuf::from(output));
         }
@@ -425,7 +428,7 @@ impl RustcArgs {
             out_dir: None,
             emit: Vec::new(),
             dep_info_output: None,
-            explicit_emit_output: false,
+            emit_destinations: Vec::new(),
             source_file: None,
             externs: Vec::new(),
             target: None,
@@ -492,7 +495,7 @@ impl RustcArgs {
                             val,
                             &mut parsed.emit,
                             &mut parsed.dep_info_output,
-                            &mut parsed.explicit_emit_output,
+                            &mut parsed.emit_destinations,
                         );
                     }
                 }
@@ -528,7 +531,7 @@ impl RustcArgs {
                         val,
                         &mut parsed.emit,
                         &mut parsed.dep_info_output,
-                        &mut parsed.explicit_emit_output,
+                        &mut parsed.emit_destinations,
                     );
                 }
                 "--test" => {
@@ -1057,6 +1060,40 @@ impl RustcArgs {
         json_errors && artifacts
     }
 
+    /// Whether an explicit `--emit=KIND=PATH` destination is one kache cannot
+    /// place. Only the shape GN's Rust rules use is supported: `dep-info` and
+    /// `metadata` destinations beside the `-o` output (same lexical parent),
+    /// each named once and under its own file name. Restore puts every
+    /// non-primary output back in the `-o` directory under its stored name,
+    /// so any other placement would restore to the wrong path.
+    pub fn has_unplaceable_emit_destination(&self) -> bool {
+        if self.emit_destinations.is_empty() {
+            return false;
+        }
+        let Some(output) = self.output.as_deref() else {
+            return true;
+        };
+        let directory = output.parent().unwrap_or(Path::new(""));
+        let mut names = vec![output.file_name()];
+        self.emit_destinations.iter().any(|(kind, path)| {
+            let name = path.file_name();
+            let unplaceable = !matches!(kind.as_str(), "dep-info" | "metadata")
+                || self.emit.iter().filter(|emitted| *emitted == kind).count() != 1
+                || path.as_os_str() == "-"
+                || name.is_none()
+                || path.parent().unwrap_or(Path::new("")) != directory
+                || names.contains(&name);
+            names.push(name);
+            unplaceable
+        })
+    }
+
+    /// Explicit emit destinations as written, for pre-cleaning and output
+    /// discovery. Only meaningful when no destination is unplaceable.
+    pub fn emit_destination_paths(&self) -> Vec<PathBuf> {
+        self.emit_destinations.iter().map(|(_, path)| path.clone()).collect()
+    }
+
     /// Path of the Cargo-facing rustc dep-info output for this invocation.
     ///
     /// Cargo's normal invocation uses `<out-dir>/<crate><extra>.d`. Explicit
@@ -1347,7 +1384,7 @@ mod tests {
         out_dir: Option<PathBuf>,
         emit: Vec<String>,
         dep_info_output: Option<PathBuf>,
-        explicit_emit_output: bool,
+        emit_destinations: Vec<(String, PathBuf)>,
         source_file: Option<PathBuf>,
         externs: Vec<(String, Option<PathBuf>)>,
         target: Option<String>,
@@ -1392,7 +1429,7 @@ mod tests {
             out_dir: parsed.out_dir.clone(),
             emit: parsed.emit.clone(),
             dep_info_output: parsed.dep_info_output.clone(),
-            explicit_emit_output: parsed.explicit_emit_output,
+            emit_destinations: parsed.emit_destinations.clone(),
             source_file: parsed.source_file.clone(),
             externs: parsed
                 .externs
@@ -2615,6 +2652,38 @@ mod tests {
     }
 
     #[test]
+    fn only_gn_style_emit_destinations_beside_the_output_are_placeable() {
+        let unplaceable = |flags: &[&str]| {
+            let mut args = vec!["rustc", "src/lib.rs", "--crate-name", "foo"];
+            args.extend_from_slice(flags);
+            RustcArgs::parse(&args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>())
+                .unwrap()
+                .has_unplaceable_emit_destination()
+        };
+        let gn = "--emit=dep-info=out/obj/libfoo.rlib.d,link,metadata=out/obj/libfoo.rmeta";
+        assert!(!unplaceable(&[gn, "-o", "out/obj/libfoo.rlib"]));
+        assert!(!unplaceable(&["--emit=dep-info=out/obj/app.d,link", "-o", "out/obj/app"]));
+        assert!(!unplaceable(&["--emit=dep-info=app.d,link", "-o", "app"]));
+        assert!(!unplaceable(&["--emit=dep-info,link", "-o", "out/obj/libfoo.rlib"]));
+        for refused in [
+            &[gn][..],
+            &[gn, "-o", "out/other/libfoo.rlib"],
+            &["--emit=dep-info=deps/libfoo.d,link", "-o", "out/obj/libfoo.rlib"],
+            &["--emit=dep-info=./out/obj/libfoo.d,link", "-o", "out/obj/libfoo.rlib"],
+            &["--emit=obj=out/obj/foo.o,link", "-o", "out/obj/libfoo.rlib"],
+            &["--emit=asm=out/obj/foo.s,link", "-o", "out/obj/libfoo.rlib"],
+            &["--emit=dep-info=out/obj/libfoo.rlib,link", "-o", "out/obj/libfoo.rlib"],
+            &["--emit=dep-info=out/obj/x,link,metadata=out/obj/x", "-o", "out/obj/libfoo.rlib"],
+            &["--emit=dep-info=-,link", "-o", "libfoo.rlib"],
+            &["--emit=metadata=,link", "-o", "out/obj/libfoo.rlib"],
+            &["--emit=dep-info=out/obj/a.d,dep-info=out/obj/b.d,link", "-o", "out/obj/libfoo.rlib"],
+            &["--emit=dep-info,dep-info=out/obj/b.d,link", "-o", "out/obj/libfoo.rlib"],
+        ] {
+            assert!(unplaceable(refused), "{refused:?}");
+        }
+    }
+
+    #[test]
     fn dep_info_path_uses_cargo_output_stem() {
         let args = RustcArgs {
             crate_name: Some("serde".to_string()),
@@ -2648,8 +2717,8 @@ mod tests {
             let expanded =
                 RustcArgs::parse(&["rustc".to_string(), format!("@{}", response.display())])
                     .unwrap();
-            assert!(parsed.explicit_emit_output, "{flags:?}");
-            assert!(expanded.explicit_emit_output, "{flags:?}");
+            assert!(!parsed.emit_destinations.is_empty(), "{flags:?}");
+            assert!(!expanded.emit_destinations.is_empty(), "{flags:?}");
             assert_eq!(
                 semantic_fingerprint(&parsed),
                 semantic_fingerprint(&expanded)
@@ -2661,7 +2730,7 @@ mod tests {
             "--emit=metadata,link".to_string(),
         ])
         .unwrap();
-        assert!(!defaults.explicit_emit_output);
+        assert!(defaults.emit_destinations.is_empty());
     }
 
     #[test]

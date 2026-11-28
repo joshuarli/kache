@@ -1013,6 +1013,13 @@ fn run_compiler_process_directly_for(
             parsed.extra_filename.as_deref(),
             &parsed.emit,
         );
+        compile::pre_clean_emit_destinations(
+            &parsed
+                .emit_destination_paths()
+                .iter()
+                .map(|path| env.resolve(path).context("resolving direct rustc emit destination"))
+                .collect::<Result<Vec<_>>>()?,
+        );
     }
 
     let program = env

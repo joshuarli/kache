@@ -3925,13 +3925,13 @@ fn run_parsed_rustc(
     // Rust dep-info is normalized into a private staging file before Store::put
     // reads it. Cargo's compiler-owned `.d` stays untouched, while the cached
     // blob gets target/package/workspace sentinels instead of donor paths.
-    let depinfo_anchor = args.target_dir();
+    let depinfo_anchor = rustc_depinfo_anchor(args);
     let depinfo_working_dir = current_dir.as_deref().unwrap_or_else(|| Path::new("."));
     let depinfo_workspace_dir = args.path_normalization_root();
     let depinfo_configured_roots = configured_rustc_depinfo_roots(
         config,
         depinfo_workspace_dir,
-        depinfo_anchor.as_deref(),
+        args.target_dir().as_deref(),
         args.invocation_env(),
     );
 
@@ -4515,6 +4515,15 @@ fn prepare_rustc_store_files_for(
         files,
         _temporary_files: temporary_files,
     })
+}
+
+/// The directory rustc dep-info paths relativize against on store and expand
+/// against on restore: Cargo's target directory, or the working directory
+/// for invocations outside Cargo's layout (GN and other direct callers).
+/// Store and restore must use this same rule or the round trip names paths
+/// the consumer cannot find.
+fn rustc_depinfo_anchor(args: &RustcArgs) -> Option<PathBuf> {
+    args.target_dir().or_else(|| args.invocation_env().cwd().map(Path::to_owned))
 }
 
 fn configured_rustc_depinfo_roots(
@@ -6627,13 +6636,8 @@ fn restore_from_cache_with_memo_store(
     // relativize the producer's target directory and package working
     // directory; restore re-roots both for this invocation so Cargo watches
     // the consumer worktree rather than a live donor (#760).
-    // Falls back to cwd only for ad-hoc invocations outside cargo's
-    // layout, where there is no cached `.d` to rewrite anyway.
     let cargo_target_dir = args.target_dir();
-    let depinfo_anchor = cargo_target_dir
-        .clone()
-        .or_else(|| args.invocation_env().cwd().map(Path::to_owned))
-        .unwrap_or_else(|| Path::new(".").to_path_buf());
+    let depinfo_anchor = rustc_depinfo_anchor(args).unwrap_or_else(|| Path::new(".").to_path_buf());
     let depinfo_working_dir = args
         .invocation_env()
         .cwd()
@@ -6879,6 +6883,13 @@ fn passthrough(args: &RustcArgs) -> Result<PassthroughOutput> {
         args.crate_name.as_deref(),
         args.extra_filename.as_deref(),
         &args.emit,
+    );
+    compile::pre_clean_emit_destinations(
+        &args
+            .emit_destination_paths()
+            .iter()
+            .map(|path| env.resolve(path).context("resolving rustc passthrough emit destination"))
+            .collect::<Result<Vec<_>>>()?,
     );
 
     let mut cmd = env.command(&args.rustc)?;

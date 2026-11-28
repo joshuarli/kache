@@ -327,6 +327,79 @@ fn rustc_corrupt_entry_recompiles_with_the_normal_path_remap() {
     );
 }
 
+/// Chromium's GN Rust rules name dep-info and metadata destinations beside
+/// `-o`: `--emit=dep-info=D/libX.rlib.d,link,metadata=D/libX.rmeta -o
+/// D/libX.rlib`, and `--emit=dep-info=D/X.d,link -o D/X` for executables.
+#[test]
+fn test_gn_style_explicit_emit_destinations_miss_then_hit() {
+    use std::fs;
+
+    let project = TempDir::new_in(common::scratch_dir()).unwrap();
+    let cache = TempDir::new_in(common::scratch_dir()).unwrap();
+    let _cache_daemon = common::DaemonGuard::new(kache_binary(), cache.path());
+    let root = project.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(root.join("out/obj")).unwrap();
+    fs::write(root.join("src/lib.rs"), "pub fn three() -> u32 { 3 }\n").unwrap();
+    fs::write(root.join("src/main.rs"), "fn main() { std::process::exit(foo::three() as i32) }\n").unwrap();
+    let config = isolated_config_path(cache.path());
+    let rustc = |args: &[&str]| {
+        let output = hermetic_command(kache_binary(), cache.path(), Some(&config))
+            .current_dir(root)
+            .arg("rustc")
+            .args(["--edition", "2021"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    };
+    let lib = || {
+        rustc(&[
+            "--crate-name", "foo", "--crate-type", "rlib", "src/lib.rs",
+            "--emit=dep-info=out/obj/libfoo.rlib.d,link,metadata=out/obj/libfoo.rmeta",
+            "-o", "out/obj/libfoo.rlib",
+        ])
+    };
+    let exe = || {
+        rustc(&[
+            "--crate-name", "app", "--crate-type", "bin", "src/main.rs",
+            "-L", "out/obj", "--extern", "foo=out/obj/libfoo.rlib",
+            "--emit=dep-info=out/obj/app.d,link", "-o", "out/obj/app",
+        ])
+    };
+    let outputs = ["libfoo.rlib", "libfoo.rmeta", "libfoo.rlib.d", "app", "app.d"];
+    let read_outputs = || -> Vec<Vec<u8>> {
+        outputs.iter().map(|name| fs::read(root.join("out/obj").join(name)).unwrap()).collect()
+    };
+    let results = |crate_name: &str| -> Vec<String> {
+        kache_report(cache.path())["all_events"]
+            .as_seq()
+            .unwrap()
+            .iter()
+            .filter(|event| event["crate_name"] == crate_name)
+            .map(|event| event["result"].as_str().unwrap().to_string())
+            .collect()
+    };
+
+    lib();
+    exe();
+    let cold = read_outputs();
+    for name in outputs {
+        fs::remove_file(root.join("out/obj").join(name)).unwrap();
+    }
+    lib();
+    exe();
+    assert_eq!(results("foo"), ["miss", "local_hit"]);
+    assert_eq!(results("app"), ["miss", "local_hit"]);
+    assert_eq!(read_outputs(), cold, "restored outputs differ from the compiled ones");
+    let status = std::process::Command::new(root.join("out/obj/app")).status().unwrap();
+    assert_eq!(status.code(), Some(3));
+
+    fs::write(root.join("src/lib.rs"), "pub fn three() -> u32 { 4 }\n").unwrap();
+    lib();
+    assert_eq!(results("foo"), ["miss", "local_hit", "miss"]);
+}
+
 fn kache_report(cache_dir: &Path) -> deser_value::Value {
     let output = hermetic_command(
         kache_binary(),
