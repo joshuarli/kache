@@ -436,7 +436,7 @@ fn run_main() -> Result<()> {
     }
     // SAFETY: before logging, runtimes, or other threads start. DaemonCommand
     // exclusively passes the channel descriptor to this process.
-    let mut readiness = unsafe { kunobi_daemon::readiness::channel::Notifier::from_env() }
+    let mut readiness = unsafe { kache_daemon::readiness::channel::Notifier::from_env() }
         .context("opening daemon readiness channel")?;
     if let Some(notifier) = &mut readiness {
         let _ = notifier.progress("starting kache");
@@ -592,7 +592,7 @@ fn run_main() -> Result<()> {
     Ok(())
 }
 
-fn run_cli(cli: Cli, readiness: Option<kunobi_daemon::readiness::channel::Notifier>) -> Result<()> {
+fn run_cli(cli: Cli, readiness: Option<kache_daemon::readiness::channel::Notifier>) -> Result<()> {
     let json = cli.json;
     if json && let Some(refusal) = json_refusal(&cli.command) {
         return Err(machine::invalid_arguments(refusal));

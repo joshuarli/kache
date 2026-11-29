@@ -2,11 +2,11 @@ use crate::term::{self, human_println as println};
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 
-const LABEL: &str = "ninja.kunobi.kache";
+const LABEL: &str = "com.joshuarli.kache";
 const MACOS_BUNDLE_IDENTIFIER: &str = LABEL;
-const PLIST_NAME: &str = "ninja.kunobi.kache.plist";
-const LEGACY_LABEL: &str = "com.zondax.kache";
-const LEGACY_PLIST_NAME: &str = "com.zondax.kache.plist";
+const PLIST_NAME: &str = "com.joshuarli.kache.plist";
+const LEGACY_LABEL: &str = "ninja.kunobi.kache";
+const OLDER_LABEL: &str = "com.zondax.kache";
 const UNIT_NAME: &str = "kache.service";
 
 // ── Path helpers ─────────────────────────────────────────────────
@@ -18,11 +18,25 @@ fn plist_path() -> PathBuf {
         .join(PLIST_NAME)
 }
 
-fn legacy_plist_path() -> PathBuf {
-    kache_fs::home_dir()
-        .unwrap_or_default()
-        .join("Library/LaunchAgents")
-        .join(LEGACY_PLIST_NAME)
+fn launchd_services() -> [(&'static str, PathBuf); 3] {
+    let dir = kache_fs::home_dir().unwrap_or_default().join("Library/LaunchAgents");
+    [LABEL, LEGACY_LABEL, OLDER_LABEL].map(|label| (label, dir.join(format!("{label}.plist"))))
+}
+
+fn launchd_target(uid: u32, label: &str) -> String {
+    format!("gui/{uid}/{label}")
+}
+
+fn select_launchd_service(
+    services: [(&'static str, PathBuf); 3],
+    mut registered: impl FnMut(&str) -> bool,
+) -> Option<(&'static str, PathBuf)> {
+    services.into_iter().find(|(label, path)| path.is_file() || registered(label))
+}
+
+fn installed_launchd_service() -> Option<(&'static str, PathBuf)> {
+    let uid = crate::platform::current_uid();
+    select_launchd_service(launchd_services(), |label| launchd_service_registered(uid, label))
 }
 
 fn unit_path() -> PathBuf {
@@ -35,11 +49,19 @@ fn unit_path() -> PathBuf {
 /// Returns the service file path for the current platform, or None on unsupported OS.
 pub fn service_file_path() -> Option<PathBuf> {
     if cfg!(target_os = "macos") {
-        Some(plist_path())
+        Some(launchd_services().into_iter().find(|(_, path)| path.is_file()).map_or_else(plist_path, |(_, path)| path))
     } else if cfg!(target_os = "linux") {
         Some(unit_path())
     } else {
         None
+    }
+}
+
+pub(crate) fn service_installed() -> bool {
+    if cfg!(target_os = "macos") {
+        installed_launchd_service().is_some()
+    } else {
+        service_file_path().is_some_and(|path| path.is_file())
     }
 }
 
@@ -51,7 +73,7 @@ fn log_dir() -> PathBuf {
 
 fn stop_launchd_service(uid: u32, label: &str, plist: &std::path::Path) {
     let bootout = std::process::Command::new("launchctl")
-        .args(["bootout", &format!("gui/{uid}/{label}")])
+        .args(["bootout", &launchd_target(uid, label)])
         .output();
 
     if !matches!(bootout, Ok(out) if out.status.success()) {
@@ -61,9 +83,9 @@ fn stop_launchd_service(uid: u32, label: &str, plist: &std::path::Path) {
     }
 }
 
-fn launchd_service_registered(uid: u32) -> bool {
+fn launchd_service_registered(uid: u32, label: &str) -> bool {
     std::process::Command::new("launchctl")
-        .args(["print", &format!("gui/{uid}/{LABEL}")])
+        .args(["print", &launchd_target(uid, label)])
         .output()
         .is_ok_and(|out| out.status.success())
 }
@@ -288,18 +310,12 @@ fn launchd_plist_content(
 
 fn install_launchd(exe: &std::path::Path) -> Result<()> {
     let plist = plist_path();
-    let legacy_plist = legacy_plist_path();
     let uid = crate::platform::current_uid();
-
-    // If already installed, stop old service first
-    if plist.exists() || legacy_plist.exists() {
-        println!("Existing service found — upgrading in place...");
-        stop_launchd_service(uid, LABEL, &plist);
-        stop_launchd_service(uid, LEGACY_LABEL, &legacy_plist);
-    }
-
-    if legacy_plist.exists() {
-        std::fs::remove_file(&legacy_plist).context("removing legacy plist")?;
+    for (label, path) in launchd_services() {
+        stop_launchd_service(uid, label, &path);
+        if label != LABEL && path.exists() {
+            std::fs::remove_file(&path).context("removing legacy plist")?;
+        }
     }
 
     // Ensure directories exist
@@ -348,7 +364,7 @@ fn install_launchd(exe: &std::path::Path) -> Result<()> {
         }
     }
 
-    if !launchd_service_registered(uid) {
+    if !launchd_service_registered(uid, LABEL) {
         anyhow::bail!(
             "launchctl did not register {LABEL}; try running `launchctl bootstrap gui/{uid} {}`",
             plist.display()
@@ -456,7 +472,7 @@ fn run_systemctl_user(args: &[&str]) -> Result<()> {
 /// Whether the installed login service owns this configured runtime instance.
 /// Login services load user/host configuration, not a build's KACHE_* overrides.
 pub(crate) fn manages_instance(config: &crate::config::Config) -> Result<bool> {
-    if !service_file_path().is_some_and(|path| path.is_file()) {
+    if !service_installed() {
         return Ok(false);
     }
     configured_instance_matches(
@@ -556,12 +572,11 @@ fn configured_instance_matches(
 pub fn kickstart(deadline: std::time::Instant) -> Result<bool> {
     #[cfg(target_os = "macos")]
     {
-        let plist = plist_path();
-        if !plist.exists() {
+        let Some((label, plist)) = installed_launchd_service() else {
             return Ok(false);
-        }
+        };
         let uid = crate::platform::current_uid();
-        let target = format!("gui/{uid}/{LABEL}");
+        let target = launchd_target(uid, label);
         let domain = format!("gui/{uid}");
         start_launchd_job(
             &target,
@@ -681,34 +696,20 @@ pub fn uninstall() -> Result<()> {
 }
 
 fn uninstall_launchd() -> Result<()> {
-    let plist = plist_path();
-    let legacy_plist = legacy_plist_path();
     let uid = crate::platform::current_uid();
-    let had_plist = plist.exists();
-    let had_legacy_plist = legacy_plist.exists();
-
-    if !had_plist && !had_legacy_plist {
+    let mut found = false;
+    for (label, path) in launchd_services() {
+        found |= path.exists() || launchd_service_registered(uid, label);
+        stop_launchd_service(uid, label, &path);
+        if path.exists() {
+            std::fs::remove_file(&path).context("removing plist")?;
+            println!("  removed: {}", path.display());
+        }
+    }
+    if found {
+        println!("Service stopped and removed.");
+    } else {
         println!("Service is not installed (no plist found).");
-        return Ok(());
-    }
-
-    stop_launchd_service(uid, LABEL, &plist);
-    stop_launchd_service(uid, LEGACY_LABEL, &legacy_plist);
-
-    if had_plist {
-        std::fs::remove_file(&plist).context("removing plist")?;
-    }
-
-    if had_legacy_plist {
-        std::fs::remove_file(&legacy_plist).context("removing legacy plist")?;
-    }
-
-    println!("Service stopped and removed.");
-    if had_plist {
-        println!("  removed: {}", plist.display());
-    }
-    if had_legacy_plist {
-        println!("  removed: {}", legacy_plist.display());
     }
     Ok(())
 }
@@ -741,21 +742,13 @@ fn uninstall_systemd() -> Result<()> {
 pub fn status(json: bool) -> Result<()> {
     let config = crate::config::Config::load().ok();
     let service_path = service_file_path();
-    let installed_service_path = service_path
-        .as_ref()
-        .and_then(|path| path.exists().then(|| path.clone()))
-        .or_else(|| {
-            if cfg!(target_os = "macos") {
-                let legacy_path = legacy_plist_path();
-                legacy_path.exists().then_some(legacy_path)
-            } else {
-                None
-            }
-        });
-    let legacy_service_installed = installed_service_path
-        .as_ref()
-        .and_then(|path| path.file_name().and_then(|name| name.to_str()))
-        == Some(LEGACY_PLIST_NAME);
+    let installed_service_path = if cfg!(target_os = "macos") {
+        installed_launchd_service().map(|(_, path)| path)
+    } else {
+        service_path.as_ref().filter(|path| path.exists()).cloned()
+    };
+    let legacy_service_installed = cfg!(target_os = "macos")
+        && installed_service_path.as_ref().is_some_and(|path| path != &plist_path());
 
     // Daemon running? (check IPC socket / named pipe)
     let running = if let Some(ref cfg) = config {
@@ -1246,7 +1239,7 @@ mod tests {
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>ninja.kunobi.kache</string>
+    <string>com.joshuarli.kache</string>
     <key>ProgramArguments</key>
     <array>
         <string>/usr/local/bin/kache</string>
@@ -1482,12 +1475,27 @@ WantedBy=default.target
 
     #[test]
     fn test_label_constant() {
-        assert_eq!(LABEL, "ninja.kunobi.kache");
+        assert_eq!(LABEL, "com.joshuarli.kache");
     }
 
     #[test]
     fn test_plist_name_constant() {
-        assert_eq!(PLIST_NAME, "ninja.kunobi.kache.plist");
+        assert_eq!(PLIST_NAME, "com.joshuarli.kache.plist");
+    }
+
+    #[test]
+    fn legacy_launchd_migration_targets_registered_service_and_plist() {
+        let services = launchd_services();
+        let (label, path) = &services[1];
+        assert_eq!(*label, "ninja.kunobi.kache");
+        assert_eq!(launchd_target(501, label), "gui/501/ninja.kunobi.kache");
+        assert_eq!(path.file_name().unwrap(), "ninja.kunobi.kache.plist");
+        let dir = tempfile::tempdir().unwrap();
+        let fixtures = [LABEL, LEGACY_LABEL, OLDER_LABEL]
+            .map(|label| (label, dir.path().join(format!("{label}.plist"))));
+        let selected = select_launchd_service(fixtures, |label| label == LEGACY_LABEL).unwrap();
+        assert_eq!(selected.0, LEGACY_LABEL);
+        assert_eq!(selected.1.file_name().unwrap(), path.file_name().unwrap());
     }
 
     #[test]
@@ -1615,7 +1623,7 @@ WantedBy=default.target
             stderr: stderr.as_bytes().to_vec(),
         };
         assert_eq!(LAUNCHCTL_NO_SUCH_SERVICE, 113);
-        let target = "gui/501/ninja.kunobi.kache";
+        let target = "gui/501/com.joshuarli.kache";
         assert!(
             start_launchd_job(
                 target,

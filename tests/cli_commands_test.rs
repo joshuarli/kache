@@ -2002,7 +2002,7 @@ fn compiler_upgrades_a_legacy_daemon_without_another_init() {
 fn init_recognizes_both_binaries_from_the_current_installation() {
     let e = env();
     let service = if cfg!(target_os = "macos") {
-        e.home.join("Library/LaunchAgents/ninja.kunobi.kache.plist")
+        e.home.join("Library/LaunchAgents/com.joshuarli.kache.plist")
     } else {
         e.home.join(".config/systemd/user/kache.service")
     };
@@ -2147,7 +2147,7 @@ fn init_upgrade_keeps_the_service_manager_in_charge() {
     let (tool, service_file) = if cfg!(target_os = "macos") {
         (
             "launchctl",
-            e.home.join("Library/LaunchAgents/ninja.kunobi.kache.plist"),
+            e.home.join("Library/LaunchAgents/com.joshuarli.kache.plist"),
         )
     } else {
         (

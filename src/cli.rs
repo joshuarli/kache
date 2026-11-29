@@ -4708,7 +4708,7 @@ pub fn doctor(
 
     // 10. Daemon service installed
     if let Some(service_path) = crate::service::service_file_path() {
-        let installed = service_path.exists();
+        let installed = crate::service::service_installed();
         let (pass, fix) = daemon_service_check(installed, healthy_daemon_reachable);
         checks.push(Check {
             label: "Daemon service",
@@ -6084,7 +6084,7 @@ pub fn init(yes: bool, no_service: bool, no_shell: bool, check: bool) -> Result<
     let service_available = !no_service && crate::service::login_service_available();
     let service_path = crate::service::service_file_path();
     let installed_service_path = service_path.as_deref().filter(|p| p.exists());
-    let service_installed = installed_service_path.is_some();
+    let service_installed = !no_service && crate::service::service_installed();
     let service_problem = service_path
         .as_deref()
         .filter(|p| p.exists())
