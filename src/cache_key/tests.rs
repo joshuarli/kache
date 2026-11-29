@@ -9193,6 +9193,71 @@ fn unix_link_keys_files_named_in_link_arguments() {
     }
 }
 
+#[cfg(not(windows))]
+#[test]
+fn relative_linker_input_uses_invocation_directory() {
+    let _lock = key_test_lock();
+    let root = tempfile::tempdir().unwrap();
+    let input = root.path().join("obj/x/libfoo.a");
+    std::fs::create_dir_all(input.parent().unwrap()).unwrap();
+    std::fs::write(&input, b"first archive bytes").unwrap();
+    let invocation = client_invocation(root.path(), &[]);
+    let key = |operand: &str| {
+        let argv = vec![
+            "rustc".to_string(),
+            "--crate-name=relative_input".to_string(),
+            "--crate-type=bin".to_string(),
+            format!("-Clink-arg={operand}"),
+        ];
+        let mut args = RustcArgs::parse_for(&argv, &invocation).unwrap();
+        args.source_file = None;
+        compute_cache_key(
+            &args,
+            &FileHasher::new_for(&invocation),
+            &PathNormalizer::empty(),
+            &KeyEnv::from_invocation(&invocation),
+        )
+    };
+    let first = key("obj/x/libfoo.a").unwrap();
+    std::fs::write(&input, b"second archive bytes differ").unwrap();
+    assert_ne!(first, key("obj/x/libfoo.a").unwrap());
+    assert!(key("obj/x/missing.a").is_err());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linker_script_bytes_change_native_link_key() {
+    let _lock = key_test_lock();
+    let root = tempfile::tempdir().unwrap();
+    let driver = root.path().join("linker");
+    let invocation = client_invocation(root.path(), &[]);
+    let cc = invocation.resolve_program(Path::new("cc")).unwrap();
+    let write_driver = |marker: &str| {
+        kache_fs::testutil::write_executable(
+            &driver,
+            format!("#!/bin/sh\n: {marker}\nexec '{}' \"$@\"\n", cc.display()),
+        );
+    };
+    write_driver("first");
+    let argv = vec![
+        "rustc".to_string(),
+        "--crate-name=script_identity".to_string(),
+        "--crate-type=bin".to_string(),
+        format!("-Clinker={}", driver.display()),
+    ];
+    let mut args = RustcArgs::parse_for(&argv, &invocation).unwrap();
+    args.source_file = None;
+    let key = || compute_cache_key(
+        &args,
+        &FileHasher::new_for(&invocation),
+        &PathNormalizer::empty(),
+        &KeyEnv::from_invocation(&invocation),
+    ).unwrap();
+    let first = key();
+    write_driver("second");
+    assert_ne!(first, key());
+}
+
 /// A linking unit's `static` lib that no `-L` dir holds may come from a
 /// system dir the key never sees. A `-L` in the link arguments counts.
 #[cfg(not(windows))]

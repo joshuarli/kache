@@ -3804,6 +3804,18 @@ fn compute_key_into(
     fold_generic_linker_identity(&mut hasher, args, |args| {
         get_linker_identity_for(args, invocation)
     });
+    if args.is_executable_output() && args.emits_link()
+        && let Some(driver) = resolve_link_driver_for(args, invocation)
+        && driver.is_file()
+    {
+        use std::io::Read;
+        let mut file = std::fs::File::open(&driver)
+            .with_context(|| format!("opening linker {}", driver.display()))?;
+        let mut header = [0; 2];
+        if file.read(&mut header)? == 2 && &header == b"#!" {
+            fold_field(&mut hasher, b"linker_script.v1:", file_hasher.hash(&driver)?.as_bytes());
+        }
+    }
 
     // A native Linux linked artifact also depends on the host libc ABI. The
     // rustc host triple does not include the libc version, so two machines with
@@ -10943,10 +10955,9 @@ fn unix_link_arg_inputs(key: &str, value: &str, env: &InvocationEnv) -> Result<L
             let operand = token.split_once('=').map_or(token, |(_, value)| value);
             let path = Path::new(operand);
             if link_token_names_input_file(operand) {
-                if !path.is_absolute() {
-                    bail!("linker input {operand:?} is not an absolute path");
-                }
-                inputs.files.push(path.to_path_buf());
+                inputs.files.push(env.resolve(path).with_context(|| {
+                    format!("resolving linker input {operand:?} against invocation directory")
+                })?);
             } else if env.resolve(path).is_some_and(|resolved| resolved.is_file()) {
                 inputs.files.push(path.to_path_buf());
             }
