@@ -159,6 +159,26 @@ impl RustcCompiler {
             LinkLane::Cache,
             metadata_sink,
             None,
+            &[],
+        )
+    }
+
+    /// [`Self::execute_streaming`] with `link_args` appended for this run
+    /// only: they are not part of `parsed`, so the key never sees them.
+    pub(crate) fn execute_streaming_with_link_args(
+        &self,
+        parsed: &RustcArgs,
+        link_args: &[String],
+    ) -> Result<CompileResult> {
+        self.execute_with_args(
+            parsed,
+            &parsed.all_args,
+            compile::IncrementalMode::Strip,
+            None,
+            LinkLane::Cache,
+            Some(&mut crate::invocation::io::stderr()),
+            None,
+            link_args,
         )
     }
 
@@ -179,6 +199,7 @@ impl RustcCompiler {
             LinkLane::Cache,
             Some(&mut crate::invocation::io::stderr()),
             Some(on_dep_info),
+            &[],
         )
     }
 
@@ -199,6 +220,7 @@ impl RustcCompiler {
             LinkLane::Adaptive,
             Some(&mut crate::invocation::io::stderr()),
             None,
+            &[],
         )
     }
 
@@ -218,6 +240,7 @@ impl RustcCompiler {
             LinkLane::Adaptive,
             Some(&mut crate::invocation::io::stderr()),
             Some(on_dep_info),
+            &[],
         )
     }
 
@@ -237,6 +260,7 @@ impl RustcCompiler {
             LinkLane::Passthrough,
             Some(&mut crate::invocation::io::stderr()),
             None,
+            &[],
         )
     }
 
@@ -249,6 +273,7 @@ impl RustcCompiler {
         lane: LinkLane,
         metadata_sink: Option<&mut dyn std::io::Write>,
         on_dep_info: Option<&mut dyn FnMut() -> bool>,
+        link_args: &[String],
     ) -> Result<CompileResult> {
         // The invocation and key must use the same path-normalization rules.
         let workspace_root = parsed.path_normalization_root();
@@ -270,6 +295,7 @@ impl RustcCompiler {
         ]
         .into_iter()
         .flatten()
+        .chain(link_args.iter().cloned())
         .collect();
         let compiler_args = if injected.is_empty() {
             Cow::Borrowed(all_args)

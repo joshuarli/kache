@@ -15085,3 +15085,101 @@ fn publication_error_renders_each_cause_once() {
     let nested = annotate_put_error(nested, 5);
     assert_eq!(format!("{nested:#}"), "publication failed after 5 retries: writing entry metadata: disk full");
 }
+
+fn link_read_set_rows(store: &Store) -> i64 {
+    store
+        .db
+        .query_row("SELECT count(*) FROM link_read_sets", [], |row| row.get(0))
+        .unwrap()
+}
+
+fn sysroot_libc_read() -> Vec<crate::link_read_set::LinkReadInput> {
+    vec![crate::link_read_set::LinkReadInput {
+        path: "/sysroot/lib/libc.so".into(),
+        digest: "d".repeat(64),
+    }]
+}
+
+#[test]
+fn a_link_read_set_is_served_only_with_the_entry_it_was_put_with() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(test_config(dir.path())).unwrap();
+    let output = dir.path().join("linked");
+    fs::write(&output, b"linked output").unwrap();
+    let files = [(output, "linked".to_string())];
+    let reads = sysroot_libc_read();
+    let with_reads = |stdout: &str| {
+        store.put_with_link_read_set("key", "linked", &["bin".into()], &[], "host", "dev", &files, stdout, "", 0, &reads)
+    };
+    with_reads("first").unwrap();
+    let meta = store.get("key").unwrap().unwrap();
+    assert_eq!(store.link_read_set("key", &meta), Some(reads.clone()));
+
+    store.put_with_compile_time("key", "linked", &["bin".into()], &[], "host", "dev", &files, "second", "", 0).unwrap();
+    let republished = store.get("key").unwrap().unwrap();
+    assert_eq!(
+        store.link_read_set("key", &republished),
+        None,
+        "an entry put without a read set must not inherit the previous generation's"
+    );
+    assert_eq!(store.link_read_set("key", &meta), None);
+
+    with_reads("third").unwrap();
+    store.remove_entry("key").unwrap();
+    assert_eq!(link_read_set_rows(&store), 0, "the read set leaves with its entry");
+}
+
+#[test]
+fn a_failed_publication_leaves_no_link_read_set() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(test_config(dir.path())).unwrap();
+    let output = dir.path().join("linked");
+    fs::write(&output, b"linked output").unwrap();
+    let reads = sysroot_libc_read();
+    for stage in [PutStage::Index, PutStage::Commit, PutStage::CommitRollback] {
+        set_put_fault(stage, STORE_OPEN_MAX_ATTEMPTS);
+        let put = store.put_with_link_read_set("key", "linked", &["bin".into()], &[], "host", "dev", &[(output.clone(), "linked".into())], "", "", 0, &reads);
+        assert!(put.is_err(), "{stage:?} must fail the publication");
+        assert!(store.get("key").unwrap().is_none(), "{stage:?}");
+        assert_eq!(link_read_set_rows(&store), 0, "{stage:?} left a read set behind");
+    }
+    set_put_fault(PutStage::Index, 0);
+}
+
+#[test]
+fn an_index_from_generation_fifteen_gains_link_read_sets_and_keeps_its_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("index.db");
+    let db = open_index_db(&path).unwrap();
+    db.execute_batch(
+        "INSERT INTO entries (cache_key, crate_name, size, committed) VALUES ('kept', 'compiled', 123, 1);
+         DROP TRIGGER link_read_sets_follow_entries;
+         DROP TABLE link_read_sets;
+         PRAGMA user_version = 15;",
+    )
+    .unwrap();
+    drop(db);
+    let db = open_index_db(&path).unwrap();
+    let generation: i64 = db
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(generation, INDEX_SCHEMA_GENERATION);
+    let schema: Vec<(String, String)> = db
+        .prepare("SELECT type, name FROM sqlite_master WHERE name LIKE 'link_read_sets%' ORDER BY type")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(
+        schema,
+        vec![
+            ("table".to_string(), "link_read_sets".to_string()),
+            ("trigger".to_string(), "link_read_sets_follow_entries".to_string()),
+        ]
+    );
+    let kept: i64 = db
+        .query_row("SELECT size FROM entries WHERE cache_key = 'kept'", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(kept, 123);
+}

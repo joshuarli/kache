@@ -11,6 +11,7 @@ pub mod file_hash;
 pub mod filesystem;
 mod index_compaction;
 pub mod link;
+pub mod link_read_set;
 pub mod markers;
 pub mod opcounts;
 pub mod sharing;
