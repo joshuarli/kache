@@ -1,5 +1,7 @@
 # kache-protocol
 
+Part of [Kache](https://github.com/joshuarli/kache).
+
 Data types shared by Kache's wrapper, CLI, and local daemon. The crate preserves
 the existing JSON fields and defaults. It has no filesystem, database, network,
 or async runtime dependency.

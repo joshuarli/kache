@@ -1,5 +1,7 @@
 # kache-daemon
 
+Part of [Kache](https://github.com/joshuarli/kache).
+
 Coordinate local daemon upgrades without reporting success from a retiring
 process or deleting the replacement's lock.
 

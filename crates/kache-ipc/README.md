@@ -1,5 +1,7 @@
 # kache-ipc
 
+Part of [Kache](https://github.com/joshuarli/kache).
+
 Kache's local endpoint names, synchronous connections, daemon listener binding,
 and peer checks.
 
