@@ -12229,3 +12229,75 @@ fn read_set_probe_rejection_names_line_and_directive() {
     };
     assert!(error.contains("probe.h:2: #if HAS(HEADER)"), "{error}");
 }
+
+#[test]
+fn header_probe_scanner_chromium_non_probe_shapes() {
+    let mut failures = Vec::new();
+    for text in [
+        "// Anonymous function name inference applies to =, ||=, &&=, and ??=.\n",
+        "// ? ?. ?? ??= cannot be resolved\n",
+        "// for Windows absolute symlinks, since RAR 5.1 /??/ is used.\n",
+        "/*\n * ?????/2019 - Qualcomm has fixed this for Android O+ devices (API 26+)\n */\n",
+        "#define STD_VECTOR_OPS(RUST_TYPE, CXX_TYPE) \\\n  void op(RUST_TYPE, CXX_TYPE);\n",
+        "#define $(l) [[clang::annotate_type(\"lifetime\", #l)]]\n",
+        "base::StartsWith(path_str, FILE_PATH_LITERAL(\"/path\"));\n",
+    ] {
+        if !matches!(cc_header_probes(&cc_splice_lines(text.as_bytes())), Some(probes) if probes.is_empty()) {
+            failures.push(text);
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
+fn header_probe_scanner_chromium_preserves_real_probes() {
+    for text in [
+        "#if __has_include(<a.h>)\n#endif\n",
+        "#if __has_include_next(<a.h>)\n#endif\n",
+        "#if __has_inc\\\nlude(<a.h>)\n#endif\n",
+        "#define HAS(x) __has_include_next(x)\n#if HAS(<a.h>)\n#endif\n",
+    ] {
+        assert_eq!(cc_header_probes(&cc_splice_lines(text.as_bytes())), Some(vec![CcHeaderProbe { name: "a.h".into(), quoted: false }]), "{text}");
+    }
+    for text in [
+        "// comment ??/\n#if __has_include(HEADER)\n#endif\n",
+        "#define $(x) __has_include(x)\n#if $(HEADER)\n#endif\n",
+    ] {
+        assert!(cc_header_probes(&cc_splice_lines(text.as_bytes())).is_none(), "{text}");
+    }
+}
+
+
+#[test]
+fn header_probe_scanner_trigraph_contexts() {
+    let probe = Some(vec![CcHeaderProbe { name: "a.h".into(), quoted: false }]);
+    for trigraph in ["??=", "??(", "??)", "??<", "??>", "??'", "??!", "??-"] {
+        for text in [
+            format!("// {trigraph}\n#if __has_include(<a.h>)\n"),
+            format!("/* {trigraph} */ #if __has_include(<a.h>)\n"),
+            format!("const char *s = \"{trigraph}\";\n#if __has_include(<a.h>)\n"),
+            format!("char c = '{trigraph}';\n#if __has_include(<a.h>)\n"),
+        ] {
+            assert_eq!(cc_header_probes(&cc_splice_lines(text.as_bytes())), probe, "{text}");
+        }
+        let text = format!("{trigraph}if __has_include(<a.h>)\n");
+        assert_eq!(cc_header_probes(&cc_splice_lines(text.as_bytes())), None, "{text}");
+    }
+    for text in [
+        "// x ??/ text\n#if __has_include(<a.h>)\n",
+        "/* x ??/ text */ #if __has_include(<a.h>)\n",
+    ] {
+        assert_eq!(cc_header_probes(&cc_splice_lines(text.as_bytes())), probe, "{text}");
+    }
+    for text in [
+        "// x ??/\n#if __has_include(<a.h>)\n",
+        "// x ??/ \t\r\n#if __has_include(<a.h>)\n",
+        "/* *??/\n/ #if __has_include(<a.h>)\n",
+        "const char *s = \"??/\";\n#if __has_include(<a.h>)\n",
+        "char c = '??/';\n#if __has_include(<a.h>)\n",
+        "??=if __has_include(<a.h>)\n",
+        "??/\n#if __has_include(<a.h>)\n",
+    ] {
+        assert_eq!(cc_header_probes(&cc_splice_lines(text.as_bytes())), None, "{text}");
+    }
+}

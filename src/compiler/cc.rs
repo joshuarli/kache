@@ -8089,10 +8089,6 @@ fn cc_header_probe_scan_detail(
     text: &[u8],
     aliases: Option<&HashSet<String>>,
 ) -> std::result::Result<CcHeaderProbeScan, usize> {
-    // A trigraph may splice an otherwise invisible operator or alias.
-    if let Some(at) = memchr::memmem::find(text, b"??/").or_else(|| memchr::memmem::find(text, b"??=")) {
-        return Err(at);
-    }
     let mut scan = CcHeaderProbeScan::default();
     let mut line: Vec<std::ops::Range<usize>> = Vec::new();
     let mut scanned_to = 0;
@@ -8118,6 +8114,15 @@ fn cc_header_probe_scan_detail(
         }
         if byte == b'/' && matches!(text.get(i + 1), Some(b'*' | b'/')) {
             let end = cc_skip_comment(text, i);
+            for at in i..end {
+                if text[at..].starts_with(b"??/") {
+                    let after = &text[at + 3..];
+                    let blanks = after.iter().take_while(|b| matches!(b, b' ' | b'\t' | b'\x0b' | b'\x0c' | b'\r')).count();
+                    if after.get(blanks) == Some(&b'\n') {
+                        return Err(at);
+                    }
+                }
+            }
             if text.get(i + 1) == Some(&b'/') {
                 scan_line(&line, &mut scan)?;
                 line.clear();
@@ -8127,7 +8132,20 @@ fn cc_header_probe_scan_detail(
             scanned_to = end;
             continue;
         }
-        let end = cc_read_token(text, i, &mut CcStringLiterals::default(), &mut false);
+        let end = cc_read_token(text, i, &mut CcStringLiterals::default(), &mut false).min(text.len());
+        let word_end = cc_word_end(text, i);
+        let word = &text[i..word_end];
+        let literal = matches!(text.get(word_end), Some(b'"' | b'\''))
+            && (word.is_empty() || CC_LITERAL_PREFIXES.contains(&word) || CC_RAW_STRING_PREFIXES.contains(&word));
+        let limit = if literal { end } else { (end + 2).min(text.len()) };
+        for at in i..limit.saturating_sub(2) {
+            if text[at..].starts_with(b"??")
+                && matches!(text[at + 2], b'=' | b'/' | b'\'' | b'(' | b')' | b'!' | b'<' | b'>' | b'-')
+                && (!literal || text[at + 2] == b'/')
+            {
+                return Err(at);
+            }
+        }
         line.push(i..end);
         scanned_to = end;
     }
@@ -8155,13 +8173,15 @@ fn cc_scan_header_probe_line(
     if offset != 0 && matches!(directive.first(), Some(&b"ifdef" | &b"ifndef" | &b"undef")) {
         return Some(());
     }
-    if offset != 0 && directive.contains(&b"$".as_slice()) {
+    if offset != 0 && directive.contains(&b"$".as_slice())
+        && !(definition && directive.get(1) == Some(&b"$".as_slice()) && !directive[2..].contains(&b"$".as_slice()))
+    {
         return cc_header_dollar_guard(spans, directive).then_some(());
     }
     let identifier = cc_header_probe_identifier;
     if definition {
         let name = directive.get(1)?;
-        if !identifier(name) {
+        if !identifier(name) && *name != b"$" {
             return None;
         }
         if let Some(next) = spans.get(offset + 2)
