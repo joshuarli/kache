@@ -1800,7 +1800,7 @@ fn test_github_format_has_collapsible_sections() {
 
     let gh = format_github(&report);
     assert!(gh.contains("### kache build cache"));
-    assert!(gh.contains("kache-action"));
+    assert!(gh.contains("*Posted by kache v"));
     // Key metrics always visible
     assert!(gh.contains("**Crates**"));
     assert!(gh.contains("**Hit rate**"));

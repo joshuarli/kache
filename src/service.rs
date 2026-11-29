@@ -57,12 +57,16 @@ pub fn service_file_path() -> Option<PathBuf> {
     }
 }
 
-pub(crate) fn service_installed() -> bool {
+pub(crate) fn installed_service_file_path() -> Option<PathBuf> {
     if cfg!(target_os = "macos") {
-        installed_launchd_service().is_some()
+        installed_launchd_service().map(|(_, path)| path)
     } else {
-        service_file_path().is_some_and(|path| path.is_file())
+        service_file_path().filter(|path| path.is_file())
     }
+}
+
+pub(crate) fn service_installed() -> bool {
+    installed_service_file_path().is_some()
 }
 
 fn log_dir() -> PathBuf {

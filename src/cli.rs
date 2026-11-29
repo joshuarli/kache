@@ -4707,14 +4707,15 @@ pub fn doctor(
     }
 
     // 10. Daemon service installed
-    if let Some(service_path) = crate::service::service_file_path() {
-        let installed = crate::service::service_installed();
+    if crate::service::service_file_path().is_some() {
+        let installed_path = crate::service::installed_service_file_path();
+        let installed = installed_path.is_some();
         let (pass, fix) = daemon_service_check(installed, healthy_daemon_reachable);
         checks.push(Check {
             label: "Daemon service",
             pass,
-            detail: if installed {
-                term::home_path(&service_path)
+            detail: if let Some(path) = installed_path {
+                term::home_path(&path)
             } else if healthy_daemon_reachable {
                 "not installed; healthy on-demand daemon is reachable".into()
             } else {
@@ -6080,9 +6081,14 @@ pub fn init(yes: bool, no_service: bool, no_shell: bool, check: bool) -> Result<
     let (shell, shell_changes) = shell_facts;
     // Asking runs the service manager, which --no-service must not touch.
     let service_available = !no_service && crate::service::login_service_available();
-    let service_path = crate::service::service_file_path();
+    let installed_path = if no_service {
+        None
+    } else {
+        crate::service::installed_service_file_path()
+    };
+    let service_installed = installed_path.is_some();
+    let service_path = installed_path.or_else(crate::service::service_file_path);
     let installed_service_path = service_path.as_deref().filter(|p| p.exists());
-    let service_installed = !no_service && crate::service::service_installed();
     let service_problem = service_path
         .as_deref()
         .filter(|p| p.exists())
