@@ -30,8 +30,8 @@ pub(crate) struct StatsSnapshot {
     pub daemon_version: String,
     pub daemon_build_epoch: u64,
     pub blob_stats: Option<crate::store::BlobStats>,
-    /// The daemon's effective config from the stats response
-    /// (kunobi-ninja/kache#689); `None` when the daemon is unreachable or
+    /// The daemon's effective config from the stats response;
+    /// `None` when the daemon is unreachable or
     /// predates effective-config reporting.
     pub daemon_effective_config: Option<daemon::EffectiveConfig>,
 }
@@ -92,7 +92,7 @@ pub fn compile_weighted_hit_rate(es: &daemon::EventStatsResponse) -> Option<f64>
 ///
 /// With `announce_auto_start` set, the daemon-unreachable path says on stderr
 /// that it is starting a daemon inheriting this process's environment
-/// (kunobi-ninja/kache#689) — otherwise the same command silently flips from
+/// — otherwise the same command silently flips from
 /// "daemon's config" to "my config" depending on daemon liveness.
 pub(crate) fn fetch_stats_snapshot(
     config: &Config,
@@ -990,8 +990,8 @@ fn service_rows(snap: &StatsSnapshot) -> Vec<StatsRow> {
 }
 
 /// One warning line per rendered stats field where this process's resolved
-/// config disagrees with the daemon's effective config
-/// (kunobi-ninja/kache#689). Each line names both values and both sources, so
+/// config disagrees with the daemon's effective config.
+/// Each line names both values and both sources, so
 /// "the daemon shows 50 GiB after I set 117 GiB" reads as the config-delivery
 /// problem it is, never as "kache ignores config files". Empty when the two
 /// agree. Config provenance is itself meaningful: different resolved paths
@@ -1250,7 +1250,7 @@ fn format_relative_time(sqlite_dt: &str) -> String {
 /// Diagnose cache misses for a specific crate by inspecting the event log
 /// and the local store.
 /// The store-failure banner for [`why_miss`], or `None` when the compile was
-/// stored normally (kunobi-ninja/kache#629).
+/// stored normally.
 ///
 /// A compile that ran and could not be stored answers the question outright, and
 /// it outranks key comparisons: nothing was written for a later build to match.
@@ -1880,7 +1880,7 @@ fn extern_chain_lines(diagnosis: &MissDiagnosis) -> Vec<String> {
 
 /// The "Diagnosis" lines of `kache explain <crate>`. A failed store leads:
 /// nothing was written for a later build to match, so it outranks any key
-/// comparison (kunobi-ninja/kache#629).
+/// comparison.
 fn miss_diagnosis_lines(
     miss: &events::BuildEvent,
     miss_meta: Option<&crate::store::EntryMeta>,
@@ -2227,7 +2227,7 @@ fn held_bytes_note(bytes_held: u64) -> String {
 /// candidate was within the idle grace, so the sweep deliberately left them. A
 /// user who reads "0" beside "912%" concludes GC is broken and stops trying —
 /// which is plausibly how #497 became a 113 GB bug report rather than a
-/// self-service fix (kunobi-ninja/kache#509).
+/// self-service fix.
 ///
 /// Pure so the phrasing is unit-testable without running a sweep.
 pub(crate) fn describe_eviction(stats: &crate::store::GcStats, over_limit: bool) -> String {
@@ -2844,7 +2844,7 @@ pub fn run_gc_local(config: &Config, mode: GcMode) -> Result<crate::store::GcSta
 }
 
 /// [`run_gc_local`] on the main store, then on each `[cache.volumes]` shard
-/// under the shard's own `gc.lock` and budget (kunobi-ninja/kache#974).
+/// under the shard's own `gc.lock` and budget.
 /// Returns the main store's stats; a shard that fails is logged and skipped.
 /// Each store's lock is its own, so a GC that finds the main store busy
 /// still sweeps the shards that are not.
@@ -4638,7 +4638,7 @@ pub fn doctor(
     // `send_stats_request_without_restart` skips the client-side stale-daemon
     // restart that `send_stats_request` performs, so an upgrade left half-applied
     // is described in the report instead of stalling it for the 8s the
-    // replacement takes to bind its socket (kunobi-ninja/kache#720). `--fix` opts
+    // replacement takes to bind its socket. `--fix` opts
     // into that wait below.
     let my_version = crate::VERSION;
     let mut healthy_daemon_reachable = false;
@@ -4951,7 +4951,7 @@ pub fn doctor(
 
     // Cache integrity verification. Unresolved integrity findings make the
     // process exit non-zero so a scheduled `kache doctor --verify` can gate
-    // a CI job (kunobi-ninja/kache#176). Orphan blobs are deliberately NOT
+    // a CI job. Orphan blobs are deliberately NOT
     // part of that condition: they are reclaimable space, not wrong bytes,
     // and GC clears them without anyone's intervention.
     if verify {
@@ -5176,7 +5176,7 @@ fn dir_size(path: &std::path::Path) -> u64 {
 }
 
 /// Verify cache integrity: check all entries and blobs for consistency.
-/// Outcome of a store integrity verification pass (kunobi-ninja/kache#176).
+/// Outcome of a store integrity verification pass.
 ///
 /// Separates **integrity** findings — a store that can serve broken or lost
 /// data — from **reclaimable** ones (orphan blobs are wasted space, never
@@ -5202,7 +5202,7 @@ pub struct VerifyOutcome {
 impl VerifyOutcome {
     /// Integrity problems still present when the pass finished — what a CI
     /// run must fail on. Repair removes corrupted entries, so anything it
-    /// could not remove still counts (kunobi-ninja/kache#176).
+    /// could not remove still counts.
     pub fn unresolved_integrity_findings(&self) -> usize {
         self.corrupted_entries - self.corrupted_removed + self.index_drift
     }
@@ -5230,8 +5230,7 @@ fn should_print_repair_tip(
 }
 
 /// Hash each unique blob **once**, streaming, across a bounded worker pool,
-/// and return the hashes whose bytes no longer match their content address
-/// (kunobi-ninja/kache#176).
+/// and return the hashes whose bytes no longer match their content address.
 ///
 /// The previous scrub read every blob with `fs::read` once per *referencing
 /// entry*: a blob shared by N entries was fully buffered and hashed N times,
@@ -5352,7 +5351,7 @@ fn verify_store(config: &Config, checksums: bool, repair: bool) -> Result<Verify
     let mut corrupted_keys: Vec<String> = Vec::new();
     // Unique blobs to checksum, and which entries reference each — collected
     // during the walk so the scrub hashes every blob ONCE regardless of how
-    // many entries share it (kunobi-ninja/kache#176).
+    // many entries share it.
     let mut blobs_to_scrub: std::collections::HashMap<String, std::path::PathBuf> =
         std::collections::HashMap::new();
     let mut entries_by_blob: std::collections::HashMap<String, Vec<usize>> =
@@ -5432,7 +5431,7 @@ fn verify_store(config: &Config, checksums: bool, repair: bool) -> Result<Verify
             }
 
             // Checksums are deferred to one deduplicated, parallel,
-            // streaming pass after the walk (kunobi-ninja/kache#176) — here
+            // streaming pass after the walk — here
             // we only record which unique blobs to scrub and who references
             // them.
             if checksums {
@@ -5454,8 +5453,7 @@ fn verify_store(config: &Config, checksums: bool, repair: bool) -> Result<Verify
     }
 
     // One deduplicated, streaming, bounded-parallel scrub of every unique
-    // blob, then attribute each failure back to the entries referencing it
-    // (kunobi-ninja/kache#176).
+    // blob, then attribute each failure back to the entries referencing it.
     // Scrub whatever the walk collected. Deliberately UNGUARDED: the walk
     // only collects when `--checksums` asked for it, so a second `if
     // checksums` here would be redundant — and two guards on one condition
@@ -5510,7 +5508,7 @@ fn verify_store(config: &Config, checksums: bool, repair: bool) -> Result<Verify
 
     // Repair: remove corrupted entries. Count what actually went: an entry
     // repair could not remove is still an unresolved finding, and the exit
-    // status must say so (kunobi-ninja/kache#176).
+    // status must say so.
     let mut corrupted_removed: usize = 0;
     if repair && !corrupted_keys.is_empty() {
         println!(
@@ -6686,14 +6684,13 @@ fn shim_names(extra_names: &[String]) -> Result<Vec<String>> {
     Ok(names)
 }
 
-/// Populate `dir` with compiler-name symlinks pointing at this kache binary
-/// (kunobi-ninja/kache#310).
+/// Populate `dir` with compiler-name symlinks pointing at this kache binary.
 ///
 /// Prepending the result to `PATH` routes every build's compiler calls through
 /// kache with no `CC`/`CXX` edits and no per-project build-system changes.
 ///
-/// Unix-only: it creates symlinks, and the Windows `.exe` shim story differs
-/// (kunobi-ninja/kache#310). The unsupported message lives in the command
+/// Unix-only: it creates symlinks, and the Windows `.exe` shim story differs.
+/// The unsupported message lives in the command
 /// dispatch so this stays a single, fully testable definition rather than two
 /// same-named ones the mutation lane cannot tell apart.
 #[cfg(unix)]

@@ -1,6 +1,6 @@
 // Demonstrates the `const X: &str = env!("OUT_DIR")` pattern that
 // makes a compiled binary depend on the OUT_DIR path at RUNTIME, not
-// just at compile time. Issue kunobi-ninja/kache#75 flagged this as
+// just at compile time. Issue  flagged this as
 // the case where blanket OUT_DIR normalization in the cache key
 // would produce false hits — a binary cached at /worktree-A would be
 // restored at /worktree-B with /worktree-A's path baked in, and

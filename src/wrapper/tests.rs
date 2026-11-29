@@ -625,7 +625,7 @@ fn a_package_keyed_without_its_files_is_reported_once_a_session() {
 }
 
 
-// ── Opportunistic size-pressure GC (kunobi-ninja/kache#497) ─────────────
+// ── Opportunistic size-pressure GC ─────────────
 
 #[test]
 fn volume_route_path_rustc_prefers_out_dir_then_output_parent() {
@@ -2890,7 +2890,7 @@ fn restore_rejects_dep_info_with_no_dependencies() {
     );
 }
 
-/// kunobi-ninja/kache#1326: an entry stored while rustc could not strip the
+/// an entry stored while rustc could not strip the
 /// binary is evicted on lookup so the recompile replaces it.
 #[test]
 fn restore_evicts_entries_built_with_a_failed_strip() {
@@ -4709,7 +4709,7 @@ fn restore_from_cache_shares_a_proc_macro_inode_but_copies_a_user_binary() {
     assert_eq!(mode & 0o777, 0o755);
 }
 
-// ── restored-blob digest reuse (kunobi-ninja/kache#540) ──────────
+// ── restored-blob digest reuse ──────────
 
 /// A plain library restore is a verbatim blob copy, so the entry's recorded
 /// digest still describes the file on disk and may be reused as its hash.
@@ -5035,7 +5035,7 @@ fn an_unproven_loadability_check_runs_on_every_restore() {
     assert!(!dir.path().join("verified").join(hash).exists());
 }
 
-// ── debug bundles (kunobi-ninja/kache#319) ───────────────────────
+// ── debug bundles ───────────────────────
 
 /// The bundle is baked from the EXECUTABLE output, never a sibling
 /// artifact — an inverted classification match would hand dsymutil the
@@ -6475,8 +6475,7 @@ fn store_error_for_event_keeps_the_chain_but_bounds_the_shape() {
 }
 
 /// A failed `Store::put` stays a `Miss` (the compiler ran) but carries the
-/// reason, so the report can tell a cold miss from one that repeats forever
-/// (kunobi-ninja/kache#629).
+/// reason, so the report can tell a cold miss from one that repeats forever.
 #[test]
 fn log_event_with_store_outcome_persists_the_store_failure_reason() {
     let _ = crate::verify_compare::take_last_report();
@@ -7026,7 +7025,7 @@ fn bundle_audit_leaves_raw_dylib_import_members_alone() {
 
 /// An entry whose recorded emit set is narrower than the invocation is
 /// evicted and reported as a restore miss instead of serving a partial hit.
-/// kunobi-ninja/kache#330: a cached `.d` whose expanded paths do not
+/// a cached `.d` whose expanded paths do not
 /// resolve for THIS consumer poisons cargo's freshness check into a
 /// permanent recompile loop (the recompile restores the same broken
 /// `.d`). The restore gate must evict the entry and miss so the
@@ -7596,7 +7595,7 @@ fn restore_from_cache_rejects_entry_missing_requested_emit_kind() {
     );
 }
 
-/// kunobi-ninja/kache#540: the restored `.rlib` is a compiler input for
+/// the restored `.rlib` is a compiler input for
 /// every downstream crate in this build, and the entry already carries its
 /// verified digest — so the restore must leave that digest in the file-hash
 /// memo instead of letting the next cache key re-read the whole file.

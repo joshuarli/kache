@@ -3,7 +3,7 @@ use super::*;
 /// A warm phase with tolerated wrapped-compile failures (build-script
 /// feature probes that rustc rejected — kache `EventResult::Error`) must
 /// NOT degrade the run: those are not kache cache faults. Regression guard
-/// for kunobi-ninja/kache (SurrealDB bench surfaced one such probe).
+/// for kache (SurrealDB bench surfaced one such probe).
 #[test]
 fn run_archive_keeps_otlp_sidecars() {
     assert!(is_run_artifact("metrics.otlp.json"));

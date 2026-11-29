@@ -29,7 +29,7 @@ setup = [
 prepare = "cargo fetch --locked"
 
 build = """
-# Input-set predictions, with a sampled cross-check (kunobi-ninja/kache#945).
+# Input-set predictions, with a sampled cross-check.
 # Predictions replace the rustc dep-info pre-pass with a recorded closure, so
 # the warm phases here measure what that is worth on a real graph. One unit in
 # 64 runs the pre-pass anyway and compares the two closures; the pre-pass

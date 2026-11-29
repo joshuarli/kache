@@ -148,7 +148,7 @@ pub struct FileFingerprint {
     pub ctime_ns: i64,
     /// Filesystem inode (0 on non-Unix / unavailable). Folded into the memo key
     /// so an in-place swap that preserves path+size+mtime+ctime but changes the
-    /// inode (and content) can't return a stale memoized hash (kunobi-ninja/kache#324).
+    /// inode (and content) can't return a stale memoized hash.
     pub inode: i64,
 }
 
@@ -413,8 +413,8 @@ impl<'db> FileHashCache<'db> {
 
     /// Rebuild an older store's `file_hashes` as a `WITHOUT ROWID` table,
     /// which keeps each path once instead of in the table and again in its
-    /// primary key index: 27% smaller on a real 1.3-million-row table
-    /// (kunobi-ninja/kache#1206). Copying takes the write lock for about a
+    /// primary key index: 27% smaller on a real 1.3-million-row table.
+    /// Copying takes the write lock for about a
     /// second per million rows, so it runs from the GC sweep after the prune,
     /// never when a build opens the index. Returns whether it rebuilt. A
     /// table without a `rule` column copies its rows at rule 0, which no
@@ -474,7 +474,7 @@ impl<'db> FileHashCache<'db> {
 /// only a saving: a row pruned while its file is still in use costs one
 /// re-read of that file, at most once per retention window. Without a bound
 /// the table kept every path any build ever hashed, so worktrees and
-/// checkouts deleted long ago stayed in it for good (kunobi-ninja/kache#1206).
+/// checkouts deleted long ago stayed in it for good.
 pub const FILE_HASH_RETENTION_SECS: i64 = 30 * 86_400;
 
 /// A prediction hit refreshes `last_used` only when the stamp is this old.
@@ -801,7 +801,7 @@ impl FileHashCache<'_> {
         }
     }
     /// Record a hash the caller already knows for `fingerprint` — without
-    /// reading the file (kunobi-ninja/kache#540).
+    /// reading the file.
     ///
     /// The caller must have established that hash for THAT fingerprint, not
     /// merely for that path: the row is only ever served back on an exact
@@ -1704,8 +1704,7 @@ mod tests {
     #[test]
     fn file_hash_memo_key_includes_inode() {
         // An in-place swap that preserves path+size+mtime+ctime but changes the
-        // inode (and content) must NOT return a stale memoized hash
-        // (kunobi-ninja/kache#324).
+        // inode (and content) must NOT return a stale memoized hash.
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         ensure_file_hash_cache_schema(&conn).unwrap();
         let cache = FileHashCache::Borrowed(&conn);

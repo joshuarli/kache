@@ -767,7 +767,7 @@ fn test_wrapper_hello_world() {
     );
 }
 
-/// kunobi-ninja/kache#1326: rustc only warns when it cannot strip a binary,
+/// rustc only warns when it cannot strip a binary,
 /// and the key does not change once the toolchain is repaired. A compile that
 /// reports the failure must not be stored, or every later build would restore
 /// the unstripped binary.
@@ -887,7 +887,7 @@ fn test_manifest_dir_env_dep_does_not_restore_stale_rlib_across_worktrees() {
     );
 }
 
-/// kunobi-ninja/kache#330: the classic cross-clone `.rmeta` cascade — an
+/// the classic cross-clone `.rmeta` cascade — an
 /// upstream crate's metadata embedding clone-local paths, diverging its
 /// bytes, and cascading through every dependent's `extern:` content hash —
 /// converges on current rustc with kache's injected `--remap-path-prefix`.
@@ -958,7 +958,7 @@ fn test_rust_extern_cascade_converges_across_clones() {
     }
 }
 
-/// kunobi-ninja/kache#330: the build-script `include!(env!("OUT_DIR"))`
+/// the build-script `include!(env!("OUT_DIR"))`
 /// pattern — the shape the issue's field report reduced to — also converges
 /// across clones: the generated file's path differs per clone but the
 /// content-hashed key and the normalized env-dep (cache-key v18) line up.

@@ -1,4 +1,4 @@
-# kache-e2e fixture for kunobi-ninja/kache#1015.
+# kache-e2e fixture.
 #
 # blob.S and inline.c pull build/payload.txt in at assembly time, in two forms
 # that never spell `.incbin` in the preprocessor output: blob.S builds the

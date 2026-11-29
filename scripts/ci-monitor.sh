@@ -7,7 +7,7 @@ set -euo pipefail
 # ─────────────────────────────────────────────────────────────────────────────
 
 readonly VERSION="0.1.0"
-readonly DEFAULT_REPO="Zondax/kunobi-frontend"
+readonly DEFAULT_REPO="joshuarli/kache"
 readonly DEFAULT_LIMIT=10
 readonly MAX_PARALLEL=5
 

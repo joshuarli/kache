@@ -1,5 +1,4 @@
-//! Walking an `extern:` cascade back to the crate that actually changed
-//! (kunobi-ninja/kache#609).
+//! Walking an `extern:` cascade back to the crate that actually changed.
 //!
 //! When one crate's artifact content moves, `extern:<name>=<hash>` re-keys
 //! every crate above it. `why-miss` then reports the same thing for all of
@@ -38,8 +37,8 @@
 //! `crate_name` is not a compilation-unit identity: two versions of a package,
 //! a host and a target build of the same crate, and two feature sets of it all
 //! collapse onto one name, and Cargo's `package = "..."` renaming makes the
-//! consumer's name for a dependency differ from the producer's own
-//! (kunobi-ninja/kache#627). Pairing by name therefore risks comparing
+//! consumer's name for a dependency differ from the producer's own.
+//! Pairing by name therefore risks comparing
 //! unrelated units, or dead-ending on an alias no event carries.
 //!
 //! So the walk pairs by unit id wherever the events have one: cargo's
@@ -98,8 +97,8 @@ pub struct ChangedDep {
     pub from: Option<String>,
     /// Digest at the compile being explained. `None` when it went away.
     pub to: Option<String>,
-    /// The producing unit's id, when the consumer's event recorded one
-    /// (kunobi-ninja/kache#627). This, not `name`, is what selects the
+    /// The producing unit's id, when the consumer's event recorded one.
+    /// This, not `name`, is what selects the
     /// dependency's own events.
     pub unit: Option<String>,
 }

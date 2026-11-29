@@ -179,7 +179,7 @@ fn read_daemon_state(socket_path: &Path) -> Option<DaemonCoordState> {
 ///
 /// Read-only and instant: it inspects the coordinator state file rather than the
 /// socket, which is what makes it usable from `doctor` during the window where a
-/// stats request would only report "not reachable" (kunobi-ninja/kache#720).
+/// stats request would only report "not reachable".
 ///
 /// A coordinator file outlives an unclean exit, so its mere existence proves
 /// nothing, and neither does its PID: PIDs are recycled, and a fresh record whose
@@ -526,7 +526,7 @@ pub(crate) struct Daemon {
     pub(crate) compiler_stores: Arc<crate::wrapper::store_handles::Pool>,
     /// Finished cc compiles handed off by wrappers, waiting to be stored.
     publish_queue: crate::daemon_publish::PublishQueue,
-    /// In-flight miss compiles keyed by child PID (kunobi-ninja/kache#131).
+    /// In-flight miss compiles keyed by child PID.
     /// Upserted by CompileStarted, removed by CompileFinished, and pruned by
     /// liveness/age on both read (stats) and write (register) paths — a
     /// crashed wrapper must not leave a ghost entry forever.
@@ -534,7 +534,7 @@ pub(crate) struct Daemon {
     version: String,
     /// What this daemon actually loaded, reported in every stats response so
     /// daemon-backed CLI reads can render the daemon's view and name a
-    /// CLI/daemon config divergence (kunobi-ninja/kache#689).
+    /// CLI/daemon config divergence.
     effective_config: EffectiveConfig,
     file_hash_cache: Arc<Mutex<HashMap<FileHashCacheKey, String>>>,
     /// When the last build request arrived. Index compaction waits for a
@@ -694,7 +694,7 @@ impl Daemon {
         })
     }
 
-    /// Upsert an in-flight compile (kunobi-ninja/kache#131). Sync and tiny —
+    /// Upsert an in-flight compile. Sync and tiny —
     /// no offload needed. Prunes on the way in so the map can't accumulate
     /// ghosts even if nobody ever asks for stats.
     pub fn handle_compile_started(&self, req: CompileStartedRequest) -> Response {        if let Ok(mut map) = self.in_flight_compiles.lock() {
@@ -1125,7 +1125,7 @@ impl Daemon {
     }
 
     /// Sweep the main store, then each `[cache.volumes]` shard with its own
-    /// budget (kunobi-ninja/kache#974). The report describes the main store.
+    /// budget. The report describes the main store.
     /// Each store's `gc.lock` is its own: a shard another GC holds is skipped,
     /// and a busy main store does not stop the shards from being swept.
     fn run_gc(&self, policy: GcPolicy, driver: GcDriver) -> Result<GcRunReport> {
@@ -1146,7 +1146,7 @@ impl Daemon {
     ) -> Result<GcRunReport> {
         let start = Instant::now();
         let mode = policy.mode();
-        // Cross-process GC mutual exclusion (kunobi-ninja/kache#326): if another
+        // Cross-process GC mutual exclusion: if another
         // GC driver holds gc.lock, automatic sweeps skip. Requested sweeps
         // wait so a startup sweep cannot discard the requested age policy.
         // GC may scan and remove thousands of entries. Use its own connection
@@ -1575,7 +1575,7 @@ fn server_main(
     // The daemon is the longest-lived writer of the WAL index, so a cache dir on
     // a network or guest-visible mount is worth flagging here too — its log is
     // where a user looks after the fact, and a daemonised setup may never show a
-    // wrapper's stderr (kunobi-ninja/kache#415). Log-only: the wrapper owns the
+    // wrapper's stderr. Log-only: the wrapper owns the
     // stderr advisory and its once-per-session dedup.
     match crate::cache_fs::classify(&crate::cache_fs::probe(&config.cache_dir)) {
         crate::cache_fs::CacheFsVerdict::NotLocal { name } => log::warn!(
@@ -2413,7 +2413,7 @@ pub fn send_prestage(config: &Config, target_dir: &Path) {
 const IN_FLIGHT_MAX_AGE_MS: u64 = 6 * 60 * 60 * 1000;
 
 /// Drop registry entries whose process is gone or whose age is absurd. Called
-/// on both the register and snapshot paths (kunobi-ninja/kache#131) — a
+/// on both the register and snapshot paths — a
 /// wrapper killed by OOM or ^C never sends CompileFinished.
 fn prune_in_flight(map: &mut HashMap<u32, CompileStartedRequest>) {
     let now = unix_time_ms();
@@ -2437,7 +2437,7 @@ fn pid_alive(pid: u32) -> bool {
     rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
-/// Register an in-flight compile (kunobi-ninja/kache#131). Fire-and-forget
+/// Register an in-flight compile. Fire-and-forget
 /// from the wrapper's heartbeat monitor thread. Never auto-starts the daemon —
 /// observability is not worth a daemon spawn — and never fails the build.
 /// Takes the socket path rather than `&Config` so the monitor thread's context
@@ -2845,8 +2845,8 @@ fn daemon_run_command(exe: &Path) -> std::process::Command {
 /// `stderr_target`.
 ///
 /// kache-daemon does the detaching. The daemon leads a new session,
-/// so Ctrl-C and the hangup of the terminal a build runs in do not reach it
-/// (kunobi-ninja/kache#1205), and it holds no descriptor of ours beyond its
+/// so Ctrl-C and the hangup of the terminal a build runs in do not reach it,
+/// and it holds no descriptor of ours beyond its
 /// standard streams.
 fn spawn_detached_daemon(
     exe: &Path,

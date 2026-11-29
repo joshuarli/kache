@@ -1,5 +1,5 @@
 # kache-e2e fixture: e2e-cc-same-content-sources built with `make -j` and
-# compile-first discovery (kunobi-ninja/kache#1390).
+# compile-first discovery.
 #
 # The copies compile at once and key from what they read afterwards. Each
 # must get its own entry and record its own memo, so the warm build hits

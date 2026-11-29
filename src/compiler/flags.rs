@@ -17,7 +17,7 @@
 //! - **Extensible.** Adding a flag is a single row, justified by its
 //!   `source` field. A new compiler is its own table, same vocabulary
 //!   — no wrapper / cache-key churn.
-//! - **User-configurable.** A future config-layer (kunobi-ninja/kache#95)
+//! - **User-configurable.** A future config-layer
 //!   reads user-defined rows and overlays them onto the shipped table
 //!   with explicit precedence rules.
 //! - **Documentable.** `kache list-flags --class captured-by-probe`

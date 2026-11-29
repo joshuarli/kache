@@ -1,5 +1,5 @@
 # kache-e2e fixture: verifies `[cache].bypass_env` declines caching for an
-# invocation the user declared un-cacheable (kunobi-ninja/kache#222).
+# invocation the user declared un-cacheable.
 #
 # The motivating case is an online sqlx build: it validates queries against
 # live database state that no env value captures, so two compiles with

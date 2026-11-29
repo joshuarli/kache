@@ -1056,7 +1056,7 @@ fn a_standalone_package_predicts_with_external_targets() {
 /// Two checkouts of one Cargo workspace, `<root>/<checkout>`, each with its
 /// own `target`, sharing one cache. The member `kt` reads a file elsewhere in
 /// the workspace and a generated file from `OUT_DIR`, and may expand a proc
-/// macro (kunobi-ninja/kache#1005).
+/// macro.
 struct WorkspaceUnit {
     root: TempDir,
     cache: PathBuf,

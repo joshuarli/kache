@@ -1,4 +1,4 @@
-//! End-to-end regression test for kunobi-ninja/kache#635: a proc macro that
+//! End-to-end regression test for a proc macro that
 //! branches on an environment variable at expansion time.
 //!
 //! rustc records an env var in dep-info only when a crate reads it through

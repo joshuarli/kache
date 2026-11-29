@@ -1,5 +1,5 @@
 #!/bin/sh
-# Verify contract for the e2e-rust-dsym fixture (kunobi-ninja/kache#319).
+# Verify contract for the e2e-rust-dsym fixture.
 #
 # Runs after EVERY successful build phase, so it must hold on the cold
 # build too — which it does, because kache's store path leaves the baked
@@ -15,8 +15,8 @@
 #      stale N_OSO debug map, so a mismatch means broken debugging;
 #   2. it holds the target's own compile unit AND itoa's. dsymutil still
 #      writes a UUID-matched bundle when it cannot open a single object,
-#      so the UUID alone passed while every bundle was empty
-#      (kunobi-ninja/kache#1161). itoa's objects are rlib members in deps/
+#      so the UUID alone passed while every bundle was empty.
+# itoa's objects are rlib members in deps/
 #      (or itoa's own unit directory), which is where that bug looked in the
 #      wrong directory.
 set -eu

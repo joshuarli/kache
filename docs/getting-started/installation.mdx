@@ -1,91 +1,21 @@
 ---
 title: Installation
-description: Install Kache from a release, package manager, crates.io, or Nix
+description: Install Kache from a release or source
 ---
 
 Kache ships two executables: the `kache` client and `kache-engine`. Keep the same
 version of both in the same directory when installing a release manually.
 
+Install both executables from the same [release](https://github.com/joshuarli/kache/releases).
+Each `release-<sha>` prerelease provides separate `kache` and `kache-engine`
+ZIP archives and `SHA256SUMS`. Verify both archives, install the binaries into
+`~/.cargo/bin`, then run:
+
 ```bash
-cargo install kache --locked
 kache init
 ```
 
 `kache init` configures Cargo to use Kache. Your Cargo commands stay the same.
-
-## Recommended methods
-
-<Tabs items={["cargo install", "cargo-binstall"]}>
-  <Tab value="cargo install">
-    ```bash
-    cargo install kache --locked
-    ```
-
-    Cargo builds Kache with your local Rust toolchain, which must be Rust 1.95 or newer.
-  </Tab>
-  <Tab value="cargo-binstall">
-    ```bash
-    cargo binstall kache
-    ```
-
-    This downloads a release binary when one exists for your target. Release binaries have no Rust runtime dependency.
-  </Tab>
-</Tabs>
-
-## Package managers
-
-<Tabs items={["Homebrew", "APT", "AUR", "mise"]}>
-  <Tab value="Homebrew">
-    ```bash
-    brew install kunobi-ninja/kunobi/kache
-    ```
-
-    Use `kunobi-ninja/kunobi/kache-unstable` for release candidates and betas.
-  </Tab>
-  <Tab value="APT">
-    ```bash
-    sudo mkdir -p /etc/apt/keyrings
-    curl -fsSL https://r2.kunobi.com/kache/apt/gpg.key \
-      | sudo gpg --dearmor -o /etc/apt/keyrings/kache.gpg
-    echo "deb [signed-by=/etc/apt/keyrings/kache.gpg] https://r2.kunobi.com/kache/apt stable main" \
-      | sudo tee /etc/apt/sources.list.d/kache.list
-    sudo apt update
-    sudo apt install kache
-    ```
-
-    Replace `stable` with `unstable` to receive prereleases as well as stable releases.
-
-    The package also installs Cargo and compiler shims in `/usr/lib/kache`. Prepend that directory to `PATH` to cache Make and CMake object compiles. See [C and C++](/docs/getting-started/c-cpp).
-  </Tab>
-  <Tab value="AUR">
-    ```bash
-    paru -S kache-bin
-    ```
-
-    `kache-bin` is the official prebuilt package. `kache-git` builds the current main branch; the community `kache` package builds a release from source.
-
-    Both official packages install Cargo and compiler shims in `/usr/lib/kache`. For `makepkg`, put `PATH="/usr/lib/kache:$PATH"` in `~/.makepkg.conf`.
-  </Tab>
-  <Tab value="mise">
-    ```bash
-    mise use -g github:kunobi-ninja/kache@latest
-    ```
-
-    Release candidates do not resolve as `latest`. Request their full `x.y.z-rc.n` version explicitly.
-  </Tab>
-</Tabs>
-
-## Nix
-
-### nixpkgs
-
-Kache is available in nixpkgs-unstable. Install its package with:
-
-```bash
-nix profile install github:NixOS/nixpkgs/nixpkgs-unstable#kache
-```
-
-On NixOS, add `pkgs.kache` to `environment.systemPackages` and set `RUSTC_WRAPPER` to `"${pkgs.kache}/bin/kache"`. The separate `pkgs.kache.shims` output provides C/C++ wrappers in `${pkgs.kache.shims}/bin`; put that directory before the real compilers on `PATH` to cache native compilations.
 
 ## Supported release targets
 
@@ -119,7 +49,7 @@ If you have not run it yet, enable Kache with `kache init`. The [quick start](/d
 ## Build from source
 
 ```bash
-git clone https://github.com/kunobi-ninja/kache
+git clone https://github.com/joshuarli/kache
 cd kache
 cargo install --path . --locked
 ```

@@ -554,7 +554,7 @@ fn write_test_events(dir: &std::path::Path) -> Config {
 /// A compile kache failed to store stays a miss (so the hit rate keeps
 /// counting it and the miss table keeps showing it) and is additionally
 /// broken out as a store failure, named in the suggestions and flagged in
-/// the miss row (kunobi-ninja/kache#629).
+/// the miss row.
 #[test]
 fn store_failures_are_visible_without_leaving_the_miss_accounting() {
     let dir = tempfile::tempdir().unwrap();

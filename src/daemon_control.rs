@@ -27,7 +27,7 @@ const SERVICE_ID: [u8; 16] = [
 /// runtime directory that could hold a daemon socket before this endpoint
 /// existed still can. The first name for it, `daemon.control.v2.sock`, cost
 /// 11 bytes more and took CI runtime directories that had always worked over
-/// the macOS limit (kunobi-ninja/kache#1216).
+/// the macOS limit.
 ///
 /// Clients and the daemon must derive the same name, so this is the only
 /// place that spells it.
@@ -398,7 +398,7 @@ mod tests {
 
     /// Both endpoints are Unix sockets in the same directory, so they share one
     /// path budget. A control name that cost more than `daemon.sock` refuses a
-    /// runtime directory that has always held a daemon (kunobi-ninja/kache#1216).
+    /// runtime directory that has always held a daemon.
     #[test]
     fn the_control_endpoint_is_no_longer_than_the_socket_it_belongs_to() {
         let root = tempfile::tempdir().unwrap();

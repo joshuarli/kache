@@ -1,4 +1,4 @@
-# kache-e2e fixture for the cold Firefox bench failure (kunobi-ninja/kache#410).
+# kache-e2e fixture for the cold Firefox bench failure.
 #
 # Last night's nightly Firefox build failed COLD compiling Chromium's
 # security/sandbox/chromium/base/location.cc:

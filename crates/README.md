@@ -18,8 +18,8 @@ dependency. JSON compatibility defaults belong here and must continue to
 describe the messages older clients and daemons sent.
 
 `kache-ipc` provides synchronous clients, daemon listeners, and peer checks. It
-delegates socket ownership to `kunobi-daemon`. Process startup, readiness, and
-replacement also use `kunobi-daemon`, through the application's existing
+delegates socket ownership to `kache-daemon`. Process startup, readiness, and
+replacement also use `kache-daemon`, through the application's existing
 lifecycle adapters.
 
 Application policy stays outside these crates: configuration resolution,

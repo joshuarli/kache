@@ -880,7 +880,7 @@ pub fn open_index_db_readonly(db_path: &Path) -> Result<Connection> {
 
 /// How long the background `tmutil addexclusion` child may run before being
 /// killed. During an active Time Machine backup session, `addexclusion` on a
-/// not-yet-excluded directory can block for minutes (kunobi-ninja/kache#588);
+/// not-yet-excluded directory can block for minutes;
 /// the exclusion is best-effort housekeeping, not worth a lingering child.
 #[cfg(target_os = "macos")]
 const TMUTIL_TIMEOUT: Duration = Duration::from_secs(30);
@@ -891,7 +891,7 @@ const TMUTIL_TIMEOUT: Duration = Duration::from_secs(30);
 /// exclusion shells out to `tmutil addexclusion`, which can hang for minutes
 /// while a backup session is active — and this runs on the daemon's startup
 /// path between socket bind and accept loop, so a synchronous call produced a
-/// daemon that listened but never answered (kunobi-ninja/kache#588). Instead:
+/// daemon that listened but never answered. Instead:
 /// skip entirely when the exclusion xattr is already present (the warm case —
 /// a syscall, no subprocess), else run `tmutil` on a detached thread with a
 /// 30-second timeout so readiness never gates on backupd.
@@ -1029,7 +1029,7 @@ pub struct GcStats {
     /// Bytes a size-driven sweep found held by live files outside the store:
     /// last-reference blobs a target directory still clones or hardlinks.
     /// Evicting them frees nothing, so the sweep leaves them out of the bytes
-    /// it has to free (kunobi-ninja/kache#1206).
+    /// it has to free.
     #[deser(default)]
     pub bytes_held: u64,
     /// What the run's housekeeping did. `None` for a run that did none, such
@@ -1098,8 +1098,8 @@ fn record_eviction_failure(stats: &mut GcStats, error: &anyhow::Error) {
 }
 
 /// Registered blob bytes and blob rows an entry removal released — blobs
-/// whose last reference went away, not the entry's logical size
-/// (kunobi-ninja/kache#608). Denominated in `blobs` TABLE bytes, the same
+/// whose last reference went away, not the entry's logical size.
+/// Denominated in `blobs` TABLE bytes, the same
 /// unit as [`ArtifactStore::physical_size`], so eviction's running budget stays
 /// consistent with its trigger; the file unlink itself is best-effort
 /// (the OS can defer it), so this is not a guarantee about the disk.
@@ -1117,7 +1117,7 @@ enum RemovalAttempt {
     Done(Option<RemovalReclaim>),
     Republished,
     /// Last-ref blobs are still cloned outside the store; eviction must not
-    /// drop the entry (kunobi-ninja/kache#725).
+    /// drop the entry.
     Unreclaimable,
 }
 
@@ -1129,8 +1129,8 @@ pub enum GuardedRemoval {
     Unreclaimable,
 }
 
-/// A shadow policy's would-evict set for one size-driven sweep
-/// (kunobi-ninja/kache#594): the keys it would remove for the same byte
+/// A shadow policy's would-evict set for one size-driven sweep:
+/// the keys it would remove for the same byte
 /// budget the live policy is sweeping toward.
 struct ShadowSelection {
     policy: &'static str,
@@ -1161,7 +1161,7 @@ fn shadow_only_victims<'a>(
 }
 
 /// Post-eviction demand, split by whether the shadow policy agreed with the
-/// live one about each evicted entry (kunobi-ninja/kache#594).
+/// live one about each evicted entry.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ShadowDemandSplit {
     /// Evicted entries the shadow policy would also have evicted.
@@ -1176,7 +1176,7 @@ pub struct ShadowDemandSplit {
 }
 
 /// Evictions one policy made, and the compile time later spent rebuilding
-/// the ones the build asked for again (kunobi-ninja/kache#594).
+/// the ones the build asked for again.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PolicyCost {
     pub evicted: u64,
@@ -1246,7 +1246,7 @@ pub struct StoreReuseStamp {
 }
 
 /// How recently an entry must have been accessed for eviction to treat it as
-/// "pinned by a live build" and skip it (kunobi-ninja/kache#326, #182).
+/// "pinned by a live build" and skip it.
 ///
 /// A cache hit bumps `last_accessed` immediately before the wrapper hardlinks
 /// the entry's blobs into the build, so any entry touched within this window may
@@ -1257,7 +1257,7 @@ pub struct StoreReuseStamp {
 pub const EVICTION_IDLE_GRACE: Duration = Duration::from_secs(120);
 
 /// How long an automatic sweep keeps an entry the remote delivered, used or
-/// not (kunobi-ninja/kache#1008). A CI job imports a warm set, then runs
+/// not. A CI job imports a warm set, then runs
 /// several cargo commands; an upload between them used to evict whatever the
 /// job had not touched for [`EVICTION_IDLE_GRACE`], and the next command
 /// downloaded it again or missed. Six hours covers the longest GitHub-hosted
@@ -1346,7 +1346,7 @@ impl EvictionWritePacer {
 /// on a separate connection, so metadata reads do not hold its Store mutex.
 const COMPILE_TIME_BACKFILL_BATCH: i64 = 10_000;
 
-/// How long a post-eviction demand record is kept (kunobi-ninja/kache#594).
+/// How long a post-eviction demand record is kept.
 ///
 /// A tombstone earns its keep by answering "was this key wanted again soon
 /// after we dropped it". Two weeks comfortably covers the branch-switch and
@@ -1541,8 +1541,7 @@ pub enum BuildClaim {
 
 /// How aggressively a local cache hit re-hashes its blobs against their content
 /// address before serving them, to catch silent on-disk corruption / bit rot /
-/// a memo collision before it reaches the compiler as a wrong artifact
-/// (kunobi-ninja/kache#332).
+/// a memo collision before it reaches the compiler as a wrong artifact.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VerifyRestores {
     /// Never re-hash (size check only). Default — verifying every hit costs an
@@ -1637,7 +1636,7 @@ fn should_verify_this_restore(mode: VerifyRestores) -> bool {
 /// Optional cap (bytes) on the compiler diagnostics stored in an entry, from
 /// `KACHE_MAX_DIAGNOSTICS_BYTES`. `None` (default) stores them in full — a cache
 /// hit replays exactly what the compile emitted, so warning gates behave
-/// identically on a hit vs a miss (kunobi-ninja/kache#336). The cap is an opt-in
+/// identically on a hit vs a miss. The cap is an opt-in
 /// safety valve against a pathological stream (e.g. a noisy proc-macro) bloating
 /// `meta.json`, accepting reduced fidelity only above the chosen size.
 fn parse_max_diagnostics_bytes(value: Option<&str>) -> Option<usize> {
@@ -1648,7 +1647,7 @@ fn parse_max_diagnostics_bytes(value: Option<&str>) -> Option<usize> {
 
 /// Truncate diagnostics to `max` bytes (at a UTF-8 char boundary) with a marker
 /// noting how much was dropped. Returns the input unchanged when under the cap
-/// or uncapped (kunobi-ninja/kache#336).
+/// or uncapped.
 fn cap_diagnostics(s: &str, max: Option<usize>) -> String {
     match max {
         Some(limit) if s.len() > limit => {
@@ -1695,8 +1694,8 @@ fn emit_kinds_for_files<P: ArtifactPolicy>(files: &[CachedFile]) -> Vec<String> 
 /// exec-bit)`, each field length-prefixed. The previous version folded only the
 /// bare blob hashes and truncated to 16 hex, so two distinct entries differing
 /// only by a name↔hash transposition or by which file carried the exec-bit could
-/// collide — and dedup-by-content would then keep the wrong survivor
-/// (kunobi-ninja/kache#324). Returns the full blake3 hex.
+/// collide — and dedup-by-content would then keep the wrong survivor.
+/// Returns the full blake3 hex.
 fn compute_content_hash(files: &[CachedFile]) -> String {
     let mut sorted: Vec<&CachedFile> = files.iter().collect();
     sorted.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.hash.cmp(&b.hash)));
@@ -1810,7 +1809,7 @@ fn initialize_db(db: &Connection) -> rusqlite::Result<()> {
     let _ = db.execute_batch(
         "ALTER TABLE entries ADD COLUMN durability_attempts INTEGER NOT NULL DEFAULT 0",
     );
-    // What a miss on this entry would cost to rebuild (kunobi-ninja/kache#594).
+    // What a miss on this entry would cost to rebuild.
     // Recorded in every entry's meta.json since long before this column, so
     // pre-existing rows are backfilled by `backfill_compile_times` rather than
     // being stuck at the 0 default. Eviction cannot see meta.json, so without
@@ -1818,8 +1817,8 @@ fn initialize_db(db: &Connection) -> rusqlite::Result<()> {
     let _ = db
         .execute_batch("ALTER TABLE entries ADD COLUMN compile_time_ms INTEGER NOT NULL DEFAULT 0");
     compile_time_backfill::ensure_schema(db)?;
-    // Cache-key recipe version for targeted reclamation after a key bump
-    // (kunobi-ninja/kache#750). Legacy rows are `0` = unknown and remain usable
+    // Cache-key recipe version for targeted reclamation after a key bump.
+    // Legacy rows are `0` = unknown and remain usable
     // until the user explicitly requests a stale-schema sweep.
     let _ =
         db.execute_batch("ALTER TABLE entries ADD COLUMN key_schema INTEGER NOT NULL DEFAULT 0");
@@ -1832,7 +1831,7 @@ fn initialize_db(db: &Connection) -> rusqlite::Result<()> {
         );",
     )?;
 
-    // Which blobs each entry references (kunobi-ninja/kache#608). The mapping
+    // Which blobs each entry references. The mapping
     // otherwise lives only in per-entry meta.json files, which eviction cannot
     // afford to read for every candidate on every sweep. `refs` counts
     // references per *file*, not per unique hash (an entry listing the same
@@ -1860,7 +1859,7 @@ fn initialize_db(db: &Connection) -> rusqlite::Result<()> {
     let _ = db.execute_batch("ALTER TABLE entries ADD COLUMN unit_id TEXT NOT NULL DEFAULT ''");
     // When the remote delivered this entry, in unix seconds; NULL for an
     // entry this machine built. Automatic eviction keeps recent imports
-    // (kunobi-ninja/kache#1008, see [`IMPORT_PIN`]).
+    // (see [`IMPORT_PIN`]).
     let _ = db.execute_batch("ALTER TABLE entries ADD COLUMN imported_at INTEGER");
     db.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_entries_crate_name ON entries(crate_name);
@@ -1868,7 +1867,7 @@ fn initialize_db(db: &Connection) -> rusqlite::Result<()> {
          CREATE INDEX IF NOT EXISTS idx_entries_durability_attempts ON entries(durability_attempts, created_at);",
     )?;
 
-    // Post-eviction demand tracking (kunobi-ninja/kache#594).
+    // Post-eviction demand tracking.
     //
     // The question a cache eviction policy must answer is "will this key be
     // requested again", and a snapshot of the live store cannot answer it: the
@@ -1888,14 +1887,14 @@ fn initialize_db(db: &Connection) -> rusqlite::Result<()> {
             demanded_at     TEXT
         );",
     )?;
-    // Shadow-policy verdict per eviction (kunobi-ninja/kache#594): which
+    // Shadow-policy verdict per eviction: which
     // candidate policy shadowed the sweep, and whether it agreed this entry
     // should go. NULL on rows from sweeps without a shadow. Idempotent
     // migrations, same pattern as the entries columns above.
     let _ = db.execute_batch("ALTER TABLE eviction_tombstones ADD COLUMN shadow_policy TEXT");
     let _ =
         db.execute_batch("ALTER TABLE eviction_tombstones ADD COLUMN shadow_would_evict INTEGER");
-    // The other side of the shadow comparison (kunobi-ninja/kache#594): the
+    // The other side of the shadow comparison: the
     // entries the shadow would have evicted that the live policy kept. Only
     // the first such sweep per key is kept, since that is when the shadow
     // would have removed it. Whether the build used one afterwards is read
@@ -2076,7 +2075,7 @@ fn has_unmigrated_artifacts(entry_dir: &Path, meta: &EntryMeta) -> bool {
 }
 
 /// Replace `cache_key`'s rows in `entry_blobs` with one row per unique hash
-/// in `files`, `refs` counting per-file references (kunobi-ninja/kache#608).
+/// in `files`, `refs` counting per-file references.
 /// Must run inside the caller's registration transaction so the mapping
 /// commits atomically with the entry row and the blob refcounts it mirrors.
 ///
@@ -2356,8 +2355,8 @@ pub struct RebuildStats {
     pub blobs_registered: usize,
 }
 
-/// One prior build of a crate on this machine, from the local store's index
-/// (kunobi-ninja/kache#617). Replaces a bare `(key, crate, dir)` tuple so the
+/// One prior build of a crate on this machine, from the local store's index.
+/// Replaces a bare `(key, crate, dir)` tuple so the
 /// planner can rank by rebuild cost and size.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CrateHistoryEntry {
@@ -2614,7 +2613,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
 
     /// Associate an already-known content hash with the exact fingerprint the
     /// caller observed it at, avoiding a redundant read when the file becomes a
-    /// compiler input (kunobi-ninja/kache#540). Unlike
+    /// compiler input. Unlike
     /// [`Self::record_known_file_hash`] this never re-stats the path, so a file
     /// overwritten between observation and this call cannot inherit the old
     /// content's hash.
@@ -2770,7 +2769,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
         if !self.contains(cache_key) {
             // If we previously evicted this key, this miss is the demand
             // signal an eviction policy needs and a live-store snapshot can
-            // never show (kunobi-ninja/kache#594). Read-only unless a
+            // never show. Read-only unless a
             // not-yet-demanded tombstone actually matches.
             self.note_tombstone_demand(cache_key);
             return Ok(None);
@@ -2802,7 +2801,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
 
         // Decide once per hit whether to content-verify, so all of an entry's
         // blobs are checked together (or none) and `Sampled` advances its
-        // counter once per hit, not once per blob (kunobi-ninja/kache#332).
+        // counter once per hit, not once per blob.
         // An entry stored without an fsync (deferred durability) is verified
         // byte for byte until the flush lands: a crash between the two could
         // have left a blob whose size is right and whose bytes are not.
@@ -2829,8 +2828,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
             // routed through the same evict-and-miss path as a missing blob, so
             // the build recompiles rather than consuming a poisoned artifact.
             // `sampled` amortizes the extra read across ~1/16 of hits; `always`
-            // checks every hit; `off` (default) relies on the size check above
-            // (kunobi-ninja/kache#332).
+            // checks every hit; `off` (default) relies on the size check above.
             if verify_content {
                 match crate::file_hash::hash_file(&blob) {
                     Ok(actual) if actual == cached_file.hash => {}
@@ -3273,13 +3271,13 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
         let content_hash = compute_content_hash(&cached_files);
 
         // Record which rustc `--emit` kinds this entry actually contains, derived
-        // from the stored output files (kunobi-ninja/kache#325). Lookup rejects an
+        // from the stored output files. Lookup rejects an
         // entry that doesn't cover what the invocation's `--emit` requested.
         let emit_kinds = emit_kinds_for_files::<P>(&cached_files);
 
         // Capture the compiler's diagnostics so a cache hit can replay them
         // verbatim — warning gates / `-D warnings` then behave identically on a
-        // hit vs a miss (kunobi-ninja/kache#336). Optionally capped against
+        // hit vs a miss. Optionally capped against
         // pathological streams; uncapped by default for full fidelity.
         let diag_cap = self.options.max_diagnostics_bytes;
 
@@ -4148,7 +4146,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
     }
 
     /// Rebuild the `entries` and `blobs` rows by scanning the store's per-entry
-    /// `meta.json` files (kunobi-ninja/kache#415).
+    /// `meta.json` files.
     ///
     /// The index is derived state: the blobs plus each entry's `meta.json` are
     /// the source of truth. So when the index is lost — quarantined after
@@ -4302,7 +4300,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
                 entry_dir,
                 // Both columns default to 0 for rows written before their
                 // migrations, so 0 has to mean "unknown" rather than "free to
-                // fetch and worthless to have" (kunobi-ninja/kache#617).
+                // fetch and worthless to have".
                 compile_time_ms: positive_or_none(compile_time_ms),
                 size_bytes: positive_or_none(size),
             });
@@ -5134,8 +5132,8 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
     /// blob counted once. This — not [`Self::total_size`]'s logical
     /// per-entry sum — is what `max_size` bounds and what size pressure is
     /// measured against: the two diverge by exactly the dedup savings, which
-    /// is largest in the cross-clone/worktree stores kache is aimed at
-    /// (kunobi-ninja/kache#608). Not literally every byte under the cache
+    /// is largest in the cross-clone/worktree stores kache is aimed at.
+    /// Not literally every byte under the cache
     /// dir: SQLite, meta.json files, and any blob whose best-effort unlink
     /// was deferred sit outside this sum.
     pub fn physical_size(&self) -> Result<u64> {
@@ -5191,8 +5189,8 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
     /// Materialize every entry's eviction-relevant features in one pass.
     ///
     /// Selection used to be three separate `SELECT`s embedded in three removal
-    /// loops; it is now a pure function over these features
-    /// (kunobi-ninja/kache#595). The size-pressure sweep already loaded every
+    /// loops; it is now a pure function over these features.
+    /// The size-pressure sweep already loaded every
     /// row, so this is the same I/O shape it always had.
     pub fn eviction_candidates(&self) -> Result<Vec<crate::eviction::EntryFeatures>> {
         self.eviction_candidates_for(SweepOrigin::Requested)
@@ -5409,7 +5407,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
                     }
                 }
                 // Pinned by a recent access — a live build may be mid-restore
-                // on it (kunobi-ninja/kache#326, #182) — or lost the removal
+                // on it — or lost the removal
                 // race to a concurrent remover. Leave it for next round, but
                 // count it so the caller can say *why* nothing was evicted
                 // instead of reporting a bare "0" (#509).
@@ -5534,9 +5532,9 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
     /// Per entry, the bytes of blobs it holds the last reference to that a
     /// live file outside the store (a clone or hardlink in a target
     /// directory) holds as well. Evicting the entry would unlink those
-    /// names and free nothing (kunobi-ninja/kache#725), so a size-driven
+    /// names and free nothing, so a size-driven
     /// sweep counts them apart instead of evicting everything else trying to
-    /// get under a budget they keep it over (kunobi-ninja/kache#1206).
+    /// get under a budget they keep it over.
     ///
     /// Empty under `gc_evict_shared`, which evicts such entries anyway.
     fn held_by_live_files(
@@ -5876,7 +5874,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
     }
 
     /// Backfill `entry_blobs` rows for entries written before the table
-    /// existed (kunobi-ninja/kache#608), reading each entry's `meta.json` —
+    /// existed, reading each entry's `meta.json` —
     /// the same shape and GC-sweep call site as
     /// [`Self::backfill_compile_times`], and bounded the same way so a
     /// first-GC-after-upgrade never stalls on a 50k-entry store.
@@ -5940,7 +5938,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
     }
 
     /// Record that an entry was evicted, with the features the decision was
-    /// made on (kunobi-ninja/kache#594). `shadow` carries the shadow policy's
+    /// made on. `shadow` carries the shadow policy's
     /// verdict on the same entry — `(policy_name, it_would_evict_this_too)` —
     /// so later demand on the key splits by whether the candidate policy
     /// agreed with the live one.
@@ -5975,7 +5973,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
     }
 
     /// Record the entries the shadow policy would have evicted in this sweep
-    /// that the live one kept (kunobi-ninja/kache#594). A key already
+    /// that the live one kept. A key already
     /// recorded keeps its first sweep. Best-effort, like
     /// [`Self::record_tombstone`].
     fn record_shadow_victims(
@@ -6014,7 +6012,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
     }
 
     /// What each policy's evictions cost in later recompilation, over the
-    /// sweeps both sides were recorded for (kunobi-ninja/kache#594).
+    /// sweeps both sides were recorded for.
     ///
     /// The live side is every shadowed tombstone since the first recorded
     /// shadow victim. The shadow side is the tombstones it agreed with plus
@@ -6090,7 +6088,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
 
     /// Note that a key was requested after being evicted — the observation the
     /// live store cannot provide, since the entries it evicted are precisely
-    /// the ones missing from it (kunobi-ninja/kache#594).
+    /// the ones missing from it.
     ///
     /// Sits on the cache-miss path, so the common case (a key that was never
     /// cached at all) must stay read-only: the existence probe is a primary-key
@@ -6153,8 +6151,8 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
         Ok((row.0.max(0) as usize, row.1.max(0) as usize))
     }
 
-    /// Post-eviction demand split by the shadow policy's verdict
-    /// (kunobi-ninja/kache#594): of the entries the live policy evicted, how
+    /// Post-eviction demand split by the shadow policy's verdict:
+    /// of the entries the live policy evicted, how
     /// often was each cohort — "shadow agreed" vs "shadow would have kept" —
     /// later asked for again? A markedly higher demand rate on the
     /// would-have-kept cohort flags live-policy mistakes the shadow avoids.
@@ -6210,7 +6208,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
     /// touching the DB or any blob — if the entry was last accessed within
     /// `grace` of now.
     ///
-    /// This is the active-pin guard for eviction (kunobi-ninja/kache#326, #182):
+    /// This is the active-pin guard for eviction:
     /// a cache hit bumps `last_accessed` (`get`, store.rs) right before the
     /// wrapper hardlinks the entry's blobs into the build, so a "recently
     /// accessed" entry is one a live build may be **mid-restore** on. The
@@ -6410,7 +6408,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
         }
 
         // Eviction only: refuse to drop an entry whose last-ref blobs are
-        // still cloned into a worktree (kunobi-ninja/kache#725). Unlinking
+        // still cloned into a worktree. Unlinking
         // those names frees no disk and destroys a still-usable hit.
         // Explicit `remove_entry` (purge / doctor) passes `skip_if_idle_lt =
         // None` and still unlinks. The filesystem probe runs before the write
@@ -6444,7 +6442,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
         // entry instead of waiting a few milliseconds for it.
         let tx = self.db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
 
-        // Active-pin guard (kunobi-ninja/kache#326, #182): bail out — under
+        // Active-pin guard: bail out — under
         // the write lock, before any decrement or unlink — if the entry was
         // accessed within the grace window. Serializes against `get`'s
         // `last_accessed` bump so an in-flight restore is never deleted out
@@ -6669,7 +6667,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
 
     /// Test-only: backdate an entry's `last_accessed` (via a SQLite datetime
     /// modifier like `"-1 hour"`) so eviction tests can move an entry past the
-    /// active-pin grace without sleeping (kunobi-ninja/kache#326).
+    /// active-pin grace without sleeping.
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn set_last_accessed_for_test(&self, cache_key: &str, sql_modifier: &str) {
@@ -6688,7 +6686,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
     /// A reflinked ingest shares the source's blocks. XFS frees an unlinked
     /// inode's blocks in a background worker, so FIEMAP still reports the
     /// blob as a clone for a moment after the unlink, and a sweep in that
-    /// window skips the entry as unreclaimable (kunobi-ninja/kache#1241).
+    /// window skips the entry as unreclaimable.
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn remove_clone_for_test(&self, path: &Path) {

@@ -3,7 +3,7 @@
 //!
 //! Cargo keeps a unit's compiler stderr and replays it whenever the unit is
 //! fresh, so a line kache writes there reappears on later builds where kache
-//! never ran for that unit (kunobi-ninja/kache#1007). These lines go to the
+//! never ran for that unit. These lines go to the
 //! controlling terminal instead, which Cargo never captures. Without one (CI,
 //! an IDE, a detached build) a line the person asked for with
 //! `KACHE_PROGRESS` still goes to stderr, where they expect it, and anything

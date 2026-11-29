@@ -485,7 +485,7 @@ pub(crate) fn manages_instance(config: &crate::config::Config) -> Result<bool> {
 }
 
 /// Where a daemon started for this instance writes the error that stops it
-/// from starting (kunobi-ninja/kache#1218). The log file is opened only
+/// from starting. The log file is opened only
 /// once the daemon is up, so it never holds that error.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum StartupLog {
@@ -624,7 +624,7 @@ pub fn kickstart(deadline: std::time::Instant) -> Result<bool> {
 const LAUNCHCTL_NO_SUCH_SERVICE: i32 = 113;
 
 /// Start the installed launchd job, loading it first when launchd does not
-/// have it (kunobi-ninja/kache#720).
+/// have it.
 ///
 /// A plist in `~/Library/LaunchAgents` is loaded at login, but a job booted
 /// out since then (`launchctl bootout`, an interrupted reinstall) stays
@@ -863,7 +863,7 @@ pub fn status(json: bool) -> Result<()> {
             "why a daemon failed to start".into(),
         ));
     }
-    // The config file the DAEMON loaded (kunobi-ninja/kache#689), not
+    // The config file the DAEMON loaded, not
     // necessarily the one this invocation resolves, which is what
     // `kache stats` warns about when the two disagree on rendered values.
     runtime_rows.extend(format_config_status(

@@ -3000,8 +3000,7 @@ fn prediction_identity_separates_every_part_it_folds() {
         "CARGO_CFG_* changes which modules compile"
     );
     // Unrelated environment must NOT separate identities: folding it
-    // wholesale is what kept the cc preprocessor memo from ever hitting
-    // (kunobi-ninja/kache#927).
+    // wholesale is what kept the cc preprocessor memo from ever hitting.
     assert_eq!(
         prediction_identity_in_env(&base_parts, base_env(&[("PWD", "/somewhere/else")])),
         base,
@@ -6863,7 +6862,7 @@ fn key_of(args: &[String]) -> String {
 /// independent of source discovery. Such flags can make the real
 /// `--emit=dep-info` pre-pass fail (a bogus `--sysroot` where rustc can't
 /// find `std`, a `-Z` flag on a stable toolchain, an uninstalled
-/// cross-target's missing `std`); since kunobi-ninja/kache#323 a failing
+/// cross-target's missing `std`). A failing
 /// pre-pass is a hard error (the invocation becomes non-cacheable), so this
 /// clears `source_file` to exercise flag hashing directly.
 fn key_of_flags(args: &[String]) -> String {
@@ -9612,7 +9611,7 @@ fn response_file_flags_share_inline_key_and_track_contents() {
     );
 }
 
-/// kunobi-ninja/kache#324: residual tokens are sorted before folding, so
+/// residual tokens are sorted before folding, so
 /// argv order does not perturb the key (the fold is a coarse safety net for
 /// unmodeled flags, not an order-sensitive channel).
 #[test]
@@ -9748,7 +9747,7 @@ fn diagnostic_width_keeps_unusual_arguments_and_observable_warnings_keyed() {
     }
 }
 
-/// kunobi-ninja/kache#399: lexical `.`/`..` collapse.
+/// lexical `.`/`..` collapse.
 #[test]
 fn lexically_resolve_path_collapses_dot_dot() {
     assert_eq!(lexically_resolve_path("/a/b/../c"), "/a/c");
@@ -9762,7 +9761,7 @@ fn lexically_resolve_path_collapses_dot_dot() {
     assert_eq!(lexically_resolve_path("/home/u/oot/out"), "/home/u/oot/out");
 }
 
-/// kunobi-ninja/kache#399 (the core property): two out-of-tree build paths
+/// The core property: two out-of-tree build paths
 /// that differ only in the package-dir component cancelled by `..` resolve
 /// so the suffix below their respective roots is identical. That suffix is
 /// what survives after the workspace-root prefix is stripped, so the cache
@@ -9778,7 +9777,7 @@ fn lexically_resolve_path_makes_out_of_tree_suffix_converge() {
     assert_eq!(from_oot(&cold), "oot-target/release/build/x/out");
 }
 
-/// kunobi-ninja/kache#399 end-to-end at the env-dep layer: an out-of-tree
+/// At the env-dep layer: an out-of-tree
 /// OUT_DIR that arrives with an unresolved `..` (as Windows cargo leaves it
 /// for a relative CARGO_TARGET_DIR) must normalize to the same
 /// <WORKSPACE>-anchored sentinel regardless of absolute build location, so
@@ -10002,7 +10001,7 @@ fn extern_artifact_content_changes_key() {
 /// H1: `-Z` codegen flags arriving on argv must be keyed.
 #[test]
 fn fold_field_is_unambiguous_across_value_boundaries() {
-    // kunobi-ninja/kache#324: length-prefixing free-text key fields removes
+    // length-prefixing free-text key fields removes
     // delimiter/boundary ambiguity that the old `\n`/`=` form allowed.
     let h = |parts: &[(&[u8], &[u8])]| {
         let mut hasher = blake3::Hasher::new();
@@ -11333,7 +11332,7 @@ fn env_dep_policy_normalizes_allowlisted_var_but_not_unlisted() {
 
 #[test]
 fn env_dep_policy_normalizes_rustc_env_var_pointing_under_out_dir() {
-    // kunobi-ninja/kache#431, the typenum cascade root: a build script sets
+    // The typenum cascade root: a build script sets
     // `cargo:rustc-env=GEN_BUILD_CONSTS=$OUT_DIR/consts.rs` and the crate does
     // `include!(env!("GEN_BUILD_CONSTS"))`. The var is NOT named OUT_DIR and is
     // NOT allowlisted, but its value lives UNDER OUT_DIR and only locates a
@@ -13380,7 +13379,7 @@ fn a_key_first_check_flags_an_input_written_since_it_was_hashed() {
 
 #[test]
 fn too_new_guard_flags_inputs_modified_after_build_start() {
-    // kunobi-ninja/kache#324: when armed, the guard flags any hashed input
+    // when armed, the guard flags any hashed input
     // whose mtime/ctime is at/after the build's start (its content is racy
     // vs what the compiler reads). Disabled by default.
     let dir = tempfile::tempdir().unwrap();
@@ -14971,7 +14970,7 @@ fn test_dep_info_finds_modules() {
 fn run_dep_info_pass_errors_on_compile_failure() {
     // A failing dep-info pre-pass must return Err, NOT a crate-root-only
     // DepInfo: keying off an incomplete input set risks a stale-artifact
-    // false hit (kunobi-ninja/kache#323). The wrapper turns this Err into a
+    // false hit. The wrapper turns this Err into a
     // passthrough (real compile, no store).
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("src");
@@ -15001,7 +15000,7 @@ fn run_dep_info_pass_errors_on_compile_failure() {
     // The error must CARRY rustc's own reason, not just say the pass
     // failed: the wrapper logs `{e:#}`, and a diagnostic that drops the
     // cause is how the substrate bench's 60 refusals stayed unexplained
-    // for two months (kunobi-ninja/kache#431).
+    // for two months.
     let rendered = format!("{err:#}");
     assert!(
         rendered.contains("dep-info pre-pass failed (exit"),
@@ -15016,8 +15015,7 @@ fn run_dep_info_pass_errors_on_compile_failure() {
 #[test]
 fn dep_info_pass_args_drops_output_naming_flags() {
     // Cargo's real lib-target argv, plus the `-C extra-filename` the
-    // pre-pass used to carry into its own `-o` invocation
-    // (kunobi-ninja/kache#896).
+    // pre-pass used to carry into its own `-o` invocation.
     let args: Vec<String> = [
         "--crate-name",
         "mylib",
@@ -15179,8 +15177,7 @@ fn dep_info_pass_args_drops_joined_output_flag() {
     // `-out-dir` as `-o` plus junk ("option `-o` has no space between
     // flag name and value"). A leftover joins the pre-pass's own `-o`
     // and rustc exits 1 with "Option 'o' given more than once" — every
-    // build using that spelling stays a passthrough
-    // (kunobi-ninja/kache#896).
+    // build using that spelling stays a passthrough.
     let args: Vec<String> = [
         "--crate-name",
         "mylib",
@@ -15246,8 +15243,8 @@ fn dep_info_pass_args_drops_joined_output_flag() {
 fn dep_info_pass_args_strips_every_incremental_spelling() {
     // All four `-C incremental` spellings rustc accepts must go through
     // the canonical filter before the pre-pass runs: a leftover would aim
-    // the dep-info run at cargo's incremental dir
-    // (kunobi-ninja/kache#896). A bare `-C incremental` (no `=value`) is
+    // the dep-info run at cargo's incremental dir.
+    // A bare `-C incremental` (no `=value`) is
     // not valid rustc — it stays, so rustc rejects it exactly as it
     // rejects the real build ("requires a string").
     let args: Vec<String> = [
@@ -15293,8 +15290,7 @@ fn dep_info_pass_prepass_succeeds_through_response_file() {
     // The `use_response_file` path — taken whenever cargo's own argv
     // arrived via `@file` — had no coverage. A crate under a path with
     // spaces exercises the verbatim one-arg-per-line round-trip, which is
-    // exactly what an expanded largest-crate argv looks like
-    // (kunobi-ninja/kache#896).
+    // exactly what an expanded largest-crate argv looks like.
     let dir = tempfile::Builder::new()
         .prefix("kache depinfo space ")
         .tempdir()
@@ -15338,7 +15334,7 @@ fn read_dep_info_file_rejects_non_utf8() {
     // A non-UTF8 filename or env value in the source closure lands
     // verbatim in rustc's dep-info output. The pre-pass must refuse it
     // with the encoding named — not a bare "stream did not contain valid
-    // UTF-8" against an unnamed input set (kunobi-ninja/kache#896).
+    // UTF-8" against an unnamed input set.
     let dir = tempfile::tempdir().unwrap();
     let dep_file = dir.path().join("deps.d");
     std::fs::write(&dep_file, b"/tmp/x.d: src/lib.rs\n").unwrap();
@@ -15357,7 +15353,7 @@ fn read_dep_info_file_rejects_non_utf8() {
 
 #[test]
 fn dep_info_pass_prepass_succeeds_with_extra_filename() {
-    // End-to-end regression for kunobi-ninja/kache#896: a lib-target argv
+    // End-to-end regression for a lib-target argv
     // shaped like cargo's, carrying `-C extra-filename`, must produce a
     // clean pre-pass and the crate's full source closure — not a refusal.
     let dir = tempfile::tempdir().unwrap();
@@ -15408,7 +15404,7 @@ fn dep_info_pass_prepass_succeeds_with_extra_filename() {
 
 #[test]
 fn first_rustc_error_line_skips_leading_json_warnings() {
-    // The exact shape of the kunobi-ninja/kache#896 report: rustc emits
+    // The reported failure: rustc emits
     // session-level warnings before any crate diagnostic, so the first
     // line is never the reason the run aborted.
     let stderr = concat!(
@@ -15489,8 +15485,7 @@ fn first_rustc_error_line_keeps_a_panic_header_with_no_message() {
 fn first_rustc_error_line_falls_back_to_the_first_content_line() {
     // rustc killed by a signal, or a wrapper that failed before rustc ran,
     // leaves no error-level diagnostic. Report something rather than
-    // "(no output)" — a refusal with no stated cause is what
-    // kunobi-ninja/kache#431 was about.
+    // "(no output)" leaves a refusal with no stated cause.
     let line = first_rustc_error_line("\n\nwarning: something odd\nnote: more\n");
 
     assert_eq!(line, Some("warning: something odd"));
@@ -15624,7 +15619,7 @@ fn key_test_lock() -> crate::test_support::ProcessStateTestGuard {
 }
 
 /// Key computation returns this compile's unit identity and its per-extern
-/// producer ids (kunobi-ninja/kache#627).
+/// producer ids.
 #[test]
 fn key_computation_returns_unit_identity() {
     let _lock = key_test_lock();
@@ -15771,8 +15766,8 @@ fn restore_env_var(key: &str, old: Option<std::ffi::OsString>) {
 /// `KACHE_RUSTC_PATH_NORMALIZE=0` bakes real machine-local paths into DWARF
 /// (no `--remap-path-prefix`), so the opt-out key MUST be path-local:
 /// otherwise two checkouts at different paths compute the same key and a
-/// shared cache serves one checkout's real-path artifact to another
-/// (kunobi-ninja/kache#480). This pins the exact regression — two builds
+/// shared cache serves one checkout's real-path artifact to another.
+/// This pins the exact regression — two builds
 /// that differ ONLY in cwd (the DWARF `comp_dir`) must get different opt-out
 /// keys, while the default (remapped) build stays cwd-portable.
 #[test]
@@ -15889,8 +15884,7 @@ fn opt_out_key_folds_all_normalizer_prefixes_not_just_home() {
 /// paths in the profraw), so they bake real machine-local paths into DWARF
 /// exactly like the `KACHE_RUSTC_PATH_NORMALIZE=0` opt-out. Their `remap:none`
 /// key must therefore be path-local as well, or a shared cache serves one
-/// checkout's real-path coverage artifact to another (the coverage analog of
-/// kunobi-ninja/kache#480). Pins it: two coverage builds differing only in
+/// checkout's real-path coverage artifact to another. Two coverage builds differing only in
 /// cwd must get different keys.
 #[test]
 fn coverage_key_is_path_local() {

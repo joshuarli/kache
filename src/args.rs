@@ -61,7 +61,7 @@ pub fn format_crate_output_stem(crate_name: &str, extra_filename: &str) -> Strin
 }
 
 /// Compilation-unit identity for diagnostics: cargo's `-C extra-filename` hash,
-/// without its leading dash (kunobi-ninja/kache#627).
+/// without its leading dash.
 ///
 /// `crate_name` is not a unit identity — two versions of a package, a host and
 /// a target build of the same crate, and different feature sets all collapse
@@ -278,7 +278,7 @@ pub struct RustcArgs {
     /// modeled diagnostics / lint / query / path flags that parsing
     /// explicitly drops. These can still affect codegen (e.g. `-O`, `-g`, or a
     /// future rustc flag) yet were previously invisible to the cache key, so
-    /// they are folded in under a versioned tag (kunobi-ninja/kache#324).
+    /// they are folded in under a versioned tag.
     pub residual_args: Vec<String>,
     /// Outcome-affecting lint configuration (`-A`/`-W`/`-D`/`-F`, their long
     /// forms, `--force-warn`, `--cap-lints`, and `--check-cfg`) captured as
@@ -705,7 +705,7 @@ impl RustcArgs {
                 // Anything else is an argv token kache does not model. It may
                 // affect codegen, so keep it for the cache key (folded
                 // normalized + sorted in `cache_key.rs`) rather than dropping
-                // it silently (kunobi-ninja/kache#324).
+                // it silently.
                 _ => {
                     parsed.residual_args.push(arg.clone());
                 }
@@ -1130,8 +1130,8 @@ impl RustcArgs {
             .any(|flag| flag.starts_with("checksum-hash-algorithm"))
     }
 
-    /// This compile's own unit identity, for diagnostics only
-    /// (kunobi-ninja/kache#627). `None` when cargo passed no `-C extra-filename`,
+    /// This compile's own unit identity, for diagnostics only.
+    /// `None` when cargo passed no `-C extra-filename`,
     /// which is the same case [`unit_id_from_artifact_path`] cannot resolve from
     /// the consumer side — so the two sides go unidentified together, and
     /// `why-miss` falls back to matching by crate name.
@@ -1168,7 +1168,7 @@ impl RustcArgs {
     /// Whether kache should skip injecting its own `--remap-path-prefix` flags
     /// for this compile — because coverage instrumentation needs real paths in
     /// the profraw, because the user opted out via
-    /// `KACHE_RUSTC_PATH_NORMALIZE=0` (kunobi-ninja/kache#480), or because
+    /// `KACHE_RUSTC_PATH_NORMALIZE=0`, or because
     /// trybuild compares the rendered diagnostics against snapshots that
     /// expect real paths ([`Self::is_trybuild_unit`]).
     ///

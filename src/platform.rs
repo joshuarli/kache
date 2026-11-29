@@ -724,7 +724,7 @@ mod tests {
     // asserting a bystander process survived. That test passes by doing
     // nothing and fails by killing the developer's entire login session —
     // and this repo runs cargo-mutants, which would build exactly the
-    // compromised guard that makes it fire (see kunobi-ninja/kache history
+    // compromised guard that makes it fire (see kache history
     // for the session-wipe this module now prevents). The guard is a plain
     // early return over `is_single_process_pid`, so pinning the predicate
     // above pins the behaviour without arming a live round.

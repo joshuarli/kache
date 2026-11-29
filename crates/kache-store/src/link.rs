@@ -155,7 +155,7 @@ fn storage_layout_advice_enabled() -> bool {
 /// commands) or to the log. Wrapper entries pick the log: a
 /// `RUSTC_WRAPPER`'s stderr is rustc's stderr to cargo and to every tool that
 /// reads it, so advice there looks like compiler output and can fail builds
-/// that reject unexpected stderr (kunobi-ninja/kache#1067).
+/// that reject unexpected stderr.
 static LAYOUT_ADVICE_TO_LOG: AtomicBool = AtomicBool::new(false);
 
 /// Route storage-layout advice to the log instead of stderr. Call
@@ -1264,7 +1264,7 @@ pub fn write_restored(target_path: &Path, content: &[u8], strategy: LinkStrategy
 /// than its unit's build-script `output` is permanently dirty. So restored
 /// files must read as "written now".
 ///
-/// The clock choice is the subtle part (kunobi-ninja/kache#677, the #135
+/// The clock choice is the subtle part (the #135
 /// "flake"): `filetime::FileTime::now()` samples the precise realtime clock,
 /// which on Linux runs AHEAD of the coarse clock the kernel stamps file
 /// writes with (by up to a tick — the observed inversions are
@@ -1290,7 +1290,7 @@ pub fn touch_mtime_write_clock(path: &Path) -> Result<()> {
         use std::os::fd::{AsRawFd, FromRawFd};
         use std::os::unix::ffi::OsStrExt;
 
-        // Stamp through an fd rather than the path (kunobi-ninja/kache#682):
+        // Stamp through an fd rather than the path:
         // `O_NOFOLLOW` fails closed if the artifact was swapped for a symlink
         // between materialization and stamp, and `fstat` proves the object is
         // still a regular file before it is re-dated. `O_RDONLY` is
@@ -1645,7 +1645,7 @@ fn with_trailing_separator(display: &str, separator: char) -> String {
 /// escape grammar: a backslash-bearing prefix appears there as `\\`, so
 /// Relativize matches the escaped spelling (never splitting an escape pair
 /// in two) and Expand inserts the escaped spelling (never creating an escape
-/// cargo rejects, kunobi-ninja/kache#730). The record's key is an environment
+/// cargo rejects). The record's key is an environment
 /// variable NAME, never a path — it is left untouched, as is a key-only
 /// record without `=`.
 #[cfg(test)]
@@ -2177,7 +2177,7 @@ mod tests {
         );
     }
 
-    /// kunobi-ninja/kache#794: restoring the same blob into another target
+    /// restoring the same blob into another target
     /// tree must not re-date an artifact that a linker already has open.
     /// Exercise the fallback directly so APFS reflinks cannot make the test
     /// pass without covering the hardlink path used by Linux/ext4.
@@ -2881,7 +2881,7 @@ mod tests {
         );
     }
 
-    /// The write-clock touch invariant (kunobi-ninja/kache#677, #135): a
+    /// The write-clock touch invariant: a
     /// touched file's mtime must order between files written before and
     /// after it by the SAME clock the kernel stamps writes with. A
     /// precise-clock touch (`FileTime::now()`) can postdate a file written
@@ -2921,7 +2921,7 @@ mod tests {
         );
     }
 
-    /// The fail-closed half of kunobi-ninja/kache#682: the stamp opens with
+    /// The fail-closed half of the stamp opens with
     /// O_NOFOLLOW, so a path swapped for a symlink between materialization
     /// and touch is refused instead of re-dating whatever it points at.
     /// The error degrades to a recompile at the restore call sites.
@@ -3283,7 +3283,7 @@ __kache_target_rule__/debug/build/demo/out/generated.rs\n"
         );
     }
 
-    /// kunobi-ninja/kache#808: several Cargo processes can share one local
+    /// several Cargo processes can share one local
     /// store while building the same workspace into `target_1`...`target_4`.
     /// A generated dependency beneath an in-workspace target must follow the
     /// consuming target, not the stable workspace root, or a hit restores the
@@ -3445,7 +3445,7 @@ __kache_target_rule__/debug/build/serde_core-fe75/out/private.rs\n"
 
     /// Mirrors cargo's `unescape_env` grammar for `# env-dep:` values: only
     /// `\\`, `\n`, and `\r` are legal escapes; anything else makes cargo fail
-    /// the whole compile with "unknown escape character" (kunobi-ninja/kache#730).
+    /// the whole compile with "unknown escape character".
     fn cargo_env_dep_value_parses(value: &str) -> bool {
         let mut chars = value.trim_end_matches('\n').chars();
         while let Some(c) = chars.next() {
@@ -3473,7 +3473,7 @@ __kache_target_rule__/debug/build/serde_core-fe75/out/private.rs\n"
         assert!(!cargo_env_dep_value_parses(r"C:\proj\obj"));
     }
 
-    /// kunobi-ninja/kache#730: `# env-dep:` values escape backslashes as
+    /// `# env-dep:` values escape backslashes as
     /// `\\`. Relativize must match the escaped spelling of a backslash
     /// anchor, never leaving half an escape pair behind, and the result must
     /// stay parseable under cargo's env-dep grammar.
@@ -3524,7 +3524,7 @@ __kache_target_rule__/debug/build/serde_core-fe75/out/private.rs\n"
         );
     }
 
-    /// kunobi-ninja/kache#730, the shape that broke the nightly bench: an
+    /// The shape that broke the nightly bench: an
     /// entry relativized under a forward-spelled anchor, expanded under a
     /// backslash-spelled anchor. Expand must insert the escaped spelling into
     /// `# env-dep:` lines or cargo rejects the restored `.d` outright.
@@ -4435,7 +4435,7 @@ Unified_mm_ettings-WrongChannel0.o: Unified_mm_ettings-WrongChannel0.mm \\
         assert_eq!(mode_of(&blob), 0o444);
     }
 
-    /// kunobi-ninja/kache#677 and #794 for shared executables. Tree A holds
+    /// For shared executables, tree A holds
     /// the one link to the blob. Restoring the same blob into tree B must not
     /// re-date or rewrite what cargo sees in tree A, tree B must still get a
     /// runnable file, and a compile in either tree must not write through

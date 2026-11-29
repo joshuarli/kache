@@ -727,14 +727,14 @@ mod tests {
         };
         assert_eq!(
             RunnerEnv::from_lookup(env(&[
-                ("RUNNER_NAME", "kunobi-runners-abc"),
+                ("RUNNER_NAME", "build-runners-abc"),
                 ("NODE_NAME", "node-1"),
                 ("KUBE_NODE_NAME", "node-2"),
                 ("GITHUB_RUN_ID", "123"),
                 ("GITHUB_RUN_ATTEMPT", "2"),
             ])),
             RunnerEnv {
-                runner_name: Some("kunobi-runners-abc".into()),
+                runner_name: Some("build-runners-abc".into()),
                 node_name: Some("node-1".into()),
                 github_run_id: Some("123".into()),
                 github_run_attempt: Some("2".into()),

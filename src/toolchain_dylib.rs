@@ -7,8 +7,7 @@
 //! sets when it launches cargo. That value is gone whenever something between
 //! the proxy and rustc drops it: a hardened-runtime or SIP binary such as
 //! kache itself or `/bin/sh`, or a toolchain on `PATH` without the proxy. rustc
-//! then only warns that the strip failed and ships the binary unstripped
-//! (kunobi-ninja/kache#1326).
+//! then only warns that the strip failed and ships the binary unstripped.
 //!
 //! kache knows which rustc it runs, so it restores the toolchain's `lib/` for
 //! that child. The variable is only read by dyld, so it is inert elsewhere;

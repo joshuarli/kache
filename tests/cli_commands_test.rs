@@ -1592,7 +1592,7 @@ fn doctor_does_not_prescribe_obsolete_build_script_for_extra_inputs() {
         .stdout(predicates::str::contains("no build.rs").not());
 }
 
-/// kunobi-ninja/kache#176: `doctor --verify` is meant to gate CI, so a store
+/// `doctor --verify` is meant to gate CI, so a store
 /// with unrepairable corruption must exit NON-ZERO, and the same store must
 /// exit zero once `--repair` has cleared it. Drives the real binary because
 /// the exit status IS the contract.
@@ -4033,8 +4033,7 @@ fn longest_bindable_socket_path(dir: &Path) -> usize {
 /// A runtime directory whose own `daemon.sock` still fits a Unix socket address
 /// must start a daemon. The lifecycle control endpoint is a second socket beside
 /// it, and while it was named `daemon.control.v2.sock` it cost 11 bytes more —
-/// enough to stop the daemon starting on CI runners that had always worked
-/// (kunobi-ninja/kache#1216).
+/// enough to stop the daemon starting on CI runners that had always worked.
 #[cfg(unix)]
 #[test]
 fn daemon_start_needs_no_more_path_than_its_own_socket() {

@@ -94,7 +94,7 @@ fn detached_daemon_caller_fixture() {
     std::thread::sleep(Duration::from_secs(60));
 }
 
-/// kunobi-ninja/kache#1205: Ctrl-C in the terminal signals the whole
+/// Ctrl-C in the terminal signals the whole
 /// foreground process group, and an auto-started daemon used to be part of
 /// it. A caller in its own group starts a stand-in daemon through the real
 /// spawn path; interrupting that group must leave the daemon running, with
@@ -252,8 +252,8 @@ fn accept_one(listener: &UnixListener, what: &str) -> UnixStream {
 /// used.
 ///
 /// The endpoint is a filesystem path and rebinding the same name
-/// after the listener is gone is harmless. Two binds on one name could race
-/// (kunobi-ninja/kache#1107). The process-wide counter keeps every bind on
+/// after the listener is gone is harmless. Two binds on one name could race.
+/// The process-wide counter keeps every bind on
 /// its own name; the caller's temp dir keeps it off the names concurrent
 /// nextest processes use.
 fn fresh_endpoint(socket_path: &Path) -> std::path::PathBuf {
@@ -1665,7 +1665,7 @@ fn test_handle_gc_evicts_entries() {
     assert!(store.contains("testkey"));
     assert!(store.total_size().unwrap() >= 200);
     // Age past the active-pin grace so eviction can claim it (a just-put
-    // entry is "recently accessed" and pinned — kunobi-ninja/kache#326).
+    // entry is "recently accessed" and pinned — ).
     store.set_last_accessed_for_test("testkey", "-1 hour");
     drop(store);
 
@@ -1687,7 +1687,7 @@ fn test_handle_gc_evicts_entries() {
     );
 }
 
-/// kunobi-ninja/kache#1126: the daemon sweep removes stale key locks and
+/// the daemon sweep removes stale key locks and
 /// records the housekeeping counts.
 #[test]
 fn automatic_gc_runs_store_housekeeping_and_records_it() {
@@ -1860,8 +1860,7 @@ fn test_upload_triggered_eviction_respects_gc_lock() {
         )
         .unwrap();
     store.remove_clone_for_test(&src_file);
-    // Age past the active-pin grace so eviction can claim it
-    // (kunobi-ninja/kache#326).
+    // Age past the active-pin grace so eviction can claim it.
     store.set_last_accessed_for_test("upload_evict_key", "-1 hour");
 
     let gc_lock = store.try_gc_lock().unwrap().expect("gc lock");
@@ -2105,7 +2104,7 @@ fn add_budgeted_shard(
     (shard_config, store)
 }
 
-/// kunobi-ninja/kache#974: shards used to grow without a budget, since
+/// shards used to grow without a budget, since
 /// GC only ever saw the main store.
 #[test]
 fn requested_and_periodic_gc_sweep_a_shard_over_its_own_budget() {

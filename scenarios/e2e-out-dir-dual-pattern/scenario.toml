@@ -1,4 +1,4 @@
-# kache-e2e fixture for kunobi-ninja/kache#214.
+# kache-e2e fixture.
 #
 # This is the dangerous dual OUT_DIR pattern:
 #   - build.rs writes generated Rust under $OUT_DIR

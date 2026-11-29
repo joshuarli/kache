@@ -45,7 +45,7 @@ prepare = "unset RUSTUP_TOOLCHAIN && rustup toolchain install"
 # every downstream key follows. The same-tree phase is the one that matches CI
 # checking out at a fixed path.
 build = """
-# Input-set predictions, with a sampled cross-check (kunobi-ninja/kache#945).
+# Input-set predictions, with a sampled cross-check.
 export KACHE_INPUT_PREDICTIONS=1
 export KACHE_VERIFY_INPUT_PREDICTIONS=sampled
 

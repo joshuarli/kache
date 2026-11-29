@@ -71,7 +71,7 @@ Use one release at a time. When both stay in use, for example because one projec
 
 ## Shared lifecycle
 
-Kache uses `kunobi-daemon` for process locks, verified readiness, request drain,
+Kache uses `kache-daemon` for process locks, verified readiness, request drain,
 and exclusive replacement. The old daemon releases its cache resources before
 the replacement starts. A startup timeout cannot report “Background cache:
 running” or authorize killing unfinished work.
@@ -86,7 +86,7 @@ daemons retain the bounded legacy health/shutdown exchange. Failed binary
 negotiation never falls back to that legacy exchange.
 
 Kache handles cache compatibility and service installation itself. Each program that
-uses `kunobi-daemon` decides how to export its lifecycle observations.
+uses `kache-daemon` decides how to export its lifecycle observations.
 
 ## Idle shutdown
 

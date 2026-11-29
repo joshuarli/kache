@@ -55,7 +55,7 @@ pub fn classify_crate_type(crate_type: &str) -> ArtifactKind {
 /// against rustc 1.97 for every arm below.
 ///
 /// Only used to decide whether an empty `.rmeta` is a legitimate output or a
-/// truncated write (`store::zero_byte_is_valid_output`, kunobi-ninja/kache#624),
+/// truncated write (`store::zero_byte_is_valid_output`),
 /// so an unknown crate-type answers `true`: keep the corruption guard rather
 /// than exempt something we can't vouch for.
 pub fn crate_type_produces_metadata(crate_type: &str) -> bool {
@@ -535,8 +535,8 @@ enum LinkLane {
 ///
 /// rustc gives a dylib's `LC_ID_DYLIB` its absolute output path, so the same
 /// proc macro built fresh in two checkouts differs in that one field, and
-/// every dependent that hashes it misses in the second checkout
-/// (kunobi-ninja/kache#1009). rustc loads a proc macro by path, never by
+/// every dependent that hashes it misses in the second checkout.
+/// rustc loads a proc macro by path, never by
 /// install name, so a checkout-independent `@rpath` name changes nothing it
 /// does. A `dylib` or `cdylib` keeps its name: something may link against it
 /// and record that name. The same conditions as `-oso_prefix` apply otherwise.
@@ -626,7 +626,7 @@ fn macos_oso_prefix_flag_inner(
     }
     // Not gated on Rust debuginfo: native objects bundled into an rlib (C or
     // assembly built with `-g`) put `N_OSO` entries in the link either way,
-    // and a link with none is unchanged by the flag (kunobi-ninja/kache#1026).
+    // and a link with none is unchanged by the flag.
     if !parsed.is_executable_output() || !parsed.emits_link() {
         return None;
     }
@@ -657,7 +657,7 @@ fn macos_oso_prefix_flag_inner(
 /// Not the output directory. An example links `<profile>/examples/demo` but
 /// its rlibs live in `<profile>/deps`, a sibling, so a prefix of the output
 /// directory strips nothing from them and the binary keeps the absolute path
-/// of the checkout that built it (kunobi-ninja/kache#1010). The profile
+/// of the checkout that built it. The profile
 /// directory covers `deps`, `examples` and a build script's own directory
 /// alike. `-oso_prefix` takes one prefix, so this is the only root that can
 /// be stripped; the toolchain's own rlibs keep their paths.
@@ -1453,7 +1453,7 @@ mod tests {
 
     /// The link-time `-oso_prefix` and the store-time dsymutil cwd must agree,
     /// or every OSO path resolves against the wrong directory and the cached
-    /// dSYM comes out empty (kunobi-ninja/kache#1161). Links with the flag
+    /// dSYM comes out empty. Links with the flag
     /// kache actually injects, in each of Cargo's output layouts, with a
     /// dependency object in `deps/` standing in for an rlib member.
     #[test]
@@ -1546,8 +1546,7 @@ mod tests {
         assert_eq!(flag, expected(&profile));
 
         // An example links `<profile>/examples/demo` against rlibs in
-        // `<profile>/deps`, a sibling: only the profile directory strips both
-        // (kunobi-ninja/kache#1010).
+        // `<profile>/deps`, a sibling: only the profile directory strips both.
         let examples = profile.join("examples");
         std::fs::create_dir_all(&examples).unwrap();
         let (parsed, argv) = debug_bin_args(&examples, &[]);

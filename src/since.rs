@@ -1,5 +1,4 @@
-//! The `--since` lookback window shared by `kache stats` and `kache report`
-//! (kunobi-ninja/kache#897).
+//! The `--since` lookback window shared by `kache stats` and `kache report`.
 //!
 //! The window used to be parsed straight to whole hours, so `--since 15m` did
 //! not parse, fell back to the 24h default, and was then labelled "last 24h".

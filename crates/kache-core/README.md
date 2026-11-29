@@ -3,7 +3,7 @@
 [![crates.io](https://img.shields.io/crates/v/kache-core.svg)](https://crates.io/crates/kache-core)
 [![docs.rs](https://img.shields.io/docsrs/kache-core)](https://docs.rs/kache-core)
 
-Shared data types for [Kache](https://github.com/kunobi-ninja/kache), a compiler cache for Rust and C/C++.
+Shared data types for [Kache](https://github.com/joshuarli/kache), a compiler cache for Rust and C/C++.
 
 ## What it provides
 

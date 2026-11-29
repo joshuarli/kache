@@ -1,4 +1,4 @@
-// Minimal reproducer for the cold Firefox bench failure (kunobi-ninja/kache#410):
+// Minimal reproducer for the cold Firefox bench failure:
 // Chromium's base/location.cc static_asserts that __FILE__ keeps its trailing
 // directory component ("base/location.cc"). kache rewrites the source path in the
 // REAL compile via -ffile-prefix-map (it injects the same map it folds into the
@@ -43,7 +43,7 @@ constexpr bool StrEndsWith(const char* name, const char* suffix) {
 // path normalization. A flattened "<CC_SOURCE>/location.cc" fails here.
 static_assert(StrEndsWith(__FILE__, "base/location.cc"),
               "__FILE__ lost its 'base/' directory component — kache normalization "
-              "flattened the source path. See kunobi-ninja/kache#410.");
+              "flattened the source path. .");
 }  // namespace
 
 int main() {

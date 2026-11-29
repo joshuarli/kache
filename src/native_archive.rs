@@ -2,13 +2,13 @@
 //!
 //! rustc bundles a `-l static=NAME` archive INTO its output, so kache folds the
 //! archive's content into the cache key to catch an in-place rebuild — same
-//! name, same path, different bytes (kunobi-ninja/kache#421). Hashing the whole
+//! name, same path, different bytes. Hashing the whole
 //! `.a` file catches that byte change, but is NOT portable across build directories: the
 //! `cc` crate names each archive member with a hash derived from the absolute
 //! build path (e.g. `cafca65b3467684e-quickjs.o` in one checkout vs
 //! `4af22b2a007cb61a-quickjs.o` in another), while the object member CONTENT is
 //! byte-identical. The whole-file hash therefore diverges across clones / CI
-//! machines even when the linked content is identical (kunobi-ninja/kache#471),
+//! machines even when the linked content is identical,
 //! cross-clone-missing the lib and everything downstream of it.
 //!
 //! [`portable_static_archive_identity`] hashes the archive's link-relevant content

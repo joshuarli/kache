@@ -1,8 +1,8 @@
-# kobe (kunobi-ninja/kobe) compile-cache benchmark: cold, warm-same-tree, warm.
+# kobe (sachaw/kobe) compile-cache benchmark: cold, warm-same-tree, warm.
 #
 # Why kobe: a Kubernetes operator and its CLI in one workspace of four
 # packages over a kube-rs / tokio / rustls graph of about 790 locked crates.
-# It is one of our own projects, so what this arm shows is what kache would
+# This workload shows what kache would
 # save in kobe's CI and on a developer machine.
 #
 # The build-script compilers (aws-lc-sys, ring, libsqlite3-sys through cc-rs)
@@ -42,7 +42,7 @@ CC_KNOWN_WRAPPER_CUSTOM = "kache"
 
 [source]
 kind   = "clone"
-repo   = "https://github.com/kunobi-ninja/kobe.git"
+repo   = "https://github.com/sachaw/kobe.git"
 # v0.60.0.
 ref    = "904a86a6e1f882d6ef595bee823c4a271fce2591"
 objdir = "target"

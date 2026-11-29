@@ -1522,7 +1522,7 @@ esac
         assert_eq!(head, "clang version 19\nTarget: x86_64");
     }
 
-    /// kunobi-ninja/kache#673: the family probe reads `KACHE_CACHE_DIR`
+    /// the family probe reads `KACHE_CACHE_DIR`
     /// straight from the env; a value the shell never expanded must be
     /// tilde-expanded like `Config::load` does, or probe records land in a
     /// literal `./~/probes/` directory relative to the build's cwd.
@@ -1728,7 +1728,7 @@ esac
         path
     }
 
-    /// `probe_compiler_family` with a brief retry (kunobi-ninja/kache#673):
+    /// `probe_compiler_family` with a brief retry:
     /// tests spawn a script written moments ago, and a concurrent test's
     /// fork can still hold the script's write fd open at exec time
     /// (ETXTBSY). Spawn failures are deliberately not negative-cached, so a

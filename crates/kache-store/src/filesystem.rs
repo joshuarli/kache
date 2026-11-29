@@ -40,7 +40,7 @@ pub fn retainer_from_meta(path: &Path) -> Option<BlobRetainer> {
     let size = meta.len();
     let (sharing, links) = crate::sharing::probe_with_links(path, size);
     // A blob a build's target directory still hardlinks frees nothing when the
-    // store drops its own name (kunobi-ninja/kache#725).
+    // store drops its own name.
     // `cache.shared_hardlink_restores` makes them, and a link made by
     // anything else holds the blocks just the same.
     if links > 1 {

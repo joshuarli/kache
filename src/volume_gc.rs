@@ -1,4 +1,4 @@
-//! GC for `[cache.volumes]` shards (kunobi-ninja/kache#974).
+//! GC for `[cache.volumes]` shards.
 //!
 //! A shard is a full store dir (`blobs/`, `index.db`, `staging/`), so every
 //! GC driver sweeps it the way it sweeps the main store: with a config whose

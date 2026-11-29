@@ -87,7 +87,7 @@ fn relative_volume_routing_uses_the_client_directory() {
     );
 }
 
-/// kunobi-ninja/kache#319: executables are cached by default only where a
+/// executables are cached by default only where a
 /// restored binary keeps source-level debugging. Linux embeds DWARF; macOS
 /// gets a store-time `.dSYM` cached with the entry (shipped for #319);
 /// Pinned as a test because this is a deliberate platform default.
@@ -103,8 +103,8 @@ fn cache_executables_defaults_on_for_linux_and_macos() {
 #[test]
 fn trust_domain_rejects_path_components_and_separators() {
     assert_eq!(
-        sanitize_trust_domain("github.kunobi-ninja"),
-        Some("github.kunobi-ninja")
+        sanitize_trust_domain("github.example-org"),
+        Some("github.example-org")
     );
     assert_eq!(sanitize_trust_domain("  ok_1  "), Some("ok_1"));
     for bad in [
@@ -651,7 +651,7 @@ fn the_environment_beats_both_files() {
         "the environment overrides the host file"
     );
 }
-/// `local_hit_daemon` was removed before 1.0 (kunobi-ninja/kache#565).
+/// `local_hit_daemon` was removed before 1.0.
 /// A file that still sets it, in either layer, must load with every other
 /// setting intact rather than fail the parse.
 #[test]

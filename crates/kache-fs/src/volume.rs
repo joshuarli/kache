@@ -1,5 +1,5 @@
 //! Detect the filesystem hosting the cache directory and warn when it is not
-//! host-local (kunobi-ninja/kache#415, Part A).
+//! host-local.
 //!
 //! The index is a WAL-mode SQLite database. SQLite's WAL requires shared memory
 //! and working POSIX/`LockFileEx` locking between the processes touching it, so

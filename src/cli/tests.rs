@@ -166,7 +166,7 @@ fn pager_resolution_groups_quotes_without_shell_evaluation() {
     );
 }
 
-// ── Doctor check dispositions (kunobi-ninja/kache#443, #626) ──────────
+// ── Doctor check dispositions ──────────
 
 /// Which failing checks are informational: the full truth table for
 /// daemon-optional and probe-no-compiler downgrades.
@@ -337,7 +337,7 @@ fn daemon_footnote_only_for_downgraded_daemon_failures() {
     assert!(!daemon_footnote_needed(true, &[]));
 }
 
-// ── Daemon version reporting (kunobi-ninja/kache#720) ──────────────────
+// ── Daemon version reporting ──────────────────
 
 #[test]
 fn daemon_version_check_reports_release_order_and_unknown_legacy_versions() {
@@ -425,7 +425,7 @@ fn daemon_version_check_prefers_the_daemon_that_answered() {
     assert_eq!(detail, "v0.14.0");
 }
 
-// ── Eviction reporting (kunobi-ninja/kache#509) ────────────────────────
+// ── Eviction reporting ────────────────────────
 
 fn gc_stats(evicted: usize, pinned: usize, bytes: u64) -> crate::store::GcStats {
     crate::store::GcStats {
@@ -768,7 +768,7 @@ fn config_with_an_over_budget_shard(dir: &std::path::Path, budget: u64) -> (Conf
     (config, shard_config, store)
 }
 
-/// kunobi-ninja/kache#974: `kache gc` without a daemon sweeps each shard
+/// `kache gc` without a daemon sweeps each shard
 /// against its own budget, skips a missing one, and records the shard's
 /// run in the shard.
 #[test]
@@ -2210,7 +2210,7 @@ fn why_miss_shows_stored_metadata_for_a_missed_key() {
 #[test]
 fn why_miss_leads_with_a_store_failure_when_there_was_one() {
     // The store-failure banner replaces guesswork about the key: nothing was
-    // stored, so no later build could have matched (kunobi-ninja/kache#629).
+    // stored, so no later build could have matched.
     let mut miss = build_event(
         "lint_crate",
         crate::events::EventResult::Miss,
@@ -3365,7 +3365,7 @@ fn verify_detects_checksum_mismatch_with_checksums_enabled() {
     std::fs::write(&blob, vec![b'X'; meta.files[0].size as usize]).unwrap();
 
     // checksums=true detects the content mismatch and reports it as an
-    // unresolved integrity finding (kunobi-ninja/kache#176).
+    // unresolved integrity finding.
     let outcome = verify(&config, true, false).expect("verify with checksums should succeed");
     assert_eq!(outcome.checksum_failures, 1, "{outcome:?}");
     assert_eq!(outcome.corrupted_entries, 1, "{outcome:?}");
@@ -3387,7 +3387,7 @@ fn verify_detects_checksum_mismatch_with_checksums_enabled() {
     assert_eq!(clean.unresolved_integrity_findings(), 0, "{clean:?}");
 }
 
-/// kunobi-ninja/kache#176: the scrub hashes each unique blob ONCE, however
+/// the scrub hashes each unique blob ONCE, however
 /// many entries share it — the dedup that makes the store cheap must not
 /// make verification quadratic. Two entries sharing one corrupt blob
 /// produce ONE checksum failure while marking BOTH entries corrupt.
@@ -3464,7 +3464,7 @@ fn verify_scrubs_each_unique_blob_once_and_marks_every_referencing_entry() {
 }
 
 /// A healthy store reports nothing unresolved, so a CI gate on
-/// `doctor --verify` stays green (kunobi-ninja/kache#176).
+/// `doctor --verify` stays green.
 #[test]
 fn verify_reports_no_findings_for_a_clean_store() {
     let dir = tempfile::tempdir().unwrap();

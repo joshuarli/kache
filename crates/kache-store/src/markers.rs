@@ -36,8 +36,8 @@ pub const WARN_SESSION_SECS: u64 = 300;
 /// even across the hundreds of parallel wrapper processes a single build spawns.
 ///
 /// Each wrapper is its own process, so a `static Once` only dedups within one
-/// compilation — a build then repeats the same advisory hundreds of times
-/// (kunobi-ninja/kache#508). Dedup therefore has to be cross-process: a marker
+/// compilation — a build then repeats the same advisory hundreds of times.
+/// Dedup therefore has to be cross-process: a marker
 /// file holding a timestamp, guarded by an flock so two wrappers can't decide
 /// to warn simultaneously.
 ///
@@ -56,7 +56,7 @@ pub enum WarnSink {
     /// stderr to cargo and every tool reading it, so reserve it for faults.
     Stderr,
     /// The tracing log at `warn` level (visible under `KACHE_LOG`), for advice
-    /// that a build's consumer cannot act on (kunobi-ninja/kache#1067).
+    /// that a build's consumer cannot act on.
     Log,
 }
 
