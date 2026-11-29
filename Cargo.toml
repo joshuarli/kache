@@ -27,6 +27,7 @@ default = []
 
 [workspace]
 members = [
+    "crates/kache-daemon",
     "crates/kache-core",
     "crates/kache-config",
     "crates/kache-client",
@@ -60,7 +61,7 @@ kache-config = { version = "2.0.0-rc.2", path = "crates/kache-config", features 
 kache-protocol = { version = "2.0.0-rc.2", path = "crates/kache-protocol" }
 kache-ipc = { version = "2.0.0-rc.2", path = "crates/kache-ipc" }
 foldhash = "0.2"
-kunobi-daemon = { version = "0.10.3", default-features = false, features = ["wire", "local", "launch"] }
+kache-daemon = { version = "0.10.3", path = "crates/kache-daemon", default-features = false, features = ["wire", "local", "launch"] }
 kache-format = { version = "2.0.0-rc.2", path = "crates/kache-format" }
 kache-fs = { version = "2.0.0-rc.2", path = "crates/kache-fs" }
 kache-store = { version = "2.0.0-rc.2", path = "crates/kache-store" }

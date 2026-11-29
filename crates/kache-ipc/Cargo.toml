@@ -15,7 +15,7 @@ deser = { version = "0.10.2", features = ["derive"] }
 deser-json = "0.10.2"
 log = "0.4"
 anyhow = "1"
-kunobi-daemon = { version = "0.10.3", default-features = false, features = ["local"] }
+kache-daemon = { version = "0.10.3", path = "../kache-daemon", default-features = false, features = ["local"] }
 rustc-hash = "2"
 
 [target.'cfg(unix)'.dependencies]

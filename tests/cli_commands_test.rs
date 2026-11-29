@@ -4064,7 +4064,7 @@ fn daemon_start_needs_no_more_path_than_its_own_socket() {
 
 #[test]
 fn daemon_readiness_channel_precedes_a_fresh_running_status() {
-    use kunobi_daemon::launch::DaemonCommand;
+    use kache_daemon::launch::DaemonCommand;
     use std::time::{Duration, Instant};
     let e = env();
     let configured = kache_process_as(kache_bin(), &e.home, &e.cache);

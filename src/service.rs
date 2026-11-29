@@ -655,8 +655,8 @@ fn command_output_until(
         .stdout(std::process::Stdio::null())
         .stderr(stderr.try_clone()?)
         .spawn()?;
-    let mut child = kunobi_daemon::Candidate::new(process);
-    let status = kunobi_daemon::readiness::wait_until(deadline, |_| child.try_wait())?
+    let mut child = kache_daemon::Candidate::new(process);
+    let status = kache_daemon::readiness::wait_until(deadline, |_| child.try_wait())?
         .context("service manager command timed out; startup remains unverified")?;
     stderr.rewind()?;
     let mut diagnostic = Vec::new();

@@ -86,7 +86,7 @@ fn detached_daemon_caller_fixture() {
     let log = std::fs::File::create(dir.join("daemon.log")).unwrap();
     let child = spawn_detached_daemon(
         &dir.join("kache"),
-        kunobi_daemon::launch::DaemonOutput::File(log),
+        kache_daemon::launch::DaemonOutput::File(log),
     )
     .unwrap();
     std::fs::write(dir.join("pid.tmp"), child.id().to_string()).unwrap();
@@ -178,7 +178,7 @@ fn detached_daemon_survives_sigint_to_the_callers_group() {
 /// never name a daemon are dead without asking.
 #[test]
 fn process_liveness_maps_states_conservatively() {
-    use kunobi_daemon::local::ProcessState;
+    use kache_daemon::local::ProcessState;
     assert!(alive_from_state(2, || ProcessState::Alive));
     assert!(alive_from_state(2, || ProcessState::Unknown));
     assert!(!alive_from_state(2, || ProcessState::Exited));
@@ -875,7 +875,7 @@ fn server_main_binds_socket_and_handles_shutdown() {
         )
     });
 
-    let ready = kunobi_daemon::readiness::wait_until(
+    let ready = kache_daemon::readiness::wait_until(
         Instant::now() + Duration::from_secs(5),
         |deadline| lifecycle_client::current_socket(&socket_path, deadline),
     )
@@ -885,7 +885,7 @@ fn server_main_binds_socket_and_handles_shutdown() {
 
     assert_eq!(
         read_daemon_state(&socket_path).unwrap().control_version,
-        Some(kunobi_daemon::wire::VERSION),
+        Some(kache_daemon::wire::VERSION),
         "stop must use the advertised binary DRAIN endpoint"
     );
     send_shutdown_request(&config).unwrap();
@@ -1194,7 +1194,7 @@ fn pid_alive_rejects_broadcast_pids() {
 fn shutdown_wait_requires_ownership_release() {
     let root = tempfile::tempdir().unwrap();
     let socket = root.path().join("daemon.sock");
-    let lock = kunobi_daemon::ProcessLock::try_acquire(daemon_run_lock_path(&socket))
+    let lock = kache_daemon::ProcessLock::try_acquire(daemon_run_lock_path(&socket))
         .unwrap()
         .unwrap();
     assert!(!wait_for_run_lock_release(&socket, Duration::from_millis(30)).unwrap());

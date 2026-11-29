@@ -22,10 +22,10 @@ pub mod prelude {}
 /// Why the daemon cannot bind a local socket at `path`, or `None` when it can.
 ///
 /// A Unix socket address has a fixed-size path field, so a deep runtime
-/// directory makes the daemon fail to start. kunobi-daemon reports the length
+/// directory makes the daemon fail to start. kache-daemon reports the length
 /// and the limit; this adds the two kache settings that move the socket.
 pub fn socket_path_problem(path: &Path) -> Option<String> {
-    if let Err(error) = kunobi_daemon::local::unix_socket::check_path(path) {
+    if let Err(error) = kache_daemon::local::unix_socket::check_path(path) {
         return Some(format!(
             "{error}. Point KACHE_SOCKET_PATH at a shorter absolute path, or set a shorter \
              [cache] runtime_dir."
@@ -34,19 +34,19 @@ pub fn socket_path_problem(path: &Path) -> Option<String> {
     None
 }
 
-/// The kunobi-daemon endpoint for a daemon socket path.
+/// The kache-daemon endpoint for a daemon socket path.
 ///
 /// This name is where kache processes meet. A daemon and the clients looking
 /// for it must derive the same value, so it is computed in exactly one place:
 /// a second copy that drifted would leave a running daemon unreachable after
 /// an upgrade.
-pub fn daemon_endpoint(path: &Path) -> Box<kunobi_daemon::local::Endpoint> {
+pub fn daemon_endpoint(path: &Path) -> Box<kache_daemon::local::Endpoint> {
     path.into()
 }
 
 /// Reject a connection whose peer is not the daemon's own user.
 ///
-/// Defense-in-depth behind the `0600` mode kunobi-daemon gives the socket: even
+/// Defense-in-depth behind the `0600` mode kache-daemon gives the socket: even
 /// if the socket file ends up reachable by others (nonstandard umask, relinked
 /// path, shared cache dir), every accepted connection is checked against the peer's
 /// effective UID via `SO_PEERCRED` (Linux) / `getpeereid` (macOS, BSDs).
@@ -168,7 +168,7 @@ pub fn connect_sync(socket: &Path, busy_wait: std::time::Duration) -> std::io::R
 
 /// Bind a blocking listener through shared ownership. Returns `None` when
 /// another daemon owns the endpoint. The returned listener does not unlink
-/// the socket on drop; `kunobi_daemon::local::unix_socket::SocketGuard` owns
+/// the socket on drop; `kache_daemon::local::unix_socket::SocketGuard` owns
 /// cleanup so a successor never unlinks a live endpoint.
 pub fn bind_daemon_listener(
     path: &Path,
@@ -176,7 +176,7 @@ pub fn bind_daemon_listener(
     if let Some(problem) = socket_path_problem(path) {
         anyhow::bail!(problem);
     }
-    use kunobi_daemon::local::unix_socket::{self, Bound};
+    use kache_daemon::local::unix_socket::{self, Bound};
     let bound = unix_socket::acquire(path)
         .map_err(|error| anyhow::anyhow!("acquiring daemon socket: {error:?}"))?;
     let Bound::Won(listener) = bound else {
@@ -229,7 +229,7 @@ mod tests {
 
     #[test]
     fn a_socket_path_fits_up_to_the_platform_limit_and_not_one_byte_more() {
-        let max = kunobi_daemon::local::unix_socket::MAX_PATH_BYTES;
+        let max = kache_daemon::local::unix_socket::MAX_PATH_BYTES;
         let fits = format!("/{}", "a".repeat(max - 1));
         assert_eq!(fits.len(), max);
         assert_eq!(socket_path_problem(Path::new(&fits)), None);
@@ -245,7 +245,7 @@ mod tests {
     fn binding_an_overlong_path_names_the_limit() {
         let path = format!(
             "/{}",
-            "a".repeat(kunobi_daemon::local::unix_socket::MAX_PATH_BYTES)
+            "a".repeat(kache_daemon::local::unix_socket::MAX_PATH_BYTES)
         );
         let result = bind_daemon_listener(Path::new(&path));
         let Err(error) = result else {

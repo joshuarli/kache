@@ -1,6 +1,6 @@
 //! Kache policy adapter for the shared exclusive replacement transaction.
 use super::*;
-use kunobi_daemon::{
+use kache_daemon::{
     ProcessLock,
     replacement::{self, Budgets, Driver, Mode, Progress, Step},
 };
@@ -68,7 +68,7 @@ pub(super) fn ensure_outcome(config: &Config, force: bool) -> Result<Ensured> {
     }
     let socket = config.socket_path();
     std::fs::create_dir_all(socket.parent().context("socket has no parent")?)?;
-    let Some(lock) = kunobi_daemon::readiness::wait_until(deadline, |_| {
+    let Some(lock) = kache_daemon::readiness::wait_until(deadline, |_| {
         ProcessLock::try_acquire(socket.with_extension("lock"))
     })?
     else {
@@ -175,7 +175,7 @@ pub(super) fn current_socket(socket: &Path, deadline: Instant) -> Result<Option<
 struct KacheReplacement<'a> {
     config: &'a Config,
     force: bool,
-    child: Option<kunobi_daemon::launch::DaemonChild>,
+    child: Option<kache_daemon::launch::DaemonChild>,
     executable: Option<PathBuf>,
     stopping: bool,
     retiring_pid: Option<u32>,
@@ -186,7 +186,7 @@ struct KacheReplacement<'a> {
 
 struct ReadinessProbe<'a>(&'a Config);
 
-impl kunobi_daemon::selection::Evidence for ReadinessProbe<'_> {
+impl kache_daemon::selection::Evidence for ReadinessProbe<'_> {
     type Proof = DaemonHealth;
     type Error = anyhow::Error;
 
@@ -225,7 +225,7 @@ impl Driver for KacheReplacement<'_> {
                         // policy. Never kill it merely because readiness is slow.
                         match lifecycle_control::request(
                             config,
-                            kunobi_daemon::wire::operation::DRAIN,
+                            kache_daemon::wire::operation::DRAIN,
                             deadline,
                         ) {
                             Ok(Some(proof)) => self.retiring_pid = Some(proof.process_id),
@@ -272,8 +272,8 @@ impl Driver for KacheReplacement<'_> {
                         .create(true)
                         .append(true)
                         .open(log)
-                        .map(kunobi_daemon::launch::DaemonOutput::File)
-                        .unwrap_or(kunobi_daemon::launch::DaemonOutput::Null);
+                        .map(kache_daemon::launch::DaemonOutput::File)
+                        .unwrap_or(kache_daemon::launch::DaemonOutput::Null);
                     let executable = self
                         .executable
                         .as_deref()
@@ -296,8 +296,8 @@ impl Driver for KacheReplacement<'_> {
                     && let Some(channel) =
                         self.child.as_mut().and_then(|child| child.take_readiness())
                 {
-                    use kunobi_daemon::readiness::channel::{NotReady, Signaled, SignaledError};
-                    use kunobi_daemon::selection::{Budget, Selection, await_selection};
+                    use kache_daemon::readiness::channel::{NotReady, Signaled, SignaledError};
+                    use kache_daemon::selection::{Budget, Selection, await_selection};
                     let mut evidence =
                         Signaled::new(ReadinessProbe(config), channel, daemon_start_timeout());
                     match await_selection(
@@ -358,13 +358,13 @@ fn replacement_executable() -> Result<PathBuf> {
 }
 
 pub(super) fn transient(error: &anyhow::Error) -> bool {
-    if let Some(control) = error.downcast_ref::<kunobi_daemon::client::RequestError>() {
+    if let Some(control) = error.downcast_ref::<kache_daemon::client::RequestError>() {
         return control.is_transient();
     }
     error.chain().any(|error| {
         matches!(
-            error.downcast_ref::<kunobi_daemon::local::ConnectError>(),
-            Some(kunobi_daemon::local::ConnectError::ConnectTimeout)
+            error.downcast_ref::<kache_daemon::local::ConnectError>(),
+            Some(kache_daemon::local::ConnectError::ConnectTimeout)
         ) || error.downcast_ref::<std::io::Error>().is_some_and(|error| {
             matches!(
                 error.kind(),
@@ -454,7 +454,7 @@ mod tests {
 
     #[test]
     fn control_failures_keep_the_shared_clients_retry_decision() {
-        use kunobi_daemon::{client::RequestError, local::ConnectError, peer::Rejected};
+        use kache_daemon::{client::RequestError, local::ConnectError, peer::Rejected};
         let unavailable =
             anyhow::Error::from(RequestError::Unavailable(ConnectError::ConnectTimeout))
                 .context("observing lifecycle");
@@ -586,7 +586,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let config = super::super::tests::test_config(root.path());
         let release = root.path().join("release");
-        let mut command = kunobi_daemon::launch::DaemonCommand::new("sh");
+        let mut command = kache_daemon::launch::DaemonCommand::new("sh");
         command.args(["-c", "while [ ! -e \"$1\" ]; do sleep 0.05; done; sleep 0.2", "sh"]);
         command.arg(&release);
         let child = command.spawn().unwrap();
@@ -598,7 +598,7 @@ mod tests {
         assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
         std::fs::write(&release, "").unwrap();
         let reaped =
-            kunobi_daemon::readiness::wait_until(Instant::now() + Duration::from_secs(30), |_| {
+            kache_daemon::readiness::wait_until(Instant::now() + Duration::from_secs(30), |_| {
                 Ok::<_, std::io::Error>((unsafe { libc::kill(pid, 0) } != 0).then_some(()))
             })
             .unwrap()
@@ -673,7 +673,7 @@ mod tests {
             .unwrap()
             .unwrap();
         let mut coord = DaemonCoordFile::for_socket(&config.socket_path());
-        coord.control_version = Some(kunobi_daemon::wire::VERSION);
+        coord.control_version = Some(kache_daemon::wire::VERSION);
         coord.write_phase(DaemonPhase::Starting).unwrap();
         assert_eq!(
             driver(&config)
@@ -715,7 +715,7 @@ mod tests {
             lifecycle_control::serve(&config, Arc::clone(&lifecycle)).unwrap();
         server.service.mark_ready();
         let mut coord = DaemonCoordFile::for_socket(&config.socket_path());
-        coord.control_version = Some(kunobi_daemon::wire::VERSION);
+        coord.control_version = Some(kache_daemon::wire::VERSION);
         coord.write_phase(DaemonPhase::Ready).unwrap();
         let pending = lifecycle.begin().unwrap();
         let mut driver = KacheReplacement {
@@ -773,7 +773,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let release = root.path().join("release");
         let mut command =
-            kunobi_daemon::launch::DaemonCommand::new(std::env::current_exe().unwrap());
+            kache_daemon::launch::DaemonCommand::new(std::env::current_exe().unwrap());
         command
             .args([
                 "--exact",
@@ -840,7 +840,7 @@ mod tests {
         let mut server = lifecycle_control::serve(&config, lifecycle).unwrap();
         server.service.mark_ready();
         let mut coord = DaemonCoordFile::for_socket(&config.socket_path());
-        coord.control_version = Some(kunobi_daemon::wire::VERSION);
+        coord.control_version = Some(kache_daemon::wire::VERSION);
         coord.write_phase(DaemonPhase::Ready).unwrap();
         let result = verify_signaled_candidate(&config, "ready");
         server.finish();

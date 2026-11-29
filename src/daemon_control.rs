@@ -1,8 +1,8 @@
 //! Kache identity and endpoint adapter for shared lifecycle control.
 use super::*;
 use crate::lifecycle::Lifecycle;
-use kunobi_daemon::local::Duplex;
-use kunobi_daemon::{
+use kache_daemon::local::Duplex;
+use kache_daemon::{
     ServiceIdentity,
     admission::{Admission, Limits, Pool},
     local::peer::PeerCredentials,
@@ -271,7 +271,7 @@ pub(super) fn request(
         version == wire::VERSION,
         "unsupported lifecycle control version {version}"
     );
-    let expected = kunobi_daemon::ProcessId::new(state.pid)
+    let expected = kache_daemon::ProcessId::new(state.pid)
         .context("lifecycle advertisement has an invalid PID")?;
     let path = endpoint(config);
     let offer = offer(config)?;
@@ -283,9 +283,9 @@ pub(super) fn request(
         let endpoint = crate::transport::daemon_endpoint(&path);
         match operation {
             operation::HEALTH => {
-                kunobi_daemon::client::health(&endpoint, &offer, Some(expected), deadline)
+                kache_daemon::client::health(&endpoint, &offer, Some(expected), deadline)
             }
-            _ => kunobi_daemon::client::drain(&endpoint, &offer, Some(expected), deadline),
+            _ => kache_daemon::client::drain(&endpoint, &offer, Some(expected), deadline),
         }?
     };
     Ok(Some(health))
@@ -303,7 +303,7 @@ pub(super) fn health(config: &Config, deadline: Instant) -> Result<Option<wire::
     request(config, operation::HEALTH, deadline)
 }
 
-type Local = kunobi_daemon::local::PlatformDuplex;
+type Local = kache_daemon::local::PlatformDuplex;
 
 fn connect(path: &Path, deadline: Instant) -> Result<Local> {
     let stream = Local::connect_once_until(&crate::transport::daemon_endpoint(path), deadline)?;
@@ -555,9 +555,9 @@ mod tests {
         let failure = lifecycle_client::current(&config, Instant::now() + Duration::from_secs(2))
             .expect_err("identity mismatch must not become a retryable startup observation");
         assert!(matches!(
-            failure.downcast_ref::<kunobi_daemon::client::RequestError>(),
-            Some(kunobi_daemon::client::RequestError::Peer(
-                kunobi_daemon::peer::Rejected::OtherProcess { .. }
+            failure.downcast_ref::<kache_daemon::client::RequestError>(),
+            Some(kache_daemon::client::RequestError::Peer(
+                kache_daemon::peer::Rejected::OtherProcess { .. }
             ))
         ));
         assert!(lifecycle.accepting_calls());
@@ -581,7 +581,7 @@ mod tests {
             listener.set_nonblocking(true).unwrap();
             let server = std::thread::spawn(move || {
                 for _ in 0..2 {
-                    let (mut stream, _) = kunobi_daemon::readiness::wait_until(
+                    let (mut stream, _) = kache_daemon::readiness::wait_until(
                         Instant::now() + Duration::from_secs(5),
                         |_| match listener.accept() {
                             Ok(peer) => Ok(Some(peer)),
