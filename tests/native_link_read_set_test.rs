@@ -46,18 +46,19 @@ fn quoted(path: &Path) -> String {
 /// The C driver and linker a fixture links through.
 #[derive(Clone, Copy, Debug)]
 enum Toolchain {
-    /// `cc` as the host has it, with its default linker.
+    /// `cc`, or else `gcc`, as the host has it, with its default linker.
     HostCc,
     /// clang with lld, as Chromium links.
     ClangLld,
 }
 
 impl Toolchain {
-    fn driver(self) -> Option<PathBuf> {
-        match self {
-            Self::HostCc => program_on_path("cc"),
-            Self::ClangLld => program_on_path("clang"),
-        }
+    fn drivers(self) -> Vec<PathBuf> {
+        let names: &[&str] = match self {
+            Self::HostCc => &["cc", "gcc"],
+            Self::ClangLld => &["clang"],
+        };
+        names.iter().filter_map(|name| program_on_path(name)).collect()
     }
 
     fn driver_flags(self) -> &'static [&'static str] {
@@ -118,7 +119,12 @@ fn place_host_libc(host_libc: &Path, libdir: &Path) {
     let mut rest = script.as_str();
     let mut links = 0;
     while let Some(start) = rest.find('/') {
-        let (before, from) = rest.split_at(start);
+        let (mut before, from) = rest.split_at(start);
+        if let Some(unprefixed) = before.strip_suffix('=')
+            && unprefixed.chars().next_back().is_none_or(|c| c.is_whitespace() || c == '(')
+        {
+            before = unprefixed;
+        }
         rewritten.push_str(before);
         let starts_word = before
             .chars()
@@ -164,7 +170,13 @@ impl Fixture {
     /// `None` when the host has no such toolchain, or it cannot link a
     /// shared object against the fixture.
     fn new(toolchain: Toolchain) -> Option<Self> {
-        let driver = toolchain.driver()?;
+        toolchain
+            .drivers()
+            .into_iter()
+            .find_map(|driver| Self::with_driver(toolchain, driver))
+    }
+
+    fn with_driver(toolchain: Toolchain, driver: PathBuf) -> Option<Self> {
         let Some(host_libc) = host_libc(&driver) else {
             eprintln!("skipping {toolchain:?}: {} places no libc.so", driver.display());
             return None;
@@ -238,7 +250,41 @@ impl Fixture {
             eprintln!("skipping {toolchain:?}: {error}");
             return None;
         }
+        if let Err(error) = fixture.links_through_fixture_libc() {
+            eprintln!("skipping {} for {toolchain:?}: {error}", fixture.driver.display());
+            return None;
+        }
         Some(fixture)
+    }
+
+    /// Does a C link through the wrapper read the fixture `libc.so`? A
+    /// driver that searches its own library directories ahead of `-L`, as
+    /// a clang with a bundled musl does, never reads it.
+    fn links_through_fixture_libc(&self) -> Result<(), String> {
+        let source = self.root.path().join("probe_main.c");
+        std::fs::write(&source, "int main(void) { return 0; }\n").unwrap();
+        let output = Command::new(&self.wrapper)
+            .arg("-Wl,-t")
+            .arg("-o")
+            .arg(self.root.path().join("probe_main"))
+            .arg(&source)
+            .output()
+            .unwrap();
+        let trace = String::from_utf8_lossy(&output.stdout);
+        let expected = self.libdir.join("libfoo_real.so");
+        if output.status.success()
+            && trace.lines().any(|line| {
+                std::fs::canonicalize(line.trim()).ok() == std::fs::canonicalize(&expected).ok()
+            })
+        {
+            Ok(())
+        } else {
+            Err(format!(
+                "a link through the wrapper does not read {}:\n{trace}{}",
+                expected.display(),
+                String::from_utf8_lossy(&output.stderr)
+            ))
+        }
     }
 
     /// Build `libfoo_real.so`, the file the fixture `libc.so` names, with
