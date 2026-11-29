@@ -6317,13 +6317,12 @@ fn skip_ident_bytes(bytes: &[u8], mut i: usize) -> usize {
 /// archive gets the structural member-identity hash, unless the invocation
 /// links an archive with DWARF-bearing Mach-O members itself. Every other
 /// non-thin archive gets a digest of both its bytes and lexical absolute path
-/// because linkers can expose `archive-path(member)`. Thin archives are
-/// uncacheable: rustc reads external members whose bytes are absent from the
-/// container.
+/// because linkers can expose `archive-path(member)`.
 fn compute_static_lib_hash_for(
     path: &Path,
     usage: StaticLibUse,
     env: &InvocationEnv,
+    file_hasher: &FileHasher,
 ) -> Result<String> {
     let absolute = env
         .resolve(path)
@@ -6332,10 +6331,46 @@ fn compute_static_lib_hash_for(
     let path = absolute.as_path();
     let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     if bytes.starts_with(b"!<thin>\n") {
-        anyhow::bail!(
-            "thin static archive {} has external members that are not modeled",
-            path.display()
-        );
+        let members = crate::native_archive::thin_archive_members(&bytes)
+            .with_context(|| format!("thin static archive {} has malformed external members", path.display()))?;
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(b"kache.native-ar.thin.v1\0");
+        hasher.update(&(bytes.len() as u64).to_le_bytes());
+        hasher.update(&bytes);
+        let mut path_sensitive = false;
+        for name in members {
+            let member = Path::new(&name);
+            if member.components().any(|component| matches!(component, std::path::Component::ParentDir)) {
+                anyhow::bail!("thin static archive {} has ambiguous external members: {name}", path.display());
+            }
+            let resolved = if member.is_absolute() { member.to_path_buf() } else {
+                path.parent().context("thin archive has no parent directory")?.join(member)
+            };
+            let member_hash = file_hasher.hash(&resolved)
+                .with_context(|| format!("hashing thin archive external member {}", resolved.display()))?;
+            let data = std::fs::read(&resolved)
+                .with_context(|| format!("reading thin archive external member {}", resolved.display()))?;
+            if blake3::hash(&data).to_hex().as_str() != member_hash {
+                anyhow::bail!("thin archive external member {} changed while hashing", resolved.display());
+            }
+            if data.starts_with(b"!<thin>\n") || data.starts_with(b"!<arch>\n") {
+                anyhow::bail!("thin static archive {} has nested external archive {}", path.display(), resolved.display());
+            }
+            path_sensitive |= match crate::native_archive::thin_member_path_sensitive(&data) {
+                Some(dwarf) => usage == StaticLibUse::Linked && dwarf,
+                None => true,
+            };
+            hasher.update(&(name.len() as u64).to_le_bytes());
+            hasher.update(name.as_bytes());
+            hasher.update(&[u8::from(member.is_absolute())]);
+            hasher.update(blake3::hash(&data).as_bytes());
+        }
+        if path_sensitive {
+            let encoded = absolute.as_os_str().as_encoded_bytes();
+            hasher.update(&(encoded.len() as u64).to_le_bytes());
+            hasher.update(encoded);
+        }
+        return Ok(format!("thin-ar-v1:{}", hasher.finalize().to_hex()));
     }
     if let Some(identity) = crate::native_archive::portable_static_archive_identity(&bytes)
         && !(usage == StaticLibUse::Linked && identity.macho_dwarf_members)
@@ -8687,8 +8722,7 @@ impl<'db> FileHasher<'db> {
 
     /// Hash a linked `-l static=` archive for the cache key. Clean GNU/BSD
     /// archives use a structural digest that retains exact member identity.
-    /// Other non-thin inputs use a path-bound fallback; thin archives error so
-    /// the wrapper passes through without caching. The too-new guard (#324) is
+    /// Other non-thin inputs use a path-bound fallback. The too-new guard (#324) is
     /// applied either way, and every scheme is domain-tagged.
     /// Scoped to `static=` (this method) on purpose — `.rlib`s are also `ar`
     /// archives but are hashed whole via [`Self::hash`].
@@ -8702,7 +8736,7 @@ impl<'db> FileHasher<'db> {
             if let Ok(fingerprint) = FileFingerprint::from_path(path) {
                 self.note_too_new(&fingerprint);
             }
-            return compute_static_lib_hash_for(path, usage, &self.invocation_env);
+            return compute_static_lib_hash_for(path, usage, &self.invocation_env, self);
         };
         let ObservedFingerprint {
             fingerprint,
@@ -8714,16 +8748,24 @@ impl<'db> FileHasher<'db> {
                     "static-lib hash metadata lookup failed for {}: {e}",
                     path.display()
                 );
-                return compute_static_lib_hash_for(path, usage, &self.invocation_env);
+                return compute_static_lib_hash_for(path, usage, &self.invocation_env, self);
             }
         };
         self.note_too_new(&fingerprint);
+
+        let mut magic = [0_u8; 8];
+        if let Ok(mut file) = std::fs::File::open(path)
+            && std::io::Read::read_exact(&mut file, &mut magic).is_ok()
+            && &magic == b"!<thin>\n"
+        {
+            return compute_static_lib_hash_for(path, usage, &self.invocation_env, self);
+        }
 
         // Small libs skip the persistent cache (same policy as `hash`); the
         // archive read is cheap and not worth a row.
         let size = fingerprint.size;
         if size < MIN_PERSISTED_HASH_BYTES {
-            let hash = compute_static_lib_hash_for(path, usage, &self.invocation_env)?;
+            let hash = compute_static_lib_hash_for(path, usage, &self.invocation_env, self)?;
             self.record_miss(size);
             return Ok(hash);
         }
@@ -8757,7 +8799,7 @@ impl<'db> FileHasher<'db> {
             Ok(None) => {}
             Err(e) => log::debug!("static-lib hash cache lookup failed: {e}"),
         }
-        let hash = compute_static_lib_hash_for(path, usage, &self.invocation_env)?;
+        let hash = compute_static_lib_hash_for(path, usage, &self.invocation_env, self)?;
         self.record_miss(size);
         self.pending_memo.borrow_mut().push((
             ObservedFingerprint {

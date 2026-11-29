@@ -19,7 +19,7 @@
 //! rustc preserves those names when bundling a native archive into an rlib.
 //! Ignoring path-derived `cc` member prefixes would therefore permit a false
 //! hit. Anything not proven safe returns `None`; the caller uses a path-bound
-//! fallback digest (or makes thin archives uncacheable).
+//! fallback digest.
 //!
 //! ## What is hashed (GNU archives)
 //! - every object's exact header name token and DATA bytes, length-framed,
@@ -93,10 +93,9 @@
 //! sizes, contents, order, and symbol tables remain identity-bearing.
 //!
 //! ## Out of scope -> path-bound fallback (`None`)
-//! Thin archives (`!<thin>`), Windows COFF `.lib`, GNU/BSD mixed layouts,
+//! Windows COFF `.lib`, GNU/BSD mixed layouts,
 //! STABS-bearing Mach-O, compiler bitcode/LTO, ARM64_32, unknown object formats,
-//! and anything malformed. Thin archives are made uncacheable because their
-//! external member bytes are absent from the container. Other fallbacks bind
+//! and anything malformed. Fallbacks bind
 //! both the archive bytes and lexical absolute archive path.
 
 use crate::checked_regions::checked_file_region;
@@ -168,14 +167,7 @@ fn gnu_archive_identity(bytes: &[u8]) -> Option<ArchiveIdentity> {
     let mut macho_dwarf_members = false;
 
     while pos < bytes.len() {
-        let header = bytes.get(pos..pos.checked_add(AR_HEADER_LEN)?)?;
-        // Header terminator must be "`\n" — a strict gate against misalignment.
-        if &header[58..60] != b"`\n" {
-            return None;
-        }
-        let name = ar_name(&header[0..16])?;
-        let mtime = parse_ar_timestamp(&header[16..28])?;
-        let size = parse_ar_decimal(&header[48..58])?;
+        let (name, mtime, size) = parse_gnu_header(bytes, pos)?;
 
         let data_start = pos + AR_HEADER_LEN;
         let data_end = data_start.checked_add(size)?;
@@ -305,6 +297,94 @@ fn gnu_archive_identity(bytes: &[u8]) -> Option<ArchiveIdentity> {
         digest: format!("gnu-ar-v2:{}", hasher.finalize().to_hex()),
         macho_dwarf_members,
     })
+}
+
+fn parse_gnu_header(bytes: &[u8], pos: usize) -> Option<(&str, ArTimestamp, usize)> {
+    let header = bytes.get(pos..pos.checked_add(AR_HEADER_LEN)?)?;
+    if &header[58..60] != b"`\n" {
+        return None;
+    }
+    Some((
+        ar_name(&header[..16])?,
+        parse_ar_timestamp(&header[16..28])?,
+        parse_ar_decimal(&header[48..58])?,
+    ))
+}
+
+pub(crate) fn thin_archive_members(bytes: &[u8]) -> Option<Vec<String>> {
+    if !bytes.starts_with(b"!<thin>\n") {
+        return None;
+    }
+    let mut pos = 8usize;
+    let mut index = 0usize;
+    let mut seen_symtab = false;
+    let mut longnames: Option<&[u8]> = None;
+    let mut members = Vec::new();
+    while pos < bytes.len() {
+        let (name, timestamp, size) = parse_gnu_header(bytes, pos)?;
+        let start = pos.checked_add(AR_HEADER_LEN)?;
+        let kind = classify(name);
+        if matches!(timestamp, ArTimestamp::Blank) && !matches!(kind, Member::LongNameTable) {
+            return None;
+        }
+        match kind {
+            Member::SymbolTable | Member::LongNameTable => {
+                if matches!(kind, Member::SymbolTable) {
+                    if seen_symtab || index != 0 { return None; }
+                    seen_symtab = true;
+                } else if longnames.is_some() || index != usize::from(seen_symtab) {
+                    return None;
+                }
+                let end = start.checked_add(size)?;
+                let data = bytes.get(start..end)?;
+                if matches!(kind, Member::LongNameTable) {
+                    let mut remaining = data;
+                    while !remaining.is_empty() && remaining != b"\n" {
+                        let end = remaining.windows(2).position(|pair| pair == b"/\n")?;
+                        let entry = &remaining[..end];
+                        if entry.is_empty() || entry.contains(&0) || entry.contains(&b'\n')
+                            || std::str::from_utf8(entry).is_err()
+                        {
+                            return None;
+                        }
+                        remaining = &remaining[end + 2..];
+                    }
+                    longnames = Some(data);
+                }
+                pos = end.checked_add(size & 1)?;
+                if size & 1 != 0 && bytes.get(end) != Some(&b'\n') { return None; }
+            }
+            Member::Object => {
+                if name.starts_with("#1/") || name.starts_with("__.SYMDEF") { return None; }
+                let name = if let Some(offset) = name.strip_prefix('/') {
+                    let offset = parse_ar_decimal(offset.as_bytes())?;
+                    let table = longnames?;
+                    if offset != 0 && table.get(offset - 1) != Some(&b'\n') { return None; }
+                    let entry = table.get(offset..)?;
+                    let end = entry.windows(2).position(|pair| pair == b"/\n")?;
+                    std::str::from_utf8(entry.get(..end)?).ok()?
+                } else {
+                    name.strip_suffix('/')?
+                };
+                if name.is_empty() || name.as_bytes().contains(&0) { return None; }
+                members.push(name.to_owned());
+                pos = start;
+            }
+        }
+        index += 1;
+    }
+    if pos != bytes.len() || members.is_empty() { return None; }
+    Some(members)
+}
+
+pub(crate) fn thin_member_path_sensitive(bytes: &[u8]) -> Option<bool> {
+    if has_macho_magic(bytes) {
+        parse_known_no_debug_macho_object(bytes)
+    } else if is_known_elf_relocatable_object(bytes) {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 /// The BSD / Darwin arm (#691). See "What is hashed (BSD / Darwin archives)"

@@ -18580,3 +18580,60 @@ fn linker_filelist_and_members_change_key() {
     std::fs::write(&list, "missing.o\n").unwrap();
     assert!(try_key_of_flags(&args).is_err());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn thin_archive_member_identity_tracks_names_contents_and_missing_files() {
+    use std::process::Command;
+    let dir = tempfile::tempdir().unwrap();
+    let archive = dir.path().join("libthin.a");
+    let member = dir.path().join("member.o");
+    std::fs::write(&member, b"first").unwrap();
+    assert!(Command::new("ar").current_dir(dir.path()).args(["rcT", "libthin.a", "member.o"]).status().unwrap().success());
+    let hash = || FileHasher::new().hash_static_lib_for(&archive, StaticLibUse::Linked);
+    let first = hash().unwrap();
+    assert_eq!(first, hash().unwrap());
+    let mut guarded = FileHasher::persistent(&dir.path().join("index.db"));
+    guarded.arm_too_new_guard(1, 0);
+    guarded.hash_static_lib_for(&archive, StaticLibUse::Linked).unwrap();
+    let inputs = guarded.take_guarded_inputs();
+    assert!(inputs.iter().any(|input| Path::new(&input.fingerprint.path) == member));
+    std::fs::write(&member, b"second").unwrap();
+    assert!(!FileHasher::guarded_inputs_unchanged_since_hash(&inputs));
+    assert_ne!(first, hash().unwrap());
+    std::fs::write(&member, b"first").unwrap();
+    std::fs::rename(&member, dir.path().join("renamed.o")).unwrap();
+    std::fs::remove_file(&archive).unwrap();
+    assert!(Command::new("ar").current_dir(dir.path()).args(["rcT", "libthin.a", "renamed.o"]).status().unwrap().success());
+    assert_ne!(first, hash().unwrap());
+    std::fs::remove_file(dir.path().join("renamed.o")).unwrap();
+    assert!(hash().is_err());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn thin_archive_portability_and_ambiguous_members() {
+    use std::process::Command;
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let object = elf64le_relocatable(b"same");
+    for dir in [first.path(), second.path()] {
+        std::fs::write(dir.join("member.o"), &object).unwrap();
+        assert!(Command::new("ar").current_dir(dir).args(["rcT", "libthin.a", "member.o"]).status().unwrap().success());
+    }
+    let hash = |dir: &Path| FileHasher::new().hash_static_lib_for(&dir.join("libthin.a"), StaticLibUse::Linked);
+    assert_eq!(hash(first.path()).unwrap(), hash(second.path()).unwrap());
+    std::fs::write(first.path().join("member.o"), b"!<thin>\n").unwrap();
+    assert!(hash(first.path()).is_err());
+    let archive = first.path().join("libthin.a");
+    let mut bytes = std::fs::read(&archive).unwrap();
+    let index = bytes.windows(9).position(|window| window == b"member.o/").unwrap();
+    bytes[index] = b'.';
+    bytes[index + 1] = b'.';
+    bytes[index + 2] = b'/';
+    std::fs::write(&archive, &bytes).unwrap();
+    assert!(hash(first.path()).is_err());
+    bytes[index + 7] = 0;
+    std::fs::write(&archive, &bytes).unwrap();
+    assert!(hash(first.path()).is_err());
+}
