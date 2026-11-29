@@ -34,8 +34,8 @@ fn a_directory_is_not_an_executable() {
 fn spawn_requires_a_successful_exit() {
     #[cfg(unix)]
     {
-        warm_spawn(std::path::Path::new("/usr/bin/true"), &[] as &[&str]).unwrap();
-        let error = warm_spawn(std::path::Path::new("/usr/bin/false"), &[] as &[&str]).unwrap_err();
+        warm_spawn(std::path::Path::new("/bin/sh"), &["-c", "exit 0"]).unwrap();
+        let error = warm_spawn(std::path::Path::new("/bin/sh"), &["-c", "exit 1"]).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::Other);
     }
     #[cfg(windows)]
