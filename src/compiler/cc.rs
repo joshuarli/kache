@@ -7509,7 +7509,7 @@ fn cc_shadowing_names(
 }
 
 /// Version of the header scans [`cc_resolve_read_set_probes`] reads.
-const CC_HEADER_SCAN_VERSION: i64 = 8;
+const CC_HEADER_SCAN_VERSION: i64 = 9;
 
 /// The probes a read set's headers make once every header's aliases are
 /// known. A function of the headers' bytes and the command-line
@@ -7517,7 +7517,7 @@ const CC_HEADER_SCAN_VERSION: i64 = 8;
 /// unit that reads the same bytes again skips the scans: parsing them was
 /// most of a memo hit on headers such as the macOS SDK's, whose scans run
 /// to megabytes.
-#[derive(Default, deser::Serialize, deser::Deserialize)]
+#[derive(Default, PartialEq, Eq, deser::Serialize, deser::Deserialize)]
 struct CcReadSetProbes {
     arguments: Vec<CcHeaderProbe>,
     /// Each distinct content hash that probes, with its probes.
@@ -7547,7 +7547,7 @@ type CcParsedHeaderScan = std::sync::Arc<CcHeaderAnalysis>;
 
 #[derive(deser::Serialize, deser::Deserialize)]
 struct CcHeaderAnalysis {
-    probes: Option<CcHeaderProbeScan>,
+    probes: Option<CcHeaderProbeVariants>,
     timestamp: String,
 }
 
@@ -7647,7 +7647,8 @@ fn cc_parsed_header_scans(
         .zip(&missing)
         .map(|(text, &index)| -> Result<CcParsedHeaderScan> {
             let parsed = deser_json::from_str::<CcHeaderAnalysis>(text).ok()
-                .filter(|analysis| cc_timestamp_scan_valid(&contents[index], &analysis.timestamp));
+                .filter(|analysis| cc_timestamp_scan_valid(&contents[index], &analysis.timestamp))
+                .filter(|analysis| analysis.probes.as_ref().is_none_or(|variants| matches!(variants.modes.len(), 1 | 4)));
             let analysis = match parsed {
                 Some(analysis) => analysis,
                 None => {
@@ -7681,7 +7682,7 @@ fn cc_scan_header_analysis(path: &Path) -> Result<(String, String)> {
         .with_context(|| format!("reading header availability input {}", path.display()))?;
     let content = blake3::hash(&bytes).to_hex().to_string();
     let analysis = CcHeaderAnalysis {
-        probes: cc_header_probe_scan(&cc_splice_lines(&bytes)),
+        probes: cc_header_probe_scan(&bytes),
         timestamp: cc_timestamp_scan_record(&content, cc_timestamp_may_expand(&bytes)),
     };
     Ok((content, deser_json::to_string(&analysis)?))
@@ -7740,41 +7741,98 @@ fn cc_resolve_read_set_probes(
     file_hasher: &crate::cache_key::FileHasher<'_>,
 ) -> Result<CcReadSetProbes> {
     let scans = cc_parsed_header_scans(read_inputs, contents, file_hasher)?;
-    let argument_scan = cc_header_probe_scan(&cc_splice_lines(definitions.as_bytes()))
+    let argument_scan = cc_header_probe_scan(definitions.as_bytes())
         .context("cc: unresolved header availability probe in command-line definitions")?;
-    let all_scans = || {
-        scans
-            .iter()
-            .filter_map(|scan| scan.probes.as_ref())
-            .chain(std::iter::once(&argument_scan))
-    };
-    let aliases = cc_header_probe_aliases(all_scans());
-    anyhow::ensure!(
-        cc_header_probe_pastes_are_resolved(all_scans(), &aliases)?,
-        "cc: token pasting may construct a header availability probe"
-    );
-    let mut resolved = CcReadSetProbes {
-        arguments: cc_resolve_header_probes(&argument_scan, &aliases)
-            .context("cc: unresolved header availability probe in command-line definitions")?,
-        inputs: Vec::new(),
-    };
-    let mut seen = HashSet::new();
-    for ((input, content), scan) in read_inputs.iter().zip(contents).zip(scans) {
-        let Some(probes) = scan
-            .probes.as_ref()
-            .and_then(|scan| cc_resolve_header_probes(scan, &aliases))
-        else {
-            let detail = cc_header_probe_rejection(input, &aliases)?;
-            anyhow::bail!(
-                "cc: a header availability probe in {}{} cannot be resolved from literal source text",
-                input.display(), detail
-            );
+    let mut expected = None;
+    let mut expected_conditionals = None;
+    let mut expected_inputs: Option<Vec<Vec<CcHeaderProbe>>> = None;
+    let mut expected_kinds = None;
+    let mode_count = if argument_scan.modes.len() > 1 || scans.iter().any(|scan| scan.probes.as_ref().is_some_and(|variants| variants.modes.len() > 1)) { 4 } else { 1 };
+    for mode in 0..mode_count {
+        let all_scans = || {
+            scans.iter().filter_map(|scan| scan.probes.as_ref().map(|variants| variants.mode(mode)))
+                .chain(std::iter::once(argument_scan.mode(mode)))
         };
-        if !probes.is_empty() && seen.insert(content.as_str()) {
-            resolved.inputs.push((content.clone(), probes));
+        let aliases = cc_header_probe_aliases(all_scans());
+        let (includes, include_next) = if mode_count > 1 {
+            (cc_header_probe_aliases_from(all_scans(), &["__has_include"]),
+             cc_header_probe_aliases_from(all_scans(), &["__has_include_next"]))
+        } else {
+            (HashSet::new(), HashSet::new())
+        };
+        if !cc_header_probe_pastes_are_resolved(all_scans(), &aliases)? {
+            let input = read_inputs.iter().zip(&scans).find(|(_, analysis)| {
+                analysis.probes.as_ref().is_some_and(|variants| {
+                    variants.modes.len() > 1
+                        && (!variants.mode(mode).pastes.is_empty() || !variants.mode(mode).conditionals.is_empty())
+                })
+            }).map(|(input, _)| input);
+            if let Some(input) = input {
+                let detail = cc_header_probe_rejection(input, &aliases)?;
+                anyhow::bail!("cc: token pasting in {}{} may construct a header availability probe", input.display(), detail);
+            }
+            anyhow::bail!("cc: token pasting may construct a header availability probe");
         }
+        let mut resolved = CcReadSetProbes {
+            arguments: cc_resolve_header_probes(argument_scan.mode(mode), &aliases)
+                .context("cc: unresolved header availability probe in command-line definitions")?,
+            inputs: Vec::new(),
+        };
+        let mut conditionals = Vec::new();
+        let mut input_probes = Vec::new();
+        let mut input_kinds = Vec::new();
+        let mut seen = HashSet::new();
+        for ((input, content), scan) in read_inputs.iter().zip(contents).zip(&scans) {
+            let Some(scan) = scan.probes.as_ref().map(|variants| variants.mode(mode)) else {
+                let detail = cc_header_probe_rejection(input, &aliases)?;
+                anyhow::bail!("cc: a header availability probe in {}{} cannot be resolved from literal source text", input.display(), detail);
+            };
+            let Some(probes) = cc_resolve_header_probes(scan, &aliases) else {
+                let detail = cc_header_probe_rejection(input, &aliases)?;
+                anyhow::bail!("cc: a header availability probe in {}{} cannot be resolved from literal source text", input.display(), detail);
+            };
+            input_probes.push(probes.clone());
+            if mode_count > 1 {
+                input_kinds.push(cc_header_probe_kinds(scan, &includes, &include_next));
+            }
+            conditionals.push(scan.conditionals.iter().filter(|used| aliases.contains(&used.name))
+                .map(|used| (&used.name, &used.arguments)).collect::<Vec<_>>());
+            if !probes.is_empty() && seen.insert(content.as_str()) {
+                resolved.inputs.push((content.clone(), probes));
+            }
+        }
+        let argument_kinds = if mode_count > 1 {
+            cc_header_probe_kinds(argument_scan.mode(mode), &includes, &include_next)
+        } else {
+            Vec::new()
+        };
+        let kinds = (argument_kinds, input_kinds);
+        if expected.as_ref().is_some_and(|prior| *prior != resolved)
+            || expected_conditionals.as_ref().is_some_and(|prior| *prior != conditionals)
+            || expected_kinds.as_ref().is_some_and(|prior| *prior != kinds)
+        {
+            let changed = expected_inputs.as_ref().and_then(|prior| {
+                prior.iter().zip(&input_probes).position(|(left, right)| left != right)
+            }).or_else(|| expected_conditionals.as_ref().and_then(|prior: &Vec<_>| {
+                prior.iter().zip(&conditionals).position(|(left, right)| left != right)
+            })).or_else(|| expected_kinds.as_ref().and_then(|(_, prior): &(_, Vec<_>)| {
+                prior.iter().zip(&kinds.1).position(|(left, right)| left != right)
+            }));
+            let input = changed.filter(|&index| scans[index].probes.as_ref().is_some_and(|variants| variants.modes.len() > 1))
+                .map(|index| &read_inputs[index])
+                .or_else(|| read_inputs.iter().zip(&scans).find(|(_, scan)| scan.probes.as_ref().is_some_and(|variants| variants.modes.len() > 1)).map(|(input, _)| input));
+            if let Some(input) = input {
+                let detail = cc_header_probe_rejection(input, &aliases)?;
+                anyhow::bail!("cc: dialect-dependent header availability probe in {}{}", input.display(), detail);
+            }
+            anyhow::bail!("cc: dialect-dependent header availability probe in command-line definitions");
+        }
+        expected = Some(resolved);
+        expected_conditionals = Some(conditionals);
+        expected_inputs = Some(input_probes);
+        expected_kinds = Some(kinds);
     }
-    Ok(resolved)
+    Ok(expected.expect("at least one dialect"))
 }
 
 /// A header name an availability probe tests for.
@@ -7790,6 +7848,17 @@ struct CcHeaderProbe {
 /// every read header has been scanned: an alias can be defined in one header
 /// and used in another. Conditional definitions are an overapproximation;
 /// every possible literal probe participates in the availability guard.
+#[derive(deser::Serialize, deser::Deserialize)]
+struct CcHeaderProbeVariants {
+    modes: Vec<CcHeaderProbeScan>,
+}
+
+impl CcHeaderProbeVariants {
+    fn mode(&self, mode: usize) -> &CcHeaderProbeScan {
+        &self.modes[if self.modes.len() == 1 { 0 } else { mode }]
+    }
+}
+
 #[derive(Default, deser::Serialize, deser::Deserialize)]
 struct CcHeaderProbeScan {
     aliases: Vec<(String, String)>,
@@ -7827,12 +7896,19 @@ struct CcHeaderCallForwarder {
 fn cc_header_probe_aliases<'a>(
     scans: impl Iterator<Item = &'a CcHeaderProbeScan>,
 ) -> HashSet<String> {
+    cc_header_probe_aliases_from(scans, &["__has_include", "__has_include_next"])
+}
+
+fn cc_header_probe_aliases_from<'a>(
+    scans: impl Iterator<Item = &'a CcHeaderProbeScan>,
+    roots: &[&'static str],
+) -> HashSet<String> {
     let mut edges = std::collections::HashMap::<&str, Vec<&str>>::new();
     for (alias, target) in scans.flat_map(|scan| &scan.aliases) {
         edges.entry(target).or_default().push(alias);
     }
     let mut aliases = HashSet::new();
-    let mut pending = vec!["__has_include", "__has_include_next"];
+    let mut pending: Vec<&str> = roots.to_vec();
     while let Some(target) = pending.pop() {
         if aliases.insert(target.to_owned())
             && let Some(forwarders) = edges.get(target)
@@ -7852,6 +7928,18 @@ fn cc_resolve_header_probes(
         .filter(|(name, _)| aliases.contains(name))
         .map(|(_, probe)| probe.clone())
         .collect()
+}
+
+fn cc_header_probe_kinds(
+    scan: &CcHeaderProbeScan,
+    includes: &HashSet<String>,
+    include_next: &HashSet<String>,
+) -> Vec<(bool, bool, Option<CcHeaderProbe>)> {
+    scan.uses.iter().filter_map(|(name, probe)| {
+        let ordinary = includes.contains(name);
+        let next = include_next.contains(name);
+        (ordinary || next).then(|| (ordinary, next, probe.clone()))
+    }).collect()
 }
 
 /// A macro can manufacture an operator or alias with `##`. Refuse when a
@@ -8047,31 +8135,54 @@ fn cc_splice_lines(bytes: &[u8]) -> Vec<u8> {
 /// Resolve a self-contained source fragment, also used by scanner tests.
 #[cfg(test)]
 fn cc_header_probes(text: &[u8]) -> Option<Vec<CcHeaderProbe>> {
-    let scan = cc_header_probe_scan(text)?;
-    let aliases = cc_header_probe_aliases(std::iter::once(&scan));
-    cc_header_probe_pastes_are_resolved(std::iter::once(&scan), &aliases)
-        .ok()?
-        .then(|| cc_resolve_header_probes(&scan, &aliases))?
+    let scans = cc_header_probe_scan(text)?;
+    let mut expected = None;
+    let mut expected_conditionals = None;
+    let mut expected_kinds = None;
+    for scan in &scans.modes {
+        let aliases = cc_header_probe_aliases(std::iter::once(scan));
+        if !cc_header_probe_pastes_are_resolved(std::iter::once(scan), &aliases).ok()? {
+            return None;
+        }
+        let probes = cc_resolve_header_probes(scan, &aliases)?;
+        let kinds = if scans.modes.len() > 1 {
+            let includes = cc_header_probe_aliases_from(std::iter::once(scan), &["__has_include"]);
+            let include_next = cc_header_probe_aliases_from(std::iter::once(scan), &["__has_include_next"]);
+            cc_header_probe_kinds(scan, &includes, &include_next)
+        } else {
+            Vec::new()
+        };
+        let conditionals = scan.conditionals.iter().filter(|used| aliases.contains(&used.name)).collect::<Vec<_>>();
+        if expected.as_ref().is_some_and(|prior| *prior != probes)
+            || expected_conditionals.as_ref().is_some_and(|prior| *prior != conditionals)
+            || expected_kinds.as_ref().is_some_and(|prior| *prior != kinds) {
+            return None;
+        }
+        expected = Some(probes);
+        expected_conditionals = Some(conditionals);
+        expected_kinds = Some(kinds);
+    }
+    expected
 }
 
 fn cc_header_probe_rejection(input: &Path, aliases: &HashSet<String>) -> Result<String> {
     let bytes = fs::read(input).with_context(|| format!("reading {}", input.display()))?;
-    let spliced = cc_splice_lines(&bytes);
-    let Err(offset) = cc_header_probe_scan_detail(&spliced, Some(aliases)) else {
-        return Ok(String::from(": location unavailable"));
-    };
-    let mut original = 0;
-    let mut mapped = 0;
-    while mapped < offset && original < bytes.len() {
-        if bytes[original..].starts_with(b"\\\n") {
-            original += 2;
-        } else if bytes[original..].starts_with(b"\\\r\n") {
-            original += 3;
-        } else {
-            original += 1;
-            mapped += 1;
+    let Err(original) = cc_header_probe_scan_detail(&bytes, Some(aliases)) else {
+        let mut end = 0;
+        for line in bytes.split_inclusive(|byte| *byte == b'\n') {
+            end += line.len();
+            let mentions_alias = aliases.iter().any(|name| {
+                line.windows(name.len()).any(|part| part == name.as_bytes())
+            });
+            if mentions_alias && cc_header_dialect_probe_difference(&bytes[..end], aliases) {
+                let number = bytes[..end - line.len()].iter().filter(|&&b| b == b'\n').count() + 1;
+                return Ok(format!(":{number}: dialect-dependent header probe"));
+            }
         }
-    }
+        let original = bytes.iter().position(|byte| *byte == b'$' || *byte == b'?').unwrap_or(0);
+        let line = bytes[..original].iter().filter(|&&b| b == b'\n').count() + 1;
+        return Ok(format!(":{line}: dialect-dependent header probe"));
+    };
     let line = bytes[..original].iter().filter(|&&b| b == b'\n').count() + 1;
     let start = bytes[..original].iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
     let end = bytes[original..].iter().position(|&b| b == b'\n').map_or(bytes.len(), |i| original + i);
@@ -8081,12 +8192,112 @@ fn cc_header_probe_rejection(input: &Path, aliases: &HashSet<String>) -> Result<
     Ok(format!(":{line}: {truncated}{suffix}"))
 }
 
-fn cc_header_probe_scan(text: &[u8]) -> Option<CcHeaderProbeScan> {
+fn cc_header_dialect_probe_difference(text: &[u8], aliases: &HashSet<String>) -> bool {
+    let Ok(scans) = cc_header_probe_scan_detail(text, None) else {
+        return false;
+    };
+    let first = scans.mode(0);
+    let probes = cc_resolve_header_probes(first, aliases);
+    let conditionals = first.conditionals.iter().filter(|used| aliases.contains(&used.name)).collect::<Vec<_>>();
+    let includes = cc_header_probe_aliases_from(std::iter::once(first), &["__has_include"]);
+    let include_next = cc_header_probe_aliases_from(std::iter::once(first), &["__has_include_next"]);
+    let kinds = cc_header_probe_kinds(first, &includes, &include_next);
+    scans.modes.iter().skip(1).any(|scan| {
+        let includes = cc_header_probe_aliases_from(std::iter::once(scan), &["__has_include"]);
+        let include_next = cc_header_probe_aliases_from(std::iter::once(scan), &["__has_include_next"]);
+        cc_resolve_header_probes(scan, aliases) != probes
+            || scan.conditionals.iter().filter(|used| aliases.contains(&used.name)).ne(conditionals.iter().copied())
+            || cc_header_probe_kinds(scan, &includes, &include_next) != kinds
+    })
+}
+
+fn cc_header_probe_scan(text: &[u8]) -> Option<CcHeaderProbeVariants> {
     cc_header_probe_scan_detail(text, None).ok()
 }
 
 fn cc_header_probe_scan_detail(
     text: &[u8],
+    aliases: Option<&HashSet<String>>,
+) -> std::result::Result<CcHeaderProbeVariants, usize> {
+    let varies = text.contains(&b'$') || text.windows(3).any(|part| cc_trigraph(part).is_some());
+    let mut modes = Vec::new();
+    for mode in 0..if varies { 4 } else { 1 } {
+        let (source, positions) = cc_header_dialect_source(text, mode & 1 != 0);
+        let scan = cc_header_probe_scan_mode(&source, &positions, text, mode & 2 != 0, mode & 1 != 0, aliases)
+            .map_err(|at| positions.get(at).copied().unwrap_or(text.len()))?;
+        modes.push(scan);
+    }
+    Ok(CcHeaderProbeVariants { modes })
+}
+
+fn cc_trigraph(bytes: &[u8]) -> Option<u8> {
+    match bytes {
+        b"??=" => Some(b'#'), b"??/" => Some(b'\\'), b"??'" => Some(b'^'),
+        b"??(" => Some(b'['), b"??)" => Some(b']'), b"??!" => Some(b'|'),
+        b"??<" => Some(b'{'), b"??>" => Some(b'}'), b"??-" => Some(b'~'),
+        _ => None,
+    }
+}
+
+fn cc_header_dialect_source(text: &[u8], trigraphs: bool) -> (Vec<u8>, Vec<usize>) {
+    let mut replaced = Vec::with_capacity(text.len());
+    let mut offsets = Vec::with_capacity(text.len());
+    let mut i = 0;
+    while i < text.len() {
+        if trigraphs && let Some(byte) = text.get(i..i + 3).and_then(cc_trigraph) {
+            replaced.push(byte);
+            offsets.push(i);
+            i += 3;
+        } else {
+            replaced.push(text[i]);
+            offsets.push(i);
+            i += 1;
+        }
+    }
+    let mut source = Vec::with_capacity(replaced.len());
+    let mut positions = Vec::with_capacity(replaced.len());
+    let mut i = 0;
+    while i < replaced.len() {
+        let splice = if replaced[i..].starts_with(b"\\\n") { 2 }
+            else if replaced[i..].starts_with(b"\\\r\n") { 3 }
+            else { 0 };
+        if splice != 0 {
+            i += splice;
+        } else {
+            source.push(replaced[i]);
+            positions.push(offsets[i]);
+            i += 1;
+        }
+    }
+    (source, positions)
+}
+
+fn cc_header_pp_number_end(text: &[u8], start: usize, dollars: bool) -> Option<usize> {
+    let first = *text.get(start)?;
+    if !first.is_ascii_digit()
+        && !(first == b'.' && text.get(start + 1).is_some_and(u8::is_ascii_digit))
+    {
+        return None;
+    }
+    let word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_' || (dollars && byte == b'$');
+    let mut end = start + 1;
+    while let Some(&byte) = text.get(end) {
+        let separator = byte == b'\'' && text.get(end + 1).is_some_and(|&next| word(next));
+        let exponent_sign = matches!(byte, b'+' | b'-') && b"eEpP".contains(&text[end - 1]);
+        if !word(byte) && byte != b'.' && !separator && !exponent_sign {
+            break;
+        }
+        end += 1;
+    }
+    Some(end)
+}
+
+fn cc_header_probe_scan_mode(
+    text: &[u8],
+    positions: &[usize],
+    original: &[u8],
+    dollars: bool,
+    trigraphs: bool,
     aliases: Option<&HashSet<String>>,
 ) -> std::result::Result<CcHeaderProbeScan, usize> {
     let mut scan = CcHeaderProbeScan::default();
@@ -8095,7 +8306,7 @@ fn cc_header_probe_scan_detail(
     let scan_line = |line: &[std::ops::Range<usize>], scan: &mut CcHeaderProbeScan| {
         let at = line.first().map_or(0, |span| span.start);
         let prior = scan.uses.len();
-        cc_scan_header_probe_line(text, line, scan).ok_or(at)?;
+        cc_scan_header_probe_line(text, line, scan, dollars).ok_or(at)?;
         if aliases.is_some_and(|aliases| scan.uses[prior..].iter().any(|(name, probe)| aliases.contains(name) && probe.is_none())) {
             return Err(at);
         }
@@ -8114,12 +8325,14 @@ fn cc_header_probe_scan_detail(
         }
         if byte == b'/' && matches!(text.get(i + 1), Some(b'*' | b'/')) {
             let end = cc_skip_comment(text, i);
-            for at in i..end {
-                if text[at..].starts_with(b"??/") {
-                    let after = &text[at + 3..];
-                    let blanks = after.iter().take_while(|b| matches!(b, b' ' | b'\t' | b'\x0b' | b'\x0c' | b'\r')).count();
-                    if after.get(blanks) == Some(&b'\n') {
-                        return Err(at);
+            if trigraphs {
+                for at in i..end {
+                    if text[at] == b'\\' {
+                        let after = &text[at + 1..];
+                        let blanks = after.iter().take_while(|b| matches!(b, b' ' | b'\t' | b'\x0b' | b'\x0c' | b'\r')).count();
+                        if blanks > 0 && after.get(blanks) == Some(&b'\n') {
+                            return Err(at);
+                        }
                     }
                 }
             }
@@ -8132,21 +8345,48 @@ fn cc_header_probe_scan_detail(
             scanned_to = end;
             continue;
         }
-        let end = cc_read_token(text, i, &mut CcStringLiterals::default(), &mut false).min(text.len());
-        let word_end = cc_word_end(text, i);
-        let word = &text[i..word_end];
-        let literal = matches!(text.get(word_end), Some(b'"' | b'\''))
-            && (word.is_empty() || CC_LITERAL_PREFIXES.contains(&word) || CC_RAW_STRING_PREFIXES.contains(&word));
-        let limit = if literal { end } else { (end + 2).min(text.len()) };
-        for at in i..limit.saturating_sub(2) {
-            if text[at..].starts_with(b"??")
-                && matches!(text[at + 2], b'=' | b'/' | b'\'' | b'(' | b')' | b'!' | b'<' | b'>' | b'-')
-                && (!literal || text[at + 2] == b'/')
-            {
-                return Err(at);
+        let mut word_end = i;
+        if dollars && text.get(i).is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$')) {
+            while text.get(word_end).is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$')) {
+                word_end += 1;
             }
         }
+        let raw_word_end = cc_word_end(text, i);
+        let raw_quote = (text.get(raw_word_end) == Some(&b'"')
+            && CC_RAW_STRING_PREFIXES.contains(&&text[i..raw_word_end]))
+            .then(|| positions[raw_word_end]);
+        let raw_end = if let Some(open) = raw_quote {
+            match cc_raw_delimiter(original, open) {
+                Some(paren) => {
+                    let delimiter = &original[open + 1..open + 1 + paren];
+                    let start = open + paren + 2;
+                    let body = &original[start..];
+                    let close = body.windows(paren + 2).position(|part| {
+                        part[0] == b')' && &part[1..paren + 1] == delimiter && part[paren + 1] == b'"'
+                    });
+                    let end = close.map_or(original.len(), |at| start + at + paren + 2);
+                    Some(positions.partition_point(|&offset| offset < end))
+                }
+                None if cc_raw_delimiter(text, raw_word_end).is_some() => return Err(i),
+                None => None,
+            }
+        } else {
+            None
+        };
+        let end = if let Some(end) = raw_end {
+            end
+        } else if let Some(end) = cc_header_pp_number_end(text, i, dollars) {
+            end
+        } else if text[i..word_end].contains(&b'$') {
+            word_end
+        } else {
+            cc_read_token(text, i, &mut CcStringLiterals::default(), &mut false).min(text.len())
+        };
         line.push(i..end);
+        if text.get(end.saturating_sub(1)) == Some(&b'\n') {
+            scan_line(&line, &mut scan)?;
+            line.clear();
+        }
         scanned_to = end;
     }
     scan_line(&line, &mut scan)?;
@@ -8157,6 +8397,7 @@ fn cc_scan_header_probe_line(
     text: &[u8],
     spans: &[std::ops::Range<usize>],
     scan: &mut CcHeaderProbeScan,
+    dollars: bool,
 ) -> Option<()> {
     let tokens = spans
         .iter()
@@ -8173,12 +8414,7 @@ fn cc_scan_header_probe_line(
     if offset != 0 && matches!(directive.first(), Some(&b"ifdef" | &b"ifndef" | &b"undef")) {
         return Some(());
     }
-    if offset != 0 && directive.contains(&b"$".as_slice())
-        && !(definition && directive.get(1) == Some(&b"$".as_slice()) && !directive[2..].contains(&b"$".as_slice()))
-    {
-        return cc_header_dollar_guard(spans, directive).then_some(());
-    }
-    let identifier = cc_header_probe_identifier;
+    let identifier = |word: &[u8]| cc_header_probe_identifier(word) || (dollars && cc_header_dollar_identifier(word));
     if definition {
         let name = directive.get(1)?;
         if !identifier(name) && *name != b"$" {
@@ -8187,9 +8423,9 @@ fn cc_scan_header_probe_line(
         if let Some(next) = spans.get(offset + 2)
             && spans[offset + 1].end == next.start
             && &text[next.clone()] != b"("
+            && &text[next.clone()] != b"$"
+            && *name != b"$"
         {
-            // Extensions such as `$` in macro names are not tokens this
-            // scanner can resolve. Do not mistake their suffix for a body.
             return None;
         }
     }
@@ -8325,7 +8561,7 @@ fn cc_header_macro_pastes(
                 && end == body.len()
                 && parameters
                     .iter()
-                    .all(|word| *word == b"," || cc_header_probe_identifier(word))
+                    .all(|word| *word == b"," || cc_header_dollar_identifier(word))
             {
                 scan.paste_forwarders.push(CcHeaderPasteForwarder {
                     name: name.to_owned(),
@@ -8352,13 +8588,13 @@ fn cc_header_call_forwarder(
     let [target, b"(", inner @ .., b")"] = body else {
         return None;
     };
-    if !cc_header_probe_identifier(target) {
+    if !cc_header_dollar_identifier(target) {
         return None;
     }
     let mut arguments = Vec::new();
     for (index, token) in inner.iter().enumerate() {
         let separator = index % 2 == 1;
-        if separator != (*token == b",") || (!separator && !cc_header_probe_identifier(token)) {
+        if separator != (*token == b",") || (!separator && !cc_header_dollar_identifier(token)) {
             return None;
         }
         if !separator {
@@ -8373,23 +8609,14 @@ fn cc_header_call_forwarder(
     })
 }
 
-/// `#define NAME$SUFFIX` alone, as cxx bridge include guards spell it. With
-/// `$` in identifiers it is an empty object-like macro, which cannot form a
-/// probe; any other directive spelling `$` cannot be resolved by this scanner.
-fn cc_header_dollar_guard(spans: &[std::ops::Range<usize>], directive: &[&[u8]]) -> bool {
-    let name = &spans[spans.len() - directive.len() + 1..];
-    directive.first() == Some(&b"define".as_slice())
-        && directive.get(1).is_some_and(|word| cc_header_probe_identifier(word))
-        && name.windows(2).all(|pair| pair[0].end == pair[1].start)
-        && directive[1..].iter().all(|word| {
-            *word == b"$" || word.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
-        })
+fn cc_header_probe_identifier(word: &[u8]) -> bool {
+    !word.contains(&b'$') && cc_header_dollar_identifier(word)
 }
 
-fn cc_header_probe_identifier(word: &[u8]) -> bool {
+fn cc_header_dollar_identifier(word: &[u8]) -> bool {
     word.first()
-        .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
-        && word.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        .is_some_and(|b| b.is_ascii_alphabetic() || matches!(b, b'_' | b'$'))
+        && word.iter().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$'))
 }
 
 fn cc_header_macro_use(tokens: &[&[u8]], index: usize) -> CcHeaderMacroUse {
