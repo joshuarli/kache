@@ -56,7 +56,7 @@
 //!   ABSOLUTE, profiler-resolvable paths (`/proc/self/cwd` on Linux,
 //!   `/rustc/<hash>`, `/kache/*`) so a cached `.rlib`'s DWARF resolves in
 //!   samply / the Firefox Profiler and debuggers without configuration.
-//! Flags are emitted in
+//!   Flags are emitted in
 //!   [`flag_emit_rank`] order (a semantic precedence), not the rule-list
 //!   order, so under rustc's last-match-wins a crates.io dep resolves under
 //!   `/kache/.cargo` while a workspace member keeps `/proc/self/cwd`.
