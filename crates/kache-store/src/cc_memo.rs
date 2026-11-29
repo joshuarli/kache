@@ -118,7 +118,7 @@ fn variant_range(memo_key: &str) -> (String, String, i64) {
 
 fn has_current_schema(db: &Connection) -> rusqlite::Result<bool> {
     db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('cc_preprocess_memos') WHERE name = 'input_count')",
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('cc_preprocess_memos') WHERE name = 'input_ids')",
         [], |row| row.get(0),
     )
 }
@@ -132,17 +132,20 @@ pub(crate) fn ensure_schema(db: &Connection) -> rusqlite::Result<()> {
     let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
     if !has_current_schema(&tx)? {
         tx.execute_batch(
-            "DROP TABLE IF EXISTS cc_preprocess_memos;
+            "DROP TABLE IF EXISTS cc_memo_input_refs;
+             DROP TABLE IF EXISTS cc_preprocess_memos;
+             DROP TABLE IF EXISTS cc_memo_inputs;
              CREATE TABLE cc_preprocess_memos (
                 id INTEGER PRIMARY KEY,
                 memo_key TEXT NOT NULL UNIQUE,
                 preprocessed_hash TEXT NOT NULL,
                 input_count INTEGER NOT NULL,
+                input_ids BLOB NOT NULL DEFAULT X'',
                 last_used INTEGER NOT NULL DEFAULT (unixepoch())
              );
              CREATE INDEX cc_preprocess_memos_last_used ON cc_preprocess_memos(last_used);
              CREATE TABLE cc_memo_inputs (
-                id INTEGER PRIMARY KEY,
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
                 content TEXT NOT NULL,
                 mapped TEXT NOT NULL,
@@ -159,7 +162,8 @@ pub(crate) fn ensure_schema(db: &Connection) -> rusqlite::Result<()> {
                 input_id INTEGER NOT NULL REFERENCES cc_memo_inputs(id),
                 PRIMARY KEY(memo_id, input_id)
              ) WITHOUT ROWID;
-             CREATE INDEX cc_memo_input_refs_input ON cc_memo_input_refs(input_id);",
+             CREATE TRIGGER cc_memo_legacy_update AFTER UPDATE OF preprocessed_hash ON cc_preprocess_memos
+             BEGIN UPDATE cc_preprocess_memos SET input_ids = X'' WHERE id = NEW.id; END;",
         )?;
     }
     tx.commit()
@@ -276,6 +280,17 @@ fn purge(db: &Connection) -> rusqlite::Result<()> {
 /// Headers looked up per statement. Far below SQLite's bound on bound
 /// parameters, and a round number of prepared-statement shapes to cache.
 const MEMO_LOOKUP_CHUNK: usize = 256;
+
+fn unpack_input_ids(bytes: &[u8]) -> Option<Vec<i64>> {
+    if !bytes.len().is_multiple_of(8) { return None; }
+    let ids: Vec<_> = bytes.as_chunks::<8>().0.iter()
+        .map(|chunk| i64::from_le_bytes(*chunk))
+        .collect();
+    if ids.iter().any(|id| *id <= 0) || ids.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return None;
+    }
+    Some(ids)
+}
 
 impl FileHashCache<'_> {
     /// Header availability scans, shared by files with identical bytes.
@@ -464,71 +479,46 @@ impl FileHashCache<'_> {
         &self,
         memo_key: &str,
     ) -> rusqlite::Result<Vec<CcPreprocessMemo>> {
-        // One statement provides a single SQLite read snapshot. Reading the
-        // digest separately could pair an old digest with a replacement's inputs.
         let mut stmt = self.connection().prepare_cached(
-            "SELECT m.preprocessed_hash, m.input_count, m.last_used <= unixepoch() - 86400,
-                    i.id, i.name, i.content, i.mapped, i.local_path,
-                    i.size, i.mtime_ns, i.ctime_ns, i.inode, i.proof, m.id
-             FROM cc_preprocess_memos m
-             LEFT JOIN cc_memo_input_refs r ON r.memo_id = m.id
-             LEFT JOIN cc_memo_inputs i ON i.id = r.input_id
-             WHERE m.memo_key >= ?1 AND m.memo_key < ?2 AND length(m.memo_key) = ?3
-             ORDER BY m.id DESC, r.input_id",
+            "SELECT preprocessed_hash, input_count, last_used <= unixepoch() - 86400, input_ids
+             FROM cc_preprocess_memos
+             WHERE memo_key >= ?1 AND memo_key < ?2 AND length(memo_key) = ?3
+             ORDER BY id DESC",
         )?;
         let (low, high, length) = variant_range(memo_key);
         let mut rows = stmt.query(params![low, high, length])?;
+        let mut lookup = self.connection().prepare_cached(
+            "SELECT name, content, mapped, local_path, size, mtime_ns, ctime_ns, inode, proof
+             FROM cc_memo_inputs WHERE id = ?1",
+        )?;
         let mut variants = Vec::new();
-        // The variant being read: its row id, expected input count, and
-        // whether every input row it references is present.
-        let mut current: Option<(i64, i64, bool, CcPreprocessMemo)> = None;
-        let finish = |variant: Option<(i64, i64, bool, CcPreprocessMemo)>,
-                      variants: &mut Vec<CcPreprocessMemo>| {
-            if let Some((_, expected, complete, memo)) = variant
-                && complete
-                && expected > 0
-                && memo.inputs.len() as i64 == expected
-            {
-                variants.push(memo);
-            }
-        };
         while let Some(row) = rows.advance()? {
-            let id: i64 = row.get(13)?;
-            if current.as_ref().is_none_or(|(open, ..)| *open != id) {
-                finish(current.take(), &mut variants);
-                current = Some((
-                    id,
-                    row.get(1)?,
-                    true,
-                    CcPreprocessMemo {
-                        preprocessed_hash: row.get(0)?,
-                        inputs: Vec::new(),
-                        needs_touch: row.get(2)?,
-                    },
-                ));
+            let count: i64 = row.get(1)?;
+            let bytes: Vec<u8> = row.get(3)?;
+            let Some(ids) = unpack_input_ids(&bytes) else { continue };
+            if count <= 0 || ids.len() as i64 != count { continue; }
+            let mut inputs = Vec::with_capacity(ids.len());
+            for id in ids {
+                let input = lookup.query_row([id], |row| {
+                    let stamp = FileFingerprint {
+                        path: row.get(3)?, size: row.get(4)?, mtime_ns: row.get(5)?,
+                        ctime_ns: row.get(6)?, inode: row.get(7)?,
+                    };
+                    let proven = row.get::<_, Option<i64>>(8)? == Some(stamp_proof(&stamp));
+                    Ok(CcPreprocessMemoInput {
+                        name: row.get(0)?, content: row.get(1)?, mapped: row.get(2)?,
+                        fingerprint: if proven { stamp } else { unproven(stamp.path) }, observed_ns: 0,
+                    })
+                }).optional()?;
+                let Some(input) = input else { break };
+                inputs.push(input);
             }
-            let (_, _, complete, memo) = current.as_mut().expect("opened above");
-            if row.get::<_, Option<i64>>(3)?.is_none() {
-                *complete = false;
-                continue;
+            if inputs.len() as i64 == count {
+                variants.push(CcPreprocessMemo {
+                    preprocessed_hash: row.get(0)?, needs_touch: row.get(2)?, inputs,
+                });
             }
-            let stamp = FileFingerprint {
-                path: row.get(7)?,
-                size: row.get(8)?,
-                mtime_ns: row.get(9)?,
-                ctime_ns: row.get(10)?,
-                inode: row.get(11)?,
-            };
-            let proven = row.get::<_, Option<i64>>(12)? == Some(stamp_proof(&stamp));
-            memo.inputs.push(CcPreprocessMemoInput {
-                name: row.get(4)?,
-                content: row.get(5)?,
-                mapped: row.get(6)?,
-                fingerprint: if proven { stamp } else { unproven(stamp.path) },
-                observed_ns: 0,
-            });
         }
-        finish(current, &mut variants);
         Ok(variants)
     }
 
@@ -570,17 +560,24 @@ impl FileHashCache<'_> {
                  local_path = excluded.local_path, size = excluded.size,
                  mtime_ns = excluded.mtime_ns, ctime_ns = excluded.ctime_ns, inode = excluded.inode,
                  proof = excluded.proof
+                 WHERE cc_memo_inputs.local_path IS NOT excluded.local_path
+                    OR cc_memo_inputs.size IS NOT excluded.size
+                    OR cc_memo_inputs.mtime_ns IS NOT excluded.mtime_ns
+                    OR cc_memo_inputs.ctime_ns IS NOT excluded.ctime_ns
+                    OR cc_memo_inputs.inode IS NOT excluded.inode
+                    OR cc_memo_inputs.proof IS NOT excluded.proof
                  RETURNING id",
             )?;
             let mut put_unproven = tx.prepare_cached(
                 "INSERT INTO cc_memo_inputs(name, content, mapped, local_path, size, mtime_ns, ctime_ns, inode)
                  VALUES (?1, ?2, ?3, ?4, ?5, 0, 0, 0)
-                 ON CONFLICT(name, content, mapped) DO UPDATE SET name = excluded.name
+                 ON CONFLICT(name, content, mapped) DO NOTHING
                  RETURNING id",
             )?;
-            let mut reference = tx.prepare_cached(
-                "INSERT OR IGNORE INTO cc_memo_input_refs(memo_id, input_id) VALUES (?1, ?2)",
+            let mut find = tx.prepare_cached(
+                "SELECT id FROM cc_memo_inputs WHERE name = ?1 AND content = ?2 AND mapped = ?3",
             )?;
+            let mut ids = Vec::with_capacity(inputs.len());
             for input in inputs {
                 let stamp = &input.fingerprint;
                 let input_id: i64 = if input.stamp_settled() {
@@ -597,7 +594,7 @@ impl FileHashCache<'_> {
                             stamp_proof(stamp)
                         ],
                         |row| row.get(0),
-                    )?
+                    ).optional()?
                 } else {
                     put_unproven.query_row(
                         params![
@@ -608,16 +605,16 @@ impl FileHashCache<'_> {
                             UNPROVEN_SIZE
                         ],
                         |row| row.get(0),
-                    )?
-                };
-                reference.execute(params![id, input_id])?;
+                    ).optional()?
+                }.map_or_else(|| find.query_row(params![input.name, input.content, input.mapped], |row| row.get(0)), Ok)?;
+                ids.push(input_id);
             }
+            ids.sort_unstable();
+            ids.dedup();
+            let bytes: Vec<u8> = ids.iter().flat_map(|id| id.to_le_bytes()).collect();
+            tx.execute("UPDATE cc_preprocess_memos SET input_count = ?1, input_ids = ?2 WHERE id = ?3",
+                params![ids.len() as i64, bytes, id])?;
         }
-        tx.execute(
-            "UPDATE cc_preprocess_memos SET input_count =
-             (SELECT count(*) FROM cc_memo_input_refs WHERE memo_id = ?1) WHERE id = ?1",
-            [id],
-        )?;
         let (low, high, length) = variant_range(memo_key);
         let surplus = "SELECT id FROM cc_preprocess_memos
                        WHERE memo_key >= ?1 AND memo_key < ?2 AND length(memo_key) = ?3
@@ -673,21 +670,50 @@ impl FileHashCache<'_> {
             "DELETE FROM cc_preprocess_memos WHERE last_used < unixepoch() - 2592000",
             [],
         )?;
-        let inputs = tx.execute(
-            "DELETE FROM cc_memo_inputs WHERE NOT EXISTS
-             (SELECT 1 FROM cc_memo_input_refs WHERE input_id = cc_memo_inputs.id)",
-            [],
-        )?;
+        tx.execute("DELETE FROM cc_memo_input_refs", [])?;
+        let mut referenced = std::collections::HashSet::new();
+        let mut malformed = Vec::new();
+        {
+            let mut scan = tx.prepare("SELECT id, input_ids FROM cc_preprocess_memos")?;
+            let rows = scan.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?)))?;
+            for row in rows {
+                let (memo, bytes) = row?;
+                match unpack_input_ids(&bytes) {
+                    Some(ids) => referenced.extend(ids),
+                    None => malformed.push(memo),
+                }
+            }
+        }
+        {
+            let mut delete = tx.prepare_cached("DELETE FROM cc_preprocess_memos WHERE id = ?1")?;
+            for memo in malformed { delete.execute([memo])?; }
+        }
+        let mut orphans = Vec::new();
+        {
+            let mut scan = tx.prepare("SELECT id FROM cc_memo_inputs")?;
+            let rows = scan.query_map([], |row| row.get::<_, i64>(0))?;
+            for row in rows {
+                let id = row?;
+                if !referenced.contains(&id) { orphans.push(id); }
+            }
+        }
+        let mut inputs = 0;
+        {
+            let mut delete = tx.prepare_cached("DELETE FROM cc_memo_inputs WHERE id = ?1")?;
+            for id in orphans { inputs += delete.execute([id])?; }
+        }
         tx.execute(
             "DELETE FROM cc_header_scans WHERE content NOT IN
              (SELECT content FROM cc_memo_inputs)",
             [],
         )?;
         // Recomputed from the scans when needed again, so age alone retires it.
-        tx.execute(
-            "DELETE FROM cc_probe_resolutions WHERE recorded < unixepoch() - 2592000",
-            [],
-        )?;
+        if has_column(&tx, "cc_probe_resolutions", "recorded")? {
+            tx.execute(
+                "DELETE FROM cc_probe_resolutions WHERE recorded < unixepoch() - 2592000",
+                [],
+            )?;
+        }
         tx.commit()?;
         Ok((memos, inputs))
     }
@@ -726,12 +752,110 @@ mod tests {
     }
 
     fn count(cache: &FileHashCache<'_>, table: &str) -> i64 {
+        if table == "cc_memo_input_refs" {
+            return cache.db().query_row("SELECT coalesce(sum(length(input_ids) / 8), 0) FROM cc_preprocess_memos", [], |row| row.get(0)).unwrap();
+        }
         cache
             .db()
             .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
                 row.get(0)
             })
             .unwrap()
+    }
+
+    #[test]
+    fn shared_memo_put_wal_frames() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("index.db");
+        let cache = FileHashCache::open(&path).unwrap();
+        cache.db().execute_batch("PRAGMA wal_autocheckpoint = 0").unwrap();
+        let inputs: Vec<_> = (0..1300)
+            .map(|i| input(&format!("include/{i:04}.h"), &format!("content-{i}")))
+            .collect();
+        for i in 0..30 {
+            cache.put_cc_preprocess_memo_inputs(&format!("warm-{i}"), "hash", &inputs).unwrap();
+        }
+        cache.db().execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+        for i in 0..5 {
+            cache.put_cc_preprocess_memo_inputs(&format!("measure-{i}"), "hash", &inputs).unwrap();
+            assert_eq!(cache.get_cc_preprocess_memo(&format!("measure-{i}")).unwrap().unwrap().inputs.len(), 1300);
+        }
+        let bytes = std::fs::metadata(path.with_extension("db-wal")).unwrap().len();
+        let page_size: u64 = cache.db().pragma_query_value(None, "page_size", |r| r.get::<_, u32>(0).map(u64::from)).unwrap();
+        let frames = (bytes - 32) / (page_size + 24);
+        println!("shared memo WAL: {frames} frames for 5 puts, {} frames/put, {bytes} bytes", frames as f64 / 5.0);
+    }
+
+    #[test]
+    fn old_reference_schema_is_dropped_before_recording_new_memos() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("index.db");
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("CREATE TABLE cc_preprocess_memos(id INTEGER PRIMARY KEY, memo_key TEXT UNIQUE, preprocessed_hash TEXT, input_count INTEGER, last_used INTEGER);
+            CREATE TABLE cc_memo_inputs(id INTEGER PRIMARY KEY, name TEXT);
+            CREATE TABLE cc_memo_input_refs(memo_id INTEGER, input_id INTEGER, PRIMARY KEY(memo_id, input_id)) WITHOUT ROWID;
+            CREATE INDEX cc_memo_input_refs_input ON cc_memo_input_refs(input_id);
+            INSERT INTO cc_preprocess_memos VALUES (1, 'unit/01234567890123456789012345678901', 'old', 2, 0);
+            INSERT INTO cc_memo_inputs VALUES (1, 'one');
+            INSERT INTO cc_memo_input_refs VALUES (1, 1);
+            PRAGMA user_version = 14;").unwrap();
+        drop(db);
+        let cache = FileHashCache::open(&path).unwrap();
+        assert!(cache.get_cc_preprocess_memos("unit").unwrap().is_empty());
+        cache.put_cc_preprocess_memo_inputs("unit", "new", &[input("a.h", "a"), input("b.h", "b")]).unwrap();
+        assert_eq!(cache.get_cc_preprocess_memos("unit").unwrap()[0].inputs,
+            vec![read_back(input("a.h", "a")), read_back(input("b.h", "b"))]);
+        cache.db().execute("DELETE FROM cc_memo_inputs WHERE name = 'b.h'", []).unwrap();
+        cache.put_cc_preprocess_memo_inputs("other", "other", &[input("c.h", "c")]).unwrap();
+        assert!(cache.get_cc_preprocess_memos("unit").unwrap().is_empty());
+    }
+
+    #[test]
+    fn older_writer_cannot_pair_a_new_digest_with_a_packed_read_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = FileHashCache::open(&dir.path().join("index.db")).unwrap();
+        cache.put_cc_preprocess_memo_inputs("unit", "old", &[input("a.h", "a")]).unwrap();
+        record_as_older_release(&cache, &variant_key("unit", "old"), &[input("b.h", "b")]);
+        assert!(cache.get_cc_preprocess_memos("unit").unwrap().is_empty());
+    }
+
+    #[test]
+    fn prune_without_probe_table_reclaims_only_orphans() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = FileHashCache::open(&dir.path().join("index.db")).unwrap();
+        cache.put_cc_preprocess_memo_inputs("old", "hash", &[input("old.h", "old"), input("shared.h", "shared")]).unwrap();
+        cache.put_cc_preprocess_memo_inputs("live", "hash", &[input("shared.h", "shared")]).unwrap();
+        cache.db().execute("UPDATE cc_preprocess_memos SET last_used = 0 WHERE memo_key LIKE 'old/%'", []).unwrap();
+        cache.db().execute_batch("DROP TABLE cc_probe_resolutions").unwrap();
+        assert_eq!(cache.prune_cc_preprocess_memos().unwrap(), (1, 1));
+        assert_eq!(cache.get_cc_preprocess_memo("live").unwrap().unwrap().inputs, vec![read_back(input("shared.h", "shared"))]);
+    }
+
+    #[test]
+    fn prune_drops_a_malformed_read_set_and_still_succeeds() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = FileHashCache::open(&dir.path().join("index.db")).unwrap();
+        cache.put_cc_preprocess_memo_inputs("bad", "hash", &[input("bad.h", "bad")]).unwrap();
+        cache.put_cc_preprocess_memo_inputs("live", "hash", &[input("live.h", "live")]).unwrap();
+        cache.db().execute("UPDATE cc_preprocess_memos SET input_ids = X'0102' WHERE memo_key LIKE 'bad/%'", []).unwrap();
+        assert_eq!(cache.prune_cc_preprocess_memos().unwrap(), (0, 1));
+        assert!(cache.get_cc_preprocess_memo("bad").unwrap().is_none());
+        assert_eq!(cache.get_cc_preprocess_memo("live").unwrap().unwrap().inputs, vec![read_back(input("live.h", "live"))]);
+    }
+
+    #[test]
+    fn checkpoint_reset_truncates_wal_to_journal_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("index.db");
+        let cache = FileHashCache::open(&path).unwrap();
+        let limit: i64 = cache.db().pragma_query_value(None, "journal_size_limit", |row| row.get(0)).unwrap();
+        assert_eq!(limit, 16 * 1024 * 1024);
+        cache.db().execute_batch("PRAGMA wal_autocheckpoint = 0; PRAGMA journal_size_limit = 32768;
+            CREATE TABLE wal_test(value BLOB); INSERT INTO wal_test VALUES (zeroblob(262144));").unwrap();
+        let wal = path.with_extension("db-wal");
+        assert!(std::fs::metadata(&wal).unwrap().len() > 32768);
+        cache.db().execute_batch("PRAGMA wal_checkpoint(RESTART); INSERT INTO wal_test VALUES (X'01');").unwrap();
+        assert!(std::fs::metadata(&wal).unwrap().len() <= 32768);
     }
 
     #[test]
@@ -1409,8 +1533,11 @@ mod tests {
         cache
             .put_cc_preprocess_memo_inputs("unit", "h", &[input("a.h", "a"), input("b.h", "b")])
             .unwrap();
-        cache.db().execute("DELETE FROM cc_memo_input_refs WHERE input_id = (SELECT min(id) FROM cc_memo_inputs)", []).unwrap();
+        cache.db().execute("UPDATE cc_preprocess_memos SET input_ids = substr(input_ids, 9)", []).unwrap();
         assert!(cache.get_cc_preprocess_memo("unit").unwrap().is_none());
+        cache
+            .put_cc_preprocess_memo_inputs("unit", "h", &[input("a.h", "a"), input("b.h", "b")])
+            .unwrap();
         cache
             .db()
             .execute_batch("PRAGMA foreign_keys = OFF")
@@ -1496,7 +1623,7 @@ mod tests {
         cache
             .db()
             .execute_batch(
-                "CREATE TRIGGER reject_reference BEFORE INSERT ON cc_memo_input_refs
+                "CREATE TRIGGER reject_reference BEFORE UPDATE OF input_ids ON cc_preprocess_memos
             BEGIN SELECT RAISE(ABORT, 'injected failure'); END;",
             )
             .unwrap();

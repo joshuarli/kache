@@ -88,7 +88,8 @@ fn msvc_preserves_arguments_diagnostics_and_exit_status() {
             assert_eq!(fs::read_to_string(&log).unwrap(), expected, "{mode}");
         }
     }
-    // Starting the daemon creates its store even for uncached compilers.
+    // Starting the daemon creates its store even for uncached compilers, and
+    // may still be creating its schema when the test reads it.
     let index = cache.join("index.db");
     let entries: i64 = if index.is_file() {
         let index = rusqlite::Connection::open_with_flags(
@@ -96,9 +97,20 @@ fn msvc_preserves_arguments_diagnostics_and_exit_status() {
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
         )
         .unwrap();
-        index
-            .query_row("SELECT COUNT(*) FROM entries", [], |row| row.get(0))
-            .unwrap()
+        let created: bool = index
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'entries')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        if created {
+            index
+                .query_row("SELECT COUNT(*) FROM entries", [], |row| row.get(0))
+                .unwrap()
+        } else {
+            0
+        }
     } else {
         0
     };

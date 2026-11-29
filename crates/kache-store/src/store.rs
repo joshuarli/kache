@@ -1764,7 +1764,9 @@ fn is_retryable_sqlite_open_error(err: &SqlError) -> bool {
 }
 
 fn initialize_db(db: &Connection) -> rusqlite::Result<()> {
+    db.pragma_update(None, "busy_timeout", "5000")?;
     db.pragma_update(None, "journal_mode", "WAL")?;
+    db.pragma_update(None, "journal_size_limit", 16 * 1024 * 1024)?;
     db.pragma_update(None, "synchronous", "NORMAL")?;
     // Let concurrent writers retry for up to 5 s instead of failing immediately
     // with SQLITE_BUSY -- critical when 300+ wrapper processes hit the DB in parallel.
@@ -1944,7 +1946,7 @@ fn initialize_db(db: &Connection) -> rusqlite::Result<()> {
 ///    payload schema. Compiled cache entries are retained.
 /// 13: deferred durability promotion.
 /// 14: authoritative metadata hash.
-const INDEX_SCHEMA_GENERATION: i64 = 14;
+const INDEX_SCHEMA_GENERATION: i64 = 15;
 
 /// Raise the refcount of every blob `cache_key` maps to at least the
 /// references all mappings hold on it. Run before giving this key's

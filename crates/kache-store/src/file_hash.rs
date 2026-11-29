@@ -172,6 +172,7 @@ impl<'db> FileHashCache<'db> {
             .with_context(|| format!("opening file hash cache {}", index_db_path.display()))?;
         db.pragma_update(None, "busy_timeout", "5000")?;
         db.pragma_update(None, "journal_mode", "WAL")?;
+        db.pragma_update(None, "journal_size_limit", 16 * 1024 * 1024)?;
         db.pragma_update(None, "synchronous", "NORMAL")?;
         ensure_file_hash_cache_schema(&db)?;
         Ok(Self::Owned(db))
