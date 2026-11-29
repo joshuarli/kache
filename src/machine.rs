@@ -569,9 +569,9 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            ["init", "doctor", "config", "stats", "clean", "explain", "list", "daemon"]
+            ["cargo-gc", "init", "doctor", "config", "stats", "clean", "explain", "list", "daemon"]
         );
-        let init = &doc["subcommands"][0];
+        let init = &doc["subcommands"][1];
         assert!(
             init["arguments"]
                 .as_seq()

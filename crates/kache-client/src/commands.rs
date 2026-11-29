@@ -6,6 +6,11 @@ pub(crate) enum Commands {
         args: Vec<std::ffi::OsString>,
     },
 
+    CargoGc {
+        dry_run: bool,
+        target_dir: Option<PathBuf>,
+    },
+
     /// List cache entries, or one crate's entries in detail
     List {
         /// Crate name to show details for (omit to list all)

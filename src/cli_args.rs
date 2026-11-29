@@ -21,6 +21,7 @@ macro_rules! declare_cli_names {
 
 declare_cli_names!(COMMAND_NAMES, &str;
     cli_command_cargo => "cargo",
+    cli_command_cargo_gc => "cargo-gc",
     cli_command_clean => "clean",
     cli_command_config => "config",
     cli_command_daemon => "daemon",
@@ -88,6 +89,7 @@ declare_cli_names!(LONG_FLAGS, &str;
     cli_flag_sort => "sort",
     cli_flag_stale => "stale",
     cli_flag_stale_schema => "stale-schema",
+    cli_flag_target_dir => "target-dir",
     cli_flag_top => "top",
     cli_flag_verify => "verify",
     cli_flag_version => "version",
@@ -116,6 +118,7 @@ impl Cli {
         match &self.command {
             None => {}
             Some(Commands::Cargo { .. }) => names.push(cli_command_cargo!()),
+            Some(Commands::CargoGc { .. }) => names.push(cli_command_cargo_gc!()),
             Some(Commands::List { .. }) => names.push(cli_command_list!()),
             Some(Commands::Gc { .. }) => names.push(cli_command_gc!()),
             Some(Commands::Purge { .. }) => names.push(cli_command_purge!()),
@@ -180,6 +183,7 @@ type ParseResult = Result<ParseOutcome, ParseFail>;
 fn dispatch(name: &str, parser: &mut lexopt::Parser, json: bool) -> ParseResult {
     match name {
         cli_command_cargo!() => parse_cargo(parser, json),
+        cli_command_cargo_gc!() => parse_cargo_gc(parser, json),
         cli_command_help!() => parse_help(parser, json),
         cli_command_status!() => parse_stats(parser, json),
         cli_command_stats!() => parse_stats(parser, json),
@@ -225,6 +229,24 @@ fn parse_cargo(parser: &mut lexopt::Parser, json: bool) -> ParseResult {
             args: rest.collect(),
         },
     )
+}
+
+fn parse_cargo_gc(parser: &mut lexopt::Parser, mut json: bool) -> ParseResult {
+    let mut dry_run = false;
+    let mut target_dir = None;
+    while let Some(arg) = parser.next().map_err(|error| lexopt_error(error, json))? {
+        match arg {
+            lexopt::Arg::Short(cli_short_h!()) | lexopt::Arg::Long(cli_flag_help!()) => return Ok(ParseOutcome::Help { text: cargo_gc_help(), json }),
+            lexopt::Arg::Short(cli_short_V!()) | lexopt::Arg::Long(cli_flag_version!()) => return Ok(ParseOutcome::Version { json }),
+            lexopt::Arg::Long(cli_flag_json!()) => { no_value(parser, "json", json)?; json = true; }
+            lexopt::Arg::Long(cli_flag_dry_run!()) => { no_value(parser, "dry-run", json)?; dry_run = true; }
+            lexopt::Arg::Long(cli_flag_target_dir!()) => target_dir = Some(next_path(parser, "target-dir", json)?),
+            lexopt::Arg::Value(value) => return Err(fail(json, format!("unexpected argument '{}'", value.to_string_lossy()))),
+            lexopt::Arg::Short(flag) => return Err(fail(json, format!("unrecognized flag '-{flag}'"))),
+            lexopt::Arg::Long(flag) => return Err(fail(json, format!("unrecognized option '--{flag}'"))),
+        }
+    }
+    run(json, Commands::CargoGc { dry_run, target_dir })
 }
 
 fn parse_help(parser: &mut lexopt::Parser, json: bool) -> ParseResult {
@@ -1125,6 +1147,7 @@ const REFERENCE: &[(&[&str], &str)] = &[
     (&[cli_command_config!(), cli_command_unset!()], concat!("kache ", cli_command_config!(), " ", cli_command_unset!(), " cache.local_store")),
     (&[cli_command_config!(), cli_command_path!()], concat!("kache ", cli_command_config!(), " ", cli_command_path!())),
     (&[cli_command_stats!()], concat!("kache ", cli_command_stats!(), " ", "--", cli_flag_since!(), " 7d")),
+    (&[cli_command_cargo_gc!()], concat!("kache ", cli_command_cargo_gc!(), " --", cli_flag_dry_run!())),
     (&[cli_command_clean!()], concat!("kache ", cli_command_clean!(), " ", "--", cli_flag_dry_run!())),
     (&[cli_command_explain!()], concat!("kache ", cli_command_explain!(), " serde")),
     (&[cli_command_list!()], concat!("kache ", cli_command_list!(), " ", "--", cli_flag_sort!(), " size")),
@@ -1183,6 +1206,10 @@ fn top_help() -> String {
     text.push_str(OWNED_TOOL_FOOTER);
     text.push('\n');
     text
+}
+
+fn cargo_gc_help() -> String {
+    "Measure Cargo build-directory usage without removing files\n\nUsage: kache cargo-gc --dry-run [--target-dir PATH] [--json]\n\nOptions:\n  --dry-run          Measure without removing files\n  --target-dir PATH  Build directory [default: $CARGO_TARGET_DIR or ./target]\n  --json             Machine-readable JSON on stdout\n  -h, --help         Print help\n".to_string()
 }
 
 fn cargo_help() -> String {
@@ -1486,6 +1513,7 @@ Options:
 fn command_help(name: &str, json: bool) -> Result<String, ParseFail> {
     match name {
         cli_command_cargo!() => Ok(cargo_help()),
+        cli_command_cargo_gc!() => Ok(cargo_gc_help()),
         cli_command_help!() => Ok(top_help()),
         cli_command_status!() | cli_command_stats!() => Ok(stats_help()),
         cli_command_list!() => Ok(list_help()),
@@ -1608,6 +1636,13 @@ pub(crate) fn help_tree() -> HelpCommand {
         usage: "Usage: kache [OPTIONS] [COMMAND]",
         arguments: vec![json_arg()],
         subcommands: vec![
+            HelpCommand {
+                name: cli_command_cargo_gc!(),
+                description: Some("Measure Cargo build-directory usage without removing files"),
+                usage: "Usage: kache cargo-gc --dry-run [--target-dir PATH] [--json]",
+                arguments: vec![flag("dry-run", "dry-run", "Measure without removing files"), arg("target-dir", Some("target-dir"), None, false, "Cargo build directory", &[]), json_arg()],
+                subcommands: vec![],
+            },
             HelpCommand {
                 name: cli_command_init!(),
                 description: Some("Set up caching for Cargo and C/C++ builds"),
