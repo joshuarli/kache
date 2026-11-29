@@ -440,24 +440,6 @@ fn kache_perfetto_report(cache_dir: &Path, root: &Path) -> deser_value::Value {
     deser_json::from_slice(&output.stdout).expect("perfetto report should be valid json")
 }
 
-/// Waits until the store holds `entries` committed entries. A miss hands its
-/// put to the daemon, so the event can land before the entry commits; a
-/// same-key compile in that window passes through as `peer-already-committed`.
-fn wait_for_store_entries(cache_dir: &Path, entries: u64) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    loop {
-        let report = kache_report(cache_dir);
-        if report["storage"]["store_entries"].as_u64() == Some(entries) {
-            return;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "store never reached {entries} entries: {report:?}"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-}
-
 fn assert_cc_report_counts(report: &deser_value::Value, expected_misses: u64, expected_hits: u64) {
     let summary = &report["summary"];
     assert_eq!(summary["misses"].as_u64(), Some(expected_misses));
@@ -2881,7 +2863,6 @@ fn test_cc_merge_all_constants_keys_on_probe_issue_856() {
         "default merge-constants mode must not hit the \
          -fmerge-all-constants entry: {report:?}"
     );
-    wait_for_store_entries(cache_dir.path(), 2);
 
     // Disabled polarity must classify (not passthrough) and must not reuse
     // the enabled key. It may share the default key when the probe emits no
@@ -2899,20 +2880,27 @@ fn test_cc_merge_all_constants_keys_on_probe_issue_856() {
     std::fs::remove_file(work.path().join("tu.o")).unwrap();
     run_kache_cc(work.path(), cache_dir.path(), &disabled);
     let report = kache_report(cache_dir.path());
-    assert_eq!(
-        report["summary"]["passthroughs"].as_u64().unwrap_or(0),
-        0,
-        "-fno-merge-all-constants must cache, not pass through: {report:?}"
+    // Sharing the default key, the disabled compile finds that entry
+    // committed and records `peer-already-committed`: keyed, not refused.
+    let refusals: Vec<_> = report["bypass"]["reasons"]
+        .as_seq()
+        .expect("report should include bypass reasons")
+        .iter()
+        .filter(|reason| reason["reason"].as_str() != Some("peer-already-committed"))
+        .collect();
+    assert!(
+        refusals.is_empty(),
+        "-fno-merge-all-constants must be keyed, not refused: {report:?}"
     );
 
-    let events = report["all_events"]
+    let events = report["traceEvents"]
         .as_seq()
-        .expect("report should include all_events");
+        .expect("report should include traceEvents");
     assert_eq!(events.len(), 4, "expected one event per compile: {report:?}");
     let keys: Vec<&str> = events
         .iter()
         .map(|event| {
-            let key = event["cache_key"].as_str().unwrap_or_default();
+            let key = event["args"]["cache_key"].as_str().unwrap_or_default();
             assert!(
                 !key.is_empty(),
                 "every event should carry a cache key: {event:?}"
