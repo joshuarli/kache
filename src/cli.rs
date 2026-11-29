@@ -7198,3 +7198,27 @@ mod shim_install_tests {
         );
     }
 }
+
+pub(crate) fn cargo_gc(dry_run: bool, target_dir: Option<&std::path::Path>, json: bool) -> anyhow::Result<()> {
+    if !dry_run { anyhow::bail!("cargo-gc removal is not implemented yet; use --dry-run"); }
+    let default = std::env::var_os("CARGO_TARGET_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from("./target"));
+    let report = crate::target_gc::scan(target_dir.unwrap_or(&default))?;
+    if json { return crate::machine::emit("cargo-gc", &report, Vec::new()); }
+    println!("Cargo build directory: {}", report.target_dir);
+    println!("Measurement: {}", report.measurement);
+    for profile in &report.profiles {
+        println!("\n{}: {} units, layout {}", profile.path, profile.units, profile.layouts.join(", "));
+        cargo_gc_bytes(&profile.bytes);
+    }
+    println!("\nOther target files:");
+    cargo_gc_bytes(&report.other);
+    println!("\nTotal:");
+    cargo_gc_bytes(&report.total);
+    Ok(())
+}
+
+fn cargo_gc_bytes(bytes: &crate::target_gc::Bytes) {
+    println!("  allocated: {} bytes; shared: {}; private: {}; unknown: {}", bytes.allocated, bytes.shared, bytes.private, bytes.unknown);
+    for (category, count) in &bytes.private_by_category { println!("  private {category}: {count} bytes"); }
+    for (kind, count) in &bytes.unit_kind_bytes { println!("  unit {kind}: {count} bytes"); }
+}

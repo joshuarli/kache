@@ -7,7 +7,7 @@ Run `kache <command> --help` for the exact syntax in your installed version.
 
 Human output uses section headings, aligned values and status colors. Colors are disabled when stdout is redirected, `NO_COLOR` is nonempty, or `TERM=dumb`. Long summary notes wrap to the terminal width; paths remain complete.
 
-`--json` emits one versioned JSON document for `init`, `list`, `stats`, `report`, `clean`, `gc`, `doctor`, `explain`, and `daemon status`. It works before or after the command. Use `init --json --check` to preview setup, or `init --json --yes` to apply it without prompts. `init --shims` has no JSON form. `doctor --json` only reports; combined with `--fix`, `--purge-sccache`, `--verify`, `--checksums` or `--repair` it exits with an error.
+`--json` emits one versioned JSON document for `cargo-gc`, `init`, `list`, `stats`, `report`, `clean`, `gc`, `doctor`, `explain`, and `daemon status`. It works before or after the command. Use `init --json --check` to preview setup, or `init --json --yes` to apply it without prompts. `init --shims` has no JSON form. `doctor --json` only reports; combined with `--fix`, `--purge-sccache`, `--verify`, `--checksums` or `--repair` it exits with an error.
 
 `clean --dry-run --json` previews cache removal. `clean --json` and `clean --crate <name> --json` are refused without `--dry-run`. `clean --cache --stale <age> --json` and `clean --cache --stale-schema --json` evict immediately and print GC fields.
 
@@ -17,6 +17,7 @@ The envelope is documented in [`cli.schema.json`](https://github.com/joshuarli/k
 
 | Command | Purpose |
 | --- | --- |
+| `cargo-gc` | Measure Cargo build-directory disk usage without removing files |
 | `init` | Configure Cargo, optional C/C++ shims, test pacing, and the daemon service |
 | `doctor` | Diagnose setup and store integrity |
 | `config` | Inspect or change configuration |
@@ -36,6 +37,15 @@ These are for CI, scripts and integrations, and are not listed by `kache --help`
 | `gc`, `purge` | Evict cache entries by policy or remove them explicitly |
 | `install-shims` | What `kache init --shims` does, kept for scripts |
 | `why-miss` | The earlier name of `kache explain` |
+
+## `kache cargo-gc`
+
+```bash
+kache cargo-gc --dry-run
+kache cargo-gc --dry-run --target-dir ./target --json
+```
+
+The target directory defaults to `CARGO_TARGET_DIR`, then `./target`. The report describes each Cargo profile's layouts, unit count and allocated bytes, with shared, private and unknown bytes and a breakdown of private bytes. Bytes outside profiles appear in `other` and the total. Shared bytes include hardlinks and filesystem-reported clones. The scan measures regular files without following symlinks. Allocated bytes count each file, so shared blocks can appear more than once in a total. Unsupported sharing measurements are unknown. Removal is not implemented.
 
 ## `kache cargo`
 

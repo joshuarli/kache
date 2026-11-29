@@ -9,6 +9,7 @@ mod cache_key;
 mod cargo_env;
 mod cargo_layout;
 mod cargo_proxy;
+mod target_gc;
 mod checked_regions;
 mod cli;
 mod compile;
@@ -170,6 +171,7 @@ fn command_supports_json(command: &Option<Commands>) -> bool {
     };
     match command {
         Commands::List { .. }
+        | Commands::CargoGc { .. }
         | Commands::Gc { .. }
         | Commands::Clean { .. }
         | Commands::Doctor { .. }
@@ -516,7 +518,10 @@ fn run_main() -> Result<()> {
     // Detect RUSTC_WRAPPER mode: cargo passes the rustc path as arg[1]
     // In this mode: argv[0]=kache, argv[1]=rustc, argv[2..]=rustc args
     let is_wrapper = log_mode == LogMode::Wrapper;
-    init_logging(log_mode);
+    let cargo_gc = !is_wrapper && raw_args.iter().skip(1)
+        .find(|arg| arg.as_os_str() != "--json")
+        .is_some_and(|arg| arg == "cargo-gc");
+    if !cargo_gc { init_logging(log_mode); }
 
     if is_wrapper {
         if let Some(env_args) = env_args {
@@ -612,6 +617,7 @@ fn run_cli(cli: Cli, readiness: Option<kache_daemon::readiness::channel::Notifie
             );
         }
         Some(Commands::Cargo { args }) => return cargo_proxy::run(args.clone()),
+        Some(Commands::CargoGc { dry_run, target_dir }) => return cli::cargo_gc(*dry_run, target_dir.as_deref(), json),
         _ => {}
     }
 
@@ -848,7 +854,7 @@ fn run_cli(cli: Cli, readiness: Option<kache_daemon::readiness::channel::Notifie
         }) => install_shims(dir, force, from_path, canonical_only),
         #[cfg(not(unix))]
         Some(Commands::InstallShims { .. }) => Err(anyhow::anyhow!(UNIX_ONLY_SHIMS)),
-        Some(Commands::Cargo { .. }) => unreachable!(),
+        Some(Commands::Cargo { .. } | Commands::CargoGc { .. }) => unreachable!(),
         Some(Commands::Config { .. }) => unreachable!(),
         None => {
             // No subcommand — print help.

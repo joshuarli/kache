@@ -32,6 +32,35 @@
       }
     }
   },
+  "allOf": [{
+    "if": { "properties": { "command": { "const": "cargo-gc" }, "success": { "const": true } }, "required": ["command", "success"] },
+    "then": {
+      "required": ["target_dir", "measurement", "profiles", "other", "total"],
+      "properties": {
+        "target_dir": { "type": "string" },
+        "measurement": { "type": "string" },
+        "profiles": { "type": "array", "items": { "type": "object", "required": ["path", "layouts", "units", "bytes"], "properties": { "path": { "type": "string" }, "layouts": { "type": "array", "items": { "enum": ["legacy", "per_unit"] } }, "units": { "type": "integer", "minimum": 0 }, "bytes": { "$ref": "#/definitions/cargoGcBytes" } } } },
+        "other": { "$ref": "#/definitions/cargoGcBytes" },
+        "total": { "$ref": "#/definitions/cargoGcBytes" }
+      }
+    }
+  }],
+  "definitions": {
+    "cargoGcBytes": {
+      "type": "object",
+      "required": ["allocated", "shared", "private", "unknown", "private_by_category", "unit_kind_bytes", "unit_kind_shared_bytes", "unit_kind_unknown_bytes"],
+      "properties": {
+        "allocated": { "type": "integer", "minimum": 0 },
+        "shared": { "type": "integer", "minimum": 0 },
+        "private": { "type": "integer", "minimum": 0 },
+        "unknown": { "type": "integer", "minimum": 0 },
+        "private_by_category": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } },
+        "unit_kind_bytes": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } },
+        "unit_kind_shared_bytes": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } },
+        "unit_kind_unknown_bytes": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } }
+      }
+    }
+  },
   "if": { "properties": { "success": { "const": false } } },
   "then": { "required": ["error"] },
   "else": { "not": { "required": ["error"] } },
