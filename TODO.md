@@ -1,5 +1,32 @@
 Prefix: KACH
-Next: 84
+Next: 87
+
+### KACH-84 · P2 · Native Rust links through a sysroot wrapper linker pass through on musl hosts
+
+- **Area:** Rust keying · native links
+- **Where:** src/cache_key.rs (`probe_linux_libc_signature_for`, native link inputs)
+- **Problem:** Chromium's host Rust targets x86_64-unknown-linux-gnu and links with `-Clinker=/opt/chromium-build/scripts/rust-host-linker`, a shell script that runs clang with `--sysroot=/opt/chromium-glibc`. In the Alpine builder the host libc is musl, so the gnu-libc probe (getconf/ldd) fails and 27 build-script links pass through. Neither `-print-file-name=libc.so.6` nor a synthetic `-Wl,-t` probe link identifies the libc the real link reads: a `libc.so` linker script can select another file, `-t` omits the script itself, and a wrapper can choose search paths by flag.
+- **Recommendation:** Key links by their real read set, as the C/C++ direct memo does: on a miss, run the link with a linker dependency file (`-Wl,--dependency-file`, lld and GNU ld) and record the digests of every file it read; on a hit, validate those digests before restoring. Fail closed when the linker cannot report its inputs.
+- **Fix with:** architect
+- **Effort:** L
+
+### KACH-85 · P2 · The cached cc driver probe ignores clang config file contents
+
+- **Area:** C/C++ keying · driver probe
+- **Where:** src/probe/cache.rs (probe cache key), src/probe/mod.rs (cached records returned before a fresh probe)
+- **Problem:** The `-###` probe cache key covers arguments and environment but not the contents of `--config` files or clang's default config files. Changing a config from `-Xclang -fno-trigraphs` to `-Xclang -ftrigraphs` with unchanged arguments returns the stale frontend tokens. The compiler key hashes explicit driver files separately, but any decision made from the cached tokens can be stale.
+- **Recommendation:** Fingerprint every config file the driver loads (explicit and default search locations) in the probe cache key. Regression: probe clang with `--config=flags.cfg -std=c++20 -c unit.cc`, rewrite flags.cfg from `-Xclang -fno-trigraphs` to `-Xclang -ftrigraphs`, probe again through the cache, and assert the resolved tokens equal a fresh uncached probe; this fails on `1998c34`.
+- **Fix with:** root-cause
+- **Effort:** M
+
+### KACH-86 · P3 · Rust dylib and proc-macro links do not key the linker
+
+- **Area:** Rust keying · native links
+- **Where:** src/cache_key.rs `fold_generic_linker_identity` (gated on `is_executable_output`)
+- **Problem:** Linker identity, and since CBC-08 the bytes of a shebang wrapper linker, are folded only for executable outputs. A proc-macro or dylib link runs the same linker, so a linker change does not change its key.
+- **Recommendation:** Gate linker identity on whether the unit invokes the linker (`invokes_linker`), with a test that a linker change misses for a proc-macro.
+- **Fix with:** none
+- **Effort:** S
 
 ### KACH-83 · P3 · A workspace test leaks the installed kache-engine daemon with the test's cache dir
 
