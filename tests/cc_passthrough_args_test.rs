@@ -1049,18 +1049,32 @@ fn cc_passthrough_epoch_reuses_time_free_header_scan() {
         eprintln!("skipping time-free memo regression: clang unavailable");
         return;
     }
+    // This test requires the native driver. macOS /usr/bin/clang is a launcher.
+    let compiler = if cfg!(target_os = "macos") {
+        let output = Command::new("xcrun").args(["--find", "clang"]).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    } else {
+        "clang".to_owned()
+    };
     let dir = FixtureDir::new();
     let root = dir.path().canonicalize().unwrap();
     fs::write(root.join("kache.toml"), "").unwrap();
     fs::write(root.join("unit.c"), "#include \"value.h\"\nint value = VALUE;\n").unwrap();
     fs::write(root.join("value.h"), "#define VALUE 42\n").unwrap();
-    for expected in ["miss", "local_hit"] {
-        let output = cacheable_cc_command(&root)
-            .args(["clang", "-c", "unit.c", "-o", "unit.o"])
+    // Apple Clang otherwise adds SDKSettings.json to the dependency scan.
+    fs::create_dir(root.join("sysroot")).unwrap();
+    let compile = || {
+        cacheable_cc_command(&root)
+            .args([&compiler, "-isysroot", "sysroot", "-c", "unit.c", "-o", "unit.o"])
             .env_remove("SOURCE_DATE_EPOCH")
             .env("KACHE_CC_SOURCE_DATE_EPOCH", "passthrough")
             .env("KACHE_CC_PATH_NORMALIZE", "0")
-            .output().unwrap();
+            .output()
+            .unwrap()
+    };
+    for expected in ["miss", "local_hit"] {
+        let output = compile();
         assert!(output.status.success(), "{output:?}");
         let event = last_cc_event(&root);
         assert_eq!(event["result"], expected, "{event:?}");
@@ -1069,12 +1083,7 @@ fn cc_passthrough_epoch_reuses_time_free_header_scan() {
         }
     }
     fs::write(root.join("value.h"), "#define VALUE 77\n").unwrap();
-    let output = cacheable_cc_command(&root)
-        .args(["clang", "-c", "unit.c", "-o", "unit.o"])
-        .env_remove("SOURCE_DATE_EPOCH")
-        .env("KACHE_CC_SOURCE_DATE_EPOCH", "passthrough")
-        .env("KACHE_CC_PATH_NORMALIZE", "0")
-        .output().unwrap();
+    let output = compile();
     assert!(output.status.success(), "{output:?}");
     assert_eq!(last_cc_event(&root)["result"], "miss");
 }
