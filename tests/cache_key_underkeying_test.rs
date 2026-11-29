@@ -96,6 +96,9 @@ fn kache_rustc_output_from(
         out_dir.display().to_string(),
         src.display().to_string(),
     ];
+    if extra.contains(&"--crate-type") {
+        args.drain(3..5);
+    }
     args.extend(extra.iter().map(|s| s.to_string()));
 
     let config_path = isolated_config_path(cache_dir);
@@ -1172,3 +1175,35 @@ fn sectcreate_file_change_misses() { ld64_input_regression(1); }
 #[cfg(target_os = "macos")]
 #[test]
 fn unknown_file_option_change_misses() { ld64_input_regression(2); }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn thin_archive_rustc_link_tracks_external_member() {
+    build_kache();
+    let work = TempDir::new().unwrap();
+    let out = TempDir::new().unwrap();
+    let cache = TempDir::new().unwrap();
+    let _daemon = common::DaemonGuard::new(kache_binary(), cache.path());
+    let src = work.path().join("main.rs");
+    std::fs::write(&src, b"extern \"C\" { fn thin_value() -> i32; } fn main() { unsafe { println!(\"{}\", thin_value()); } }\n").unwrap();
+    let compile_member = |value: i32| {
+        std::fs::write(work.path().join("member.c"), format!("int thin_value(void) {{ return {value}; }}\n")).unwrap();
+        assert!(std::process::Command::new("cc").current_dir(work.path()).args(["-c", "member.c", "-o", "member.o"]).status().unwrap().success());
+    };
+    compile_member(1);
+    assert!(std::process::Command::new("ar").current_dir(work.path()).args(["rcT", "libthin.a", "member.o"]).status().unwrap().success());
+    let search = format!("native={}", work.path().display());
+    let args = ["--crate-type", "bin", "-L", &search, "-l", "static=thin"];
+    let run = || {
+        run_kache_rustc(cache.path(), out.path(), &src, &args);
+        let result = std::process::Command::new(out.path().join("kt")).output().unwrap();
+        assert!(result.status.success());
+        String::from_utf8(result.stdout).unwrap()
+    };
+    assert_eq!(run(), "1\n");
+    assert_eq!(run(), "1\n");
+    assert_eq!(compiled_hit_counts(cache.path()), (1, 1));
+    compile_member(2);
+    assert_eq!(run(), "2\n");
+    assert_eq!(compiled_hit_counts(cache.path()), (2, 1));
+}
