@@ -11,15 +11,6 @@ Next: 88
 - **Effort:** L
 - **Design:** [C/C++ parity](docs/roadmap.md#campaign-cc-parity)
 
-### KACH-84 · P2 · Native Rust links through a sysroot wrapper linker pass through on musl hosts
-
-- **Area:** Rust keying · native links
-- **Where:** src/cache_key.rs (`probe_linux_libc_signature_for`, native link inputs)
-- **Problem:** Chromium's host Rust targets x86_64-unknown-linux-gnu and links with `-Clinker=/opt/chromium-build/scripts/rust-host-linker`, a shell script that runs clang with `--sysroot=/opt/chromium-glibc`. In the Alpine builder the host libc is musl, so the gnu-libc probe (getconf/ldd) fails and 27 build-script links pass through. Neither `-print-file-name=libc.so.6` nor a synthetic `-Wl,-t` probe link identifies the libc the real link reads: a `libc.so` linker script can select another file, `-t` omits the script itself, and a wrapper can choose search paths by flag.
-- **Recommendation:** Key links by their real read set, as the C/C++ direct memo does: on a miss, run the link with a linker dependency file (`-Wl,--dependency-file`, lld and GNU ld) and record the digests of every file it read; on a hit, validate those digests before restoring. Fail closed when the linker cannot report its inputs.
-- **Fix with:** architect
-- **Effort:** L
-
 ### KACH-85 · P2 · The cached cc driver probe ignores clang config file contents
 
 - **Area:** C/C++ keying · driver probe
