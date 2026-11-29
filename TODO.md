@@ -1,5 +1,15 @@
 Prefix: KACH
-Next: 87
+Next: 88
+
+### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
+
+- **Area:** Compiler compatibility, correctness, tests
+- **Where:** docs/roadmap.md (status), campaigns/cpp/cases.toml (inventory), campaigns/cpp/oracle/ (cases)
+- **Problem:** Kache does not yet match pinned ccache's local C/C++ compatibility: inventory rows remain planned or open, and some lanes are unexecuted. Pinned ccache is the compatibility and reuse oracle and raw compilers are the correctness ground truth, across response files and flags, invalidation, equivalent-preprocessing reuse, complete output sets, conditional PCH/module support, host integration and local reliability. Remote storage stays on the later roadmap.
+- **Recommendation:** Execute the campaign until every final acceptance criterion in the plan passes on one integrated revision; safe passthrough, missing tools and unexecuted lanes do not count as cached parity. KACH-22 (mutants in no gate) stays open alongside.
+- **Fix with:** reference-parity
+- **Effort:** L
+- **Design:** [C/C++ parity](docs/roadmap.md#campaign-cc-parity)
 
 ### KACH-84 · P2 · Native Rust links through a sysroot wrapper linker pass through on musl hosts
 
@@ -18,37 +28,6 @@ Next: 87
 - **Recommendation:** Fingerprint every config file the driver loads (explicit and default search locations) in the probe cache key. Regression: probe clang with `--config=flags.cfg -std=c++20 -c unit.cc`, rewrite flags.cfg from `-Xclang -fno-trigraphs` to `-Xclang -ftrigraphs`, probe again through the cache, and assert the resolved tokens equal a fresh uncached probe; this fails on `1998c34`.
 - **Fix with:** root-cause
 - **Effort:** M
-
-### KACH-86 · P3 · Rust dylib and proc-macro links do not key the linker
-
-- **Area:** Rust keying · native links
-- **Where:** src/cache_key.rs `fold_generic_linker_identity` (gated on `is_executable_output`)
-- **Problem:** Linker identity, and since CBC-08 the bytes of a shebang wrapper linker, are folded only for executable outputs. A proc-macro or dylib link runs the same linker, so a linker change does not change its key.
-- **Recommendation:** Gate linker identity on whether the unit invokes the linker (`invokes_linker`), with a test that a linker change misses for a proc-macro.
-- **Fix with:** none
-- **Effort:** S
-
-### KACH-83 · P3 · A workspace test leaks the installed kache-engine daemon with the test's cache dir
-
-- **Area:** Tests · daemon lifecycle
-- **Where:** a test that self-spawns `kache-engine daemon run` (`KACHE_SELF_SPAWN=daemon`); src/platform.rs resolves the engine
-- **Problem:** After `TMPDIR=$PWD/.work/tmp KACHE_CACHE_DIR=$PWD/.work/tmp/ambient-cache make check` on 2026-11-28, `~/.cargo/bin/kache-engine daemon run` (the installed engine, not the build under test) survived the run, reparented to init, with the test's KACHE_CACHE_DIR and TMPDIR, and kept recreating `daemon.state.json` and `index.db` in the deleted checkout. Tests can exercise the installed binary instead of the one being tested, and leaked daemons hold test state.
-- **Recommendation:** Find the spawning test; make it resolve the engine under test and reap the daemon on every exit path. Assert that no daemon whose environment carries the test cache dir survives the suite.
-- **Fix with:** root-cause
-- **Effort:** S
-
-### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
-
-- **Area:** Compiler compatibility, correctness, tests
-- **Where:** docs/roadmap.md (status), campaigns/cpp/cases.toml (inventory), campaigns/cpp/oracle/ (cases)
-- **Problem:** Kache does not yet match pinned ccache's local C/C++ compatibility: inventory rows remain planned or open, and some lanes are unexecuted. Pinned ccache is the compatibility and reuse oracle and raw compilers are the correctness ground truth, across response files and flags, invalidation, equivalent-preprocessing reuse, complete output sets, conditional PCH/module support, host integration and local reliability. Remote storage stays on the later roadmap.
-- **Recommendation:** Execute the campaign until every final acceptance criterion in the plan passes on one integrated revision; safe passthrough, missing tools and unexecuted lanes do not count as cached parity. KACH-22 (mutants in no gate) stays open alongside.
-- **Fix with:** reference-parity
-- **Effort:** L
-- **Design:** [C/C++ parity](docs/roadmap.md#campaign-cc-parity)
-
-
-
 
 ### KACH-22 · P3 · Changed-line mutation testing runs in no gate
 
@@ -140,7 +119,6 @@ Next: 87
 - **Fix with:** dead-code-archaeology
 - **Effort:** S
 
-
 ### KACH-52 · P3 · 28 test early returns skip silently when a prerequisite is missing (was DSLP-96)
 
 - **Area:** Tests
@@ -149,7 +127,6 @@ Next: 87
 - **Recommendation:** Route them through a common::skip_unless helper that panics when KACHE_TEST_DENY_SKIPS is set, and set it in CI.
 - **Fix with:** test-audit
 - **Effort:** S
-
 
 ### KACH-58 · P3 · CLI reference and mutants config drift from the binary (was DSLP-99)
 
@@ -240,6 +217,33 @@ Next: 87
 - **Recommendation:** Check each call's invariant, propagate recoverable failures, and adopt the applicable lint when the paths are covered.
 - **Fix with:** error-model
 - **Effort:** M
+
+### KACH-83 · P3 · A workspace test leaks the installed kache-engine daemon with the test's cache dir
+
+- **Area:** Tests · daemon lifecycle
+- **Where:** a test that self-spawns `kache-engine daemon run` (`KACHE_SELF_SPAWN=daemon`); src/platform.rs resolves the engine
+- **Problem:** After `TMPDIR=$PWD/.work/tmp KACHE_CACHE_DIR=$PWD/.work/tmp/ambient-cache make check` on 2026-11-28, `~/.cargo/bin/kache-engine daemon run` (the installed engine, not the build under test) survived the run, reparented to init, with the test's KACHE_CACHE_DIR and TMPDIR, and kept recreating `daemon.state.json` and `index.db` in the deleted checkout. Tests can exercise the installed binary instead of the one being tested, and leaked daemons hold test state.
+- **Recommendation:** Find the spawning test; make it resolve the engine under test and reap the daemon on every exit path. Assert that no daemon whose environment carries the test cache dir survives the suite.
+- **Fix with:** root-cause
+- **Effort:** S
+
+### KACH-86 · P3 · Rust dylib and proc-macro links do not key the linker
+
+- **Area:** Rust keying · native links
+- **Where:** src/cache_key.rs `fold_generic_linker_identity` (gated on `is_executable_output`)
+- **Problem:** Linker identity, and since CBC-08 the bytes of a shebang wrapper linker, are folded only for executable outputs. A proc-macro or dylib link runs the same linker, so a linker change does not change its key.
+- **Recommendation:** Gate linker identity on whether the unit invokes the linker (`invokes_linker`), with a test that a linker change misses for a proc-macro.
+- **Fix with:** none
+- **Effort:** S
+
+### KACH-87 · P3 · make build in the CI builder image fails: musl-cargo rejects MUSL_BUILD_MODE=dev
+
+- **Area:** build
+- **Where:** Makefile build target; CI builder image musl-cargo
+- **Problem:** Found by the ctrs owner-project trial (ctrs tests/client/trial, run 5d65999), identically on Docker Engine 29.5.2 and ctrs: inside the CI builder image, make build passes MUSL_BUILD_MODE=dev, which the image musl-cargo rejects, so make exits 2. The direct musl-cargo build in the same image succeeds.
+- **Recommendation:** Use a build mode the image musl-cargo accepts, or teach musl-cargo dev mode; add the make build step to the image smoke test.
+- **Fix with:** root-cause
+- **Effort:** S
 
 ### KACH-35 · P4 · No read-only store mode for shared or CI caches
 
