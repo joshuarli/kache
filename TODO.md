@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 88
+Next: 89
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -234,6 +234,15 @@ Next: 88
 - **Problem:** Found by the ctrs owner-project trial (ctrs tests/client/trial, run 5d65999), identically on Docker Engine 29.5.2 and ctrs: inside the CI builder image, make build passes MUSL_BUILD_MODE=dev, which the image musl-cargo rejects, so make exits 2. The direct musl-cargo build in the same image succeeds.
 - **Recommendation:** Use a build mode the image musl-cargo accepts, or teach musl-cargo dev mode; add the make build step to the image smoke test.
 - **Fix with:** root-cause
+- **Effort:** S
+
+### KACH-88 · P3 · Terminal version output omits the owned maintainer footer
+
+- **Area:** Owned-tool CLI
+- **Where:** `src/cli_args.rs`; `tests/owned_help_test.rs`; `3e9bb2bbbf2f`; https://github.com/joshuarli/usr/blob/d90ae42ca55055ff4a665b861168ac77ee87feb9/dotfiles/base/.agents/standards/design-cli.md#owned-tools
+- **Problem:** The provenance-verified macOS installation returned success for `kache --version`, `kache-engine --version` with stdout on a pseudoterminal. Its version response lacked the exact owned maintainer line. The redirected response also had no footer. Terminal version output is a support discovery path.
+- **Recommendation:** Recheck the current built commands. Share the primary-help footer with the terminal version path. Add a PTY assertion for one exact footer and a redirected-output regression assertion. Preserve machine version and protocol output, existing version selectors, and other meanings of -v.
+- **Fix with:** none
 - **Effort:** S
 
 ### KACH-35 · P4 · No read-only store mode for shared or CI caches
