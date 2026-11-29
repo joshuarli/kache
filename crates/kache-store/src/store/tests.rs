@@ -229,6 +229,9 @@ fn the_cc_memo_rule_columns_arrive_once_and_older_rows_are_never_served() {
     };
     let rows = |db: &Connection| {
         MEMO_TABLES.map(|table| {
+            if table == "cc_memo_input_refs" {
+                return db.query_row("SELECT (SELECT count(*) FROM cc_memo_input_refs) + coalesce((SELECT sum(length(input_ids) / 8) FROM cc_preprocess_memos), 0)", [], |row| row.get::<_, i64>(0)).unwrap();
+            }
             db.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
                 row.get::<_, i64>(0)
             })

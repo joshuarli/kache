@@ -1743,6 +1743,7 @@ fn compute_metadata_hash(meta: &EntryMeta) -> String {
 }
 
 const STORE_OPEN_MAX_ATTEMPTS: u32 = 6;
+const INDEX_OPEN_MAX_ATTEMPTS: u32 = 241;
 const STORE_OPEN_RETRY_DELAYS_MS: [u64; 5] = [25, 50, 100, 200, 250];
 
 fn sqlite_open_retry_delay(attempt: u32) -> Duration {
@@ -1764,7 +1765,9 @@ fn is_retryable_sqlite_open_error(err: &SqlError) -> bool {
 }
 
 fn initialize_db(db: &Connection) -> rusqlite::Result<()> {
+    db.pragma_update(None, "busy_timeout", "5000")?;
     db.pragma_update(None, "journal_mode", "WAL")?;
+    db.pragma_update(None, "journal_size_limit", 16 * 1024 * 1024)?;
     db.pragma_update(None, "synchronous", "NORMAL")?;
     // Let concurrent writers retry for up to 5 s instead of failing immediately
     // with SQLITE_BUSY -- critical when 300+ wrapper processes hit the DB in parallel.
@@ -1944,7 +1947,7 @@ fn initialize_db(db: &Connection) -> rusqlite::Result<()> {
 ///    payload schema. Compiled cache entries are retained.
 /// 13: deferred durability promotion.
 /// 14: authoritative metadata hash.
-const INDEX_SCHEMA_GENERATION: i64 = 14;
+const INDEX_SCHEMA_GENERATION: i64 = 15;
 
 /// Raise the refcount of every blob `cache_key` maps to at least the
 /// references all mappings hold on it. Run before giving this key's
@@ -2187,14 +2190,14 @@ fn acquire_index_recovery_lock(db_path: &Path) -> Option<fs::File> {
 fn try_open_index_db(db_path: &Path) -> std::result::Result<Connection, SqlError> {
     let mut last_error: Option<SqlError> = None;
 
-    for attempt in 1..=STORE_OPEN_MAX_ATTEMPTS {
+    for attempt in 1..=INDEX_OPEN_MAX_ATTEMPTS {
         match Connection::open(db_path).and_then(|db| {
             initialize_db(&db)?;
             Ok(db)
         }) {
             Ok(db) => return Ok(db),
             Err(err)
-                if attempt < STORE_OPEN_MAX_ATTEMPTS && is_retryable_sqlite_open_error(&err) =>
+                if attempt < INDEX_OPEN_MAX_ATTEMPTS && is_retryable_sqlite_open_error(&err) =>
             {
                 let delay = sqlite_open_retry_delay(attempt);
                 log::debug!(
