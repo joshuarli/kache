@@ -241,15 +241,6 @@ Next: 87
 - **Fix with:** error-model
 - **Effort:** M
 
-### KACH-79 · P3 · Chromium's last cc passthroughs: unresolved header-availability probes
-
-- **Area:** C/C++ compatibility
-- **Where:** src/compiler/cc.rs (cc_resolve_read_set_probes, cc_header_probe_rejection)
-- **Problem:** A warm Chromium 156 chrome build at 91ae65b passed 30 of 44,255 C/C++ compiles through. The flag cases (-mllvm -enable-ext-tsp-block-placement, -mprefer-vector-width=512; four compiles) are keyed since #176. The rest are probe rejections in v8/src/parsing/parser-base.h and scanner-inl.h, the crubit support headers, a chromium_crates_io cxx header, Skia's GrGLUtil, device_signals and unrar's ulinks.cpp. The v8 files contain no literal `__has_include`, so the rejected shape is not yet identified; since #176 the rejection log names the line and directive text.
-- **Recommendation:** Read the rejection lines from the CBC-05 warm Chromium rebuild, classify each shape, and resolve only those provably literal; keep token-pasted or macro-computed probes as passthrough. Acceptance: those compiles miss then hit with raw-identical objects.
-- **Fix with:** reference-parity
-- **Effort:** M
-
 ### KACH-35 · P4 · No read-only store mode for shared or CI caches
 
 - **Area:** Store
