@@ -672,16 +672,21 @@ impl FileHashCache<'_> {
         )?;
         tx.execute("DELETE FROM cc_memo_input_refs", [])?;
         let mut referenced = std::collections::HashSet::new();
+        let mut malformed = Vec::new();
         {
-            let mut scan = tx.prepare("SELECT input_ids FROM cc_preprocess_memos")?;
-            let rows = scan.query_map([], |row| row.get::<_, Vec<u8>>(0))?;
+            let mut scan = tx.prepare("SELECT id, input_ids FROM cc_preprocess_memos")?;
+            let rows = scan.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?)))?;
             for row in rows {
-                let bytes = row?;
-                let Some(ids) = unpack_input_ids(&bytes) else {
-                    return Err(rusqlite::Error::InvalidQuery);
-                };
-                referenced.extend(ids);
+                let (memo, bytes) = row?;
+                match unpack_input_ids(&bytes) {
+                    Some(ids) => referenced.extend(ids),
+                    None => malformed.push(memo),
+                }
             }
+        }
+        {
+            let mut delete = tx.prepare_cached("DELETE FROM cc_preprocess_memos WHERE id = ?1")?;
+            for memo in malformed { delete.execute([memo])?; }
         }
         let mut orphans = Vec::new();
         {
@@ -824,6 +829,18 @@ mod tests {
         cache.db().execute_batch("DROP TABLE cc_probe_resolutions").unwrap();
         assert_eq!(cache.prune_cc_preprocess_memos().unwrap(), (1, 1));
         assert_eq!(cache.get_cc_preprocess_memo("live").unwrap().unwrap().inputs, vec![read_back(input("shared.h", "shared"))]);
+    }
+
+    #[test]
+    fn prune_drops_a_malformed_read_set_and_still_succeeds() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = FileHashCache::open(&dir.path().join("index.db")).unwrap();
+        cache.put_cc_preprocess_memo_inputs("bad", "hash", &[input("bad.h", "bad")]).unwrap();
+        cache.put_cc_preprocess_memo_inputs("live", "hash", &[input("live.h", "live")]).unwrap();
+        cache.db().execute("UPDATE cc_preprocess_memos SET input_ids = X'0102' WHERE memo_key LIKE 'bad/%'", []).unwrap();
+        assert_eq!(cache.prune_cc_preprocess_memos().unwrap(), (0, 1));
+        assert!(cache.get_cc_preprocess_memo("bad").unwrap().is_none());
+        assert_eq!(cache.get_cc_preprocess_memo("live").unwrap().unwrap().inputs, vec![read_back(input("live.h", "live"))]);
     }
 
     #[test]
