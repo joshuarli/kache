@@ -12182,14 +12182,15 @@ fn header_probe_scanner_accepts_cxx_dollar_include_guards() {
     let probe = Some(vec![CcHeaderProbe { name: "optional.h".into(), quoted: false }]);
     let text = b"#ifndef CXXBRIDGE1_STRUCT_ffi$Item\n#define CXXBRIDGE1_STRUCT_ffi$Item\nstruct Item;\n#endif\n#define HAS(x) __has_include(x)\n#if HAS(<optional.h>)\n#endif\n";
     assert_eq!(cc_header_probes(text), probe);
+    let text = "#define GUARD$A HAS\n#define HAS(x) __has_include(x)\n#if HAS(<optional.h>)\n#endif\n";
+    assert_eq!(cc_header_probes(text.as_bytes()), None, "{text}");
     for text in [
-        "#define GUARD$A HAS\n#define HAS(x) __has_include(x)\n#if HAS(<optional.h>)\n#endif\n",
         "#define GUARD$A(x) x\n#define HAS(x) __has_include(x)\n#if HAS(<optional.h>)\n#endif\n",
         "#define GUARD $A\n#define HAS(x) __has_include(x)\n#if HAS(<optional.h>)\n#endif\n",
         "#define F H$A\n#define HAS(x) __has_include(x)\n#if HAS(<optional.h>)\n#endif\n",
         "#define HAS(x) __has_include(x)\n#if GUARD$A || HAS(<optional.h>)\n#endif\n",
     ] {
-        assert_eq!(cc_header_probes(text.as_bytes()), None, "{text}");
+        assert_eq!(cc_header_probes(text.as_bytes()), probe, "{text}");
     }
 }
 
@@ -12228,6 +12229,167 @@ fn read_set_probe_rejection_names_line_and_directive() {
         Err(error) => error.to_string(),
     };
     assert!(error.contains("probe.h:2: #if HAS(HEADER)"), "{error}");
+}
+
+#[test]
+fn header_probe_scanner_chromium_platform_utils() {
+    let text = br#"if (base::StartsWith(path_str, FILE_PATH_LITERAL("\\??\\"), base::CompareCase::INSENSITIVE_ASCII) ||
+    base::StartsWith(path_str, FILE_PATH_LITERAL("/??/"), base::CompareCase::INSENSITIVE_ASCII) ||
+"#;
+    assert_eq!(cc_header_probes(text), Some(vec![]));
+}
+
+#[test]
+fn header_probe_scanner_chromium_lifetime_annotations() {
+    let text = br#"#define $(l) [[clang::annotate_type("lifetime", #l)]]
+#if defined(__clang__) && __has_cpp_attribute(clang::annotate)
+#define $lifetime_param(...) [[clang::annotate("lifetime_params", __VA_ARGS__)]]
+#define $lifetime_params(...) \
+  [[clang::annotate("lifetime_params", __VA_ARGS__)]]
+#else
+#define $lifetime_param(...)
+#define $lifetime_params(...)
+#endif
+#define $static $(static)
+"#;
+    assert_eq!(cc_header_probes(text), Some(vec![]));
+}
+
+#[test]
+fn header_probe_scanner_chromium_cxx_vector_ops() {
+    let text = br#"#define STD_VECTOR_OPS(RUST_TYPE, CXX_TYPE)                                    \
+  CXX_RS_EXPORT std::vector<CXX_TYPE> *cxxbridge1$std$vector$##RUST_TYPE##$new() noexcept {  \
+    return new std::vector<CXX_TYPE>();                                        \
+  }
+"#;
+    assert_eq!(cc_header_probes(&cc_splice_lines(text)), Some(vec![]));
+    assert_eq!(cc_header_probes(text), Some(vec![]));
+}
+
+#[test]
+fn header_probe_scanner_dialect_dependent_probes_refuse() {
+    for text in [
+        "const char *s = \"??/\"; __has_include(<x.h>)\n",
+        "// hidden ??/\n#if __has_include(<x.h>)\n#endif\n",
+        "??=if __has_include(<x.h>)\n#endif\n",
+        "$__has_include(<x.h>)\n",
+        "#define X 1$'a __has_include(<x.h>)\n",
+        "#define X 1.$'a __has_include(<x.h>)\n",
+        "const char *s = \"??/\" __has_include(<x.h>) \" __has_include_next(<x.h>)\n",
+        "#define HAS __has_include\n#if $HAS(<x.h>)\n#endif\n",
+    ] {
+        assert_eq!(cc_header_probes(text.as_bytes()), None, "{text}");
+    }
+}
+
+#[test]
+fn header_probe_scanner_raw_string_reverts_trigraph_splices() {
+    let text = br#"const char *s = R"( )??/
+"
+#if __has_include(<kache_absent_xyz.h>)
+#endif
+" )";
+// ??/
+#if __has_include(<kache_absent_xyz.h>)
+int selected;
+// ??/
+#endif
+"#;
+    assert_eq!(cc_header_probes(text), None);
+    let harmless = br#"const char *s = R"( )??/
+"
+#if __has_include(<hidden.h>)
+#endif
+" )";
+#if __has_include(<a.h>)
+#endif
+"#;
+    assert_eq!(cc_header_probes(harmless), Some(vec![CcHeaderProbe { name: "a.h".into(), quoted: false }]));
+}
+
+#[test]
+fn header_probe_scanner_repairs_invalid_cached_dialect_counts() {
+    for count in [0, 2, 3, 5] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("probe.h");
+        fs::write(&path, format!("// {}\n#if __has_include(<a.h>)\n#endif\n", dir.path().display())).unwrap();
+        let inputs = [path];
+        let hasher = crate::cache_key::FileHasher::persistent(&dir.path().join("index.sqlite"));
+        let contents = hasher.cc_content_hashes(&inputs).unwrap();
+        let bad = CcHeaderAnalysis {
+            probes: Some(CcHeaderProbeVariants { modes: (0..count).map(|_| CcHeaderProbeScan::default()).collect() }),
+            timestamp: cc_timestamp_scan_record(&contents[0], false),
+        };
+        hasher.cc_header_scans(&inputs, CC_HEADER_SCAN_VERSION, &|_| {
+            Ok((contents[0].clone(), deser_json::to_string(&bad)?))
+        }).unwrap();
+        let resolved = cc_resolve_read_set_probes(&inputs, &contents, "", &hasher).unwrap();
+        assert_eq!(resolved.inputs[0].1, [CcHeaderProbe { name: "a.h".into(), quoted: false }]);
+    }
+}
+
+#[test]
+fn header_probe_scanner_dialect_dependent_cross_header_alias_names_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let definitions = dir.path().join("definitions.h");
+    let usage = dir.path().join("usage.h");
+    fs::write(&definitions, "// harmless $\n#define HAS __has_include\n").unwrap();
+    fs::write(&usage, "// harmless ??=\n#if $HAS(<x.h>)\n#endif\n").unwrap();
+    let inputs = [definitions, usage];
+    let hasher = crate::cache_key::FileHasher::persistent(&dir.path().join("index.sqlite"));
+    let contents = hasher.cc_content_hashes(&inputs).unwrap();
+    let error = match cc_resolve_read_set_probes(&inputs, &contents, "", &hasher) {
+        Ok(_) => panic!("dialect-dependent cross-header probe was accepted"),
+        Err(error) => error.to_string(),
+    };
+    assert!(error.contains("usage.h:2:"), "{error}");
+    fs::write(&inputs[1], "// harmless ??=\nconst char *s = \"??/\" __has_include(<x.h>) \" __has_include_next(<x.h>)\n").unwrap();
+    let hasher = crate::cache_key::FileHasher::persistent(&dir.path().join("index2.sqlite"));
+    let contents = hasher.cc_content_hashes(&inputs).unwrap();
+    let error = match cc_resolve_read_set_probes(&inputs, &contents, "", &hasher) {
+        Ok(_) => panic!("dialect-dependent probe operator was accepted"),
+        Err(error) => error.to_string(),
+    };
+    assert!(error.contains("usage.h:2:"), "{error}");
+    fs::write(&inputs[1], "#define JOIN(a,b) a ??=??= b\n#if JOIN(__has_,include)(<x.h>)\n#endif\n").unwrap();
+    let raw = fs::read(&inputs[1]).unwrap();
+    let variants = cc_header_probe_scan(&raw).unwrap();
+    let scan = variants.mode(1);
+    let aliases = cc_header_probe_aliases(std::iter::once(scan));
+    assert!(!cc_header_probe_pastes_are_resolved(std::iter::once(scan), &aliases).unwrap());
+    let hasher = crate::cache_key::FileHasher::persistent(&dir.path().join("index3.sqlite"));
+    let contents = hasher.cc_content_hashes(&inputs).unwrap();
+    let error = match cc_resolve_read_set_probes(&inputs, &contents, "", &hasher) {
+        Ok(_) => panic!("dialect-dependent token paste was accepted"),
+        Err(error) => error.to_string(),
+    };
+    assert!(error.contains("usage.h:1:") && error.contains("token pasting"), "{error}");
+    fs::write(&inputs[0], "#define JOIN(a,b) a ## b\n").unwrap();
+    fs::write(&inputs[1], "??=if JOIN(__has_,include)(<x.h>)\n??=endif\n").unwrap();
+    let hasher = crate::cache_key::FileHasher::persistent(&dir.path().join("index4.sqlite"));
+    let contents = hasher.cc_content_hashes(&inputs).unwrap();
+    let error = match cc_resolve_read_set_probes(&inputs, &contents, "", &hasher) {
+        Ok(_) => panic!("cross-header dialect-dependent token paste was accepted"),
+        Err(error) => error.to_string(),
+    };
+    assert!(error.contains("usage.h:1:") && error.contains("token pasting"), "{error}");
+}
+
+#[test]
+fn header_probe_scanner_harmless_dialect_tokens_keep_probes() {
+    let text = b"/* ??= ??( ??) ??< ??> ??' ??! ??- ??/ */\nint cost$usd;\n#if __has_include(\"a.h\") && __has_include_next(<b.h>)\n#endif\n";
+    assert_eq!(cc_header_probes(text), Some(vec![
+        CcHeaderProbe { name: "a.h".into(), quoted: true },
+        CcHeaderProbe { name: "b.h".into(), quoted: false },
+    ]));
+}
+
+#[test]
+fn header_probe_scanner_replaces_trigraphs_before_splicing() {
+    let (source, _) = cc_header_dialect_source(b"??=??/\n??'??(??)??!??<??>??-", true);
+    assert_eq!(source, b"#^[]|{}~");
+    let text = b"// comment ??/\n#if __has_include(<x.h>)\n#endif\n";
+    assert_eq!(cc_header_probes(text), None);
 }
 
 #[test]
@@ -12281,7 +12443,8 @@ fn header_probe_scanner_trigraph_contexts() {
             assert_eq!(cc_header_probes(&cc_splice_lines(text.as_bytes())), probe, "{text}");
         }
         let text = format!("{trigraph}if __has_include(<a.h>)\n");
-        assert_eq!(cc_header_probes(&cc_splice_lines(text.as_bytes())), None, "{text}");
+        let expected = if matches!(trigraph, "??=" | "??'") { None } else { probe.clone() };
+        assert_eq!(cc_header_probes(&cc_splice_lines(text.as_bytes())), expected, "{text}");
     }
     for text in [
         "// x ??/ text\n#if __has_include(<a.h>)\n",
@@ -12293,11 +12456,15 @@ fn header_probe_scanner_trigraph_contexts() {
         "// x ??/\n#if __has_include(<a.h>)\n",
         "// x ??/ \t\r\n#if __has_include(<a.h>)\n",
         "/* *??/\n/ #if __has_include(<a.h>)\n",
-        "const char *s = \"??/\";\n#if __has_include(<a.h>)\n",
-        "char c = '??/';\n#if __has_include(<a.h>)\n",
         "??=if __has_include(<a.h>)\n",
-        "??/\n#if __has_include(<a.h>)\n",
     ] {
         assert_eq!(cc_header_probes(&cc_splice_lines(text.as_bytes())), None, "{text}");
+    }
+    for text in [
+        "const char *s = \"??/\";\n#if __has_include(<a.h>)\n",
+        "char c = '??/';\n#if __has_include(<a.h>)\n",
+        "??/\n#if __has_include(<a.h>)\n",
+    ] {
+        assert_eq!(cc_header_probes(&cc_splice_lines(text.as_bytes())), probe, "{text}");
     }
 }
