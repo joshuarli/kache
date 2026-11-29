@@ -3369,6 +3369,7 @@ fn run_parsed_rustc(
         return compile_before_key(
             &compile_first,
             stop_on_hit,
+            key_outputs.link_read_set,
             key_outputs.tree_guard,
             guard_inputs,
             key_record,
@@ -3450,6 +3451,17 @@ fn run_parsed_rustc(
                     crate_name
                 );
                 let _ = hit_store.remove_entry(&cache_key);
+            } else if let Some(change) =
+                link_read_set_change(&key_outputs, hit_store, &store, &cache_key, &meta, args)
+            {
+                log::debug!(
+                    "cache entry for {} ({}) is stale: {change}; recompiling",
+                    crate_name,
+                    &cache_key[..16]
+                );
+                if !hit_store.is_read_only() {
+                    let _ = hit_store.remove_entry(&cache_key);
+                }
             } else {
                 log::debug!("local cache hit for {} ({})", crate_name, &cache_key[..16]);
                 match hit_context.restore_and_finish(
@@ -3596,6 +3608,7 @@ fn run_parsed_rustc(
         return compile_before_key(
             &compile_first,
             stop_on_hit,
+            key_outputs.link_read_set,
             key_outputs.tree_guard,
             guard_inputs,
             key_record,
@@ -3606,6 +3619,9 @@ fn run_parsed_rustc(
 
     // 3. Cache miss — join the machine-wide flight, take a permit, then
     // claim the key and re-check under the build lock.
+    let link_reads_hold = |meta: &EntryMeta| {
+        link_read_set_change(&key_outputs, &store, &store, &cache_key, meta, args).is_none()
+    };
     let (miss_guard, scheduled_hit) = admit_scheduler_miss(
         config,
         &store,
@@ -3613,14 +3629,14 @@ fn run_parsed_rustc(
         FlightIdentity::rustc(crate_name, &args.crate_types, args.emits_link()),
         crate_name,
         args.invokes_linker(),
-        cache_entry_has_files,
+        |meta| cache_entry_has_files(meta) && link_reads_hold(meta),
     );
     let (lock, committed) = if let Some(meta) = scheduled_hit {
         (None, Some(meta))
     } else {
         match store.claim_build(&cache_key) {
             Ok(BuildClaim::Acquired(lock)) => (Some(lock), None),
-            Ok(BuildClaim::Committed(meta)) => (None, Some(*meta)),
+            Ok(BuildClaim::Committed(meta)) => (None, Some(*meta).filter(link_reads_hold)),
             Err(e) => {
                 log::warn!(
                     "claiming build for {} failed: {} — recompiling",
@@ -3635,7 +3651,8 @@ fn run_parsed_rustc(
                 let committed = crate::invocation::wait_for_committed(&store, &cache_key, None)
                     .unwrap_or(false)
                     .then(|| store.get(&cache_key).ok().flatten())
-                    .flatten();
+                    .flatten()
+                    .filter(link_reads_hold);
                 (None, committed)
             }
         }
@@ -3686,12 +3703,12 @@ fn run_parsed_rustc(
     );
     let compile_start = std::time::Instant::now();
     let precompiled_time = precompiled.as_ref().map(|pre| pre.compile_time_ms);
-    let mut result = match precompiled.take() {
+    let (mut result, link_reads) = match precompiled.take() {
         // Compiled before keying (deferred discovery); its output was
         // already replayed.
-        Some(pre) => pre.result,
-        None => match compiler.execute_streaming(args) {
-            Ok(r) => r,
+        Some(pre) => (pre.result, pre.link_reads),
+        None => match execute_recording_link_reads(compiler, args, key_outputs.link_read_set) {
+            Ok(compiled) => compiled,
             // A spawn-level failure (missing binary, ENOMEM, fork pressure under
             // load) must not abort the build: fall back to passthrough so the
             // configured fallback wrapper still gets a chance and the user sees the
@@ -3926,6 +3943,31 @@ fn run_parsed_rustc(
         return Ok(result.exit_code);
     }
 
+    let link_read_inputs = if key_outputs.link_read_set {
+        match recorded_link_reads(&store, args, &link_reads, invocation_start_ns) {
+            Ok(inputs) => Some(inputs),
+            Err(reason) => {
+                log::warn!("not caching {crate_name}: its link read set is unknown: {reason}");
+                let elapsed = start.elapsed().as_millis() as u64;
+                log_event(
+                    config,
+                    EventInputs::new(&event_root, crate_name, EventResult::Skipped, elapsed)
+                        .rebuilt_observed(rebuilt)
+                        .skip_reason(format!("link-read-set: {reason}"))
+                        .compile_time_ms(compile_time_ms)
+                        .keyed(&cache_key, key_ms, key_hash_stats)
+                        .lookup_ms(lookup_ms)
+                        .key_record(key_record),
+                );
+                print_progress(crate_name, EventResult::Skipped, elapsed, 0);
+                drop(lock);
+                return Ok(result.exit_code);
+            }
+        }
+    } else {
+        None
+    };
+
     if let (Some(unit), Some(fields)) = (adaptive_unit.as_ref(), adaptive_key_fields.as_ref()) {
         let _ = unit.observe_build(&cache_key, fields);
     }
@@ -4075,18 +4117,33 @@ fn run_parsed_rustc(
     let mut store_put = StorePutResult::default();
     let mut publication_succeeded = false;
     let mut store_error = String::new();
-    let put = store.put_with_compile_time(
-        &cache_key,
-        crate_name,
-        &args.crate_types,
-        &args.features,
-        target,
-        profile,
-        &prepared_store.files,
-        &result.stdout,
-        &result.stderr,
-        compile_time_ms,
-    );
+    let put = match &link_read_inputs {
+        Some(link_reads) => store.put_with_link_read_set(
+            &cache_key,
+            crate_name,
+            &args.crate_types,
+            &args.features,
+            target,
+            profile,
+            &prepared_store.files,
+            &result.stdout,
+            &result.stderr,
+            compile_time_ms,
+            link_reads,
+        ),
+        None => store.put_with_compile_time(
+            &cache_key,
+            crate_name,
+            &args.crate_types,
+            &args.features,
+            target,
+            profile,
+            &prepared_store.files,
+            &result.stdout,
+            &result.stderr,
+            compile_time_ms,
+        ),
+    };
     // A stored entry grew the store: throttled size check and a detached
     // background GC if over budget (kunobi-ninja/kache#497). A put refused for
     // lack of space asks for recovery. Neither blocks the compile.
@@ -5379,6 +5436,143 @@ struct Precompiled {
     /// What the deferred key recorded for the event. The keyed flow the
     /// compile re-enters continues this record.
     key_record: KeyEventRecord,
+    /// What the compile learned about the files its link read.
+    link_reads: LinkReads,
+}
+
+/// What a compile learned about the files its link read (see
+/// [`crate::cache_key::link_read_set`]).
+enum LinkReads {
+    /// The key did not ask.
+    NotAsked,
+    /// The inputs the link's dependency file lists.
+    Listed(Vec<String>),
+    /// The key asked, and the link did not say: why.
+    Unknown(String),
+}
+
+/// A scratch dependency file for one link, removed with this value.
+struct LinkDependencyFile {
+    dir: tempfile::TempDir,
+    args: [String; 2],
+}
+
+impl LinkDependencyFile {
+    fn new(env: &crate::invocation::InvocationEnv) -> Result<Self> {
+        let dir = tempfile::Builder::new()
+            .prefix("kache-link-")
+            .tempdir_in(env.temp_dir())
+            .context("creating the link dependency file directory")?;
+        let args =
+            crate::cache_key::link_read_set::dependency_file_args(&dir.path().join("link.d"))?;
+        Ok(Self { dir, args })
+    }
+
+    fn path(&self) -> PathBuf {
+        self.dir.path().join("link.d")
+    }
+
+    fn read(&self) -> LinkReads {
+        match std::fs::read_to_string(self.path()) {
+            Ok(text) => match crate::cache_key::link_read_set::parse_dependency_file(&text) {
+                Ok(listed) => LinkReads::Listed(listed),
+                Err(error) => LinkReads::Unknown(format!("{error:#}")),
+            },
+            Err(error) => LinkReads::Unknown(format!("the link wrote no dependency file: {error}")),
+        }
+    }
+}
+
+/// Compile `args`, with a linker dependency file when `ask` is set.
+///
+/// A linker that does not know `--dependency-file` fails the link. A failed
+/// compile that wrote none, printed the option and forwarded nothing to
+/// Cargo yet therefore runs again without it, and that run is the result.
+fn execute_recording_link_reads(
+    compiler: &RustcCompiler,
+    args: &RustcArgs,
+    ask: bool,
+) -> Result<(crate::compile::CompileResult, LinkReads)> {
+    if !ask {
+        return Ok((compiler.execute_streaming(args)?, LinkReads::NotAsked));
+    }
+    let dependency_file = match LinkDependencyFile::new(args.invocation_env()) {
+        Ok(file) => file,
+        Err(error) => {
+            return Ok((
+                compiler.execute_streaming(args)?,
+                LinkReads::Unknown(format!("{error:#}")),
+            ));
+        }
+    };
+    let result = compiler.execute_streaming_with_link_args(args, &dependency_file.args)?;
+    if result.exit_code == 0 {
+        return Ok((result, dependency_file.read()));
+    }
+    if !dependency_file.path().exists()
+        && result.pending_stderr() == result.stderr
+        && result.stderr.contains("--dependency-file")
+    {
+        log::debug!(
+            "{}: the link failed with a dependency file; compiling again without it",
+            args.crate_name.as_deref().unwrap_or("unknown")
+        );
+        return Ok((
+            compiler.execute_streaming(args)?,
+            LinkReads::Unknown("the link failed with --dependency-file".to_string()),
+        ));
+    }
+    Ok((result, LinkReads::Unknown("the compile failed".to_string())))
+}
+
+/// The files the link of a successful compile read that its key does not
+/// cover, with their digests, or why they are not known. A file written
+/// since the invocation started may not be what the link read.
+fn recorded_link_reads(
+    store: &Store,
+    args: &RustcArgs,
+    reads: &LinkReads,
+    invocation_start_ns: i64,
+) -> std::result::Result<Vec<kache_store::link_read_set::LinkReadInput>, String> {
+    let listed = match reads {
+        LinkReads::Listed(listed) => listed,
+        LinkReads::NotAsked => {
+            return Err("the compile did not record what its link read".to_string());
+        }
+        LinkReads::Unknown(why) => return Err(why.clone()),
+    };
+    let scope = crate::cache_key::link_read_set::ReadScope::of(args, args.invocation_env())
+        .map_err(|error| format!("{error:#}"))?;
+    let mut hasher = store.file_hasher_for(args.invocation_env());
+    hasher.arm_too_new_guard(invocation_start_ns, 0);
+    let inputs = crate::cache_key::link_read_set::record(listed, &scope, |path| hasher.hash(path))
+        .map_err(|error| format!("{error:#}"))?;
+    if hasher.too_new() {
+        return Err("a file the link read changed while it compiled".to_string());
+    }
+    Ok(inputs)
+}
+
+/// Why the files recorded with `meta` no longer describe what this link
+/// would read, or `None` when they do or the key does not depend on them.
+/// `memo_store` hashes them, whichever store holds the entry.
+fn link_read_set_change(
+    key: &crate::cache_key::KeyOutputs,
+    entry_store: &Store,
+    memo_store: &Store,
+    cache_key: &str,
+    meta: &EntryMeta,
+    args: &RustcArgs,
+) -> Option<String> {
+    if !key.link_read_set {
+        return None;
+    }
+    let Some(inputs) = entry_store.link_read_set(cache_key, meta) else {
+        return Some("the entry has no link read set".to_string());
+    };
+    let _trace = crate::phase_trace::phase("link_read_set");
+    let hasher = memo_store.file_hasher_for(args.invocation_env());
+    crate::cache_key::link_read_set::first_change(&inputs, |path| hasher.hash(path))
 }
 
 /// What a compile that starts before its key needs from the invocation.
@@ -5583,6 +5777,7 @@ fn adaptive_compile_before_key(
 fn compile_before_key(
     ctx: &CompileFirst<'_>,
     stop_on_hit: bool,
+    record_link_reads: bool,
     tree_guard: Option<crate::cache_key::TreeGuard>,
     guard_inputs: Vec<crate::cache_key::ObservedFingerprint>,
     key_record: KeyEventRecord,
@@ -5617,6 +5812,7 @@ fn compile_before_key(
     // is the closure the pre-pass would have found, at the same point
     // in time, without a second rustc.
     let mut hit_closure = None;
+    let mut link_reads = LinkReads::NotAsked;
     let executed = if stop_on_hit {
         let tree = tree_guard.clone();
         let mut on_dep_info = || {
@@ -5634,7 +5830,10 @@ fn compile_before_key(
         };
         compiler.execute_streaming_until_dep_info(args, &mut on_dep_info)
     } else {
-        compiler.execute_streaming(args)
+        execute_recording_link_reads(compiler, args, record_link_reads).map(|(result, reads)| {
+            link_reads = reads;
+            result
+        })
     };
     if hit_closure.is_none() {
         miss_guard.record_compile_rss(crate_name);
@@ -5745,6 +5944,7 @@ fn compile_before_key(
             dep_info: Some(dep_info),
             tree_guard,
             key_record,
+            link_reads,
         }),
     );
     PRECOMPILED_EXIT.with(|cell| cell.set(None));

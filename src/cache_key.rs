@@ -16,6 +16,7 @@ use crate::key_env::KeyEnv;
 use rustc_hash::FxHashMap;
 
 mod apple_install_name;
+pub(crate) mod link_read_set;
 
 /// Bump this when cache key logic changes in a way that could have produced
 /// incorrect entries. All entries from previous versions become unreachable.
@@ -796,6 +797,10 @@ pub struct KeyOutputs {
     /// slow way before anything reaches the remote, the scheduler or the
     /// store.
     pub used_prediction: bool,
+    /// Does the key leave the native link's libc to the files the link
+    /// reads (see [`link_read_set`])? A miss then records them with the
+    /// entry, and a hit restores only while they are unchanged.
+    pub link_read_set: bool,
 }
 
 /// The tree guard a key computation took before rustc ran: a digest of the
@@ -3268,7 +3273,21 @@ fn compute_key_into(
         log::trace!("[key:{}] cfg:{}", crate_name, cfg);
     }
 
-    let dep_info = resolve_key_inputs(args, file_hasher, crate_name, env, out)?;
+    let dep_info = match resolve_key_inputs(args, file_hasher, crate_name, env, out) {
+        Err(error) if error.is::<DeferredDiscovery>() => {
+            out.link_read_set = fold_native_libc_identity_for(
+                &mut blake3::Hasher::new(),
+                args,
+                &rustc_version,
+                cfg!(target_os = "linux"),
+                |family| probe_linux_libc_signature_for(family, invocation),
+                invocation,
+            )
+            .unwrap_or(false);
+            return Err(error);
+        }
+        resolved => resolved?,
+    };
     // Hand the closure back to the wrapper, which records it as a prediction
     // only once the invocation it belongs to has succeeded. The clone is one
     // allocation per closure file against a whole rustc spawn.
@@ -3825,8 +3844,9 @@ fn compute_key_into(
     // sysroot/toolchain, and poisoning those keys with the build host would
     // only destroy valid cross-machine hits without identifying that sysroot.
     // Probe failure is an error, making the wrapper pass through instead of
-    // risking a shared-cache false hit.
-    fold_native_host_libc_signature_for(
+    // risking a shared-cache false hit, unless the link can report the files
+    // it reads (KACH-84).
+    out.link_read_set = fold_native_libc_identity_for(
         &mut hasher,
         args,
         &rustc_version,
@@ -3834,6 +3854,11 @@ fn compute_key_into(
         |family| probe_linux_libc_signature_for(family, invocation),
         invocation,
     )?;
+    let crt_probes = if out.link_read_set {
+        LINUX_PROBES_WITHOUT_LIBC
+    } else {
+        LINUX_PROBES
+    };
 
     // Stronger than the version string above: hash the CRT/startup objects and
     // libc the driver actually places (Linux), and the SDK identity (macOS).
@@ -3855,6 +3880,7 @@ fn compute_key_into(
             probe_linux_crt_objects_memoized_for(
                 &crate::config::probe_memo_dir_for(invocation)?,
                 driver,
+                crt_probes,
                 |path| file_hasher.hash(path),
                 invocation,
             )
@@ -10121,6 +10147,46 @@ where
     Ok(())
 }
 
+/// [`fold_native_host_libc_signature_for`] with `probe`, except that a link
+/// the probe cannot identify the libc of, and that can report the files it
+/// reads ([`link_read_set::admits`]), folds [`link_read_set::LIBC_SIGNATURE`]
+/// instead. Returns whether it did: that link's read set then stands for its
+/// libc.
+fn fold_native_libc_identity_for<H: KeyFold, F>(
+    hasher: &mut H,
+    args: &RustcArgs,
+    rustc_version: &str,
+    running_on_linux: bool,
+    probe: F,
+    invocation: &InvocationEnv,
+) -> Result<bool>
+where
+    F: FnOnce(LinuxLibcFamily) -> Result<String>,
+{
+    let mut read_set = false;
+    fold_native_host_libc_signature_for(
+        hasher,
+        args,
+        rustc_version,
+        running_on_linux,
+        |family| {
+            probe(family).or_else(|error| {
+                if !link_read_set::admits(args) {
+                    return Err(error);
+                }
+                log::debug!(
+                    "[key:{}] {error:#}; keying the link by the files it reads",
+                    args.crate_name.as_deref().unwrap_or("unknown")
+                );
+                read_set = true;
+                Ok(link_read_set::LIBC_SIGNATURE.to_string())
+            })
+        },
+        invocation,
+    )?;
+    Ok(read_set)
+}
+
 /// What the driver is asked to place, and which of it a key cannot do without.
 ///
 /// Chosen with `cfg!` rather than `#[cfg]` so both tables compile everywhere;
@@ -10150,6 +10216,14 @@ const LINUX_PROBES: FileProbes = FileProbes {
     ],
 };
 
+/// [`LINUX_PROBES`] for a link whose read set stands for its libc. The
+/// `libc.so.6` a driver places need not be the file its `libc.so` script
+/// names, so it identifies nothing the read set does not.
+const LINUX_PROBES_WITHOUT_LIBC: FileProbes = FileProbes {
+    libc: &[],
+    ..LINUX_PROBES
+};
+
 /// with the driver's placements remembered.
 ///
 /// Placing thirteen names costs thirteen driver spawns per linked output,
@@ -10165,6 +10239,7 @@ const LINUX_PROBES: FileProbes = FileProbes {
 pub(crate) fn probe_linux_crt_objects_memoized_for(
     memo_dir: &Path,
     driver: &Path,
+    probes: FileProbes,
     hash: impl Fn(&Path) -> Result<String>,
     env: &InvocationEnv,
 ) -> Result<FxHashMap<String, String>> {
@@ -10183,7 +10258,7 @@ pub(crate) fn probe_linux_crt_objects_memoized_for(
             placed
         }
     };
-    probe_files_with_hash(LINUX_PROBES, |name| placements.get(name).cloned(), hash)
+    probe_files_with_hash(probes, |name| placements.get(name).cloned(), hash)
 }
 
 fn place_linux_crt_objects(driver: &Path, env: &InvocationEnv) -> FxHashMap<String, PathBuf> {

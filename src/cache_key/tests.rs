@@ -258,6 +258,107 @@ fn host_libc_probe_is_linux_only_and_fails_closed() {
     assert!(err.to_string().contains("no host triple"));
 }
 
+fn libc_identity_key(
+    args: &RustcArgs,
+    probe: impl FnOnce(LinuxLibcFamily) -> Result<String>,
+) -> Result<(String, bool)> {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"base-key");
+    let read_set = fold_native_libc_identity_for(
+        &mut hasher,
+        args,
+        GNU_RUSTC_VERSION,
+        true,
+        probe,
+        &InvocationEnv::capture(),
+    )?;
+    Ok((hasher.finalize().to_hex().to_string(), read_set))
+}
+
+#[test]
+fn a_libc_the_probe_names_keys_exactly_as_before() {
+    let bin = parsed_crate_type("bin", None);
+    assert_eq!(
+        libc_identity_key(&bin, |_| Ok("2.39".to_string())).unwrap(),
+        (libc_fold_key(&bin, GNU_RUSTC_VERSION, true, "2.39").unwrap(), false),
+        "a host the probe identifies must keep its key and record no read set"
+    );
+}
+
+#[test]
+fn a_driver_link_the_probe_cannot_identify_is_keyed_by_its_read_set() {
+    for linker in [None, Some("-Clinker=/opt/chromium-build/scripts/rust-host-linker")] {
+        let mut bin = parsed_crate_type("bin", None);
+        if let Some(linker) = linker {
+            bin = RustcArgs::parse(
+                &["rustc", "--crate-name", "probe", "--crate-type", "bin", "src/lib.rs", linker]
+                    .map(str::to_string),
+            )
+            .unwrap();
+        }
+        let (key, read_set) = libc_identity_key(&bin, |family| {
+            bail!("unable to identify native Linux {} (tried getconf/ldd)", family.key_name())
+        })
+        .unwrap();
+        assert!(read_set, "{linker:?}");
+        assert_ne!(key, libc_fold_key(&bin, GNU_RUSTC_VERSION, true, "2.39").unwrap());
+        assert_eq!(
+            key,
+            libc_fold_key(&bin, GNU_RUSTC_VERSION, true, link_read_set::LIBC_SIGNATURE).unwrap()
+        );
+    }
+}
+
+#[test]
+fn a_bare_linker_the_probe_cannot_identify_still_fails_closed() {
+    let bin = RustcArgs::parse(
+        &["rustc", "--crate-name", "probe", "--crate-type", "bin", "src/lib.rs", "-Clinker=ld.lld"]
+            .map(str::to_string),
+    )
+    .unwrap();
+    let error = libc_identity_key(&bin, |_| bail!("probe failed")).unwrap_err();
+    assert!(
+        error.to_string().contains("determining native Linux gnu-libc"),
+        "{error:#}"
+    );
+}
+
+#[test]
+fn outputs_without_a_native_link_take_no_read_set() {
+    for args in [
+        parsed_crate_type("rlib", None),
+        parsed_crate_type("bin", Some("aarch64-unknown-linux-gnu")),
+    ] {
+        assert!(
+            !libc_identity_key(&args, |_| panic!("no native link to probe")).unwrap().1,
+            "{:?}",
+            args.crate_types
+        );
+    }
+}
+
+#[test]
+fn a_read_set_link_leaves_libc_out_of_the_driver_placements() {
+    let placed = |name: &str| {
+        matches!(name, "Scrt1.o" | "crti.o" | "libc.so.6").then(|| PathBuf::from(format!("/sysroot/{name}")))
+    };
+    let hashed = probe_files_with_hash(LINUX_PROBES_WITHOUT_LIBC, placed, |path| {
+        Ok(path.display().to_string())
+    })
+    .unwrap();
+    let mut names: Vec<&str> = hashed.keys().map(String::as_str).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["Scrt1.o", "crti.o"]);
+    let no_libc = |name: &str| (name == "Scrt1.o").then(|| PathBuf::from("/sysroot/Scrt1.o"));
+    assert!(probe_files_with_hash(LINUX_PROBES_WITHOUT_LIBC, no_libc, |_| Ok(String::new())).is_ok());
+    assert!(
+        probe_files_with_hash(LINUX_PROBES, no_libc, |_| Ok(String::new())).is_err(),
+        "a probed libc is still required where the read set does not stand for it"
+    );
+    let no_startup = |name: &str| (name == "crti.o").then(|| PathBuf::from("/sysroot/crti.o"));
+    assert!(probe_files_with_hash(LINUX_PROBES_WITHOUT_LIBC, no_startup, |_| Ok(String::new())).is_err());
+}
+
 #[test]
 fn metadata_only_outputs_do_not_probe_or_key_host_libc() {
     let mut metadata = parsed_crate_type("bin", None);
