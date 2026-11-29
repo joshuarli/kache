@@ -1,15 +1,17 @@
 # kache-ipc
 
+Part of [Kache](https://github.com/joshuarli/kache).
+
 Kache's local endpoint names, synchronous connections, daemon listener binding,
 and peer checks.
 
 Unix uses filesystem sockets. Windows derives a named-pipe name from the socket
 path. Both sides use the same naming function. Listener ownership is delegated
-to `kunobi-daemon`; the crate retains Kache's socket-path diagnostics and peer
+to `kache-daemon`; the crate retains Kache's socket-path diagnostics and peer
 admission checks.
 
 This crate does not load Kache configuration, open its cache, or start a daemon.
-Lifecycle control remains backed by `kunobi-daemon` in the application.
+Lifecycle control remains backed by `kache-daemon` in the application.
 
 Unix descriptor helpers use one-use datagram tickets. On platforms without
 atomic close-on-exec reception, callers hold `descriptors::spawn_guard()` through

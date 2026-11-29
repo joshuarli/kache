@@ -1,8 +1,8 @@
-# kobe (kunobi-ninja/kobe) compile-cache benchmark: cold, warm-same-tree, warm.
+# kobe (github.com/kunobi-ninja/kobe) compile-cache benchmark: cold, warm-same-tree, warm.
 #
 # Why kobe: a Kubernetes operator and its CLI in one workspace of four
 # packages over a kube-rs / tokio / rustls graph of about 790 locked crates.
-# It is one of our own projects, so what this arm shows is what kache would
+# This workload shows what kache would
 # save in kobe's CI and on a developer machine.
 #
 # The build-script compilers (aws-lc-sys, ring, libsqlite3-sys through cc-rs)

@@ -23,8 +23,7 @@
 //! [`super::PostRestoreAction::Sign`], which dispatches via `Platform`.
 //!
 //! The second per-platform behavior is **relocatable debug info for
-//! cached executables** ([`Platform::package_debug_bundle`],
-//! kunobi-ninja/kache#319): a macOS `-g` binary carries `N_OSO`
+//! cached executables** ([`Platform::package_debug_bundle`]): a macOS `-g` binary carries `N_OSO`
 //! debug-map records pointing at per-build `.o` files, so a restored
 //! binary loses source-level debugging elsewhere. At store time the
 //! macOS impl hands the wrapper one flat tar of a `.dSYM`. Unpacked
@@ -100,15 +99,14 @@ pub trait Platform: Send + Sync {
     }
 
     /// Produce a self-contained, relocatable debug-info companion for a
-    /// just-linked binary, as ONE flat file inside `staging_dir`
-    /// (kunobi-ninja/kache#319).
+    /// just-linked binary, as ONE flat file inside `staging_dir`.
     ///
     /// `split_debuginfo` is rustc's `-Csplit-debuginfo` value, or `None`
     /// when that flag was not passed. On macOS, `unpacked` still has the
     /// `.o` files the `N_OSO` debug map points at, so the impl runs
     /// `dsymutil`. `packed`, and an absent flag (rustc's macOS default),
-    /// already wrote an adjacent `.dSYM` and removed those objects
-    /// (kunobi-ninja/kache#1752): the impl packages that bundle and does
+    /// already wrote an adjacent `.dSYM` and removed those objects:
+    /// the impl packages that bundle and does
     /// not run `dsymutil` again. Returns `Ok(None)` when the platform has
     /// no such companion (Linux embeds DWARF; Windows stores the `.pdb`
     /// as an output of its own), when packed debug info left no bundle,
@@ -327,8 +325,8 @@ fn package_macos_debug_bundle(
         return Ok(None);
     };
 
-    // The `.dSYM` stays next to the binary, not in the staging dir
-    // (kunobi-ninja/kache#319): a restoring build unpacks the bundle to
+    // The `.dSYM` stays next to the binary, not in the staging dir:
+    // a restoring build unpacks the bundle to
     // that sibling path, and lldb looks up `<binary>.dSYM` there.
     let bundle_dir = binary.with_file_name(format!("{file_name}.dSYM"));
     let tar_path = staging_dir.join(format!("{file_name}.dsym.tar"));
@@ -370,8 +368,8 @@ fn package_macos_debug_bundle(
 
 /// Decide whether the spawn below builds a `dsymutil` command.
 ///
-/// `None` and `"packed"` are rustc's packed macOS debug info
-/// (kunobi-ninja/kache#1752): rustc already ran dsymutil, wrote the
+/// `None` and `"packed"` are rustc's packed macOS debug info:
+/// rustc already ran dsymutil, wrote the
 /// adjacent `.dSYM`, and deleted the `.o` files. Spawning again warns
 /// that it cannot open those objects and the new bundle drops compile
 /// units. `"unpacked"` keeps the objects, so dsymutil still runs.
@@ -442,7 +440,7 @@ fn macho_debug_bundle_command_for(
 /// use `-oso_prefix` to make OSO records relative to Cargo's profile
 /// directory (see `macos_oso_prefix_root`), so dsymutil must run from that
 /// same root. A test binary in `<profile>/deps` records `deps/<obj>.o`,
-/// which only resolves from `<profile>` (kunobi-ninja/kache#1161).
+/// which only resolves from `<profile>`.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn debug_bundle_command_for(
     binary: &Path,
@@ -479,7 +477,7 @@ pub(crate) fn cargo_profile_dir(out_dir: &Path) -> Option<PathBuf> {
 /// `Contents/Resources/DWARF/<name>`) into `tar_path`, byte-reproducibly:
 /// entries are file-only, sorted by path, with mtime/uid/gid pinned to 0 and
 /// fixed modes. Reproducible tar bytes mean two identical dSYMs dedupe to one
-/// content-addressed store blob (kunobi-ninja/kache#319).
+/// content-addressed store blob.
 ///
 /// Used by macOS rustc ingest and by the C/C++ link store when a compiler
 /// already left a `.dSYM` directory next to the binary.
@@ -574,7 +572,7 @@ impl Platform for LinuxPlatform {
     ) -> Result<Option<PathBuf>> {
         // Linux embeds DWARF in the binary under default `-Cdebuginfo`
         // settings, so a restored executable is already self-contained
-        // (kunobi-ninja/kache#319) — nothing to package.
+        // — nothing to package.
         Ok(None)
     }
 
@@ -881,7 +879,7 @@ pub(crate) mod tests {
         assert!(!MacOsPlatform::default().may_share_restored_loadables());
     }
 
-    // ── package_debug_bundle (kunobi-ninja/kache#319) ────────────────
+    // ── package_debug_bundle ────────────────
 
     #[test]
     fn linux_package_debug_bundle_is_none_for_any_path() {
@@ -1115,7 +1113,7 @@ pub(crate) mod tests {
     /// The tar builder is pure and runs on every host: a synthetic bundle
     /// tree must produce a complete, sorted, byte-deterministic archive —
     /// determinism is what lets two identical dSYMs dedupe to one
-    /// content-addressed blob (kunobi-ninja/kache#319). Linux-runnable so
+    /// content-addressed blob. Linux-runnable so
     /// the ubuntu mutation lane can kill mutants in the packaging path.
     #[test]
     fn deterministic_tar_captures_the_whole_tree_reproducibly() {
@@ -1223,7 +1221,7 @@ pub(crate) mod tests {
         assert_eq!(command.get_current_dir(), Some(cwd.join("out").as_path()));
     }
 
-    /// kunobi-ninja/kache#1161: a Cargo test binary lives in `<profile>/deps`
+    /// a Cargo test binary lives in `<profile>/deps`
     /// and is linked with `-oso_prefix <profile>/`, so its debug map says
     /// `deps/<obj>.o`. dsymutil must find those objects without warnings.
     #[test]
@@ -1316,8 +1314,8 @@ pub(crate) mod tests {
     /// The host's real C compiler and the SDK it compiles against, found
     /// once per test process through `xcrun`. Resolving them that way keeps
     /// a `cc` shim on `PATH` (a kache install, mise) out of these tests, and
-    /// asks `xcrun` once instead of on every compile
-    /// (kunobi-ninja/kache#1208). The toolchain's `clang` does not know the
+    /// asks `xcrun` once instead of on every compile.
+    /// The toolchain's `clang` does not know the
     /// SDK on its own (`/usr/bin/cc` is what supplies it), so every compile
     /// passes `-isysroot`. None off macOS.
     fn host_c_compiler() -> Option<&'static HostCompiler> {
@@ -1371,7 +1369,7 @@ pub(crate) mod tests {
 
     /// How many times a host tool is started before giving up. A full
     /// parallel `cargo test` run on macOS sometimes fails to start or run
-    /// the toolchain once, then succeeds (kunobi-ninja/kache#1208).
+    /// the toolchain once, then succeeds.
     const HOST_TOOL_ATTEMPTS: u32 = 3;
 
     /// Run the command `make` builds until it succeeds or

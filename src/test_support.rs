@@ -51,8 +51,8 @@ pub(crate) fn test_config(cache_dir: PathBuf) -> crate::config::Config {
 ///
 /// A test that writes an executable and then runs it races every fork on
 /// another test thread: the forked child holds this process's write
-/// descriptor until it execs, and exec of the file fails in that window
-/// (kunobi-ninja/kache#673). The window is microseconds; an error that lasts
+/// descriptor until it execs, and exec of the file fails in that window.
+/// The window is microseconds; an error that lasts
 /// past the retries is real.
 #[cfg(unix)]
 pub(crate) fn output_retrying_etxtbsy(

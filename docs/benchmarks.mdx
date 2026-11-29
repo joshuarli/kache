@@ -5,7 +5,7 @@ description: Measure isolated and concurrent builds with cold and warm caches
 
 ## CI coverage
 
-The [Perf gate](https://github.com/kunobi-ninja/kache/actions/workflows/perf-gate.yml)
+The [Perf gate](https://github.com/joshuarli/kache/actions/workflows/perf-gate.yml)
 measures **hk, eza and aube** on PRs. Each subject runs Kache from the PR
 and its merge base, and mbx, sequentially on one runner. sccache runs weekly.
 
@@ -163,7 +163,7 @@ Individual benchmark runs keep reports under `tmp/bench/<scenario>/` and archive
 completed runs in `runs/`. The short suite keeps `samples.json`, `summary.json`,
 `perf-gate.md`, `metrics.otlp.json`, and per-sample `logs/` in its output directory.
 
-See the [scenario format](https://github.com/kunobi-ninja/kache/tree/main/scenarios#readme)
+See the [scenario format](https://github.com/joshuarli/kache/tree/main/scenarios#readme)
 when adding a subject. For choosing a cache, see [Kache or sccache?](/docs/getting-started/comparison).
 
 ## Contention on one runner

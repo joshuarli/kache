@@ -10,13 +10,11 @@ the rest. Every machine keeps its own local store.
 ## Start with a local build
 
 ```bash
-cargo install kache --locked
 kache init
 cargo build
 ```
 
-You need Rust 1.95 or newer to install through Cargo. Prebuilt packages are
-available in the [installation guide](/docs/getting-started/installation).
+Install both binaries from a release as described in the [installation guide](/docs/getting-started/installation).
 `kache init` shows its setup plan before applying changes.
 
 A fresh cache needs a build to fill it. If Cargo already has up-to-date outputs,
@@ -66,5 +64,5 @@ Kache passes unsupported compiler invocations through unchanged. A passthrough i
 
 ## Feedback
 
-If Kache behaves differently from these docs, [open a bug report](https://github.com/kunobi-ninja/kache/issues/new?template=bug_report.md).
-For a missing compiler or workflow, [request a feature](https://github.com/kunobi-ninja/kache/issues/new?template=feature_request.md).
+If Kache behaves differently from these docs, [open a bug report](https://github.com/joshuarli/kache/issues/new?template=bug_report.md).
+For a missing compiler or workflow, [request a feature](https://github.com/joshuarli/kache/issues/new?template=feature_request.md).

@@ -1,4 +1,4 @@
-# kache-e2e fixture for kunobi-ninja/kache#394 (out-of-tree build trees, from #304).
+# kache-e2e fixture for out-of-tree build trees.
 #
 # @mathstuf's #304 concern: a build tree that is NOT under the source tree
 # (a sibling / out-of-tree target) could degrade kache's path normalization.
@@ -14,7 +14,7 @@ name = "e2e-rust-out-of-tree-target"
 tags = ["suite:e2e", "lang:rust", "case:path-normalization", "case:out-of-tree"]
 
 # Runs on all platforms. The out-of-tree OUT_DIR env-dep is resolved to its
-# canonical on-disk form before keying (kunobi-ninja/kache#399), matching the
+# canonical on-disk form before keying, matching the
 # canonical PathNormalizer rule prefixes. Windows cargo joins a relative
 # CARGO_TARGET_DIR literally, so OUT_DIR arrives as `...\pkg\..\oot-target\...`
 # with an unresolved `..`; without resolution no rule matched and the build

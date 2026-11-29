@@ -146,7 +146,7 @@ impl FileSizing {
     /// so a blob that is partly shared was partly rewritten through a live
     /// clone, and its shared bytes stay unknown. Appending to a clone leaves
     /// the blob fully shared with a refcount of 1, which reads the same as
-    /// a snapshot and is counted as one (kunobi-ninja/kache#1195).
+    /// a snapshot and is counted as one.
     pub fn snapshot_held(&self) -> Option<u64> {
         match self.clone_refcount? {
             // APFS also reports `Partial` for a former clone that shares

@@ -1,4 +1,4 @@
-//! In-flight compile heartbeats (kunobi-ninja/kache#131).
+//! In-flight compile heartbeats.
 //!
 //! While a cache-miss compile runs, the wrapper is otherwise silent until the
 //! compiler exits — for a long crate (Firefox's gkrust runs ~8 minutes) that

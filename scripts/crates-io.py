@@ -29,8 +29,8 @@ from pathlib import Path
 
 CRATES_IO = "https://crates.io"
 INDEX = "https://index.crates.io"
-USER_AGENT = "kache-crates-io (https://github.com/kunobi-ninja/kache)"
-REPOSITORY_OWNER = "kunobi-ninja"
+USER_AGENT = "kache-crates-io (https://github.com/joshuarli/kache)"
+REPOSITORY_OWNER = "joshuarli"
 REPOSITORY_NAME = "kache"
 WORKFLOW_FILENAME = "publish-crates.yaml"
 # Must match the publish job: no `environment:` key.

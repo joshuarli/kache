@@ -42,7 +42,7 @@ fn assert_privacy_metadata(binary: &Path) {
     }
     let plist = String::from_utf8(bytes).expect("embedded Info.plist is UTF-8");
 
-    assert!(plist.contains("<string>ninja.kunobi.kache</string>"));
+    assert!(plist.contains("<string>com.joshuarli.kache</string>"));
     assert!(plist.contains("NSLocalNetworkUsageDescription"));
     assert!(plist.contains("build-cache servers configured on your local network"));
 }

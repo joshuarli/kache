@@ -54,7 +54,7 @@ for obsolete in ["](/getting-started", "](/daemon", "](/remote-cache", "kache st
 
 for page in pages:
     if "/docs/kache/" in page.read_text():
-        errors.append(f"{page}: upstream links must use /docs/...; kunobi-web adds the /kache product slug")
+        errors.append(f"{page}: upstream links must use /docs/...; the documentation site adds the /kache product slug")
 
 command_schema = root.joinpath("crates/kache-client/src/commands.rs").read_text()
 after_commands = command_schema.split("enum Commands {", 1)[1]

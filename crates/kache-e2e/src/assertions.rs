@@ -308,7 +308,7 @@ pub fn apply_metric_assertions(
 ///    `passthrough` events, so only those are exempt.
 ///
 /// Check 2 exists because check 1 alone is kache grading its own
-/// homework (kunobi-ninja/kache#677): restore-time mtime stamping kept
+/// homework: restore-time mtime stamping kept
 /// cargo permanently dirty, re-dispatching every unit on every build —
 /// but each dispatch was a cache hit, so `compiler_runs` stayed 0 and
 /// the suite stayed green. The event-count form is still deterministic
@@ -337,7 +337,7 @@ pub fn apply_noop_assertions(spec: &NoopAssertions, phase_events: &[Event]) -> V
         .collect();
     // A fresh no-op build must not dispatch ANY compile request to the
     // wrapper — not even ones kache serves from cache. `compiler_runs == 0`
-    // alone is blind to that (kunobi-ninja/kache#677: restore-time mtime
+    // alone is blind to that (restore-time mtime
     // stamping kept cargo re-dispatching every unit as a cache hit, and this
     // assertion stayed green). Only probe/query invocations (`rustc -vV`,
     // `--print`, i.e. `not-a-compile` passthroughs) are exempt: they run

@@ -108,8 +108,8 @@ fn miss_and_verified_hit_emit_metadata_once_and_preserve_large_diagnostics() {
     let state: Value =
         deser_json::from_slice(&fs::read(cache.path().join("daemon.state.json")).unwrap()).unwrap();
     let pid =
-        kunobi_daemon::ProcessId::new(state["pid"].as_u64().unwrap().try_into().unwrap()).unwrap();
-    let mut process = kunobi_daemon::local::ProcessHandle::open(pid).unwrap();
+        kache_daemon::ProcessId::new(state["pid"].as_u64().unwrap().try_into().unwrap()).unwrap();
+    let mut process = kache_daemon::local::ProcessHandle::open(pid).unwrap();
     drop(_daemon);
     assert!(
         process

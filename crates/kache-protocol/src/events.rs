@@ -107,7 +107,7 @@ pub struct BuildEvent {
     /// 26 = successful compilation outputs and captured package identity.
     #[deser(default)]
     pub schema: u32,
-    /// Build session this event belongs to (kunobi-ninja/kache#583 P0.5).
+    /// Build session this event belongs to ( P0.5).
     ///
     /// Minted once per build by the wrapper that wins the session-marker
     /// lock (see `wrapper::build_session_id`) and read back by every other
@@ -267,7 +267,7 @@ pub struct BuildEvent {
     #[deser(default, skip_serializing_if = String::is_empty)]
     pub skip_reason: String,
     /// Why `Store::put` failed, when the compiler ran and produced outputs that
-    /// were then not cached (kunobi-ninja/kache#629).
+    /// were then not cached.
     ///
     /// The event stays a `Miss` — the compiler really did run, and demoting it
     /// to `Skipped` would drop it out of the hit-rate denominator and out of the
@@ -295,7 +295,7 @@ pub struct BuildEvent {
     #[deser(default)]
     pub daemon_store_ms: u64,
     /// Why an existing entry for this exact key was rejected before the
-    /// compiler ran (kunobi-ninja/kache#655).
+    /// compiler ran.
     ///
     /// This is distinct from `store_error`: the lookup found an entry, but its
     /// artifact set could not satisfy the current invocation. The subsequent
@@ -320,7 +320,7 @@ pub struct BuildEvent {
     /// Exit code from the passthrough command.
     #[deser(default, skip_serializing_if = Option::is_none)]
     pub exit_code: Option<i32>,
-    /// Per-group cache-key digests (kunobi-ninja/kache#131): 16-hex prefixes
+    /// Per-group cache-key digests: 16-hex prefixes
     /// of each key input group (compiler, args, sources, env_deps, externs,
     /// link, env_cfg, remap, crate), computed as a tee of the exact bytes the
     /// final key hashes. Powers `explain_miss` — diffing two events' maps
@@ -337,7 +337,7 @@ pub struct BuildEvent {
     #[deser(default, skip_serializing_if = Vec::is_empty)]
     pub key_diff: Vec<String>,
     /// Per-dependency artifact digests folded into the `externs` group
-    /// (kunobi-ninja/kache#609), as `crate name -> 16-hex of the dependency's
+    /// as `crate name -> 16-hex of the dependency's
     /// artifact content hash`, or `(sysroot)` for a dependency whose artifact
     /// isn't readable.
     ///
@@ -353,7 +353,7 @@ pub struct BuildEvent {
     #[deser(default, skip_serializing_if = rustc_hash::FxHashMap::is_empty)]
     pub key_externs: rustc_hash::FxHashMap<String, String>,
     /// Whether `key_externs` was recorded for this compile, as opposed to being
-    /// absent (kunobi-ninja/kache#609).
+    /// absent.
     ///
     /// An empty map is skipped on the wire, so without this flag a crate with
     /// NO dependencies is indistinguishable from one built before the digests
@@ -365,7 +365,7 @@ pub struct BuildEvent {
     #[deser(default, skip_serializing_if = is_false)]
     pub key_externs_recorded: bool,
     /// This compile's own compilation-unit identity — cargo's
-    /// `-C extra-filename` hash (kunobi-ninja/kache#627).
+    /// `-C extra-filename` hash.
     ///
     /// `crate_name` cannot carry this: two versions of a package, a host and a
     /// target build of the same crate, and two feature sets of it all share one
@@ -381,7 +381,7 @@ pub struct BuildEvent {
     #[deser(default, skip_serializing_if = String::is_empty)]
     pub unit_id: String,
     /// Producing unit per extern, as `name the consumer used -> the producer's
-    /// unit id` (kunobi-ninja/kache#627).
+    /// unit id`.
     ///
     /// The companion to `key_externs`: that map says which dependency's artifact
     /// moved, this one says which compilation unit produced it. It is what lets

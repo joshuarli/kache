@@ -1,4 +1,4 @@
-# C build for the kunobi-ninja/kache#1004 reproducer.
+# C build for the reproducer.
 #
 # data.c returns DATA_DIR, an absolute path under this checkout passed with -D.
 # -ffile-prefix-map rewrites __FILE__ and debug info, not string literals, so

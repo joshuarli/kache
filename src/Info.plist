@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key>
-    <string>ninja.kunobi.kache</string>
+    <string>com.joshuarli.kache</string>
     <key>CFBundleName</key>
     <string>kache</string>
     <key>NSLocalNetworkUsageDescription</key>

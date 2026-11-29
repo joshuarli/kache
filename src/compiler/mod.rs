@@ -215,7 +215,7 @@ pub enum ArtifactKind {
     /// Executable. Mutable post-build (codesigning, stripping).
     Executable,
     /// A wasm target's linked module (`.wasm`) — the shape a `bin` or
-    /// `cdylib` built for `wasm32-*` takes (kunobi-ninja/kache#431).
+    /// `cdylib` built for `wasm32-*` takes.
     ///
     /// Deliberately its own kind rather than a [`Self::DynamicLibrary`]:
     /// it shares that kind's *mutation* profile (build tooling such as
@@ -227,7 +227,7 @@ pub enum ArtifactKind {
     /// Debug info sidecar (`.dwo`, `.pdb`, `.dSYM`).
     DebugSidecar,
     /// A kache-produced tar of a debug-info bundle *directory* — today the
-    /// macOS `.dSYM` baked at store time (kunobi-ninja/kache#319). The store
+    /// macOS `.dSYM` baked at store time. The store
     /// holds flat files only (single-component artifact names, file-level
     /// hashing/linking), so the bundle is tarred into one flat file at store
     /// time and unpacked next to the binary by
@@ -318,7 +318,7 @@ impl ArtifactSet {
     }
 
     /// Append one artifact kache produced itself (not a compiler output) —
-    /// today the store-time debug bundle tar (kunobi-ninja/kache#319). The
+    /// today the store-time debug bundle tar. The
     /// caller owns keeping `path` alive until the store put has hashed it.
     pub fn push(&mut self, artifact: Artifact) {
         self.outputs.push(artifact);
@@ -387,7 +387,7 @@ pub fn classify_by_filename(name: &str) -> ArtifactKind {
 /// debug sidecar that no `--emit` kind requests directly).
 ///
 /// This is the "filename → emit kind" sibling of [`classify_by_filename`] and
-/// the single source of truth for the emit-coverage gate (kunobi-ninja/kache#325):
+/// the single source of truth for the emit-coverage gate:
 /// the store records the set of kinds an entry actually contains, and lookup
 /// refuses an entry that doesn't cover what the invocation's `--emit` requested.
 ///
@@ -397,7 +397,7 @@ pub fn classify_by_filename(name: &str) -> ArtifactKind {
 /// `.rmeta`, so `metadata` may appear in an entry's covered set without having
 /// been requested — the gate is superset-tolerant, so that is fine.
 /// The canonical rustc `--emit` kinds the coverage gate reasons about — exactly
-/// the values [`emit_kind_for_filename`] can return (kunobi-ninja/kache#325). A
+/// the values [`emit_kind_for_filename`] can return. A
 /// requested kind outside this set is ignored by the gate so it never refuses on
 /// a kind kache can't map to a stored file.
 pub use kache_format::GATED_EMIT_KINDS;
@@ -410,7 +410,7 @@ pub fn emit_kind_for_filename(name: &str) -> Option<&'static str> {
     match ext {
         // Linked output: rlib / staticlib / dylib / cdylib / bin / proc-macro.
         // Linked output, plus `wasm` — a wasm32 target's `bin`/`cdylib`
-        // link product (kunobi-ninja/kache#431). Without `wasm` here the
+        // link product. Without `wasm` here the
         // coverage gate saw an entry as not covering the `--emit=link` it
         // was built for, so every wasm module refused to store: on the
         // substrate bench that silently blocked the runtime crates, the
@@ -471,8 +471,8 @@ pub enum PostRestoreAction {
     /// Unpack a kache-produced debug-bundle tar ([`ArtifactKind::DebugBundle`])
     /// into a sibling bundle directory: `foo.dsym.tar` → `foo.dSYM` next to it,
     /// so lldb finds a UUID-matched `.dSYM` adjacent to the restored binary and
-    /// the binary's stale `N_OSO` debug-map records become inert
-    /// (kunobi-ninja/kache#319). The tar file itself stays materialized — it IS
+    /// the binary's stale `N_OSO` debug-map records become inert.
+    /// The tar file itself stays materialized — it IS
     /// the cached artifact (a hardlinked store blob), and deleting it would
     /// break the blob accounting every other restored artifact follows.
     UnpackDebugBundle,
@@ -601,11 +601,11 @@ impl PostRestoreAction {
 /// Cap on total bytes written while unpacking one debug bundle. A `.dSYM`
 /// is at most a few hundred MB even for very large binaries; anything past
 /// 2 GiB is a corrupt or hostile archive, not debug info
-/// (kunobi-ninja/kache#319; mirrors `remote_layout`'s extraction cap, #212).
+/// (matching `remote_layout`'s extraction cap).
 const MAX_DEBUG_BUNDLE_BYTES: u64 = 2_147_483_648; // 2 GiB
 
 /// Unpack a restored `<name>.dsym.tar` into a sibling `<name>.dSYM` bundle
-/// directory (kunobi-ninja/kache#319).
+/// directory.
 ///
 /// The tar was produced by kache itself at store time
 /// ([`Platform::package_debug_bundle`]) with entries relative to the bundle
@@ -809,7 +809,7 @@ pub(crate) fn is_kache_subcommand_or_flag(s: &str) -> bool {
 
 /// Do these compiler args (argv after the program) form a pure version/info
 /// query rather than a compile? Cargo probes a toolchain this way — most
-/// notably Kani's `kani-compiler -vV` (kunobi-ninja/kache#656). Such an
+/// notably Kani's `kani-compiler -vV`. Such an
 /// invocation compiles nothing, so there is nothing to cache; running an
 /// *unknown* program just to sniff its `-E` family would add a spurious
 /// invocation to a pure passthrough. Detection callers skip the probe for it.
@@ -1054,7 +1054,7 @@ mod tests {
         assert!(!q(&["-MF", "--version"]));
         assert!(!q(&["-vV", "hello.c"]));
         // A bare invocation (no args) is not a query — unknown compilers must
-        // still be probed (kunobi-ninja/kache#538).
+        // still be probed.
         assert!(!q(&[]));
     }
 
@@ -1422,7 +1422,7 @@ mod tests {
 
     #[test]
     fn plan_post_restore_debug_bundle_unpacks_exactly() {
-        // kunobi-ninja/kache#319: the bundle tar gets exactly the unpack —
+        // the bundle tar gets exactly the unpack —
         // in particular NOT codesign (it is not a loadable binary) and NOT
         // dep-info expansion.
         assert_eq!(
@@ -1538,7 +1538,7 @@ mod tests {
         );
     }
 
-    // ── UnpackDebugBundle (kunobi-ninja/kache#319) ───────────────
+    // ── UnpackDebugBundle ───────────────
 
     /// Build an in-memory tar with the given `(path, content)` regular-file
     /// entries — both well-formed bundles and malicious shapes for the
@@ -1712,7 +1712,7 @@ mod tests {
 
     /// Symlink and hardlink entries are each rejected ON THEIR OWN — the
     /// two link kinds are independent smuggling vectors, so neither may
-    /// depend on the other also being present (kunobi-ninja/kache#319).
+    /// depend on the other also being present.
     #[test]
     fn apply_unpack_debug_bundle_rejects_each_link_kind_alone() {
         use crate::compiler::platform::tests::CountingPlatform;
@@ -1742,7 +1742,7 @@ mod tests {
 
     /// The extraction cap rejects strictly past the limit and accepts a
     /// bundle landing exactly ON it — the boundary a corrupt-size header
-    /// would probe (kunobi-ninja/kache#319).
+    /// would probe.
     #[test]
     fn unpack_debug_bundle_cap_boundary_is_exact() {
         let payload = vec![b'x'; 100];
@@ -1766,7 +1766,7 @@ mod tests {
     }
 
     /// `ArtifactSet::push` genuinely appends — the store-time debug bundle
-    /// rides on it (kunobi-ninja/kache#319).
+    /// rides on it.
     #[test]
     fn artifact_set_push_appends_the_artifact() {
         let mut set = ArtifactSet::empty();
@@ -1924,7 +1924,7 @@ mod tests {
         }
     }
 
-    /// kunobi-ninja/kache#325: filename → canonical `--emit` kind, the SSOT for
+    /// filename → canonical `--emit` kind, the SSOT for
     /// the emit-coverage gate. Every mapped value is in [`GATED_EMIT_KINDS`];
     /// unmapped sidecars return `None`.
     #[test]
@@ -2016,7 +2016,7 @@ mod tests {
     }
 }
 
-/// Compiler-name shim support (kunobi-ninja/kache#310).
+/// Compiler-name shim support.
 ///
 /// A directory of symlinks named after the compilers, each pointing at the
 /// `kache` binary, prepended to `PATH`, routes every build's compiler calls

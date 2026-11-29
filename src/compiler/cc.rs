@@ -1937,7 +1937,7 @@ fn apply_cc_arg(parsed: &mut CcArgs, depinfo: &mut Option<DepInfoSpec>, arg: &Pa
 /// plus disjoint fields keep cc and rustc entries from ever colliding;
 /// the shared number just means one bump invalidates both recipes.
 // Prefix-map targets are ABSOLUTE, profiler-resolvable spellings rather than
-// angle-bracket sentinels (kunobi-ninja/kache#485). Absolute targets stop a
+// angle-bracket sentinels. Absolute targets stop a
 // DWARF consumer composing a relative target onto `DW_AT_comp_dir`, and the
 // `<CC_BUILD>` cwd target uses `/proc/self/cwd` on Linux so samply / gdb / perf
 // launched from the build directory resolve C/C++ sources through the kernel
@@ -1956,7 +1956,7 @@ const CC_SOURCE_SENTINEL: &str = "/kache/cc-source";
 ///
 /// `-MF` accepts arbitrary filenames. Inferring the artifact kind from that
 /// filename loses the parser's knowledge for compound or extensionless names
-/// such as OpenSSL's `a_bitstr.d.tmp` (kunobi-ninja/kache#655). The restore
+/// such as OpenSSL's `a_bitstr.d.tmp`. The restore
 /// target always comes from the current parsed invocation, so the cache entry
 /// can use one semantic name ending in `.d`. Besides making every future `-MF`
 /// spelling restoreable, this keeps pre-fix `.d.tmp` entries untrusted: their
@@ -2327,7 +2327,7 @@ struct PreprocessHash {
 /// With the maps applied, `__FILE__` expands to its sentinel exactly as it
 /// will in the object. A checkout root still spelled out in the expansion is
 /// then text the compiler copies into the object verbatim, such as a `-D`
-/// value or a string in a generated header (kunobi-ninja/kache#1004).
+/// value or a string in a generated header.
 fn key_preprocess_args(parsed: &CcArgs, prefix_maps: &[CcPrefixMap]) -> Vec<String> {
     compose_cc_args(
         &build_preprocess_args(parsed),
@@ -2489,8 +2489,8 @@ const CC_ASSEMBLER_MACRO_DIRECTIVES: [&str; 4] = [".macro", ".irp", ".irpc", ".r
 /// Why the assembler may read a file the key cannot see, if it may.
 ///
 /// `.incbin` and assembler `.include` run after preprocessing, so no depfile
-/// lists what they read: a changed file would be served from the old object
-/// (kunobi-ninja/kache#1015). They reach the expansion from `.S` and `.s`
+/// lists what they read: a changed file would be served from the old object.
+/// They reach the expansion from `.S` and `.s`
 /// sources and from inline `asm` strings in C, where the compiler joins
 /// adjacent literals and decodes escapes only after preprocessing. So the
 /// expansion is checked as written and as the compiler reads its strings, and
@@ -2921,7 +2921,7 @@ fn cc_unsafe_to_store(
     }
 }
 
-/// The key cannot see a file the assembler would read (kunobi-ninja/kache#1015).
+/// The key cannot see a file the assembler would read.
 ///
 /// Its own type so the wrapper can tell it from other key failures: this TU
 /// is unsafe for any cache keyed on the preprocessor output, so it must run
@@ -3977,7 +3977,7 @@ pub static CC_FLAGS: &[FlagSpec] = &[
     // so these rows cannot silently under-key.
     //
     // Initial population sourced from the Firefox/Gecko Darwin
-    // baseline (kunobi-ninja/kache#114): ~4,476 single-source compiles
+    // baseline: ~4,476 single-source compiles
     // per Firefox build that previously passed through unnecessarily.
     FlagSpec {
         matcher: Matcher::Prefix("-mmacosx-version-min="),
@@ -4166,8 +4166,8 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         source: "Issue #411 — clang reproducible embedded paths (negation); keyed via -### resolved tokens.",
         dialect: None,
     },
-    // Firefox debug-info & clang argument-wrapper flags
-    // (kunobi-ninja/kache#117). The debug-info flags affect DWARF
+    // Firefox debug-info & clang argument-wrapper flags.
+    // The debug-info flags affect DWARF
     // sections of the object; clang's `-###` expands them into
     // `-cc1 -dwarf-version=4` / `-dwarf-linkage-names=Abstract` / etc.,
     // so the resolved-tokens hash differentiates them per-value.
@@ -4235,7 +4235,7 @@ pub static CC_FLAGS: &[FlagSpec] = &[
     //
     // Without these rows the entire compile refused ("unsupported flag(s):
     // -fdebug-prefix-map=…"), so a build enabling its OWN path remapping
-    // silently disabled all cc caching (kunobi-ninja/kache: Firefox bench saw
+    // silently disabled all cc caching (Firefox bench saw
     // 4090+ TUs pass through uncached). `CapturedByProbe`, not
     // `CapturedByPreprocessor`: `-fdebug-prefix-map` only rewrites debug-info
     // paths in the object (not the preprocessed text), so the preprocessor
@@ -4272,7 +4272,7 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         source: "Issue #644 — GNU assembler debug path remapping; raw-keyed because the cc1 probe omits the separate assembler subprocess.",
         dialect: Some(Dialect::Gnu),
     },
-    // C++ ABI, RTTI, and exception flags (kunobi-ninja/kache#116).
+    // C++ ABI, RTTI, and exception flags.
     // Each row affects the resulting object materially — `-fno-rtti`
     // omits RTTI tables, `-fno-exceptions` skips exception-handling
     // tables, `-stdlib=libc++` vs `libstdc++` selects a different C++
@@ -4363,8 +4363,8 @@ pub static CC_FLAGS: &[FlagSpec] = &[
     // (`-f[no-]semantic-interposition` — the SINGLE flag that degraded the first
     // LLVM CMake/Ninja bench to a 0% hit rate, on every Release TU — is now in
     // the sorted codegen-knob stem list above, both polarities.)
-    // Target / arch / WASM / ObjC / section flags
-    // (kunobi-ninja/kache#115). Each row affects the resulting object
+    // Target / arch / WASM / ObjC / section flags.
+    // Each row affects the resulting object
     // materially — `--target=` changes the entire output architecture,
     // `-march=` picks a CPU baseline, `-msimd128` enables WASM SIMD,
     // section flags reshape the object layout. Clang's `cc -###`
@@ -4887,7 +4887,7 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         source: "PR #94",
         dialect: None,
     },
-    // Clang argument-wrapper flags (kunobi-ninja/kache#117). These
+    // Clang argument-wrapper flags. These
     // bracket a section of the command line where clang suppresses
     // unused-argument warnings; they only affect diagnostics, never
     // the resulting object. Listed as `Exact` (not a paired/regional
@@ -6895,8 +6895,7 @@ fn cc_prefix_maps_for(parsed: &CcArgs, cwd: &Path) -> Vec<CcPrefixMap> {
 
 /// Push the build (cwd) and source-dir roots, choosing the sentinel scheme by
 /// TOPOLOGY rather than absolute location, so the same build converges
-/// regardless of where its tree lives — the fix for out-of-tree build trees
-/// (kunobi-ninja/kache#304, #394).
+/// regardless of where its tree lives — the fix for out-of-tree build trees.
 ///
 /// - **Nested** (one dir is under the other — the ordinary under-source build,
 ///   where the common ancestor IS the build or source dir): a single
@@ -6943,7 +6942,7 @@ fn push_cwd_source_roots(
         // absolutes. This is a LOCATION-INDEPENDENT test, so the prefix-map
         // sentinel SET (hashed into the key) does not flip with absolute
         // location and an out-of-tree build still converges across machines / a
-        // relocate (kunobi-ninja/kache#304, #394). Fall back to `<CC_SOURCE>`
+        // relocate. Fall back to `<CC_SOURCE>`
         // only when there is no usable shared root, so a sibling source's
         // absolute path still cannot leak into the key.
         //
@@ -6951,7 +6950,7 @@ fn push_cwd_source_roots(
         // nested under the filesystem root (`/obj` + `/src/base/location.cc`).
         // Mapping `/src/base` drops every directory below the first and
         // `__FILE__` becomes `<CC_SOURCE>/location.cc`, which fails Chromium's
-        // `base/location.cc` assert (kunobi-ninja/kache#1755). A configured
+        // `base/location.cc` assert. A configured
         // base dir of `/src` does not win either: the more specific parent map
         // is applied last. Anchor at the root plus the source's first normal
         // component (`/src`, or `C:\\src` with the Windows prefix kept) so the
@@ -7091,7 +7090,7 @@ fn common_is_temp_dir(common: &Path, temp: &Path) -> bool {
 /// SINGLE left-to-right pass: at each position the most-specific matching map
 /// wins, its target is emitted, and the cursor skips past the source WITHOUT
 /// re-scanning the emitted target. This is deliberate now that targets are real
-/// absolute paths (`/proc/self/cwd`, `/kache/*`, kunobi-ninja/kache#485): a
+/// absolute paths (`/proc/self/cwd`, `/kache/*`): a
 /// naive per-map sequential replace could re-match an earlier map's target with
 /// a later map's source (e.g. a pathological `KACHE_BASE_DIR=/proc/self`
 /// rewriting the `/proc/self/cwd` just written), diverging the key from the
@@ -10461,7 +10460,7 @@ impl CcCompiler {
         // Expansions that spell out a checkout root are hashed raw (see
         // `hash_cc_expansion`). Naming the scheme retires entries stored before
         // it, which mapped those roots to a sentinel and could hand another
-        // checkout an object naming this one (kunobi-ninja/kache#1004).
+        // checkout an object naming this one.
         hasher.update(b"expansion_roots:literal-bound.v1\n");
 
         hasher.update(b"prefix_maps:");
@@ -11433,8 +11432,7 @@ impl CcCompiler {
         // here now, and its expansion is discovered the same way an object
         // is. Objects retain their basename; dep-info gets a semantic store
         // name because `-MF` permits arbitrary suffixes and restore already
-        // takes its real destination from the current invocation
-        // (kunobi-ninja/kache#655).
+        // takes its real destination from the current invocation.
         let discovers_outputs = matches!(parsed.mode, CompileMode::Compile)
             || (parsed.emits_llvm() && parsed.mode == CompileMode::Assemble)
             || (matches!(

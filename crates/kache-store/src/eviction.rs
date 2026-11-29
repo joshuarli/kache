@@ -1,5 +1,4 @@
-//! Eviction *selection*, decoupled from the removal *mechanism*
-//! (kunobi-ninja/kache#595).
+//! Eviction *selection*, decoupled from the removal *mechanism*.
 //!
 //! `Store` historically had three eviction entry points — size-pressure,
 //! age-based, and content-duplicate — each with its own hardcoded `SELECT`,
@@ -64,15 +63,15 @@ pub struct EntryFeatures {
     /// Content address of the entry's artifact set, when known.
     pub content_hash: Option<String>,
     pub committed: bool,
-    /// What a miss on this entry would cost to rebuild, in milliseconds
-    /// (kunobi-ninja/kache#594). `0` means unknown — either a pre-#594 entry
+    /// What a miss on this entry would cost to rebuild, in milliseconds.
+    /// `0` means unknown — either a pre-#594 entry
     /// not yet backfilled, or a compile too fast to register. No policy ships
     /// today that reads this; it is here so a value-aware policy can be
     /// written and shadow-evaluated against the current one.
     pub compile_time_ms: i64,
     /// Physical bytes evicting this entry would actually free right now:
-    /// the sizes of blobs it holds every remaining reference to
-    /// (kunobi-ninja/kache#608). Zero for an entry whose blobs are all
+    /// the sizes of blobs it holds every remaining reference to.
+    /// Zero for an entry whose blobs are all
     /// shared — evicting it destroys rebuild value and reclaims nothing.
     /// `None` means unknown (entry not yet backfilled into `entry_blobs`);
     /// policies fall back to the logical `size`.
@@ -82,7 +81,7 @@ pub struct EntryFeatures {
     pub recently_accessed: bool,
     /// Delivered by the remote within [`crate::store::IMPORT_PIN`], judged for
     /// an automatic sweep; always false for a sweep the user asked for.
-    /// Eviction keeps it (kunobi-ninja/kache#1008).
+    /// Eviction keeps it.
     pub recently_imported: bool,
 }
 
@@ -104,7 +103,7 @@ pub trait EvictionPolicy {
 /// *marginal reclaimable* bytes (blobs it holds the last references to), not
 /// its logical size: a 500 MB entry whose blobs are all shared frees nothing,
 /// while a 200 MB entry with unique blobs frees 200 MB, and a size-pressure
-/// sweep exists to free bytes (kunobi-ninja/kache#608). Entries not yet
+/// sweep exists to free bytes. Entries not yet
 /// backfilled into `entry_blobs` (`None`) rank on logical size as before.
 /// The clamps reproduce the `MAX(..., 0.01)` / `MAX(..., 0.001)` of the SQL
 /// this replaced, which exist to keep a just-accessed or free-nothing entry
@@ -141,7 +140,7 @@ impl EvictionPolicy for SizePressurePolicy {
 }
 
 /// Retention value per reclaimable byte; **lower is evicted first**
-/// (kunobi-ninja/kache#594, shadow candidate — never the live policy yet).
+/// (a shadow candidate, never the live policy yet).
 ///
 /// `compile_time_ms / reclaimable_mb`: what a re-miss on this entry costs to
 /// rebuild, per byte its eviction would actually free. This is deliberately
@@ -379,8 +378,8 @@ mod tests {
         assert!(size_pressure_score(&shared).is_finite());
     }
 
-    /// The size term is *marginal reclaimable* bytes, not logical size
-    /// (kunobi-ninja/kache#608): an entry with unique blobs must be evicted
+    /// The size term is *marginal reclaimable* bytes, not logical size:
+    /// an entry with unique blobs must be evicted
     /// before an equally stale, larger entry whose blobs are all shared —
     /// evicting the latter frees nothing.
     #[test]
@@ -404,7 +403,7 @@ mod tests {
         assert!(size_pressure_score(&unknown) < size_pressure_score(&small_hot));
     }
 
-    /// kunobi-ninja/kache#594: the shadow candidate ranks by rebuild cost per
+    /// the shadow candidate ranks by rebuild cost per
     /// reclaimable byte — a big cheap entry goes before a small expensive
     /// one, the opposite of what size pressure prefers.
     #[test]
@@ -538,7 +537,7 @@ mod tests {
         assert!(DuplicatePolicy.select(&[a, b]).is_empty());
     }
 
-    /// kunobi-ninja/kache#709: a duplicate whose blob is still referenced
+    /// a duplicate whose blob is still referenced
     /// must be skipped because removing it frees no physical bytes.
     #[test]
     fn duplicate_skips_victim_whose_blob_is_still_referenced() {

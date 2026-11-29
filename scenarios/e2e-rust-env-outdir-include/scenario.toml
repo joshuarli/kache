@@ -1,6 +1,6 @@
 # kache-e2e fixture: cross-path key stability for a build-script `rustc-env`
 # that points at an OUT_DIR-generated include (the typenum / substrate cascade
-# SEED — kunobi-ninja/kache#431).
+# SEED — ).
 #
 # A build script emits `cargo:rustc-env=GEN_BUILD_CONSTS=$OUT_DIR/consts.rs`
 # and the crate does `include!(env!("GEN_BUILD_CONSTS"))`. The var is NOT named

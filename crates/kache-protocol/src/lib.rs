@@ -23,7 +23,7 @@ pub struct StatsRequest {
     /// send it rounded up beside `event_secs` so an older daemon still
     /// answers with a superset of the requested window.
     pub event_hours: Option<u64>,
-    /// Event window in seconds (kunobi-ninja/kache#897). Wins over
+    /// Event window in seconds. Wins over
     /// `event_hours` when present, so `--since 15m` is a 15 minute window.
     #[deser(default)]
     pub event_secs: Option<u64>,
@@ -70,8 +70,8 @@ pub struct HashFileResult {
     pub error: Option<String>,
 }
 
-/// Register (or update) an in-flight miss compile in the daemon's registry
-/// (kunobi-ninja/kache#131). Sent fire-and-forget by the wrapper's heartbeat
+/// Register (or update) an in-flight miss compile in the daemon's registry.
+/// Sent fire-and-forget by the wrapper's heartbeat
 /// monitor — at spawn, and again on the first tick once the typical-time
 /// median is known. Upserts by `pid`, so the refresh is idempotent. An old
 /// daemon rejects the unknown variant with a parse error the client ignores;
@@ -124,7 +124,7 @@ pub struct DaemonHealth {
 }
 
 /// The configuration the daemon loaded at startup, carried in every
-/// daemon statistics response (kunobi-ninja/kache#689).
+/// daemon statistics response.
 ///
 /// Daemon-backed CLI reads render these values instead of re-resolving config
 /// in the invoking process — whose `KACHE_CONFIG` / `XDG_CONFIG_HOME` /

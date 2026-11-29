@@ -254,7 +254,7 @@ fn warn_store_unavailable_once(config: &Config, err: &anyhow::Error) {
 }
 
 /// Warn — at most once per build session — when the cache directory sits on a
-/// filesystem that cannot safely host the WAL index (kunobi-ninja/kache#415).
+/// filesystem that cannot safely host the WAL index.
 ///
 /// This is the *preventive* twin of [`warn_store_unavailable_once`]: that one
 /// fires after the index has already failed to open, this one fires while
@@ -288,7 +288,7 @@ fn log_nonlocal_cache_fs(config: &Config) -> Option<String> {
     Some(message)
 }
 
-// ── Opportunistic size-pressure GC (kunobi-ninja/kache#497) ─────────────────
+// ── Opportunistic size-pressure GC ─────────────────
 //
 // Store-wide eviction used to be triggered only from daemon-owned paths (the
 // periodic GC task and the post-upload check), so a local-only build with no
@@ -296,14 +296,14 @@ fn log_nonlocal_cache_fs(config: &Config) -> Option<String> {
 // now performs a cheap, throttled size check after storing a new entry and,
 // when the store has outgrown `max_size` (plus slack), spawns a *detached*
 // `kache gc` — the eviction itself never runs inside the compile hot path,
-// and `gc.lock` (kunobi-ninja/kache#326) serializes concurrent GC drivers so
+// and `gc.lock` serializes concurrent GC drivers so
 // racing wrappers cannot double-scan.
 //
 // Every automatic driver (this check, the daemon's post-upload check, its
 // hinted sweep and the size pass of its periodic sweep) asks
 // [`auto_gc_sweep_due`] whether to sweep and reports where the store ended
 // through [`record_auto_gc_outcome`], so they share one trigger and one
-// backoff (kunobi-ninja/kache#1127). With a daemon running the wrapper sweeps
+// backoff. With a daemon running the wrapper sweeps
 // nothing itself: it sends the daemon a hint.
 
 /// How often the wrapper is willing to re-run the store-size query. Between
@@ -343,7 +343,7 @@ struct AutoGcBackoff {
     /// Physical store size the sweep left behind.
     size_after: u64,
     /// Bytes of it the sweep found held by target directories, which no
-    /// sweep can free (kunobi-ninja/kache#1206).
+    /// sweep can free.
     #[deser(default)]
     held: u64,
 }
@@ -842,7 +842,7 @@ fn cc_restore_committed(precompiled: bool, entry_ok: bool) -> bool {
 /// under it, and not when a header appeared in an earlier include dir since
 /// the key was taken (it can replace one the read set names). A peer's entry
 /// under the same key does not matter; the memo is what lets the next
-/// invocation find that entry (kunobi-ninja/kache#1390).
+/// invocation find that entry.
 fn cc_memo_publishable(
     clean: bool,
     inputs_changed: bool,
@@ -1818,7 +1818,7 @@ fn run_cc_with_store(
                     compile_time_ms,
                 );
                 // A stored entry grew the store: throttled size check and a detached
-                // background GC if over budget (kunobi-ninja/kache#497). A put refused
+                // background GC if over budget. A put refused
                 // for lack of space asks for recovery. Neither blocks the compile.
                 after_store(config, store, put.as_ref().err());
                 match put {
@@ -2632,7 +2632,7 @@ pub(crate) fn run_for(
     crate::link::set_cow_warn_marker(warn_marker_path("cow", &config.cache_dir));
     warn_nonlocal_cache_fs_once(config);
     // Build start (ns since epoch) for the too-new-input guard, on the clock
-    // keyed inputs' mtime/ctime come from (kunobi-ninja/kache#324).
+    // keyed inputs' mtime/ctime come from.
     let invocation_start_ns = crate::cache_key::stamp_clock_ns();
 
     // Parse the rustc arguments (wrapper_args[0] is the rustc path).
@@ -3015,7 +3015,7 @@ fn run_parsed_rustc(
         .as_mut()
         .map(|pre| std::mem::take(&mut pre.key_record))
         .unwrap_or_default();
-    // In-flight heartbeats (kunobi-ninja/kache#131): armed once per wrapper
+    // In-flight heartbeats: armed once per wrapper
     // process; the monitor only actually starts if this invocation reaches a
     // miss compile, and only beats once the compile outlives one cadence.
     crate::heartbeat::set_heartbeat_ctx(
@@ -3759,7 +3759,7 @@ fn run_parsed_rustc(
     let rebuilt =
         RebuiltArtifacts::observed(true, &result.artifacts, key_env.var("CARGO_PKG_NAME"));
 
-    // too-new-input guard (kunobi-ninja/kache#324): if a keyed input was
+    // too-new-input guard: if a keyed input was
     // modified within this build window, the hashes feeding the cache key may
     // not be what rustc read, so refuse to store (the compile already ran and
     // is in place; we just don't cache it). The lookup above still ran, so a
@@ -3845,7 +3845,7 @@ fn run_parsed_rustc(
         return Ok(result.exit_code);
     }
 
-    // Emit-coverage gate (kunobi-ninja/kache#325): refuse to store an entry that
+    // Emit-coverage gate: refuse to store an entry that
     // doesn't physically contain an output for every `--emit` kind this
     // invocation requested. The discovered output set is authoritative for cargo
     // builds (rustc's `--json=artifacts` reports every file), so this only fires
@@ -3896,7 +3896,7 @@ fn run_parsed_rustc(
     };
     // rustc only warns when it cannot strip a binary or package its dSYM, so
     // the output is degraded while the key says nothing about the toolchain
-    // fault that caused it (kunobi-ninja/kache#1326).
+    // fault that caused it.
     let degraded = kache_format::reports_debug_info_tool_failure(&result.stderr)
         .then(|| "rustc could not post-process its debug info".to_string());
     // A Windows executable finds its `.pdb` by the GUID, age and name it
@@ -4002,12 +4002,12 @@ fn run_parsed_rustc(
         return Err(error).context("validating extra_inputs dep-info before cache commit");
     }
 
-    // Store-time debug bundle (kunobi-ninja/kache#319): a macOS `-g`
+    // Store-time debug bundle: a macOS `-g`
     // executable's `N_OSO` debug map points at per-build `.o` files that a
     // restoring build won't have. Unpacked debug info still has those
     // objects, so the platform runs dsymutil. Packed debug info, including
     // rustc's macOS default when `-Csplit-debuginfo` was not passed, already
-    // wrote the adjacent `.dSYM` (kunobi-ninja/kache#1752); that bundle is
+    // wrote the adjacent `.dSYM`; that bundle is
     // what gets cached. The store holds one flat tar. Restore unpacks it
     // next to the binary, where lldb prefers it over the stale debug map.
     // The staging TempDir must outlive `store.put*` below, which hashes the
@@ -4145,7 +4145,7 @@ fn run_parsed_rustc(
         ),
     };
     // A stored entry grew the store: throttled size check and a detached
-    // background GC if over budget (kunobi-ninja/kache#497). A put refused for
+    // background GC if over budget. A put refused for
     // lack of space asks for recovery. Neither blocks the compile.
     after_store(config, &store, put.as_ref().err());
     match put {
@@ -4662,7 +4662,7 @@ fn validate_extra_inputs_dep_info_before_store(
 }
 
 /// Whether this invocation actually emits debug info that a store-time debug
-/// bundle could carry (kunobi-ninja/kache#319). rustc's default is no debug
+/// bundle could carry. rustc's default is no debug
 /// info, so an absent `-Cdebuginfo` counts as off, as do the explicit "none"
 /// spellings; everything else (`1`, `2`, `line-tables-only`, ...) produces
 /// DWARF worth bundling. `-g` desugars to `-Cdebuginfo=2` at parse time.
@@ -4673,7 +4673,7 @@ fn rustc_debuginfo_enabled(args: &RustcArgs) -> bool {
 /// The executable artifact of this invocation, if any — the binary the
 /// store-time debug bundle is baked FROM. Classification is contextual
 /// (extensionless bins need the crate-type), so this rides classify_output
-/// rather than filenames (kunobi-ninja/kache#319).
+/// rather than filenames.
 fn find_executable_output(
     compiler: &RustcCompiler,
     args: &RustcArgs,
@@ -4900,7 +4900,7 @@ fn shared_inode_loadable(args: &RustcArgs, platform_allows: bool) -> Option<Arti
 /// Whether a restored artifact's bytes are still the store blob's bytes.
 ///
 /// Only [`RestoredBytes::ExactBlobCopy`] may be paired with the blob's
-/// recorded digest in the file-hash memo (kunobi-ninja/kache#540) — a rewritten
+/// recorded digest in the file-hash memo — a rewritten
 /// artifact hashes to something the entry never recorded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum RestoredBytes {
@@ -4923,7 +4923,7 @@ enum RestoredBytes {
 /// materialize the result (leaving mtimes strategy-natural, see below), then
 /// run external post-restore actions.
 ///
-/// ## GC-vs-restore invariant (kunobi-ninja/kache#326, #182)
+/// ## GC-vs-restore invariant
 ///
 /// This path holds neither the SQLite write lock nor a key lock, so in
 /// principle a concurrent GC could unlink a blob between the `exists()` check
@@ -5101,7 +5101,7 @@ fn materialize_cached_artifact_with_precomputed(
             // A link/clone keeps the blob's old mtime, so it must be
             // re-stamped to read as "written now" — through the same clock
             // ordinary file writes use; see `touch_mtime_write_clock` for
-            // the full invariant (kunobi-ninja/kache#677, #135). Not
+            // the full invariant. Not
             // stamping at all is wrong too: cargo re-runs build scripts in
             // a cleaned tree and its `StaleDependency` rule then finds our
             // old-mtime restored artifacts older than the fresh script
@@ -5122,7 +5122,7 @@ fn materialize_cached_artifact_with_precomputed(
     }
 
     // Byte-exactness is decided here, at the one site that knows what the
-    // restore actually did (kunobi-ninja/kache#540). A content transform
+    // restore actually did. A content transform
     // already means the bytes are kache's, not the blob's. External actions
     // are handed a real file and may rewrite it — macOS re-signs an
     // invalidated binary, the Linux and Windows impls do nothing — so instead
@@ -5217,8 +5217,7 @@ impl VerifiedLoadable {
 
 /// Restore cached artifacts to the target output paths.
 /// Return the first requested `--emit` kind not covered by the discovered
-/// output set, or `None` when every gated requested kind is present
-/// (kunobi-ninja/kache#325).
+/// output set, or `None` when every gated requested kind is present.
 ///
 /// Only kinds in [`crate::compiler::GATED_EMIT_KINDS`] are checked; an exotic
 /// emit kache can't map to a stored file is ignored so the gate never refuses on
@@ -6033,7 +6032,7 @@ fn record_input_prediction(
         .filter(|guard| guard.held())
         .map(|guard| guard.digest.clone());
     // A workspace or path unit gets a row another checkout of the workspace
-    // can use, when the guard was taken before rustc ran (kunobi-ninja/kache#1005).
+    // can use, when the guard was taken before rustc ran.
     let workspace = crate::cache_key::workspace_record(args, dep_info, tree.as_deref());
     // This checkout's rows, local and shared, carry the same guard.
     let guard = crate::cache_key::same_checkout_guard(args, dep_info, tree.clone());
@@ -6313,7 +6312,7 @@ fn compute_rustc_cache_key(
     if emitted {
         // Flag keyed inputs touched at/after this invocation started — their
         // content at hash time may differ from what rustc reads, so we'll look
-        // up but refuse to store (kunobi-ninja/kache#324).
+        // up but refuse to store.
         file_hasher.arm_too_new_guard(invocation_start_ns, 0);
     }
     // Workspace root for normalization: use the output-derived candidate only
@@ -6321,7 +6320,7 @@ fn compute_rustc_cache_key(
     // otherwise points at an unrelated parent; keying and rustc injection must
     // both fall back to cwd through `RustcArgs::path_normalization_root`.
     // Re-virtualize rust std sources to `/rustc/<hash>` so profilers resolve
-    // them (kunobi-ninja/kache#485). MUST match the injection-side normalizer in
+    // them. MUST match the injection-side normalizer in
     // `RustcCompiler::execute`, or the key would represent one remap rule set
     // and the binary another.
     let path_normalizer = crate::path_normalizer::PathNormalizer::from_invocation(
@@ -6505,8 +6504,7 @@ fn recompute_key_without_prediction(
     )
 }
 
-/// Tell the file-hash memo what these just-restored artifacts hash to
-/// (kunobi-ninja/kache#540).
+/// Tell the file-hash memo what these just-restored artifacts hash to.
 ///
 /// A restored `.rlib`/`.rmeta` is a compiler input for every downstream
 /// crate in the same build, and hashing it is how those crates' cache keys
@@ -6770,7 +6768,7 @@ fn restore_from_cache_with_memo_store(
         "extra_inputs declaration changed during cache lookup; refusing the stale hit"
     );
 
-    // Emit-coverage gate (kunobi-ninja/kache#325): a stored entry must contain
+    // Emit-coverage gate: a stored entry must contain
     // outputs covering every `--emit` kind this invocation requested. An entry
     // that doesn't — a partial store from a pre-gate / directory-scan producer,
     // or on-disk corruption — is evicted and surfaced as an error so the caller
@@ -6788,7 +6786,7 @@ fn restore_from_cache_with_memo_store(
     }
 
     // An entry stored before the miss path refused degraded compiles may hold
-    // an unstripped binary (kunobi-ninja/kache#1326). Its stored stderr says
+    // an unstripped binary. Its stored stderr says
     // so; evict it so the recompile runs with the current toolchain.
     if kache_format::reports_debug_info_tool_failure(&meta.stderr) {
         let _ = store.remove_entry(&meta.cache_key);
@@ -6876,7 +6874,7 @@ fn restore_from_cache_with_memo_store(
         args.invocation_env(),
     );
 
-    // Dep-info validation gate (kunobi-ninja/kache#330): a restored `.d`
+    // Dep-info validation gate: a restored `.d`
     // whose paths do not resolve for THIS consumer poisons cargo's
     // freshness check with MissingFile and the crate recompiles on every
     // subsequent build, forever — the recompile is served by the same
@@ -6991,13 +6989,13 @@ fn restore_from_cache_with_memo_store(
     remember_prestaged_executables(config, compiler, args, &output_dir, shared_loadable, meta);
 
     // Artifacts that came back as verbatim blob copies, each paired with the
-    // digest the entry already recorded for it (kunobi-ninja/kache#540).
+    // digest the entry already recorded for it.
     let mut exact_restores: Vec<(crate::cache_key::FileFingerprint, &str)> = Vec::new();
     let mut restored_paths: Vec<(String, PathBuf)> = Vec::with_capacity(meta.files.len());
 
     let trace_restore_artifacts = crate::phase_trace::phase("restore_artifacts");
     for cached_file in &meta.files {
-        // Defense-in-depth trust-boundary check (kunobi-ninja/kache#211):
+        // Defense-in-depth trust-boundary check:
         // `import_downloaded_entry` already rejects unsafe names, but a name that
         // is absolute or contains `..` would escape `--out-dir` on join
         // (`dir.join("/abs") == "/abs"`), overwriting files outside `target/`.
@@ -7213,8 +7211,7 @@ const UNCACHEABLE_REASON: &str = "uncacheable|";
 /// `{error:#}`: the alternate form walks the cause chain. Plain `{error}`
 /// prints only the outermost context, which is how the substrate bench's 60
 /// dep-info refusals stayed undiagnosable: the log said "dep-info pre-pass
-/// failed for src/lib.rs" and dropped rustc's own reason underneath it
-/// (kunobi-ninja/kache#431).
+/// failed for src/lib.rs" and dropped rustc's own reason underneath it.
 fn uncacheable_reason(error: &anyhow::Error) -> String {
     format!("{UNCACHEABLE_REASON}{error:#}")
 }
@@ -7793,14 +7790,14 @@ impl<'a> EventInputs<'a> {
     }
 
     /// Why `Store::put` failed, so the compile is recorded as the
-    /// *repeating* miss it is (kunobi-ninja/kache#629).
+    /// *repeating* miss it is.
     pub(crate) fn store_error(mut self, store_error: String) -> Self {
         self.store_error = store_error;
         self
     }
 
     /// Why an exact-key cache entry was rejected before the replacement
-    /// compile (kunobi-ninja/kache#655).
+    /// compile.
     fn lookup_rejection(mut self, lookup_rejection: String) -> Self {
         self.lookup_rejection = lookup_rejection;
         self
@@ -7979,7 +7976,7 @@ pub(crate) fn build_event_details(config: &Config, inputs: EventInputs<'_>) -> B
     refresh_session_marker(config, root, &session_id);
 
     // What this compile's key computations recorded for the event (empty for
-    // cc and for passthroughs that computed no key; kunobi-ninja/kache#131).
+    // cc and for passthroughs that computed no key).
     let key_env_deps = if config.explain_miss {
         recorded.env_deps
     } else {
@@ -8001,7 +7998,7 @@ pub(crate) fn build_event_details(config: &Config, inputs: EventInputs<'_>) -> B
         Default::default()
     };
     // Unit identities ride the same record and gate as the digests they
-    // explain (kunobi-ninja/kache#627): persisted only under `explain_miss`,
+    // explain: persisted only under `explain_miss`,
     // and only together with `key_externs` — a unit id with no digests to join is
     // dead weight on the wire.
     let recorded_extern_units = recorded.extern_units;
@@ -8111,7 +8108,7 @@ pub(crate) fn recorded_object_output(path: Option<std::path::PathBuf>) -> String
         .unwrap_or_default()
 }
 
-/// `[cache] explain_miss` (kunobi-ninja/kache#131): on a miss for a crate
+/// `[cache] explain_miss`: on a miss for a crate
 /// that previously HIT in this build tree, name the key input groups whose
 /// digests changed — turning "kache misses more than I expect" into "field X
 /// changed". Costs one event-log read per miss, which is why it's opt-in;
@@ -8247,7 +8244,7 @@ fn maybe_notice_unknown_layout(config: &Config, args: &RustcArgs, root: &str, no
     crate::notice::show(&format!(
         "[kache] Cargo is writing to a directory layout kache does not recognize ({}). \
          Builds still work, but build-script caching and cross-checkout reuse are reduced. \
-         Please report your `cargo -V` at https://github.com/kunobi-ninja/kache/issues",
+         Please report your `cargo -V` at https://github.com/joshuarli/kache/issues",
         out_dir.display()
     ));
     true
@@ -8276,7 +8273,7 @@ fn write_locked_marker(mut file: &std::fs::File, content: &str) {
 /// Returns `false` if the marker does not exist, contains a stale/corrupt
 /// timestamp, or is a symlink/non-regular file.
 /// Root-scoped session-marker path: `.build-sessions/<hash(root)>` under the
-/// runtime dir (kunobi-ninja/kache#583 P0.5).
+/// runtime dir ( P0.5).
 ///
 /// Scoping by build root (not one cache-global `.build-session`) stops
 /// parallel repositories sharing a cache dir from suppressing each other's

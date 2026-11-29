@@ -345,7 +345,7 @@ pub struct ReportMeta {
     /// The window in whole hours, rounded down (0 for a sub-hour window).
     /// Kept for consumers that predate `since_secs`.
     pub since_hours: u64,
-    /// The window in seconds (kunobi-ninja/kache#897). Authoritative.
+    /// The window in seconds. Authoritative.
     #[deser(default)]
     pub since_secs: u64,
     /// The window as requested: `15m`, `2h`, `24h`. Empty in reports written
@@ -393,8 +393,8 @@ pub struct ReportSummary {
     pub probes: usize,
     #[deser(default)]
     pub skipped: usize,
-    /// Compiles that ran and produced outputs kache then failed to store
-    /// (kunobi-ninja/kache#629). Still counted in `misses` — the compiler did
+    /// Compiles that ran and produced outputs kache then failed to store.
+    /// Still counted in `misses` — the compiler did
     /// run — but broken out because these are the misses that repeat on every
     /// build instead of warming up.
     #[deser(default)]
@@ -938,8 +938,8 @@ pub struct CrateDetail {
     /// asked for; the e2e harness asserts on it.
     #[deser(default)]
     pub prediction_mismatches: u32,
-    /// Why this compile's outputs were not cached, when `Store::put` failed
-    /// (kunobi-ninja/kache#629). Empty on every normal outcome; when set, this
+    /// Why this compile's outputs were not cached, when `Store::put` failed.
+    /// Empty on every normal outcome; when set, this
     /// row is a miss that will recur on every build until the cause is fixed.
     #[deser(default, skip_serializing_if = String::is_empty)]
     pub store_error: String,
@@ -2278,7 +2278,7 @@ fn generate_suggestions(
 ) -> Vec<String> {
     let mut suggestions = Vec::new();
 
-    // Compiles kache could not store (kunobi-ninja/kache#629). First, because
+    // Compiles kache could not store. First, because
     // it outranks every tuning hint below: an ordinary miss becomes a hit on the
     // next build, one of these misses forever. Named where possible — the
     // reasons are per-crate causes (a corrupt output, a full disk, store
@@ -3752,7 +3752,7 @@ pub fn format_github(report: &BuildReport) -> String {
 
     lines.push(String::new());
     lines.push(format!(
-        "*Posted by [kache-action](https://github.com/kunobi-ninja/kache-action) · kache v{} · last {}*",
+        "*Posted by kache v{} · last {}*",
         report.meta.kache_version,
         report.meta.window_label(),
     ));

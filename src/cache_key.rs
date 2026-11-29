@@ -115,11 +115,11 @@ pub(crate) mod link_read_set;
 /// (`key_version:` vs `cc_key_version:`) and disjoint field layouts, so
 /// their entries never collide regardless of this number — the version
 /// only controls *invalidation*. One constant, one bump.
-// v16 (kunobi-ninja/kache#324): length-prefix the free-text key fields (cfg,
+// v16: length-prefix the free-text key fields (cfg,
 // env-dep, codegen flag args) so a value containing the old `\n`/`=` delimiter
 // can't be confused with an adjacent field's boundary.
 //
-// v17 (kunobi-ninja/kache#399): the `--remap-path-prefix` SENTINEL SET is no
+// v17: the `--remap-path-prefix` SENTINEL SET is no
 // longer folded into the key — only the remap on/off choice (multi-prefix vs
 // none) is. The set's membership depended on which machine-local dirs existed
 // relative to the build, so it varied across machines and across relocations
@@ -130,7 +130,7 @@ pub(crate) mod link_read_set;
 // cross-machine key stability. Removing the per-sentinel fold changes the key
 // bytes for every crate, so bump to invalidate v16 entries cleanly.
 //
-// v18 (kunobi-ninja/kache#431): a build-script `cargo:rustc-env=VAR=<path under
+// v18: a build-script `cargo:rustc-env=VAR=<path under
 // OUT_DIR>` used purely as an `include!(env!("VAR"))` locator (e.g. typenum's
 // TYPENUM_BUILD_CONSTS → `$OUT_DIR/consts.rs`) is now path-normalized in the
 // key, like OUT_DIR itself. Previously only the literal var `OUT_DIR` (or a
@@ -139,7 +139,7 @@ pub(crate) mod link_read_set;
 // re-keyed per checkout, missing cross-clone. Normalizing it changes typenum's
 // (and any such crate's) key bytes, so bump to invalidate v17 entries cleanly.
 //
-// v19 (kunobi-ninja/kache#471): a `-l static=` GNU archive is now folded via a
+// v19: a `-l static=` GNU archive is now folded via a
 // build-path-PORTABLE member-content hash ([`crate::native_archive`]) instead of
 // a whole-file hash. The `cc` crate names archive members by a hash of the
 // absolute build path (`cafca65b…-quickjs.o` vs `4af22b2a…`) while the object
@@ -149,7 +149,7 @@ pub(crate) mod link_read_set;
 // v24 revises that identity definition and adds bounded BSD parsing. Either way
 // the static-lib key bytes changed here, so v19 invalidated v18 entries cleanly.
 //
-// v20 (kunobi-ninja/kache#480 follow-up): coverage builds now fold the raw local
+// v20: coverage builds now fold the raw local
 // path identity into the key, like the `KACHE_RUSTC_PATH_NORMALIZE=0` opt-out
 // already did. Coverage skips `--remap-path-prefix` (llvm-cov / tarpaulin need
 // real paths in the profraw), so it bakes machine-local paths into DWARF while
@@ -159,7 +159,7 @@ pub(crate) mod link_read_set;
 // coverage (not just the opt-out) changes coverage key bytes, so bump to
 // invalidate v19 coverage entries cleanly.
 //
-// v21 (kunobi-ninja/kache#485): remap-path-prefix TARGETS changed from
+// v21: remap-path-prefix TARGETS changed from
 // angle-bracket sentinels (`<WORKSPACE>`, `<CARGO_HOME>`, `<CC_ROOT>`, …) to
 // resolvable absolute paths (`/proc/self/cwd` on Linux, `/rustc/<hash>`,
 // `/kache/*`) so samply / the Firefox Profiler and debuggers can resolve cached
@@ -171,7 +171,7 @@ pub(crate) mod link_read_set;
 // strings ARE hashed, so a single bump covers both and prevents new builds from
 // being served old-sentinel artifacts. Bump to invalidate v20 entries cleanly.
 //
-// v22 (kunobi-ninja/kache#521): target_dir and workspace_root derivation for
+// v22: target_dir and workspace_root derivation for
 // cross-compilation. Stripping the target triple from target_dir() when cross-compiling
 // alters the path remapping prefix and dep-info rewriting anchor. Bumping the key version
 // invalidates v21 cross-compiled cache entries cleanly.
@@ -180,7 +180,7 @@ pub(crate) mod link_read_set;
 // every existing version, while their expanded effective arguments key exactly
 // like the equivalent inline argv and leave ordinary invocation keys unchanged.
 //
-// v23 (kunobi-ninja/kache#330): env-dep values under the build's own OUT_DIR
+// v23: env-dep values under the build's own OUT_DIR
 // (the literal OUT_DIR and typenum-style locator vars) now normalize to an
 // `<OUT_DIR:{unit-dir}>`-relative sentinel instead of running through the
 // generic prefix rules. The generic rules kept per-location components inside
@@ -192,7 +192,7 @@ pub(crate) mod link_read_set;
 // differing only by unit hash must not collide. Bump so v22 entries with the
 // old spelling invalidate cleanly.
 //
-// v24 (kunobi-ninja/kache#691): BSD / Darwin archives gain a bounded structural
+// v24: BSD / Darwin archives gain a bounded structural
 // parser, while both GNU and BSD digests now retain exact effective member
 // names and timestamps. rustc preserves member names when bundling archives
 // into rlibs, and linkers can observe `archive-path(member)`, so ignoring `cc`'s
@@ -202,7 +202,7 @@ pub(crate) mod link_read_set;
 // the container. This intentionally gives up #471/#691 cross-clone reuse when
 // member names differ, preferring false misses over false hits.
 //
-// v25 (kunobi-ninja/kache#730): the Windows dep-info rewrite (#733) is escape-
+// v25: the Windows dep-info rewrite (#733) is escape-
 // aware per line, but the entries the OLD rewrite already stored under v24 stay
 // reachable, and they are not merely stale — they are build-breakers. The old
 // whole-content `Relativize` could split an escaped `\\` pair while anchoring,
@@ -215,14 +215,14 @@ pub(crate) mod link_read_set;
 // only a bump makes them unreachable. Cost is one cold rebuild, which v0.13.0
 // users (key v22) already pay crossing to this release regardless.
 //
-// v26 (kunobi-ninja/kache#760): source identity now folds each normalized path
+// v26: source identity now folds each normalized path
 // together with its content hash. v25 retained only the sorted multiset of
 // contents, so swapping two module bodies (or renaming an include_dir asset)
 // could preserve the key while changing the compiled program. The same bump
 // also makes old dep-info blobs that retain donor-worktree absolute paths
 // unreachable; v26 stores separate target/cwd sentinels and re-roots both.
 //
-// v27 (kunobi-ninja/kache#808): generated dep-info sources beneath an
+// v27: generated dep-info sources beneath an
 // in-workspace Cargo target now belong to the effective target before the
 // higher-ranked workspace source root. v26 could store
 // `__kache_workspace__/target_1/.../OUT_DIR/private.rs`; another concurrent
@@ -405,8 +405,7 @@ pub(crate) fn apply_key_salt(base: String, salt: Option<&str>, label: &str) -> S
     }
 }
 
-/// Fold user-declared environment variables into an already-computed key
-/// (kunobi-ninja/kache#635).
+/// Fold user-declared environment variables into an already-computed key.
 ///
 /// rustc records an env var in dep-info only when the crate reads it through
 /// `env!`/`option_env!`. A **proc macro** that branches on `std::env::var`
@@ -649,8 +648,7 @@ pub(crate) fn fold_labeled(base: String, label: &str, value: &str) -> String {
 /// Fold `label` followed by a length-prefixed `value` into the cache-key hasher.
 /// The length prefix removes field-boundary ambiguity: a free-text value that
 /// contains the old `\n`/`=` delimiter (build-script cfgs, env-dep values,
-/// codegen flag arguments) can no longer be confused with an adjacent field
-/// (kunobi-ninja/kache#324).
+/// codegen flag arguments) can no longer be confused with an adjacent field.
 fn fold_field<H: KeyFold>(hasher: &mut H, label: &[u8], value: &[u8]) {
     hasher.update(label);
     hasher.update(&(value.len() as u64).to_le_bytes());
@@ -682,7 +680,7 @@ impl KeyFold for GroupedHasher {
 pub(crate) const KEY_FIELD_HEX: usize = 16;
 
 /// A blake3 hasher that TEES every update into the current key-field group's
-/// sub-hasher alongside the main key hasher (kunobi-ninja/kache#131). The
+/// sub-hasher alongside the main key hasher. The
 /// main digest is byte-for-byte what a plain `blake3::Hasher` fed the same
 /// update sequence produces — grouping cannot change the cache key by
 /// construction (`grouped_hasher_main_digest_matches_plain_blake3` pins it).
@@ -739,13 +737,13 @@ impl GroupedHasher {
 /// `false` and is filled only on the paths that produce it.
 #[derive(Debug, Default)]
 pub struct KeyOutputs {
-    /// Per-group digests of the key, for the event log and `explain_miss`
-    /// (kunobi-ninja/kache#131). Set only once the whole key was hashed.
+    /// Per-group digests of the key, for the event log and `explain_miss`.
+    /// Set only once the whole key was hashed.
     pub fields: Option<FxHashMap<String, String>>,
     /// Hashes of normalized compiler-reported environment values, keyed by
     /// variable name. Values are never written to the event log.
     pub env_deps: Option<FxHashMap<String, String>>,
-    /// Per-extern artifact digests (kunobi-ninja/kache#609).
+    /// Per-extern artifact digests.
     ///
     /// The `externs` group digest says only THAT some dependency's artifact
     /// changed. In an `extern:` cascade — one native `-sys` crate's `.a`
@@ -760,7 +758,7 @@ pub struct KeyOutputs {
     /// when the map is empty (a crate with no dependencies).
     pub externs: Option<FxHashMap<String, String>>,
     /// Producing-unit identity per extern, teed off the same loop that fills
-    /// [`KeyOutputs::externs`] and set with it (kunobi-ninja/kache#627).
+    /// [`KeyOutputs::externs`] and set with it.
     ///
     /// Keyed by the name the CONSUMER used, which under Cargo's
     /// `package = "..."` renaming is an alias (`foo_old` for a crate whose own
@@ -2404,7 +2402,7 @@ pub(crate) fn registry_src_of(
     registry_src_root(Path::new(env_var_in(vars, "CARGO_MANIFEST_DIR")?)).map(Path::to_path_buf)
 }
 
-/// The fourth lookup, for a workspace or path unit (kunobi-ninja/kache#1005):
+/// The fourth lookup, for a workspace or path unit:
 /// a record made in another checkout of the same workspace, with its sources
 /// written relative to the workspace root and `OUT_DIR`.
 ///
@@ -2882,7 +2880,7 @@ fn discovery_flight_identity(args: &RustcArgs, file_hasher: &FileHasher<'_>) -> 
 /// fabricate a crate-root-only `DepInfo` and key off it: that under-specifies
 /// the inputs, so a later build whose transitive sources (`#[path]`,
 /// `include_str!`, generated files) changed would produce the same key and
-/// restore a stale artifact (kunobi-ninja/kache#323). Propagate the error so
+/// restore a stale artifact. Propagate the error so
 /// the wrapper passes through to the real compiler and never stores under an
 /// incomplete input set.
 ///
@@ -2943,7 +2941,7 @@ fn resolve_key_inputs(
                         log::warn!(
                             "[key:{}] input prediction disagreed with the dep-info pass; \
                              using the pass. Please report this with the crate and its \
-                             dependencies (kunobi-ninja/kache).",
+                             dependencies.",
                             crate_name
                         );
                         crate::opcounts::record_prediction_mismatch();
@@ -3070,7 +3068,7 @@ fn compute_key_into(
     let _trace = crate::phase_trace::phase("key");
     let invocation = &file_hasher.invocation_env;
     // Grouped: the main digest is identical to a plain hasher's; the group
-    // tee powers `explain_miss` (kunobi-ninja/kache#131).
+    // tee powers `explain_miss`.
     let mut hasher = GroupedHasher::new("compiler");
     let crate_name = args.crate_name.as_deref().unwrap_or("unknown");
 
@@ -3396,8 +3394,7 @@ fn compute_key_into(
     // wrapper's `explain_miss` gate.
     let mut extern_digests = rustc_hash::FxHashMap::default();
     // Producing-unit ids, from the artifact filename rather than the extern
-    // name, so a renamed or duplicated dependency still joins to its producer
-    // (kunobi-ninja/kache#627).
+    // name, so a renamed or duplicated dependency still joins to its producer.
     let mut extern_units = rustc_hash::FxHashMap::default();
     for ext in &externs {
         if let Some(path) = &ext.path {
@@ -3717,7 +3714,7 @@ fn compute_key_into(
         log::trace!("[key:{}] frontend_jobs:{}", crate_name, jobs);
     }
 
-    // Residual argv tokens (kunobi-ninja/kache#324): flags kache does not model
+    // Residual argv tokens: flags kache does not model
     // explicitly still reach rustc and can affect codegen (for example a
     // future flag), yet were previously invisible to the key — the `_ => {}`
     // catch-all in `args.rs` dropped them. Fold the NORMALIZED, sorted residual
@@ -3741,7 +3738,7 @@ fn compute_key_into(
             log::trace!("[key:{}] residual_arg:{}", crate_name, tok);
         }
         // Surface unmodeled ("exotic") rustc flags so it is visible which ones
-        // appear in real builds (kunobi-ninja/kache#183). They are already folded
+        // appear in real builds. They are already folded
         // into the key above, so they cannot cause a false hit; this is a prompt
         // to model them explicitly for precise keying (or to report them). Raw
         // tokens (not the path-normalized form) so they match what was passed.
@@ -3839,7 +3836,7 @@ fn compute_key_into(
     // A native Linux linked artifact also depends on the host libc ABI. The
     // rustc host triple does not include the libc version, so two machines with
     // the same rustc/linker versions could otherwise share an incompatible
-    // bin/dylib through a remote cache (kunobi-ninja/kache#127). Cross targets
+    // bin/dylib through a remote cache. Cross targets
     // deliberately skip this HOST signal: their libc comes from the target
     // sysroot/toolchain, and poisoning those keys with the build host would
     // only destroy valid cross-machine hits without identifying that sysroot.
@@ -3905,7 +3902,7 @@ fn compute_key_into(
     // coverage instrumentation (tarpaulin / llvm-cov need original
     // paths in profraw to map coverage back to source) or when the user
     // opts out via `KACHE_RUSTC_PATH_NORMALIZE=0` (local profiler /
-    // debugger source lookup needs real paths, kunobi-ninja/kache#480).
+    // debugger source lookup needs real paths).
     // Since this produces different binaries, the key must reflect the
     // choice — the opt-out namespace hashes `remap:none`, so a build with
     // remapping disabled never collides with a default remapped artifact.
@@ -3928,8 +3925,7 @@ fn compute_key_into(
         // inputs are still normalized and source is hashed by content), so
         // without this fold two different checkouts compute the same `remap:none`
         // key and a shared cache would serve one checkout's real-path artifact to
-        // another (kunobi-ninja/kache#480 for the opt-out; the same hazard for
-        // coverage). Fold the raw local prefixes that would have been remapped so
+        // another, both for the opt-out and for coverage. Fold the raw local prefixes that would have been remapped so
         // the key is path-local, matching the cc `KACHE_CC_PATH_NORMALIZE=0`
         // "keys become path-literal" contract.
         fold_unremapped_path_identity(&mut hasher, args, path_normalizer, env);
@@ -3945,7 +3941,7 @@ fn compute_key_into(
         // varied across machines and — when the build tree sat INSIDE one of
         // those dirs — across relocations: an out-of-tree build under the
         // system tempdir dropped the <TMPDIR> rule via the prefix de-dupe,
-        // diverging the key and missing on relocate (kunobi-ninja/kache#399).
+        // diverging the key and missing on relocate.
         // The set is also redundant: any path that actually reaches the
         // compile is already keyed through its normalized env-dep / source /
         // link field (rewritten to these same sentinels), and
@@ -3991,7 +3987,7 @@ fn complete_key(env: &KeyEnv, key: String) -> Result<String> {
 /// `OUT_DIR`). Without this fold the rest of `compute_cache_key` normalizes
 /// those path inputs to sentinels and hashes source by normalized path/content,
 /// `remap:none` key path-independent and letting a shared cache hand one
-/// checkout's real-path artifact to another (kunobi-ninja/kache#480 for the
+/// checkout's real-path artifact to another ( for the
 /// opt-out; the same hazard for coverage).
 ///
 /// The discriminator set is the normalizer's OWN [`PathNormalizer::raw_prefixes`]
@@ -4006,7 +4002,7 @@ fn complete_key(env: &KeyEnv, key: String) -> Result<String> {
 /// the key either, so it already reaches the key raw via its dep-info field — no
 /// separate handling needed here.
 ///
-/// trybuild is the exception (kunobi-ninja/kache#1190). It skips remapping so
+/// trybuild is the exception. It skips remapping so
 /// its diagnostics still match the snapshots, and every crate it builds,
 /// including registry dependencies, takes that path. A registry rmeta records
 /// the package directory and the source file, not `--out-dir`. Folding the
@@ -5412,7 +5408,7 @@ fn static_lib_spec(spec: &str) -> StaticLibSpec<'_> {
 
 /// The normalized key value for a path-only env dep: the `<OUT_DIR:unit>`
 /// sentinel form when the value lives under the build's own OUT_DIR
-/// (kunobi-ninja/kache#330 — the unit-hash component stays observable), else
+/// (the unit-hash component stays observable), else
 /// the generic prefix-rule normalization.
 fn sentinelized_env_dep_value(
     paths: &EnvDepPaths<'_>,
@@ -5451,8 +5447,8 @@ fn normalize_env_dep_value_with_hasher(
             decision: EnvDepNormalizationDecision::AliasedOutDir,
         };
     }
-    // Resolve the value to the SAME canonical form the rule prefixes use
-    // (kunobi-ninja/kache#399). An out-of-tree `OUT_DIR` can arrive with
+    // Resolve the value to the SAME canonical form the rule prefixes use.
+    // An out-of-tree `OUT_DIR` can arrive with
     // an unresolved `..`. The PathNormalizer rules are `canonicalize()`d (symlinks + `..` resolved, `\\?\` stripped, OS-native
     // separators), and `normalize` is a byte-literal substring replace — so
     // the raw value matches no rule and the build location stays in the key,
@@ -5511,7 +5507,7 @@ fn normalize_env_dep_value_with_hasher(
     );
     if decision == EnvDepNormalizationDecision::NormalizedPathOnly {
         // A value under the build's own OUT_DIR normalizes relative to
-        // OUT_DIR itself (kunobi-ninja/kache#330): the generic prefix rules
+        // OUT_DIR itself: the generic prefix rules
         // keep per-LOCATION path components inside the sentinel'd value
         // (see `out_dir_relative_suffix`), diverging keys across build
         // locations, while the include'd CONTENT the locator points at is
@@ -5618,7 +5614,7 @@ fn env_dep_path_only_decision(
     // so an allowlisted var is still kept absolute when it is baked as a value
     // rather than used to locate a source file.
     //
-    // Third built-in case (kunobi-ninja/kache#431): a build script can set
+    // Third built-in case: a build script can set
     // `cargo:rustc-env=VAR=<absolute path under OUT_DIR>` and the crate then does
     // `include!(env!("VAR"))` — e.g. typenum's TYPENUM_BUILD_CONSTS points at
     // `$OUT_DIR/consts.rs`. Such a var is functionally identical to OUT_DIR: its
@@ -5686,7 +5682,7 @@ fn out_dir_unit(out_dir: Option<&OsStr>) -> String {
 }
 
 /// An env-dep value and its canonical path, resolved at most once however
-/// many checks read it (kunobi-ninja/kache#560).
+/// many checks read it.
 struct EnvDepValue<'a> {
     raw: &'a str,
     canonical: OnceCell<Option<PathBuf>>,
@@ -5713,7 +5709,7 @@ impl<'a> EnvDepValue<'a> {
 }
 
 /// The paths env-dep values are compared against, resolved once per key
-/// computation rather than once per env dep (kunobi-ninja/kache#560).
+/// computation rather than once per env dep.
 ///
 /// `out_dir` is the invocation's `OUT_DIR`, passed in rather than read from
 /// the process environment. Both probes resolve on first use, so a unit
@@ -5758,7 +5754,7 @@ impl<'a> EnvDepPaths<'a> {
     /// `OUT_DIR`. A build-script `cargo:rustc-env` var whose value points
     /// here (typenum's `TYPENUM_BUILD_CONSTS` → `$OUT_DIR/consts.rs`) is
     /// build-generated and ephemeral, so it shares OUT_DIR's safety for key
-    /// path-normalization (kunobi-ninja/kache#431).
+    /// path-normalization.
     ///
     /// False when `OUT_DIR` is unset (the crate has no build script, so no
     /// such var exists) or the value is not under it. In particular
@@ -5771,7 +5767,7 @@ impl<'a> EnvDepPaths<'a> {
 /// The value's path relative to the build's own `OUT_DIR`, when it lives
 /// under it (`Some("")` for `OUT_DIR` itself). Both arguments are in
 /// [`path_probe`] form. This is the anchor for the
-/// `<OUT_DIR>` sentinel (kunobi-ninja/kache#330): an OUT_DIR-locator value
+/// `<OUT_DIR>` sentinel: an OUT_DIR-locator value
 /// must normalize relative to OUT_DIR, not through the generic prefix rules
 /// — an out-of-workspace `CARGO_TARGET_DIR` makes the derived workspace
 /// root the target dir's PARENT, so the generic `<WORKSPACE>` rule matches
@@ -5792,7 +5788,7 @@ fn out_dir_relative_suffix(value_probe: &Path, out_probe: &Path) -> Option<Strin
 /// crates that also bake the env value into the compiled artifact.
 ///
 /// Background and contract: see the OUT_DIR comment in
-/// [`compute_cache_key`] and issue kunobi-ninja/kache#75.
+/// [`compute_cache_key`] and .
 ///
 /// Both arguments are in [`path_probe`] form.
 fn path_is_only_used_for_includes(value_probe: &Path, source_probes: &[PathBuf]) -> bool {
@@ -6724,7 +6720,7 @@ fn same_tree_guard(tree: Option<String>, workspace_unit: bool, covered: bool) ->
 }
 
 /// A workspace unit's record for another checkout and the identity to file it
-/// under (kunobi-ninja/kache#1005), or `None` when the unit or its closure is
+/// under, or `None` when the unit or its closure is
 /// not relocatable, or the guard does not see every file the closure names
 /// ([`guard_covers`]). `tree` is the workspace guard taken before rustc ran.
 pub(crate) fn workspace_record(
@@ -7109,8 +7105,8 @@ pub(crate) struct PredictionIdentityParts<'a> {
 ///
 /// Named rather than wholesale, because the cc preprocessor memo spent a year
 /// never hitting once for exactly this mistake: it folded the whole
-/// environment, so `_`, `PWD` and the jobserver fds made every key unique
-/// (kunobi-ninja/kache#927). Only variables that change what rustc reads
+/// environment, so `_`, `PWD` and the jobserver fds made every key unique.
+/// Only variables that change what rustc reads
 /// belong here.
 const PREDICTION_ENV: &[&str] = &[
     "RUSTFLAGS",
@@ -7253,7 +7249,7 @@ impl Drop for FileHasher<'_> {
     }
 }
 
-/// Optional "too-new input" guard (kunobi-ninja/kache#324). When armed, any
+/// Optional "too-new input" guard. When armed, any
 /// hashed input whose stamp shows a write at or after `margin_ns` before the
 /// build's start ([`stamp_written_since`]) is flagged: its content at hash
 /// time may differ from what the compiler reads, so the wrapper treats the
@@ -7564,7 +7560,7 @@ impl<'db> FileHasher<'db> {
         self.use_input_predictions && self.cache.is_some()
     }
 
-    /// Arm the too-new-input guard (kunobi-ninja/kache#324): flag any subsequently
+    /// Arm the too-new-input guard: flag any subsequently
     /// hashed input whose stamp shows a write at or after `margin_ns` before
     /// `invocation_start_ns` (the build's start, read from [`stamp_clock_ns`]),
     /// allowing for coarse file clocks ([`stamp_written_since`]). A `start` of
@@ -7740,7 +7736,7 @@ impl<'db> FileHasher<'db> {
     /// Best-effort: a record is an optimisation, so a database that will not
     /// take it costs a future pre-pass and nothing else. Never called with a
     /// closure the pre-pass failed to produce — that is the one input set
-    /// that must not be remembered (kunobi-ninja/kache#323).
+    /// that must not be remembered.
     pub(crate) fn record_input_prediction(
         &self,
         identity: &str,
@@ -8931,7 +8927,7 @@ fn is_extra_filename_option(value: &str) -> bool {
 ///   plus junk ("option `-o` has no space between flag name and value"). A
 ///   leftover joins the pre-pass's own `-o` and rustc rejects the pair with
 ///   "Option 'o' given more than once", exit 1 — a permanent passthrough for
-///   every invocation using that spelling (kunobi-ninja/kache#896). The value
+///   every invocation using that spelling. The value
 ///   is inline, so unlike bare `-o` no following argument is consumed, and
 ///   the match is case-sensitive: `-O` (opt-level) is kept.
 /// - `-C extra-filename`, which names output artifacts the pre-pass never
@@ -8939,7 +8935,7 @@ fn is_extra_filename_option(value: &str) -> bool {
 ///   whenever both are present, and because that warning is emitted while the
 ///   session is built it lands *first* on stderr — ahead of any real
 ///   diagnostic. That made a failing pre-pass look like the flag combination
-///   was the cause (kunobi-ninja/kache#896). `--out-dir` is the only other flag
+///   was the cause. `--out-dir` is the only other flag
 ///   rustc reports as ignored due to `-o`, and it is already dropped here.
 /// - the source file, re-added as the leading positional argument.
 /// - `-C incremental`, via the same canonical filter the real compilation path
@@ -9002,7 +8998,7 @@ fn closure_shaping_args(source_file: &Path, rustc_args: &[String]) -> Vec<String
 /// rustc writes diagnostics in the order it produces them, so session-level
 /// warnings precede the error that actually aborted the run. Reporting
 /// `stderr.lines().next()` therefore blames whichever warning happened to come
-/// first: in kunobi-ninja/kache#896 the stated reason a pre-pass exited 1 was
+/// first: the stated reason a pre-pass exited 1 was
 /// "ignoring -C extra-filename flag due to -o flag", a warning that on every
 /// rustc from 1.97 to 1.98 leaves the exit status at 0. The real error was
 /// never printed, and the crate stayed a passthrough with no way to diagnose
@@ -9056,7 +9052,7 @@ fn is_panic_header(line: &str) -> bool {
 /// Returns `Err` on any failure (rustc non-zero exit, missing/unreadable dep
 /// file, etc.). The caller MUST treat that as non-cacheable: `compute_cache_key`
 /// propagates the error so the wrapper passes through to the real compiler and
-/// never stores an entry keyed off an incomplete input set (kunobi-ninja/kache#323).
+/// never stores an entry keyed off an incomplete input set.
 #[cfg(test)]
 pub fn run_dep_info_pass(
     rustc: &Path,
@@ -9130,7 +9126,7 @@ pub(crate) fn run_dep_info_pass_for(
         let stderr = String::from_utf8_lossy(&output.stderr);
         // Do NOT fall back to a crate-root-only DepInfo: that under-specifies the
         // input set, so a later build whose transitive sources changed would hit
-        // this key and restore a stale artifact (kunobi-ninja/kache#323). Fail
+        // this key and restore a stale artifact. Fail
         // instead — the caller treats the invocation as non-cacheable and passes
         // through to the real compiler (which, for a genuinely broken crate, also
         // fails, so no real hit was being served anyway).

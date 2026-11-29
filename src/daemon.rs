@@ -128,12 +128,12 @@ struct DaemonCoordGuard {
 
 /// Platform adapter for shared, inode-checked socket cleanup.
 struct SocketCleanupGuard {
-    _guard: kunobi_daemon::local::unix_socket::SocketGuard,
+    _guard: kache_daemon::local::unix_socket::SocketGuard,
 }
 impl SocketCleanupGuard {
     fn new(path: &Path) -> std::io::Result<Self> {
         Ok(Self {
-            _guard: kunobi_daemon::local::unix_socket::SocketGuard::capture(path)?,
+            _guard: kache_daemon::local::unix_socket::SocketGuard::capture(path)?,
         })
     }
 }
@@ -151,7 +151,7 @@ impl Drop for DaemonCoordGuard {
                 state.pid == std::process::id() && state.build_epoch == build_epoch()
             })
         {
-            let _ = kunobi_daemon::RecordSlot::new(&self.path).remove_if_matches(&bytes);
+            let _ = kache_daemon::RecordSlot::new(&self.path).remove_if_matches(&bytes);
         }
     }
 }
@@ -164,7 +164,7 @@ fn write_json_atomically<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    kunobi_daemon::RecordSlot::new(path).replace(&deser_json::to_string(value).map(String::into_bytes)?)?;
+    kache_daemon::RecordSlot::new(path).replace(&deser_json::to_string(value).map(String::into_bytes)?)?;
     Ok(())
 }
 
@@ -179,7 +179,7 @@ fn read_daemon_state(socket_path: &Path) -> Option<DaemonCoordState> {
 ///
 /// Read-only and instant: it inspects the coordinator state file rather than the
 /// socket, which is what makes it usable from `doctor` during the window where a
-/// stats request would only report "not reachable" (kunobi-ninja/kache#720).
+/// stats request would only report "not reachable".
 ///
 /// A coordinator file outlives an unclean exit, so its mere existence proves
 /// nothing, and neither does its PID: PIDs are recycled, and a fresh record whose
@@ -319,8 +319,8 @@ pub(crate) fn client_version_is_newer(client: &str, daemon: &str) -> bool {
 /// Whether `pid` may still be running (see [`alive_from_state`]).
 pub(crate) fn process_is_alive(pid: u32) -> bool {
     alive_from_state(pid, || {
-        kunobi_daemon::local::process_state(
-            kunobi_daemon::ProcessId::new(pid).expect("alive_from_state rejects PID zero"),
+        kache_daemon::local::process_state(
+            kache_daemon::ProcessId::new(pid).expect("alive_from_state rejects PID zero"),
         )
     })
 }
@@ -331,8 +331,8 @@ pub(crate) fn process_is_alive(pid: u32) -> bool {
 /// is the safe error. PIDs 0 and 1 and values past `i32::MAX` never name a
 /// daemon (the first is the kernel's, the second init's, the last read as
 /// broadcasts), so a corrupt record naming one is not waited on.
-fn alive_from_state(pid: u32, state: impl FnOnce() -> kunobi_daemon::local::ProcessState) -> bool {
-    use kunobi_daemon::local::ProcessState;
+fn alive_from_state(pid: u32, state: impl FnOnce() -> kache_daemon::local::ProcessState) -> bool {
+    use kache_daemon::local::ProcessState;
     if pid <= 1 || i32::try_from(pid).is_err() {
         return false;
     }
@@ -341,7 +341,7 @@ fn alive_from_state(pid: u32, state: impl FnOnce() -> kunobi_daemon::local::Proc
 
 fn wait_for_run_lock_release(socket_path: &Path, timeout: Duration) -> Result<bool> {
     Ok(
-        kunobi_daemon::readiness::wait_until(Instant::now() + timeout, |_| {
+        kache_daemon::readiness::wait_until(Instant::now() + timeout, |_| {
             daemon_run_lock_is_held(socket_path).map(|held| (!held).then_some(()))
         })?
         .is_some(),
@@ -526,7 +526,7 @@ pub(crate) struct Daemon {
     pub(crate) compiler_stores: Arc<crate::wrapper::store_handles::Pool>,
     /// Finished cc compiles handed off by wrappers, waiting to be stored.
     publish_queue: crate::daemon_publish::PublishQueue,
-    /// In-flight miss compiles keyed by child PID (kunobi-ninja/kache#131).
+    /// In-flight miss compiles keyed by child PID.
     /// Upserted by CompileStarted, removed by CompileFinished, and pruned by
     /// liveness/age on both read (stats) and write (register) paths — a
     /// crashed wrapper must not leave a ghost entry forever.
@@ -534,7 +534,7 @@ pub(crate) struct Daemon {
     version: String,
     /// What this daemon actually loaded, reported in every stats response so
     /// daemon-backed CLI reads can render the daemon's view and name a
-    /// CLI/daemon config divergence (kunobi-ninja/kache#689).
+    /// CLI/daemon config divergence.
     effective_config: EffectiveConfig,
     file_hash_cache: Arc<Mutex<HashMap<FileHashCacheKey, String>>>,
     /// When the last build request arrived. Index compaction waits for a
@@ -694,7 +694,7 @@ impl Daemon {
         })
     }
 
-    /// Upsert an in-flight compile (kunobi-ninja/kache#131). Sync and tiny —
+    /// Upsert an in-flight compile. Sync and tiny —
     /// no offload needed. Prunes on the way in so the map can't accumulate
     /// ghosts even if nobody ever asks for stats.
     pub fn handle_compile_started(&self, req: CompileStartedRequest) -> Response {        if let Ok(mut map) = self.in_flight_compiles.lock() {
@@ -1125,7 +1125,7 @@ impl Daemon {
     }
 
     /// Sweep the main store, then each `[cache.volumes]` shard with its own
-    /// budget (kunobi-ninja/kache#974). The report describes the main store.
+    /// budget. The report describes the main store.
     /// Each store's `gc.lock` is its own: a shard another GC holds is skipped,
     /// and a busy main store does not stop the shards from being swept.
     fn run_gc(&self, policy: GcPolicy, driver: GcDriver) -> Result<GcRunReport> {
@@ -1146,7 +1146,7 @@ impl Daemon {
     ) -> Result<GcRunReport> {
         let start = Instant::now();
         let mode = policy.mode();
-        // Cross-process GC mutual exclusion (kunobi-ninja/kache#326): if another
+        // Cross-process GC mutual exclusion: if another
         // GC driver holds gc.lock, automatic sweeps skip. Requested sweeps
         // wait so a startup sweep cannot discard the requested age policy.
         // GC may scan and remove thousands of entries. Use its own connection
@@ -1452,7 +1452,7 @@ impl Daemon {
 pub fn run_server(
     config: &Config,
     provenance: &crate::config::ConfigFileProvenance,
-    readiness: Option<kunobi_daemon::readiness::channel::Notifier>,
+    readiness: Option<kache_daemon::readiness::channel::Notifier>,
 ) -> Result<()> {
     // Acquire an exclusive file lock to guarantee only one daemon process runs
     // at a time.  We use a dedicated "daemon.run.lock" (separate from the
@@ -1466,7 +1466,7 @@ pub fn run_server(
     std::fs::create_dir_all(socket_path.parent().unwrap())?;
 
     let Some(_lock) =
-        kunobi_daemon::ProcessLock::try_acquire(&lock_path).context("acquiring daemon run lock")?
+        kache_daemon::ProcessLock::try_acquire(&lock_path).context("acquiring daemon run lock")?
     else {
         log::info!("another daemon holds the run lock, exiting");
         return Ok(());
@@ -1538,7 +1538,7 @@ fn server_main(
     config: &Config,
     provenance: &crate::config::ConfigFileProvenance,
     mut coord: DaemonCoordFile,
-    readiness: Option<kunobi_daemon::readiness::channel::Notifier>,
+    readiness: Option<kache_daemon::readiness::channel::Notifier>,
     capacity: DaemonCapacity,
 ) -> Result<()> {
     let socket_path = config.socket_path();
@@ -1555,7 +1555,7 @@ fn server_main(
 
     let lifecycle = Arc::new(Lifecycle::default());
     let mut control = lifecycle_control::serve(config, Arc::clone(&lifecycle))?;
-    coord.control_version = Some(kunobi_daemon::wire::VERSION);
+    coord.control_version = Some(kache_daemon::wire::VERSION);
     coord.write_phase(DaemonPhase::Starting)?;
 
     let daemon = Arc::new(Daemon::new_with_provenance(
@@ -1575,7 +1575,7 @@ fn server_main(
     // The daemon is the longest-lived writer of the WAL index, so a cache dir on
     // a network or guest-visible mount is worth flagging here too — its log is
     // where a user looks after the fact, and a daemonised setup may never show a
-    // wrapper's stderr (kunobi-ninja/kache#415). Log-only: the wrapper owns the
+    // wrapper's stderr. Log-only: the wrapper owns the
     // stderr advisory and its once-per-session dedup.
     match crate::cache_fs::classify(&crate::cache_fs::probe(&config.cache_dir)) {
         crate::cache_fs::CacheFsVerdict::NotLocal { name } => log::warn!(
@@ -2413,7 +2413,7 @@ pub fn send_prestage(config: &Config, target_dir: &Path) {
 const IN_FLIGHT_MAX_AGE_MS: u64 = 6 * 60 * 60 * 1000;
 
 /// Drop registry entries whose process is gone or whose age is absurd. Called
-/// on both the register and snapshot paths (kunobi-ninja/kache#131) — a
+/// on both the register and snapshot paths — a
 /// wrapper killed by OOM or ^C never sends CompileFinished.
 fn prune_in_flight(map: &mut HashMap<u32, CompileStartedRequest>) {
     let now = unix_time_ms();
@@ -2437,7 +2437,7 @@ fn pid_alive(pid: u32) -> bool {
     rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
-/// Register an in-flight compile (kunobi-ninja/kache#131). Fire-and-forget
+/// Register an in-flight compile. Fire-and-forget
 /// from the wrapper's heartbeat monitor thread. Never auto-starts the daemon —
 /// observability is not worth a daemon spawn — and never fails the build.
 /// Takes the socket path rather than `&Config` so the monitor thread's context
@@ -2648,7 +2648,7 @@ pub fn send_shutdown_request(config: &Config) -> Result<()> {
 
 fn request_shutdown(config: &Config) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(5);
-    if lifecycle_control::request(config, kunobi_daemon::wire::operation::DRAIN, deadline)?
+    if lifecycle_control::request(config, kache_daemon::wire::operation::DRAIN, deadline)?
         .is_none()
     {
         let response =
@@ -2821,7 +2821,7 @@ fn daemon_run_lock_path(socket_path: &Path) -> PathBuf {
 }
 
 fn daemon_run_lock_is_held(socket_path: &Path) -> Result<bool> {
-    kunobi_daemon::ProcessLock::is_held(daemon_run_lock_path(socket_path))
+    kache_daemon::ProcessLock::is_held(daemon_run_lock_path(socket_path))
         .context("observing daemon run lock")
 }
 
@@ -2844,14 +2844,14 @@ fn daemon_run_command(exe: &Path) -> std::process::Command {
 /// Start `kache daemon run` detached from this process, with stderr going to
 /// `stderr_target`.
 ///
-/// kunobi-daemon does the detaching. The daemon leads a new session,
-/// so Ctrl-C and the hangup of the terminal a build runs in do not reach it
-/// (kunobi-ninja/kache#1205), and it holds no descriptor of ours beyond its
+/// kache-daemon does the detaching. The daemon leads a new session,
+/// so Ctrl-C and the hangup of the terminal a build runs in do not reach it,
+/// and it holds no descriptor of ours beyond its
 /// standard streams.
 fn spawn_detached_daemon(
     exe: &Path,
-    stderr_target: kunobi_daemon::launch::DaemonOutput,
-) -> Result<kunobi_daemon::launch::DaemonChild> {
+    stderr_target: kache_daemon::launch::DaemonOutput,
+) -> Result<kache_daemon::launch::DaemonChild> {
     let command = daemon_run_command(exe);
     let mut daemon = detached_command(&command);
     daemon.stderr(stderr_target).readiness_channel();
@@ -2869,16 +2869,16 @@ fn spawn_detached_daemon(
     Ok(child)
 }
 
-/// The daemon command `command` describes, as kunobi-daemon's detached
+/// The daemon command `command` describes, as kache-daemon's detached
 /// spawn: the same program, arguments and environment changes. Its standard
 /// streams start as the null device.
 ///
-/// argv[0] is not carried over: kunobi-daemon cannot set it. That is safe
+/// argv[0] is not carried over: kache-daemon cannot set it. That is safe
 /// because [`crate::platform::SELF_SPAWN_ENV`] and the `daemon` argument
 /// already route the child as a self-spawn before any compiler-shim name is
 /// considered.
-fn detached_command(command: &std::process::Command) -> kunobi_daemon::launch::DaemonCommand {
-    let mut daemon = kunobi_daemon::launch::DaemonCommand::new(command.get_program());
+fn detached_command(command: &std::process::Command) -> kache_daemon::launch::DaemonCommand {
+    let mut daemon = kache_daemon::launch::DaemonCommand::new(command.get_program());
     daemon.args(command.get_args());
     for (name, value) in command.get_envs() {
         match value {

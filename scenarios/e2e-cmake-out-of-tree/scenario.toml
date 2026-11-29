@@ -1,4 +1,4 @@
-# kache-e2e fixture for kunobi-ninja/kache#394 — the ORIGINAL #304 concern.
+# kache-e2e fixture for an out-of-tree build.
 #
 # @mathstuf raised this for CMake: an out-of-tree build dir that is a sibling of
 # the source tree (`build` / `build-static` / `build-mpich`). Here CMake builds

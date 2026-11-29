@@ -70,7 +70,7 @@ mod wrapper_config;
 // responsible code. Kache is a standalone executable rather than an app
 // bundle, so embed the identity and usage description directly in its Mach-O
 // image. The generated LaunchAgent associates itself with the same bundle id
-// in `service::launchd_plist_content` (kunobi-ninja/kache#798).
+// in `service::launchd_plist_content`.
 #[cfg(target_os = "macos")]
 #[used]
 #[unsafe(link_section = "__TEXT,__info_plist")]
@@ -436,7 +436,7 @@ fn run_main() -> Result<()> {
     }
     // SAFETY: before logging, runtimes, or other threads start. DaemonCommand
     // exclusively passes the channel descriptor to this process.
-    let mut readiness = unsafe { kunobi_daemon::readiness::channel::Notifier::from_env() }
+    let mut readiness = unsafe { kache_daemon::readiness::channel::Notifier::from_env() }
         .context("opening daemon readiness channel")?;
     if let Some(notifier) = &mut readiness {
         let _ = notifier.progress("starting kache");
@@ -592,7 +592,7 @@ fn run_main() -> Result<()> {
     Ok(())
 }
 
-fn run_cli(cli: Cli, readiness: Option<kunobi_daemon::readiness::channel::Notifier>) -> Result<()> {
+fn run_cli(cli: Cli, readiness: Option<kache_daemon::readiness::channel::Notifier>) -> Result<()> {
     let json = cli.json;
     if json && let Some(refusal) = json_refusal(&cli.command) {
         return Err(machine::invalid_arguments(refusal));
@@ -1356,7 +1356,7 @@ fn install_shims(
 /// (#310).
 #[cfg(not(unix))]
 const UNIX_ONLY_SHIMS: &str = "shim installation is Unix-only for now: it relies on symlinks, and \
-     the Windows `.exe` shim story differs (kunobi-ninja/kache#310). Use `CC`/`CXX` there.";
+     the Windows `.exe` shim story differs. Use `CC`/`CXX` there.";
 
 /// Entries in each top list of the full report by default.
 const DEFAULT_REPORT_TOP: usize = 10;
@@ -1390,7 +1390,7 @@ fn report_format(format: Option<cli::ReportFormat>, json: bool) -> Result<cli::R
 
 /// Parse a `--since` value, or fail loudly. Falling back to the default on a
 /// value that did not parse is how `--since 15m` came to report a 24h window
-/// labelled as such (kunobi-ninja/kache#897). An empty window is refused.
+/// labelled as such. An empty window is refused.
 fn parse_since_window(value: &str) -> Result<since::SinceWindow> {
     let window = parse_duration("--since", value)?;
     if window.secs() == 0 {

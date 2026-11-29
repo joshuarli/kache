@@ -1,4 +1,4 @@
-# C and assembler build for the kunobi-ninja/kache#1015 reproducer.
+# C and assembler build for the reproducer.
 #
 # blob.S and inline.c embed build/payload.txt with `.incbin`. make writes a
 # checksum of this checkout's path into it, so the payload differs between

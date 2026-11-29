@@ -1,5 +1,5 @@
 #!/bin/sh
-# Cross-tree active-reader isolation contract (kunobi-ninja/kache#794).
+# Cross-tree active-reader isolation contract.
 #
 # On a non-CoW filesystem the first target may share an immutable artifact
 # with its store blob. A later restore must get a private inode before its

@@ -1,4 +1,4 @@
-# kache-e2e fixture for kunobi-ninja/kache#1301.
+# kache-e2e fixture.
 #
 # `native` compiles csrc/value.c into a static library with the `cc` crate,
 # and rustc bundles it into native's rlib. `mid` depends on `native`; `app`

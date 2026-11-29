@@ -143,7 +143,7 @@ pub struct Fixture {
     /// (like a missing `requires` tool) instead of running it — for
     /// fixtures that only make sense on some platforms, e.g. the cc out-of-tree
     /// convergence scenario which exercises the gnu/clang prefix-map path and
-    /// not MSVC `cl` (kunobi-ninja/kache#394).
+    /// not MSVC `cl`.
     #[deser(default)]
     pub os: Vec<String>,
 
@@ -241,8 +241,8 @@ pub struct Verify {
     pub forbidden_substrings: Vec<String>,
     /// Optional positive counterpart: substrings that MUST appear in the
     /// artifact (via the same `strings` scan). Use to assert that a resolvable
-    /// remap target actually landed in the debug info, e.g. `["/kache/.cargo"]`
-    /// (kunobi-ninja/kache#485). Empty / unset = skip. Like the forbidden scan
+    /// remap target actually landed in the debug info, e.g. `["/kache/.cargo"]`.
+    /// Empty / unset = skip. Like the forbidden scan
     /// this is a Unix-only lens (skipped where `strings` is unavailable).
     #[deser(default)]
     pub required_substrings: Vec<String>,

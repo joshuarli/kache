@@ -1251,7 +1251,7 @@ fn run_verify(spec: &Verify, fixture: &Fixture, cwd: &Path, cache_dir: &Path) ->
     }
 
     // Positive counterpart: assert resolvable remap targets actually landed in
-    // the debug info (kunobi-ninja/kache#485). `required_substrings_linux`
+    // the debug info. `required_substrings_linux`
     // covers `/proc/self/cwd`, which is the workspace target only on Linux.
     let mut required: Vec<String> = spec.required_substrings.clone();
     if cfg!(target_os = "linux") {
@@ -1364,8 +1364,8 @@ fn binary_strings(run_cmd: &str, cwd: &Path) -> BinaryStrings {
 
 /// Positive counterpart to [`inspect_binary`]: return `Some(reason)` if any
 /// `required` substring is ABSENT from the artifact's `strings` output. Used to
-/// assert a resolvable remap target actually landed in the debug info
-/// (kunobi-ninja/kache#485). Empty list or an unavailable `strings` = skip.
+/// assert a resolvable remap target actually landed in the debug info.
+/// Empty list or an unavailable `strings` = skip.
 fn inspect_binary_required(run_cmd: &str, cwd: &Path, required: &[String]) -> Option<String> {
     if required.is_empty() {
         return None;

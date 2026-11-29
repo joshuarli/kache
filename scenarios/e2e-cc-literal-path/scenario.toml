@@ -1,4 +1,4 @@
-# kache-e2e fixture for kunobi-ninja/kache#1004.
+# kache-e2e fixture.
 #
 # data.c returns DATA_DIR, an absolute path under the checkout passed with -D.
 # -ffile-prefix-map rewrites __FILE__ and debug info but not string literals, so

@@ -36,7 +36,7 @@
 //!
 //! What lands at the destination is the blob's bytes in a file of its own,
 //! exactly what the restore's copy would have produced. The fingerprint is
-//! the check the file-hash memo already relies on (kunobi-ninja/kache#540):
+//! the check the file-hash memo already relies on:
 //! any write to the staged file changes its size, times or inode.
 
 use std::path::{Path, PathBuf};

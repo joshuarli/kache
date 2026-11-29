@@ -86,7 +86,7 @@ fn detached_daemon_caller_fixture() {
     let log = std::fs::File::create(dir.join("daemon.log")).unwrap();
     let child = spawn_detached_daemon(
         &dir.join("kache"),
-        kunobi_daemon::launch::DaemonOutput::File(log),
+        kache_daemon::launch::DaemonOutput::File(log),
     )
     .unwrap();
     std::fs::write(dir.join("pid.tmp"), child.id().to_string()).unwrap();
@@ -94,7 +94,7 @@ fn detached_daemon_caller_fixture() {
     std::thread::sleep(Duration::from_secs(60));
 }
 
-/// kunobi-ninja/kache#1205: Ctrl-C in the terminal signals the whole
+/// Ctrl-C in the terminal signals the whole
 /// foreground process group, and an auto-started daemon used to be part of
 /// it. A caller in its own group starts a stand-in daemon through the real
 /// spawn path; interrupting that group must leave the daemon running, with
@@ -178,7 +178,7 @@ fn detached_daemon_survives_sigint_to_the_callers_group() {
 /// never name a daemon are dead without asking.
 #[test]
 fn process_liveness_maps_states_conservatively() {
-    use kunobi_daemon::local::ProcessState;
+    use kache_daemon::local::ProcessState;
     assert!(alive_from_state(2, || ProcessState::Alive));
     assert!(alive_from_state(2, || ProcessState::Unknown));
     assert!(!alive_from_state(2, || ProcessState::Exited));
@@ -252,8 +252,8 @@ fn accept_one(listener: &UnixListener, what: &str) -> UnixStream {
 /// used.
 ///
 /// The endpoint is a filesystem path and rebinding the same name
-/// after the listener is gone is harmless. Two binds on one name could race
-/// (kunobi-ninja/kache#1107). The process-wide counter keeps every bind on
+/// after the listener is gone is harmless. Two binds on one name could race.
+/// The process-wide counter keeps every bind on
 /// its own name; the caller's temp dir keeps it off the names concurrent
 /// nextest processes use.
 fn fresh_endpoint(socket_path: &Path) -> std::path::PathBuf {
@@ -875,7 +875,7 @@ fn server_main_binds_socket_and_handles_shutdown() {
         )
     });
 
-    let ready = kunobi_daemon::readiness::wait_until(
+    let ready = kache_daemon::readiness::wait_until(
         Instant::now() + Duration::from_secs(5),
         |deadline| lifecycle_client::current_socket(&socket_path, deadline),
     )
@@ -885,7 +885,7 @@ fn server_main_binds_socket_and_handles_shutdown() {
 
     assert_eq!(
         read_daemon_state(&socket_path).unwrap().control_version,
-        Some(kunobi_daemon::wire::VERSION),
+        Some(kache_daemon::wire::VERSION),
         "stop must use the advertised binary DRAIN endpoint"
     );
     send_shutdown_request(&config).unwrap();
@@ -1194,7 +1194,7 @@ fn pid_alive_rejects_broadcast_pids() {
 fn shutdown_wait_requires_ownership_release() {
     let root = tempfile::tempdir().unwrap();
     let socket = root.path().join("daemon.sock");
-    let lock = kunobi_daemon::ProcessLock::try_acquire(daemon_run_lock_path(&socket))
+    let lock = kache_daemon::ProcessLock::try_acquire(daemon_run_lock_path(&socket))
         .unwrap()
         .unwrap();
     assert!(!wait_for_run_lock_release(&socket, Duration::from_millis(30)).unwrap());
@@ -1665,7 +1665,7 @@ fn test_handle_gc_evicts_entries() {
     assert!(store.contains("testkey"));
     assert!(store.total_size().unwrap() >= 200);
     // Age past the active-pin grace so eviction can claim it (a just-put
-    // entry is "recently accessed" and pinned — kunobi-ninja/kache#326).
+    // entry is "recently accessed" and pinned — ).
     store.set_last_accessed_for_test("testkey", "-1 hour");
     drop(store);
 
@@ -1687,7 +1687,7 @@ fn test_handle_gc_evicts_entries() {
     );
 }
 
-/// kunobi-ninja/kache#1126: the daemon sweep removes stale key locks and
+/// the daemon sweep removes stale key locks and
 /// records the housekeeping counts.
 #[test]
 fn automatic_gc_runs_store_housekeeping_and_records_it() {
@@ -1860,8 +1860,7 @@ fn test_upload_triggered_eviction_respects_gc_lock() {
         )
         .unwrap();
     store.remove_clone_for_test(&src_file);
-    // Age past the active-pin grace so eviction can claim it
-    // (kunobi-ninja/kache#326).
+    // Age past the active-pin grace so eviction can claim it.
     store.set_last_accessed_for_test("upload_evict_key", "-1 hour");
 
     let gc_lock = store.try_gc_lock().unwrap().expect("gc lock");
@@ -2105,7 +2104,7 @@ fn add_budgeted_shard(
     (shard_config, store)
 }
 
-/// kunobi-ninja/kache#974: shards used to grow without a budget, since
+/// shards used to grow without a budget, since
 /// GC only ever saw the main store.
 #[test]
 fn requested_and_periodic_gc_sweep_a_shard_over_its_own_budget() {

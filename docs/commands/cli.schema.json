@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft-07/schema#",
-  "$id": "https://github.com/kunobi-ninja/kache/blob/main/docs/commands/cli.schema.json",
+  "$id": "https://github.com/joshuarli/kache/blob/main/docs/commands/cli.schema.json",
   "title": "Kache CLI document",
   "description": "Common envelope for --json commands. Command-specific fields remain at the top level.",
   "type": "object",

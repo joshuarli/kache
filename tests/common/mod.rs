@@ -516,7 +516,7 @@ impl Drop for DaemonGuard {
 /// `stop` is a `kache daemon stop` wired to that runtime dir. Each test has its
 /// own runtime dir, so tests running in parallel each stop only their own
 /// daemon, and `Drop` also runs when a test panics. This keeps a daemon warm
-/// for the whole test and leaves nothing behind (kunobi-ninja/kache#704).
+/// for the whole test and leaves nothing behind.
 ///
 /// Most tests never start a daemon, and a `daemon stop` with nobody to answer
 /// it waits several seconds for a connection, so it only runs while a daemon

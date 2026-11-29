@@ -38,15 +38,6 @@ Next: 89
 - **Fix with:** make -n release-tag no longer pushes a tag, and its text names gh workflow run release.yml; the release workflow is unchanged.
 - **Effort:** S
 
-### KACH-25 · P3 · Point the documentation install pages at this fork's releases
-
-- **Area:** docs
-- **Where:** docs/index.mdx, docs/getting-started/installation.mdx
-- **Problem:** The README now installs joshuarli/kache release-<sha> builds, but docs/index.mdx and docs/getting-started/installation.mdx still lead with cargo install kache --locked and cargo-binstall, which install Kunobi's crates.io distribution rather than this fork, along with Homebrew, APT, AUR, mise, and Nix packages that are also upstream.
-- **Recommendation:** Lead those pages with this fork's release archives and source install (both kache and kache-engine), and keep the upstream channels only as attributed alternatives, or drop them.
-- **Fix with:** rg -n "cargo install kache --locked|cargo-binstall" docs/ finds no primary install instruction that selects the upstream distribution.
-- **Effort:** S
-
 ### KACH-37 · P3 · ExtraInputsSnapshot optional fields are re-asserted Some by eight production expects (was DSLP-91)
 
 - **Area:** Types · extra inputs
@@ -150,7 +141,7 @@ Next: 89
 
 - **Area:** Needs owner · scripts
 - **Where:** scripts/ci-changes.py, scripts/test-ci-changes.py, scripts/ci/resolve-version.sh, scripts/require-ci-green.sh, scripts/ci-monitor.sh, scripts/workspace-members.sh, scripts/check-coverage-scope.sh, scripts/volume-shards-check.py, scripts/test-unavailable-proc-labels.sh
-- **Problem:** No workflow, Makefile target, doc or other script names these nine files, so nothing runs them. ci-changes.py and ci/resolve-version.sh decide CI groups (nix, helm, perf-gate) the workflows no longer have and only test-ci-changes.py references them; require-ci-green.sh claims to gate irreversible publishes on CI but nothing calls it; ci-monitor.sh defaults to Zondax/kunobi-frontend, not this repository; workspace-members.sh is called by no recipe and check-coverage-scope.sh only by it; volume-shards-check.py has no caller; test-unavailable-proc-labels.sh selects a live Rust test but has no target. Most implement release or CI policy, so removal is an owner decision.
+- **Problem:** No workflow, Makefile target, doc or other script names these nine files, so nothing runs them. ci-changes.py and ci/resolve-version.sh decide CI groups (nix, helm, perf-gate) the workflows no longer have and only test-ci-changes.py references them; require-ci-green.sh claims to gate irreversible publishes on CI but nothing calls it; workspace-members.sh is called by no recipe and check-coverage-scope.sh only by it; volume-shards-check.py has no caller; test-unavailable-proc-labels.sh selects a live Rust test but has no target. Most implement release or CI policy, so removal is an owner decision.
 - **Recommendation:** Owner decision per script: retire the ones whose policy is gone, and wire the ones still meant to run (volume-shards-check.py, test-unavailable-proc-labels.sh) into a Makefile target or workflow.
 - **Fix with:** dead-code-archaeology
 - **Effort:** M

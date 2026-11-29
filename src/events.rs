@@ -11,7 +11,7 @@ pub(crate) use build_path::{lock_for_build, recent_events_for_build};
 
 pub use kache_protocol::{BuildEvent, EventResult, MissReason};
 
-/// A liveness ping for an in-flight compile (kunobi-ninja/kache#131),
+/// A liveness ping for an in-flight compile,
 /// appended to the same `events.jsonl` stream by the wrapper's monitor thread
 /// while a cache-miss compile runs. Gives non-TTY consumers (bench harnesses,
 /// dashboards, CI parsers) the same "still compiling X" signal the optional
@@ -161,7 +161,7 @@ pub(crate) fn log_event_for_build(event_log_path: &Path, event: &BuildEvent) -> 
     )
 }
 
-/// Append a heartbeat line to the event log (kunobi-ninja/kache#131).
+/// Append a heartbeat line to the event log.
 pub fn log_heartbeat(event_log_path: &Path, event: &HeartbeatEvent) -> Result<()> {
     append_log_line(
         event_log_path,
@@ -174,7 +174,7 @@ pub fn log_heartbeat(event_log_path: &Path, event: &HeartbeatEvent) -> Result<()
 const TYPICAL_WINDOW: usize = 20;
 
 /// Median compile cost (ms) for `crate_name` from the recent event log — the
-/// "typical: 7m51s" / ETA input for heartbeats (kunobi-ninja/kache#131).
+/// "typical: 7m51s" / ETA input for heartbeats.
 ///
 /// Reads at most 256 KiB of recent complete records, parsing outside the lock.
 /// Callers invoke this lazily on the
@@ -674,7 +674,7 @@ fn prune_event_archive(
     }
 }
 
-/// Rotation marker sidecar (kunobi-ninja/kache#528): written by
+/// Rotation marker sidecar: written by
 /// [`rotate_log_impl`] under the exclusive sidecar lock, read back under the
 /// shared lock. A byte position alone cannot distinguish the retained old
 /// lines at the head of a rotated file from newly appended ones; the marker
@@ -688,8 +688,8 @@ struct RotationMarker {
     /// Byte length of the retained tail the rotated log was replaced with.
     retained_len: u64,
     /// The build session this rotation had to cut into because the session
-    /// alone outgrew the retention cap; reports on it are incomplete
-    /// (kunobi-ninja/kache#1209). Absent when the whole session was kept.
+    /// alone outgrew the retention cap; reports on it are incomplete.
+    /// Absent when the whole session was kept.
     #[deser(default, skip_serializing_if = Option::is_none)]
     cut_session: Option<String>,
 }
@@ -751,8 +751,7 @@ impl EventTailer {
             .collect())
     }
 
-    /// Read all new records since last poll — build events AND heartbeats
-    /// (kunobi-ninja/kache#131).
+    /// Read all new records since last poll — build events AND heartbeats.
     #[cfg(test)]
     pub fn poll_records(&mut self) -> Result<Vec<EventRecord>> {
         // Nothing was ever logged: don't create the lock sidecar in a
@@ -764,7 +763,7 @@ impl EventTailer {
         }
 
         // Hold the shared sidecar lock across the whole rotation-check → read
-        // → cursor-update transaction (kunobi-ninja/kache#528): it excludes a
+        // → cursor-update transaction: it excludes a
         // writer's in-progress append (a torn final line) and a rotation
         // landing between the rotation check and the read.
         let lock = open_log_lock(&self.path).context("opening event log lock")?;
@@ -897,7 +896,7 @@ fn retention_cap(max_size: u64) -> u64 {
     max_size / 2
 }
 
-/// Choose the suffix of `lines` a rotation keeps (kunobi-ninja/kache#1209).
+/// Choose the suffix of `lines` a rotation keeps.
 ///
 /// The usual rule first: the last `keep_lines` lines, trimmed from the
 /// front until they fit in `max_size`. Then, if the newest line's build
@@ -1272,7 +1271,7 @@ pub struct EventStats {
     pub restore_copy_exclusive_bytes: u64,
     pub restore_copy_other_bytes: u64,
     /// Compiles whose outputs were produced but not cached, because
-    /// `Store::put` failed (kunobi-ninja/kache#629). A subset of `misses` —
+    /// `Store::put` failed. A subset of `misses` —
     /// a failed put leaves the blob counters at zero, which resolves to `Miss`,
     /// never `Dup` — counted separately because an ordinary miss becomes a hit
     /// next build and one of these misses again every time.
@@ -3310,7 +3309,7 @@ mod tests {
         assert_eq!(events.len(), 10);
     }
 
-    /// kunobi-ninja/kache#528: a tailer that lags behind a rotation must
+    /// a tailer that lags behind a rotation must
     /// receive retained-but-never-delivered events exactly once — the marker
     /// maps its cursor onto the rotated file rather than resetting to 0
     /// (duplicates) or to the end (loss).
@@ -3355,7 +3354,7 @@ mod tests {
         );
     }
 
-    /// kunobi-ninja/kache#528: a writer that dies after a short write leaves
+    /// a writer that dies after a short write leaves
     /// an unterminated fragment; the NEXT event's append must not merge onto
     /// it into one unparseable line (which would lose the valid event too).
     /// The appender terminates the abandoned fragment first.
@@ -3393,7 +3392,7 @@ mod tests {
         assert!(tailer.poll().unwrap().is_empty());
     }
 
-    /// kunobi-ninja/kache#528: an unterminated final line (short write) must
+    /// an unterminated final line (short write) must
     /// not be consumed — the cursor stays before it so the event is delivered
     /// once the newline lands, instead of being silently lost.
     #[test]
@@ -3558,7 +3557,7 @@ mod tests {
         // when the tailer happens to outrun the rotator (it flaked on Windows CI).
         //
         // What must hold is that rotation never leaves the tailer stranded on the old
-        // inode (kunobi-ninja/kache#518): if it did, it would stop seeing new events
+        // inode: if it did, it would stop seeing new events
         // entirely and never reach the last one. The deterministic inode-swap guard is
         // `test_event_tailer_handles_rename_rotation`; this is its concurrent analogue.
         //

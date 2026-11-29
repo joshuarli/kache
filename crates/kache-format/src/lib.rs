@@ -36,7 +36,7 @@ pub struct EntryMeta {
     #[deser(default)]
     pub compile_time_ms: u64,
     /// Canonical rustc `--emit` kinds this entry actually contains, derived
-    /// from the stored output files at put time (kunobi-ninja/kache#325). Lookup
+    /// from the stored output files at put time. Lookup
     /// uses it to reject an entry that doesn't cover what the invocation's
     /// `--emit` requested. `#[deser(default)]` keeps pre-gate `meta.json` (no
     /// field) deserializable — an empty set means "unknown", so the lookup gate
@@ -47,7 +47,7 @@ pub struct EntryMeta {
 
 impl EntryMeta {
     /// Whether this entry's recorded outputs cover every `--emit` kind the
-    /// caller requested (kunobi-ninja/kache#325). Superset-tolerant: an entry
+    /// caller requested. Superset-tolerant: an entry
     /// that contains more kinds than requested still covers it (a lib
     /// `--emit=link` legitimately also produces `.rmeta`).
     ///
@@ -68,7 +68,7 @@ impl EntryMeta {
 }
 
 /// Whether rustc's `stderr` reports that a debug-info tool failed after
-/// linking (kunobi-ninja/kache#1326). rustc only warns when `rust-objcopy`
+/// linking. rustc only warns when `rust-objcopy`
 /// cannot strip a binary or `dsymutil` cannot package its debug info, and the
 /// build still succeeds with the output unstripped or without its dSYM. Such
 /// a compile must not be cached: the key does not change when the toolchain
@@ -91,7 +91,7 @@ pub struct CachedFile {
     pub hash: String,
     /// Whether the source file had the executable bit set at store time.
     /// Folded into the local content-dedup hash so two entries differing only
-    /// by which file is executable can't collide (kunobi-ninja/kache#324).
+    /// by which file is executable can't collide.
     /// `#[deser(default)]` keeps old `meta.json` (no field) deserializable.
     #[deser(default)]
     pub executable: bool,
@@ -317,7 +317,7 @@ mod tests {
         assert!(!is_safe_stored_artifact_name("out/../escape"));
         assert!(!is_safe_stored_artifact_name("outside/../escape"));
     }
-    /// kunobi-ninja/kache#325: the lookup gate is superset-tolerant, skips empty
+    /// the lookup gate is superset-tolerant, skips empty
     /// (pre-gate) entries, and rejects genuinely-missing kinds.
     #[test]
     fn covers_requested_emit_semantics() {

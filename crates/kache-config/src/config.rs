@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 pub const DEFAULT_DAEMON_IDLE_TIMEOUT_SECS: u64 = 0;
 
-/// Default in-flight heartbeat cadence (kunobi-ninja/kache#131).
+/// Default in-flight heartbeat cadence.
 pub const DEFAULT_HEARTBEAT_SECS: u64 = 30;
 /// Put-side admission control is off by default. A non-zero threshold skips
 /// local retention of compiles faster than the threshold.
@@ -33,7 +33,7 @@ pub const UPLOAD_SPOOL_MAX_JOBS: usize = 65_536;
 
 /// One volume-local shard of the content store: blobs and index for builds
 /// whose outputs live on `volume`, so they share inodes instead of copying
-/// across mounts on every build (kunobi-ninja/kache#191). The keyspace stays
+/// across mounts on every build. The keyspace stays
 /// global — a shard is an address, never an identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VolumeStore {
@@ -45,7 +45,7 @@ pub struct VolumeStore {
     /// Explicit `KACHE_MAX_SIZE` / `[cache] local_max_size`, which applies
     /// to each shard as it does to the main store. `None` means the shard's
     /// budget is the disk share of the filesystem that holds it, measured
-    /// when GC sweeps it (kunobi-ninja/kache#974).
+    /// when GC sweeps it.
     pub max_size: Option<u64>,
 }
 
@@ -63,7 +63,7 @@ fn absolutize_volume_path(path: &Path) -> PathBuf {
 /// Fixed event-log rotation threshold. Rotation keeps the build in
 /// progress up to half of this, which covers about 1,700 events of the
 /// largest events seen (about 19 KB each, in a substrate build) and over
-/// 20,000 of the usual 1.4 KB (kunobi-ninja/kache#1209).
+/// 20,000 of the usual 1.4 KB.
 pub const DEFAULT_EVENT_LOG_MAX_SIZE: u64 = 64 * 1024 * 1024;
 
 /// Fixed retained event-log line count.
@@ -101,7 +101,7 @@ pub struct Config {
     pub max_size: u64,
     pub disabled: bool,
     pub cache_executables: bool,
-    /// Opt-in miss diagnostics (kunobi-ninja/kache#131). Records each key's
+    /// Opt-in miss diagnostics. Records each key's
     /// input-group digests, dependency digests, unit ids and env-dependency
     /// hashes on its event, and on a miss names the groups that changed since
     /// the crate last hit in that build tree. Costs one event-log read per miss
@@ -131,7 +131,7 @@ pub struct Config {
     /// For build-script runs, plain RUSTC_LINKER/RUSTC/RUSTDOC entries also
     /// normalize tool paths under KACHE_BASE_DIR and key their file contents.
     pub path_only_env_vars: Vec<String>,
-    /// Environment variables to fold into every cache key (kunobi-ninja/kache#635).
+    /// Environment variables to fold into every cache key.
     ///
     /// rustc reports an env var as a dep-info `# env-dep:` line only when a
     /// crate reads it through `env!`/`option_env!`. A **proc macro** that
@@ -189,7 +189,7 @@ pub struct Config {
     pub auto_recover_min_free_bytes: u64,
     // Under memory pressure, admit a compile only when no other compile
     // holds a scheduler slot.
-    // Storage-layout advisories (kunobi-ninja/kache#551) are always on: a
+    // Storage-layout advisories are always on: a
     // cache hit restored by COPY because the storage *layout* prevents
     // zero-copy dedup is surfaced as a deduplicated advisory with fix
     // suggestions. The machine-wide miss-path scheduler is always on. After a
@@ -241,7 +241,7 @@ pub struct CacheFileConfig {
     /// Miss-diagnostics opt-in. See [`Config::explain_miss`].
     pub explain_miss: Option<bool>,
     pub exclude: Option<Vec<String>>,
-    /// Declarative bypass rules (kunobi-ninja/kache#222). Siblings of
+    /// Declarative bypass rules. Siblings of
     /// `exclude`, which already covers the source-path case; each entry means
     /// "do not cache a matching invocation", never "force cache", so a
     /// misconfigured rule can only cost hit rate.
@@ -877,7 +877,7 @@ impl Config {
         Self::load_file_config_with_provenance_for(&invocation, path).0
     }
 
-    /// Whether the opt-in too-new-input guard is active (kunobi-ninja/kache#324).
+    /// Whether the opt-in too-new-input guard is active.
     /// Env wins over the file: `KACHE_MODIFIED_INPUT_GUARD=1`/`=true`, else
     /// `[cache] modified_input_guard`, else off.
     fn ignore_env_enabled(file_config: &Result<FileConfig>) -> bool {
@@ -1134,7 +1134,7 @@ impl Config {
 
     /// First matching user bypass rule for this invocation, or `None`.
     ///
-    /// Fail-closed by construction (kunobi-ninja/kache#222): a rule can only
+    /// Fail-closed by construction: a rule can only
     /// decline caching, so a misconfiguration costs hit rate and can never
     /// produce a wrong artifact. Evaluated before key computation, next to the
     /// existing `exclude` check, and the returned string becomes the
@@ -1193,7 +1193,7 @@ impl Config {
 
 /// The per-project rule lists a wrapper checks before keying anything: glob
 /// patterns for sources that are never cached, and the user bypass rules
-/// (kunobi-ninja/kache#222) by crate name, argv substring and environment.
+/// by crate name, argv substring and environment.
 /// All fail closed: a rule only ever declines caching.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProjectRules {
@@ -1304,8 +1304,7 @@ fn source_excluded_by_patterns(patterns: &[String], source_path: &Path, roots: &
 ///   `-Cdebuginfo` settings, so a restored executable is self-contained and
 ///   debugs exactly like a freshly linked one. On by default.
 /// - **macOS**: a `-g` Mach-O carries `N_OSO` records pointing at per-build
-///   `.o` files, gone at any other restore location — but since
-///   kunobi-ninja/kache#319 shipped, the store path bakes a self-contained
+///   `.o` files, gone at any other restore location — the store path bakes a self-contained
 ///   `.dSYM` via `dsymutil` while those `.o`s still exist and caches it with
 ///   the entry; restore materializes it next to the binary, where `lldb`
 ///   prefers it over the stale debug map. Source-level debugging of restored

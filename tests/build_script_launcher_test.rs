@@ -68,9 +68,9 @@ impl Fixture {
     fn assert_stopped(self) {
         let state: deser_value::Value =
             deser_json::from_slice(&fs::read(self.path().join("k.state.json")).unwrap()).unwrap();
-        let pid = kunobi_daemon::ProcessId::new(state["pid"].as_u64().unwrap().try_into().unwrap())
+        let pid = kache_daemon::ProcessId::new(state["pid"].as_u64().unwrap().try_into().unwrap())
             .unwrap();
-        let mut process = kunobi_daemon::local::ProcessHandle::open(pid).unwrap();
+        let mut process = kache_daemon::local::ProcessHandle::open(pid).unwrap();
         drop(self);
         assert!(
             process

@@ -318,7 +318,7 @@ trace-phases:
 	python3 scripts/trace-phases.py "$(DIR)" $(ARGS)
 
 # Bump the workspace version everywhere in one shot via `cargo set-version`
-# (NOT a broad `cargo update`, so pinned kunobi-* git deps stay valid).
+# (NOT a broad `cargo update`, so pinned git dependencies stay valid).
 # Use a DOTTED-numeric prerelease (`-rc.4`, not `-rc4`): crates.io is
 # permanent and semver orders the no-dot form lexically.
 bump:

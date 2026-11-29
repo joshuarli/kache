@@ -1592,7 +1592,7 @@ fn doctor_does_not_prescribe_obsolete_build_script_for_extra_inputs() {
         .stdout(predicates::str::contains("no build.rs").not());
 }
 
-/// kunobi-ninja/kache#176: `doctor --verify` is meant to gate CI, so a store
+/// `doctor --verify` is meant to gate CI, so a store
 /// with unrepairable corruption must exit NON-ZERO, and the same store must
 /// exit zero once `--repair` has cleared it. Drives the real binary because
 /// the exit status IS the contract.
@@ -2002,7 +2002,7 @@ fn compiler_upgrades_a_legacy_daemon_without_another_init() {
 fn init_recognizes_both_binaries_from_the_current_installation() {
     let e = env();
     let service = if cfg!(target_os = "macos") {
-        e.home.join("Library/LaunchAgents/ninja.kunobi.kache.plist")
+        e.home.join("Library/LaunchAgents/com.joshuarli.kache.plist")
     } else {
         e.home.join(".config/systemd/user/kache.service")
     };
@@ -2147,7 +2147,7 @@ fn init_upgrade_keeps_the_service_manager_in_charge() {
     let (tool, service_file) = if cfg!(target_os = "macos") {
         (
             "launchctl",
-            e.home.join("Library/LaunchAgents/ninja.kunobi.kache.plist"),
+            e.home.join("Library/LaunchAgents/com.joshuarli.kache.plist"),
         )
     } else {
         (
@@ -4033,8 +4033,7 @@ fn longest_bindable_socket_path(dir: &Path) -> usize {
 /// A runtime directory whose own `daemon.sock` still fits a Unix socket address
 /// must start a daemon. The lifecycle control endpoint is a second socket beside
 /// it, and while it was named `daemon.control.v2.sock` it cost 11 bytes more —
-/// enough to stop the daemon starting on CI runners that had always worked
-/// (kunobi-ninja/kache#1216).
+/// enough to stop the daemon starting on CI runners that had always worked.
 #[cfg(unix)]
 #[test]
 fn daemon_start_needs_no_more_path_than_its_own_socket() {
@@ -4064,7 +4063,7 @@ fn daemon_start_needs_no_more_path_than_its_own_socket() {
 
 #[test]
 fn daemon_readiness_channel_precedes_a_fresh_running_status() {
-    use kunobi_daemon::launch::DaemonCommand;
+    use kache_daemon::launch::DaemonCommand;
     use std::time::{Duration, Instant};
     let e = env();
     let configured = kache_process_as(kache_bin(), &e.home, &e.cache);

@@ -55,8 +55,8 @@
 //!   `--remap-path-prefix=PREFIX=TARGET` flags for rustc. Targets are
 //!   ABSOLUTE, profiler-resolvable paths (`/proc/self/cwd` on Linux,
 //!   `/rustc/<hash>`, `/kache/*`) so a cached `.rlib`'s DWARF resolves in
-//!   samply / the Firefox Profiler and debuggers without configuration
-//!   (kunobi-ninja/kache#480, #485). Flags are emitted in
+//!   samply / the Firefox Profiler and debuggers without configuration.
+//!   Flags are emitted in
 //!   [`flag_emit_rank`] order (a semantic precedence), not the rule-list
 //!   order, so under rustc's last-match-wins a crates.io dep resolves under
 //!   `/kache/.cargo` while a workspace member keeps `/proc/self/cwd`.
@@ -136,7 +136,7 @@ struct Rule {
     /// baked into debug info is resolvable by samply / the Firefox Profiler and
     /// by debuggers (`/proc/self/cwd`, `/rustc/<hash>`, `/kache/*`). Distinct
     /// from `key_sentinel` so debug-info resolvability and cache-key portability
-    /// evolve independently (kunobi-ninja/kache#480, #485).
+    /// evolve independently.
     flag_target: String,
 }
 
@@ -661,7 +661,7 @@ impl PathNormalizer {
     /// user-compiled generic instantiations. That local path is unresolvable to
     /// a profiler. Remapping it back to `/rustc/<commit-hash>` restores exactly
     /// the form samply / the Firefox Profiler / rust-gdb already fetch from
-    /// github.com/rust-lang/rust (kunobi-ninja/kache#485).
+    /// github.com/rust-lang/rust.
     ///
     /// The rule is inserted after explicit `<BASE_DIR_N>` rules but before the
     /// automatic rules. This keeps key-side first-match precedence aligned with
@@ -768,8 +768,7 @@ impl PathNormalizer {
     /// machine-independent `key_sentinel` into cache-key inputs), this emits the
     /// resolvable `flag_target`, so the paths baked into DWARF/PDB —
     /// `DW_AT_comp_dir`, `decl_file`, `#[track_caller]`, `file!()`, panic
-    /// locations — become spellings profilers and debuggers can resolve
-    /// (kunobi-ninja/kache#480, #485).
+    /// locations — become spellings profilers and debuggers can resolve.
     ///
     /// **Order is by semantic precedence, not the rule-list order.** rustc
     /// applies `--remap-path-prefix` with last-match-wins and rewrites only the
@@ -1161,7 +1160,7 @@ fn workspace_flag_target() -> &'static str {
 /// (The key also folds the raw local path identity in this case — see
 /// `cache_key::fold_unremapped_path_identity` — so opt-out artifacts don't
 /// leak across checkouts either.) Normalization stays ON by default: ordinary
-/// builds remain portable (kunobi-ninja/kache#480).
+/// builds remain portable.
 pub(crate) fn rustc_path_normalize_enabled_for(env: &crate::invocation::InvocationEnv) -> bool {
     parse_rustc_normalize_toggle(env.var("KACHE_RUSTC_PATH_NORMALIZE").ok().as_deref())
 }
@@ -1284,7 +1283,7 @@ pub(crate) fn canonical_form(canon: &Path) -> Option<String> {
 /// stripping, a rule like `\\?\C:\proj` can never substring-match an
 /// input `C:\proj\...`, so on Windows *no* path normalization fired and
 /// machine-local paths (notably `OUT_DIR`) leaked into the cache key,
-/// breaking cross-path cache hits (kunobi-ninja/kache#201's relocate
+/// breaking cross-path cache hits ('s relocate
 /// miss). A `\\?\UNC\server\share` verbatim path is rewritten to its
 /// `\\server\share` form. No-op on any string without the prefix
 /// (always the case on Unix).
@@ -1685,7 +1684,7 @@ mod tests {
     /// disables it. Anything else — including unset, empty, or garbage — keeps
     /// it on. This is what lets a local samply/Firefox-Profiler user turn off
     /// rustc `--remap-path-prefix` injection so debug info keeps real source
-    /// paths (kunobi-ninja/kache#480).
+    /// paths.
     #[test]
     fn parse_rustc_normalize_toggle_defaults_on_opts_out_explicitly() {
         for on in [

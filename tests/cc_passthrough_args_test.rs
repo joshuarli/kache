@@ -1751,8 +1751,7 @@ fn cc_memo_count(root: &std::path::Path) -> i64 {
 }
 
 /// A compile-first miss that finds its entry already committed leaves that
-/// entry alone but still records its memo, so the next run hits
-/// (kunobi-ninja/kache#1390).
+/// entry alone but still records its memo, so the next run hits.
 #[test]
 fn deferred_cc_records_its_memo_when_the_entry_already_exists() {
     let dir = FixtureDir::new();

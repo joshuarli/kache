@@ -103,11 +103,11 @@ pub struct StatsResponse {
     /// mutating GC request.
     #[deser(default)]
     pub gc_policy_version: u32,
-    /// In-flight miss compiles registered by wrapper heartbeat monitors
-    /// (kunobi-ninja/kache#131). Defaulted for old-daemon/new-client mixes.
+    /// In-flight miss compiles registered by wrapper heartbeat monitors.
+    /// Defaulted for old-daemon/new-client mixes.
     #[deser(default)]
     pub in_flight: Vec<InFlightEntry>,
-    /// The configuration this daemon actually loaded (kunobi-ninja/kache#689).
+    /// The configuration this daemon actually loaded.
     /// Defaulted to `None` so a daemon that predates the field is
     /// distinguishable from one that reported it — the CLI then falls back to
     /// its own config and labels the affected lines as client-derived.

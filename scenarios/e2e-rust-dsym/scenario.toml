@@ -1,5 +1,5 @@
 # kache-e2e fixture: relocatable macOS debug info for cached
-# executables (kunobi-ninja/kache#319).
+# executables.
 #
 # A macOS `-g` binary carries N_OSO debug-map records pointing at the
 # per-build `.o` files; restored at another path those are gone and
@@ -16,7 +16,7 @@
 # its binary (what makes lldb adopt it) and that it really holds debug
 # info for the target and its dependency. `--all-targets` covers the
 # three output layouts: bin and tests in deps/, the example in
-# examples/ (kunobi-ninja/kache#1161 left test and example bundles empty).
+# examples/ ( left test and example bundles empty).
 #
 # macOS-only: dsymutil/dwarfdump and the debug-map problem itself are
 # Mach-O specific. Linux embeds DWARF (nothing to bundle) and Windows

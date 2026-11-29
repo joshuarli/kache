@@ -3496,7 +3496,7 @@ fn llvm_bench_trapping_math_combo_no_longer_refuses() {
     );
 }
 
-/// Gecko/Darwin baseline flags (kunobi-ninja/kache#114): codegen
+/// Gecko/Darwin baseline flags: codegen
 /// knobs whose effect is captured by clang's `cc -###` resolved
 /// invocation (which the cache key already hashes), so they're
 /// cache-safe even though kache doesn't model them explicitly.
@@ -3702,8 +3702,8 @@ fn classifier_does_not_overreach_gecko_darwin_family() {
     }
 }
 
-/// Firefox debug-info & clang argument-wrapper flags
-/// (kunobi-ninja/kache#117). Each row was previously refused as
+/// Firefox debug-info & clang argument-wrapper flags.
+/// Each row was previously refused as
 /// "unsupported flag" — 4,275 single-source compiles per Firefox
 /// build, per the issue's evidence.
 #[test]
@@ -3724,7 +3724,7 @@ fn classifier_accepts_firefox_debug_info_and_wrapper_flags() {
 }
 
 /// cc-rs passes `-gdwarf-2` on every Apple target with debug info
-/// enabled (kunobi-ninja/kache#838). Like `-gdwarf-4` it is
+/// enabled. Like `-gdwarf-4` it is
 /// `CapturedByProbe`: the resolved `-###` cc1 line carries
 /// `-dwarf-version=2`, so the probe keys it — and the probe is
 /// REQUIRED (a driver whose `-###` doesn't resolve must fail closed).
@@ -3743,7 +3743,7 @@ fn classifier_accepts_gdwarf2_issue_838() {
 }
 
 /// ring's Darwin build.rs adds `-gfull` so Apple dead stripping can
-/// see used symbols (kunobi-ninja/kache#857). The flag changes DWARF
+/// see used symbols. The flag changes DWARF
 /// sections, so it must be `CapturedByProbe`: the resolved `-###`
 /// tokens (`-debug-info-kind=standalone`, `-dwarf-version=N`) key
 /// it, and a driver whose probe cannot establish the effect must
@@ -3842,7 +3842,7 @@ fn classifier_does_not_overreach_117_additions() {
     }
 }
 
-/// C++ ABI / RTTI / exception flags (kunobi-ninja/kache#116).
+/// C++ ABI / RTTI / exception flags.
 /// Each row affects the resulting object materially, and clang's
 /// `cc -###` resolved tokens differentiate them — RTTI on vs off,
 /// exceptions on vs off, and `-stdlib=libc++` vs `libstdc++` all
@@ -4642,8 +4642,8 @@ fn classifier_does_not_overreach_visibility_additions() {
     }
 }
 
-/// Target / arch / WASM / ObjC / section flags
-/// (kunobi-ninja/kache#115). Each row affects the resulting object
+/// Target / arch / WASM / ObjC / section flags.
+/// Each row affects the resulting object
 /// materially; clang's `cc -###` resolves each into the `-cc1`
 /// token stream so the cache key differentiates per-value.
 #[test]
@@ -7217,7 +7217,7 @@ fn cc_configured_posix_root_does_not_match_windows_drive_path() {
     );
 }
 
-/// kunobi-ninja/kache#304, #394: an out-of-tree (sibling) build must produce
+/// an out-of-tree (sibling) build must produce
 /// the SAME prefix-map sentinel set regardless of where the tree lives, so
 /// the cc cache key converges across machines / a relocate. Previously a
 /// deep common root got `<CC_ROOT>` while a shallow / temp one did not,
@@ -7266,7 +7266,7 @@ fn cc_prefix_maps_sentinel_set_is_location_independent_for_out_of_tree() {
     );
 }
 
-/// kunobi-ninja/kache: an out-of-tree build's source `__FILE__` must keep
+/// an out-of-tree build's source `__FILE__` must keep
 /// its directory structure under the shared-root sentinel, NOT collapse to a
 /// flat `<CC_SOURCE>/<file>`. Chromium's `base/location.cc` has a
 /// compile-time `static_assert(StrEndsWith(__FILE__, …, "base/location.cc"))`;
@@ -7480,7 +7480,7 @@ fn execute_propagates_non_zero_exit_when_compiler_runs_and_fails() {
     );
 }
 
-/// `execute` with a brief retry on ETXTBSY (kunobi-ninja/kache#673):
+/// `execute` with a brief retry on ETXTBSY:
 /// tests that write a stand-in compiler script and spawn it immediately
 /// race any concurrent test's fork, which can still hold the script's
 /// write fd open at exec time. The window is microseconds, so a handful
@@ -11294,7 +11294,7 @@ fn linker_selection_is_keyed_with_warning_outcome_gates() {
         assert_ne!(lld_link, raw_flags(Some("-fuse-ld=lld")));
     }
 }
-/// kunobi-ninja/kache#1755: a build dir and a source that share only the
+/// a build dir and a source that share only the
 /// filesystem root must keep the source directories under `<CC_SOURCE>`.
 /// Mapping the file's immediate parent flattens `__FILE__` to
 /// `<CC_SOURCE>/location.cc`. These paths are not created; the maps are

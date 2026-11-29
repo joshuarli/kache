@@ -760,7 +760,7 @@ mod tests {
         status.ok()?.success().then_some(clone)
     }
 
-    /// kunobi-ninja/kache#1195: writing to a clone takes it out of its clone
+    /// writing to a clone takes it out of its clone
     /// group while it keeps sharing the blocks it did not rewrite. The store
     /// blob then reports a group of one although a live file holds its
     /// blocks, so the refcount alone cannot say a snapshot holds them.

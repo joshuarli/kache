@@ -1,5 +1,7 @@
 # kache-config
 
+Part of [Kache](https://github.com/joshuarli/kache).
+
 Resolves Kache configuration from host files, project files and a captured
 invocation environment. The client and engine use the same resolver for cache
 and runtime paths, trust domains, CI policy and compiler options.

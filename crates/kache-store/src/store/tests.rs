@@ -670,8 +670,8 @@ impl ArtifactPolicy for TestPolicy {
     }
 }
 
-/// `0` and negatives mean "not recorded", not a measured zero
-/// (kunobi-ninja/kache#617). Load-bearing: the `size` and
+/// `0` and negatives mean "not recorded", not a measured zero.
+/// Load-bearing: the `size` and
 /// `compile_time_ms` columns default to 0 for rows written before their
 /// migrations, and a 0 read as a measurement would rank an un-backfilled
 /// entry as free to fetch and worthless to have.
@@ -3311,7 +3311,7 @@ impl Drop for EnvVarGuard<'_> {
     }
 }
 
-/// kunobi-ninja/kache#336: diagnostics are stored in full by default (so a
+/// diagnostics are stored in full by default (so a
 /// hit replays exactly what a miss emitted), and only truncated — at a char
 /// boundary, with a marker — when an explicit cap is set.
 #[test]
@@ -5081,7 +5081,7 @@ fn test_store_eviction() {
 
     // Age the entry past the active-pin grace so size-pressure eviction can
     // claim it (a just-put entry is "recently accessed" and is now pinned
-    // against eviction for EVICTION_IDLE_GRACE — kunobi-ninja/kache#326).
+    // against eviction for EVICTION_IDLE_GRACE — ).
     store
             .db
             .execute(
@@ -6115,7 +6115,7 @@ fn older_than_matches_former_sql_while_duplicate_fails_closed() {
     );
 }
 
-/// kunobi-ninja/kache#326, #182: size-pressure eviction must NOT delete an
+/// size-pressure eviction must NOT delete an
 /// entry a live build just accessed (it may be mid-restore — the active-pin
 /// guard keys off `last_accessed`, which `get` bumps before the wrapper
 /// hardlinks the blobs). A recently-accessed entry survives; aging it past
@@ -6234,7 +6234,7 @@ fn set_idle_past_grace(store: &Store) {
         .unwrap();
 }
 
-/// kunobi-ninja/kache#1008: a CI job imports a warm set, builds, uploads a
+/// a CI job imports a warm set, builds, uploads a
 /// miss, and the upload's sweep used to evict whatever the job had not
 /// touched for two minutes. An automatic sweep now keeps the import and
 /// evicts what this machine built instead; a sweep the user asked for
@@ -6355,7 +6355,7 @@ fn only_imports_are_stamped_and_only_automatic_sweeps_keep_them() {
     );
 }
 
-/// kunobi-ninja/kache#326: the recency guard is eviction-only. Explicit
+/// the recency guard is eviction-only. Explicit
 /// `remove_entry` (purge / `doctor`) must remove a just-accessed entry.
 #[test]
 fn remove_entry_ignores_recency_guard() {
@@ -7975,7 +7975,7 @@ fn test_store_import_downloaded_entry() {
     let artifact_content = b"fake artifact";
     std::fs::write(entry_dir.join("lib.rlib"), artifact_content).unwrap();
     // Real content hash — the import trust boundary re-hashes and rejects a
-    // mismatch (kunobi-ninja/kache#211).
+    // mismatch.
     let hash = crate::file_hash::hash_file(&entry_dir.join("lib.rlib")).unwrap();
     let prior_schema = kache_format::CACHE_KEY_VERSION.saturating_sub(1);
     let meta = EntryMeta {
@@ -8500,7 +8500,7 @@ fn test_store_put_accepts_zero_byte_rmeta() {
     // `cargo check` / `cargo clippy --all-targets` compile test and bin units
     // with `--emit=metadata`, and rustc writes an empty `.rmeta` for them.
     // The entry — and the non-empty siblings the old guard took down with it
-    // — must still cache (kunobi-ninja/kache#624).
+    // — must still cache.
     let dir = tempfile::tempdir().unwrap();
     let config = test_config(dir.path());
     let store = Store::open(&config).unwrap();
@@ -8547,7 +8547,7 @@ fn test_store_put_accepts_zero_byte_rmeta() {
         0,
         "empty blob materialized in the content store"
     );
-    // The emit-coverage gate still sees `metadata` (kunobi-ninja/kache#325),
+    // The emit-coverage gate still sees `metadata`,
     // so a `--emit=metadata` invocation can hit this entry.
     assert!(meta.emit_kinds.iter().any(|k| k == "metadata"));
 }
@@ -8556,7 +8556,7 @@ fn test_store_put_accepts_zero_byte_rmeta() {
 fn test_store_put_rejects_zero_byte_rmeta_from_a_library_unit() {
     // A `lib` unit HAS metadata to emit, so an empty `.rmeta` there is a
     // truncated write — the exemption for test/bin units must not reopen
-    // the guard for libraries (kunobi-ninja/kache#624).
+    // the guard for libraries.
     let dir = tempfile::tempdir().unwrap();
     let config = test_config(dir.path());
     let store = Store::open(&config).unwrap();
@@ -8697,7 +8697,7 @@ fn import_with_poisoned_meta(
     store.import_downloaded_entry(key)
 }
 
-/// kunobi-ninja/kache#211-A: a same-size object whose bytes don't match the
+/// -A: a same-size object whose bytes don't match the
 /// claimed hash is rejected — size-only validation is insufficient for
 /// untrusted remote content.
 #[test]
@@ -8718,7 +8718,7 @@ fn import_rejects_content_hash_mismatch() {
     assert!(!store.contains("ch_mismatch"));
 }
 
-/// kunobi-ninja/kache#211-C: a hash that isn't a 64-char blake3 hex digest
+/// -C: a hash that isn't a 64-char blake3 hex digest
 /// is rejected before it can reach path construction.
 #[test]
 fn import_rejects_malformed_hash() {
@@ -8736,7 +8736,7 @@ fn import_rejects_malformed_hash() {
     assert!(!store.contains("bad_hash"));
 }
 
-/// kunobi-ninja/kache#211-B: an absolute or `..`-bearing artifact name is
+/// -B: an absolute or `..`-bearing artifact name is
 /// rejected — `Path::join` with it would escape the entry/target dir.
 #[test]
 fn import_rejects_unsafe_artifact_name() {
@@ -9597,7 +9597,7 @@ fn publish_racing_an_unlink_never_errors() {
     assert_eq!(fs::read(&blob).unwrap(), content);
 }
 
-/// kunobi-ninja/kache#670: a remover that deleted no row must not touch
+/// a remover that deleted no row must not touch
 /// the entry directory — a fresh meta.json there may belong to a
 /// publisher whose registration transaction has not committed yet, and
 /// deleting it strands the publication.
@@ -9640,7 +9640,7 @@ fn losing_remover_leaves_a_publishers_directory_alone() {
     );
 }
 
-/// kunobi-ninja/kache#670: the row a removal deletes may belong to a
+/// the row a removal deletes may belong to a
 /// NEWER publication than the meta.json it read its hash list from
 /// (`put` writes meta.json before its registration transaction).
 /// Decrementing the old hashes against the new row corrupts refcounts;
@@ -9718,7 +9718,7 @@ fn removal_rolls_back_when_the_entry_was_republished_mid_flight() {
     );
 }
 
-/// kunobi-ninja/kache#670, residual window: a same-key publisher whose
+/// A same-key publisher whose
 /// fresh `meta.json` lands while a removal is between its refcount
 /// decrements and its directory cleanup must not have that meta deleted
 /// out from under its registration — that strands the publisher's
@@ -9871,7 +9871,7 @@ fn republication_during_removal_cleanup_is_never_stranded() {
     assert_eq!(refcount, 1, "B's refcounts must be intact");
 }
 
-/// kunobi-ninja/kache#510: directory-cleanup tolerance is for the
+/// directory-cleanup tolerance is for the
 /// lost-the-race case ONLY — a cleanup failure while the directory still
 /// exists (permissions, open handles) must surface as an error, not be
 /// swallowed as if the competitor had won.
@@ -9947,7 +9947,7 @@ fn persistent_directory_cleanup_failure_is_an_error() {
     );
 }
 
-/// kunobi-ninja/kache#510: two removers racing on the SAME entry must not
+/// two removers racing on the SAME entry must not
 /// double-decrement a shared blob's refcount. The victim entry shares its
 /// blob with a survivor; a double decrement would take the refcount 2 → 0
 /// and unlink a blob the survivor still references. Exactly one remover
@@ -10038,7 +10038,7 @@ fn two_removers_on_one_entry_never_double_decrement_shared_blob() {
     }
 }
 
-/// kunobi-ninja/kache#608 (over-eviction): on a dedup-heavy store the
+/// Over-eviction: on a dedup-heavy store the
 /// logical `SUM(entries.size)` sits far above the physical bytes on disk.
 /// With `max_size` between the two, eviction must NOT fire — the disk is
 /// comfortable. The pre-#608 trigger compared the logical figure and
@@ -10087,7 +10087,7 @@ fn evict_does_not_fire_while_physical_size_is_within_budget() {
     assert!(store.contains("dup_a") && store.contains("dup_b"));
 }
 
-/// kunobi-ninja/kache#608 (ranking + stop condition): entries whose blobs
+/// Ranking and stop condition: entries whose blobs
 /// are all shared free nothing; the sweep must prefer an entry with a
 /// unique blob and stop once the bytes *actually* freed satisfy the
 /// physical target — not evict the whole shared family because a logical
@@ -10161,7 +10161,7 @@ fn evict_prefers_and_stops_on_actually_freed_bytes() {
     }
 }
 
-/// kunobi-ninja/kache#710: `evict()` must have a real hysteresis band —
+/// `evict()` must have a real hysteresis band —
 /// fire at the full cap (`max_size`, 100%) and stop at 90% of it. This
 /// store sits between the two edges (950 of max 1000, target 900), where a
 /// sweep that incorrectly triggers at 90% would evict.
@@ -10252,7 +10252,7 @@ fn evict_fires_at_the_trigger_and_stops_at_the_target() {
     assert_eq!(store.physical_size().unwrap(), 760);
 }
 
-/// kunobi-ninja/kache#594: a size-driven sweep records every tombstone
+/// a size-driven sweep records every tombstone
 /// with the value-density shadow's verdict on the same entry, and the
 /// demand stream splits by that verdict. The store here is built so the
 /// two policies disagree: the live policy evicts the LARGEST stale entry
@@ -10361,7 +10361,7 @@ fn size_sweep_records_shadow_verdicts_and_demand_splits() {
     );
 }
 
-/// kunobi-ninja/kache#594: the shadow's own victims, the entries it would
+/// the shadow's own victims, the entries it would
 /// have evicted that the live policy kept, are recorded once, and later use
 /// of one counts against the shadow. With both sides in, each policy is
 /// charged for the rebuilds its evictions caused.
@@ -10518,7 +10518,7 @@ fn shadow_only_victims_skip_what_the_sweep_protects() {
     );
 }
 
-/// kunobi-ninja/kache#608 (honest accounting): a sweep over a fully-shared
+/// Honest accounting: a sweep over a fully-shared
 /// family reports the physical bytes it freed (once, when the last
 /// reference goes), not the logical sum of the evicted entries.
 #[test]
@@ -10565,7 +10565,7 @@ fn evict_reports_physical_bytes_freed_not_logical() {
     assert_eq!(store.physical_size().unwrap(), 0);
 }
 
-/// kunobi-ninja/kache#608: pre-#608 stores have no `entry_blobs` rows;
+/// pre-#608 stores have no `entry_blobs` rows;
 /// the GC-sweep backfill reconstructs them from meta.json, bounded and
 /// convergent, and candidates go from unknown (rank on logical size) to
 /// exact marginal-reclaimable bytes.
@@ -11066,7 +11066,7 @@ fn test_full_dedup_lifecycle() {
 
 #[test]
 fn gc_lock_is_mutually_exclusive() {
-    // kunobi-ninja/kache#326: the cross-process GC lock admits one holder at
+    // the cross-process GC lock admits one holder at
     // a time and is re-acquirable after release.
     let dir = tempfile::tempdir().unwrap();
     let config = test_config(dir.path());
@@ -11740,7 +11740,7 @@ fn gc_lock_does_not_expire_live_holder_by_mtime() {
 
 #[test]
 fn verify_restores_evicts_a_corrupted_blob() {
-    // kunobi-ninja/kache#332: with the opt-in guard on, a blob whose content
+    // with the opt-in guard on, a blob whose content
     // no longer matches its address (silent corruption) is caught on the hit
     // path and evicted → miss → recompile, instead of poisoning the build.
     let dir = tempfile::tempdir().unwrap();
@@ -11878,7 +11878,7 @@ fn stores_keep_opposite_diagnostics_caps_after_other_handles_open() {
     );
 }
 
-/// kunobi-ninja/kache#332: the env value maps to off|sampled|always, with the
+/// the env value maps to off|sampled|always, with the
 /// legacy boolean spellings preserved as `Always`.
 #[test]
 fn verify_restores_mode_parses_tristate() {
@@ -11903,7 +11903,7 @@ fn verify_restores_mode_parses_tristate() {
     assert_eq!(parse_verify_restores(Some("true")), VerifyRestores::Always);
 }
 
-/// kunobi-ninja/kache#332: Off never verifies, Always always does, and
+/// Off never verifies, Always always does, and
 /// Sampled verifies exactly one in every `VERIFY_SAMPLE_RATE` consecutive
 /// hits (the rolling counter increments by one per call, so any window of
 /// that size contains exactly one multiple — independent of the start).
@@ -12481,7 +12481,7 @@ fn test_blob_stats_with_known_overlap() {
     assert_eq!(stats.savings, 4, "savings should be 4 bytes");
 }
 
-/// kunobi-ninja/kache#324: pin an exact `content_hash` for a fixed
+/// pin an exact `content_hash` for a fixed
 /// multi-file entry. `compute_content_hash` folds `(name, hash, size,
 /// exec-bit)` in a stable serialization; this golden value fails loudly if
 /// that serialization ever drifts (field order, length-prefixing, exec-bit
@@ -12516,7 +12516,7 @@ fn content_hash_golden_pins_serialization() {
     );
 }
 
-/// kunobi-ninja/kache#325: an entry's covered emit kinds are derived from
+/// an entry's covered emit kinds are derived from
 /// its stored filenames, deduped and sorted.
 #[test]
 fn emit_kinds_derived_from_files() {
@@ -12536,7 +12536,7 @@ fn emit_kinds_derived_from_files() {
     assert_eq!(kinds, vec!["dep-info", "link", "metadata"]);
 }
 
-/// kunobi-ninja/kache#431: a wasm32 target's link product is a `.wasm`
+/// a wasm32 target's link product is a `.wasm`
 /// file. Until it mapped to the `link` emit kind, an entry built for
 /// `--emit=link,dep-info` derived only `["dep-info"]`, so the coverage
 /// gate refused to store it — silently blocking every wasm module,
@@ -12940,7 +12940,7 @@ fn test_list_entries_includes_content_hash() {
     assert_eq!(entries[0].content_hash.as_ref().unwrap().len(), 64);
 }
 
-/// kunobi-ninja/kache#709: byte-identical entries share their blob, so
+/// byte-identical entries share their blob, so
 /// removing the older key destroys history without reclaiming disk.
 #[test]
 fn evict_duplicate_entries_spares_a_pair_sharing_one_blob() {

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 fn main() {
     // Write generated Rust under the out-of-tree $OUT_DIR. main.rs includes it
     // by path only (no runtime-embedded path), so the artifact is portable and
-    // a relocated build must converge (kunobi-ninja/kache#394).
+    // a relocated build must converge.
     let out_dir: PathBuf = env::var_os("OUT_DIR")
         .expect("OUT_DIR is always set by cargo")
         .into();

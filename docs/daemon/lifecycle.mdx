@@ -34,7 +34,7 @@ kache daemon install
 
 `kache init` installs this service unless you pass `--no-service` or, on Linux, no systemd user session is available. Without the service, it starts the daemon directly. Init waits for the daemon to become ready after registration and returns an error if startup fails or times out.
 
-On macOS it writes `~/Library/LaunchAgents/ninja.kunobi.kache.plist` and sends the service's output to `~/Library/Logs/kache/`. On Linux it writes and enables the `kache.service` user unit in `~/.config/systemd/user/` and tries to enable lingering, so the daemon keeps running after you log out. This needs a systemd user session. Containers and most CI runners have none; start the daemon there with `kache daemon start`.
+On macOS it writes `~/Library/LaunchAgents/com.joshuarli.kache.plist` and sends the service's output to `~/Library/Logs/kache/`. On Linux it writes and enables the `kache.service` user unit in `~/.config/systemd/user/` and tries to enable lingering, so the daemon keeps running after you log out. This needs a systemd user session. Containers and most CI runners have none; start the daemon there with `kache daemon start`.
 
 The service records the same upgrade-safe path as the [C/C++ shims](/docs/getting-started/c-cpp#upgrades), such as Homebrew's `opt` link or a Nix profile, rather than a versioned path that an upgrade removes. The install prints the path it recorded. When no such path reaches the running binary, it records the binary's own path and says to rerun `kache daemon install` after each upgrade. `kache doctor` reports a service whose binary is missing, not executable, or a different file from the running Kache.
 
@@ -71,7 +71,7 @@ Use one release at a time. When both stay in use, for example because one projec
 
 ## Shared lifecycle
 
-Kache uses `kunobi-daemon` for process locks, verified readiness, request drain,
+Kache uses `kache-daemon` for process locks, verified readiness, request drain,
 and exclusive replacement. The old daemon releases its cache resources before
 the replacement starts. A startup timeout cannot report “Background cache:
 running” or authorize killing unfinished work.
@@ -86,7 +86,7 @@ daemons retain the bounded legacy health/shutdown exchange. Failed binary
 negotiation never falls back to that legacy exchange.
 
 Kache handles cache compatibility and service installation itself. Each program that
-uses `kunobi-daemon` decides how to export its lifecycle observations.
+uses `kache-daemon` decides how to export its lifecycle observations.
 
 ## Idle shutdown
 

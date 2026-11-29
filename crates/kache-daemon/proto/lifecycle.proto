@@ -1,0 +1,112 @@
+syntax = "proto3";
+
+package kunobi.daemon.v2;
+
+// Version/capability offer. Field numbers are part of the wire contract.
+// Never reuse a removed field number or change its type.
+message Hello {
+  // Oldest binary version this peer can speak.
+  uint32 minimum = 1;
+  // Newest binary version this peer can speak.
+  uint32 maximum = 2;
+  // Implemented optional capabilities.
+  uint64 supported = 3;
+  // Capabilities without which this connection must be refused.
+  uint64 required = 4;
+  // Maximum encoded frame this peer will receive.
+  uint32 max_frame = 5;
+  // Application protocol identifier; not an authentication credential.
+  string application = 6;
+  // Installation profile, such as stable or dev. Must match the peer exactly.
+  string profile = 7;
+  // Named service instance. Must match the peer exactly.
+  string instance = 8;
+  // Package-owned UUID, exactly 16 bytes, non-nil and stable across upgrades.
+  // This is an identity check, not an authentication credential.
+  bytes service_id = 9;
+  // This client reads a refusal in place of the server's offer. A server sends
+  // one only when this is set; any other client sees the connection close.
+  bool reads_refusal = 10;
+  // Set only in a server's refusal, which carries no other field. The server
+  // closes the connection after sending it.
+  Refusal refusal = 11;
+}
+
+// Separates shared lifecycle operation IDs from application-owned operation IDs.
+enum MessageKind {
+  // Operations maintained by kache-daemon.
+  LIFECYCLE = 0;
+  // Operations maintained by the application, starting at 1.
+  APPLICATION = 1;
+}
+
+// Common lifecycle control fields. Unknown fields are not interpreted by the Rust
+// receiver and retained when re-encoding. New semantics require capabilities.
+message Control {
+  // Operation: health=1, drain=2, prepare=3, paused=4, ready=5, commit=6, abort=7, watch=8.
+  // For kind=APPLICATION, the application owns IDs starting at 1 instead.
+  // Never reuse retired operation IDs within either kind.
+  uint32 operation = 1;
+  // Caller-supplied correlation ID; never used to automatically replay work.
+  uint64 request_id = 2;
+  // Destination generation, where applicable.
+  uint64 generation = 3;
+  // Attempt identity. The handoff coordinator validates its meaning.
+  bytes token = 4;
+  // Byte boundary acknowledged by the handoff peer. Absent differs from zero.
+  optional uint64 offset = 5;
+  // Bounded application data; large streams must be chunked.
+  bytes payload = 6;
+  // Selects the operation namespace. Unknown kinds must be rejected.
+  MessageKind kind = 7;
+}
+
+// Payload of HEALTH and DRAIN replies when HEALTH_DETAILS is negotiated.
+// This observation is made in memory, independently of application I/O.
+message Health {
+  uint32 process_id = 1;
+  uint64 generation = 2;
+  string build = 3;
+  // Application-defined monotonically comparable build revision, if used.
+  uint64 revision = 4;
+  bool ready = 5;
+  bool draining = 6;
+  uint64 active = 7;
+}
+
+// WATCH always starts with a snapshot. Updates carry the complete state too,
+// so a slow observer can receive coalesced changes without losing current state.
+enum LifecycleChange {
+  SNAPSHOT = 0;
+  READY = 1;
+  DRAINING = 2;
+  SELECTION_CHANGED = 3;
+  RETIRING = 4;
+}
+
+message LifecycleEvent {
+  LifecycleChange change = 1;
+  // Increasing within this subscription, starting at one.
+  uint64 sequence = 2;
+  uint32 process_id = 3;
+  uint64 generation = 4;
+  string build = 5;
+  bool ready = 6;
+  bool draining = 7;
+  // Most recently committed selection, which may name a successor.
+  optional uint64 selected_generation = 8;
+  string selected_build = 9;
+  bool retiring = 10;
+}
+
+// Why a server closes a connection during negotiation.
+enum Refusal {
+  // Not a refusal; an offer leaves this unset.
+  NOT_REFUSED = 0;
+  // The client lacks a binary version or capability the server requires.
+  PROTOCOL_TOO_OLD = 1;
+  // The server's peer policy rejected this client.
+  PEER_REJECTED = 2;
+  // The server is retiring. Read discovery again to find its successor.
+  SERVER_RETIRING = 3;
+}

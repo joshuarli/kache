@@ -142,7 +142,7 @@ class CratesIoTests(unittest.TestCase):
 
     def test_desired_config_matches_publish_workflow_without_environment(self):
         config = {
-            "repository_owner": "kunobi-ninja",
+            "repository_owner": "joshuarli",
             "repository_name": "kache",
             "workflow_filename": "publish-crates.yaml",
             "environment": None,
