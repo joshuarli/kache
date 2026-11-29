@@ -1913,6 +1913,7 @@ fn initialize_db(db: &Connection) -> rusqlite::Result<()> {
     )?;
 
     crate::file_hash::ensure_file_hash_cache_schema(db)?;
+    crate::link_read_set::ensure_schema(db)?;
     db.pragma_update(None, "user_version", INDEX_SCHEMA_GENERATION)?;
 
     Ok(())
@@ -1946,7 +1947,10 @@ fn initialize_db(db: &Connection) -> rusqlite::Result<()> {
 ///    payload schema. Compiled cache entries are retained.
 /// 13: deferred durability promotion.
 /// 14: authoritative metadata hash.
-const INDEX_SCHEMA_GENERATION: i64 = 15;
+/// 15: packed C/C++ memo read sets.
+/// 16: `link_read_sets`, the files a native link read, with the trigger that
+///    deletes a row with its entry.
+const INDEX_SCHEMA_GENERATION: i64 = 16;
 
 /// Raise the refcount of every blob `cache_key` maps to at least the
 /// references all mappings hold on it. Run before giving this key's
@@ -3027,7 +3031,60 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
             stderr,
             compile_time_ms,
             true,
+            None,
         )
+    }
+
+    /// [`Self::put_with_compile_time`] for an entry a native link produced,
+    /// with the files that link read. The read set commits in the entry's
+    /// own transaction, so no reader sees the entry without it, and
+    /// [`Self::link_read_set`] serves it only with this generation.
+    pub fn put_with_link_read_set(
+        &self,
+        cache_key: &str,
+        crate_name: &str,
+        crate_types: &[String],
+        features: &[String],
+        target: &str,
+        profile: &str,
+        output_files: &[(PathBuf, String)],
+        stdout: &str,
+        stderr: &str,
+        compile_time_ms: u64,
+        link_reads: &[crate::link_read_set::LinkReadInput],
+    ) -> Result<StorePutResult> {
+        self.put_with_compile_time_policy(
+            cache_key,
+            crate_name,
+            crate_types,
+            features,
+            target,
+            profile,
+            output_files,
+            stdout,
+            stderr,
+            compile_time_ms,
+            true,
+            Some(link_reads),
+        )
+    }
+
+    /// The files the link behind `meta` read, as recorded with that very
+    /// generation of entry `cache_key`. `None` when it has none, including
+    /// in an index from before the table.
+    pub fn link_read_set(
+        &self,
+        cache_key: &str,
+        meta: &EntryMeta,
+    ) -> Option<Vec<crate::link_read_set::LinkReadInput>> {
+        crate::link_read_set::lookup(&self.db, cache_key, &compute_metadata_hash(meta))
+            .unwrap_or_else(|error| {
+                log::debug!(
+                    "reading the link read set of {} failed: {error}",
+                    cache_key.get(..16).unwrap_or(cache_key)
+                );
+                None
+            })
     }
 
     /// Store outputs without ever sharing the compiler output inode with the
@@ -3058,6 +3115,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
             stderr,
             compile_time_ms,
             false,
+            None,
         )
     }
 
@@ -3078,12 +3136,14 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
         stderr: &str,
         compile_time_ms: u64,
         allow_source_hardlinks: bool,
+        link_reads: Option<&[crate::link_read_set::LinkReadInput]>,
     ) -> Result<StorePutResult> {
         let mut attempt = 1;
         loop {
             let result = self.put_once(
                 cache_key, crate_name, crate_types, features, target, profile,
                 output_files, stdout, stderr, compile_time_ms, allow_source_hardlinks,
+                link_reads,
             );
             match result {
                 Err(error) if attempt < STORE_OPEN_MAX_ATTEMPTS && is_sqlite_contention(&error) => {
@@ -3112,6 +3172,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
         stderr: &str,
         compile_time_ms: u64,
         allow_source_hardlinks: bool,
+        link_reads: Option<&[crate::link_read_set::LinkReadInput]>,
     ) -> Result<StorePutResult> {
         self.refuse_write("store an entry")?;
         let entry_dir = self.entry_dir(cache_key);
@@ -3336,6 +3397,9 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
                 false
             ],
         )?;
+        if let Some(link_reads) = link_reads {
+            crate::link_read_set::record(&tx, cache_key, &metadata_hash, link_reads)?;
+        }
         #[cfg(any(test, feature = "test-support"))]
         inject_put_fault(PutStage::Index)?;
         #[cfg(any(test, feature = "test-support"))]
