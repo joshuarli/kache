@@ -2880,20 +2880,27 @@ fn test_cc_merge_all_constants_keys_on_probe_issue_856() {
     std::fs::remove_file(work.path().join("tu.o")).unwrap();
     run_kache_cc(work.path(), cache_dir.path(), &disabled);
     let report = kache_report(cache_dir.path());
-    assert_eq!(
-        report["summary"]["passthroughs"].as_u64().unwrap_or(0),
-        0,
-        "-fno-merge-all-constants must cache, not pass through: {report:?}"
+    // Sharing the default key, the disabled compile finds that entry
+    // committed and records `peer-already-committed`: keyed, not refused.
+    let refusals: Vec<_> = report["bypass"]["reasons"]
+        .as_seq()
+        .expect("report should include bypass reasons")
+        .iter()
+        .filter(|reason| reason["reason"].as_str() != Some("peer-already-committed"))
+        .collect();
+    assert!(
+        refusals.is_empty(),
+        "-fno-merge-all-constants must be keyed, not refused: {report:?}"
     );
 
-    let events = report["all_events"]
+    let events = report["traceEvents"]
         .as_seq()
-        .expect("report should include all_events");
+        .expect("report should include traceEvents");
     assert_eq!(events.len(), 4, "expected one event per compile: {report:?}");
     let keys: Vec<&str> = events
         .iter()
         .map(|event| {
-            let key = event["cache_key"].as_str().unwrap_or_default();
+            let key = event["args"]["cache_key"].as_str().unwrap_or_default();
             assert!(
                 !key.is_empty(),
                 "every event should carry a cache key: {event:?}"
