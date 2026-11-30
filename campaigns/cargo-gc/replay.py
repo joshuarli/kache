@@ -607,6 +607,7 @@ class Ledger:
     def __init__(self) -> None:
         self.units_by_key: dict[str, str] = {}
         self.history: dict[str, list[dict]] = {}
+        self.stored: dict[Path, set[str]] = {}
 
     def learn(self, target: Path, events: list[dict]) -> None:
         for event in events:
@@ -626,25 +627,29 @@ class Ledger:
         return found
 
     def record(self, arm: Arm, run: Invocation, step: int, label: str) -> None:
-        self.record_events(arm.name, arm.target, run.events, step, label)
+        self.record_events(arm.name, arm.target, arm.store, run.events, step, label)
 
-    def record_events(self, name: str, target: Path, events: list[dict], step: int, label: str) -> None:
+    def record_events(self, name: str, target: Path, store: Path, events: list[dict], step: int, label: str) -> None:
+        stored = self.stored.setdefault(store, set())
+        stored.update(event["cache_key"] for event in events if event["result"] in ("miss", "dup") and event.get("cache_key") and not (event.get("skip_reason") or event.get("store_error")))
         for unit, event in self.units_of(target, events).items():
             self.history.setdefault(unit, []).append({"step": step, "arm": name, "command": label, "result": event["result"], "reason": event_reason(event)})
 
-
-def explain(unit: str | None, event: dict | None, history: dict[str, list[dict]]) -> str:
-    if event is None:
+    def explain(self, unit: str | None, event: dict | None, store: Path) -> str:
+        if event is None:
+            return ""
+        if event["result"] == "local_hit":
+            return "kache hit"
+        reason = event_reason(event)
+        if reason:
+            return reason
+        earlier = self.history.get(unit, []) if unit else []
+        if earlier and all(entry["result"] in ("passthrough", "skipped") for entry in earlier):
+            return f"never stored before: {earlier[-1]['reason']}"
+        if event["result"] in ("miss", "dup") and event.get("cache_key") and event["cache_key"] not in self.stored.get(store, set()):
+            passed = [entry["reason"] for entry in earlier if entry["result"] == "passthrough"]
+            return "no earlier compile stored this key" + (f"; this unit last passed through: {passed[-1]}" if passed else "")
         return ""
-    if event["result"] == "local_hit":
-        return "kache hit"
-    reason = event_reason(event)
-    if reason:
-        return reason
-    earlier = history.get(unit, []) if unit else []
-    if earlier and all(entry["result"] in ("passthrough", "skipped") for entry in earlier):
-        return f"never stored before: {earlier[-1]['reason']}"
-    return ""
 
 
 def compare(runs: dict[str, Invocation], arms: dict[str, Arm], ledger: Ledger) -> dict:
@@ -669,7 +674,8 @@ def compare(runs: dict[str, Invocation], arms: dict[str, Arm], ledger: Ledger) -
             "unit": unit,
             "removed_by_gc": unit in arms["gc"].removed if unit else False,
             "kache": event["result"] if event else None,
-            "explanation": explain(unit, event, ledger.history),
+            "cache_key": event.get("cache_key") if event else None,
+            "explanation": ledger.explain(unit, event, arms["gc"].store),
         })
     plain_only = sorted(built["plain"] - built["gc"])
     same_graph = everything["plain"] == everything["gc"]
@@ -808,7 +814,7 @@ def resume_state(results: dict, plan: list[dict], arms: dict[str, Arm], ledger: 
     for name, arm in arms.items():
         ledger.learn(arm.target, everything[name])
     for name, arm in arms.items():
-        ledger.record_events(name, arm.target, everything[name], 0, "before resume")
+        ledger.record_events(name, arm.target, arm.store, everything[name], 0, "before resume")
     seen = set(ledger.units_of(arms["gc"].target, everything["gc"]))
     for run in recorded_runs(results, "gc"):
         seen |= set(run["units"]["removed"])
@@ -1006,6 +1012,7 @@ class Pair:
     def learn(self, events: list[dict]) -> None:
         for target in self.targets.values():
             self.ledger.learn(target, events)
+        self.ledger.record_events(self.name, self.root, self.store, events, 0, "")
 
     def create(self, source: Path, commit: str) -> None:
         git(["clone", "--quiet", "--shared", "--no-checkout", str(source), str(self.repo)], source.parent)
@@ -1089,6 +1096,7 @@ def concurrent_phase(phase: dict, shas: dict[str, str], pair: Pair, space: Works
         checkout(pair.trees[key], shas[key])
     before = {key: disk_units(target) for key, target in pair.targets.items()}
     removed_before = {key: set(removed) for key, removed in pair.removed.items()}
+    stored_before = set(pair.ledger.stored.get(pair.store, set()))
     used_before = used_bytes(pair.root)
     mark = pair.events.mark()
     origin = time.monotonic()
@@ -1151,6 +1159,7 @@ def concurrent_phase(phase: dict, shas: dict[str, str], pair: Pair, space: Works
                     "unit": unit,
                     "links": links(message),
                     "kache": event["result"] if event else None,
+                    "never_stored": bool(event) and event["result"] in ("miss", "dup") and event.get("cache_key") not in stored_before,
                     "removed_before": bool(unit) and (unit in removed_before[target_key] or (unit in before[target_key] and shared)),
                 })
             outcomes = test_outcomes(run.other_lines)
@@ -1270,7 +1279,7 @@ def concurrent_verify(results: dict, scenario: dict) -> dict:
                     if item["key"] not in gc_built:
                         built_only["plain"].append({"phase": phase["name"], "tree": key, "position": position, **item})
     for item in built_only["gc"]:
-        if not (item["removed_before"] and item["kache"] == "local_hit") and item["phase"] not in [phase["name"] for phase in results["phases"] if phase["target"] == "shared"]:
+        if not (item["removed_before"] and (item["kache"] == "local_hit" or item["never_stored"])) and item["phase"] not in [phase["name"] for phase in results["phases"] if phase["target"] == "shared"]:
             findings.append(f"{item['phase']} {item['tree']}{item['position']}: on built {json.loads(item['key'])[:3]} without a removal and a kache hit ({item['kache']})")
     for item in built_only["plain"]:
         if item["phase"] not in [phase["name"] for phase in results["phases"] if phase["target"] == "shared"]:
