@@ -19,6 +19,8 @@
   "runs": {
     "main": {
       "layout": "per-unit",
+      "frontend": "run",
+      "store": "shared",
       "first": 1,
       "steps": 48,
       "switch": {"after": 24, "back": 15},
@@ -26,15 +28,127 @@
     },
     "legacy": {
       "layout": "legacy",
+      "frontend": "run",
+      "store": "shared",
       "first": 19,
       "steps": 10,
       "tests": ["first", "last"]
+    },
+    "shim": {
+      "layout": "per-unit",
+      "frontend": "shim",
+      "store": "per-arm",
+      "first": 17,
+      "steps": 15,
+      "switch": {"after": 24, "back": 6},
+      "tests": ["first", "switch", "return", "last"]
     }
   },
   "concurrent": {
-    "old": 19,
-    "new": 24,
-    "lock_wait": 900,
-    "probe_keep": 1
+    "layout": "per-unit",
+    "kache_config": "[cargo_gc]\noutput = \"verbose\"\n",
+    "program_stdout": "6",
+    "phases": [
+      {
+        "name": "cold",
+        "target": "own",
+        "commits": {"a": 19, "b": 19},
+        "commands": {
+          "a": [["build", "--locked"], ["test", "--locked", "--no-run"]],
+          "b": [["build", "--locked"], ["test", "--locked", "--no-run"]]
+        }
+      },
+      {
+        "name": "diverge",
+        "target": "own",
+        "commits": {"a": 24, "b": 21},
+        "commands": {
+          "a": [["build", "--locked"], ["test", "--locked", "--no-fail-fast", "-p", "nu-parser"]],
+          "b": [["test", "--locked", "--no-fail-fast", "--bins"], ["build", "--locked"]]
+        }
+      },
+      {
+        "name": "return",
+        "target": "own",
+        "commits": {"a": 24, "b": 19},
+        "commands": {
+          "a": [["test", "--locked", "--no-fail-fast", "--bins"]],
+          "b": [["build", "--locked"], ["test", "--locked", "--no-fail-fast", "-p", "nu-parser"]]
+        }
+      },
+      {
+        "name": "shared-cold",
+        "target": "shared",
+        "commits": {"a": 24, "b": 19},
+        "commands": {
+          "a": [["build", "--locked"]],
+          "b": [["build", "--locked"]]
+        }
+      },
+      {
+        "name": "shared-tests",
+        "target": "shared",
+        "commits": {"a": 24, "b": 19},
+        "commands": {
+          "a": [["test", "--locked", "--no-fail-fast", "-p", "nu-parser"], ["run", "--locked", "--bin", "nu", "--", "--no-config-file", "-c", "sleep 40sec; [1 2 3] | math sum"]],
+          "b": [["build", "--locked"], ["test", "--locked", "--no-fail-fast", "--bins"]]
+        }
+      },
+      {
+        "name": "shared-swap",
+        "target": "shared",
+        "commits": {"a": 24, "b": 19},
+        "commands": {
+          "a": [["build", "--locked"], ["test", "--locked", "--no-run"]],
+          "b": [["test", "--locked", "--no-fail-fast", "-p", "nu-parser"], ["run", "--locked", "--bin", "nu", "--", "--no-config-file", "-c", "sleep 40sec; [1 2 3] | math sum"]]
+        }
+      },
+      {
+        "name": "shared-alone",
+        "target": "shared",
+        "commits": {"a": 24, "b": 19},
+        "commands": {
+          "a": [["build", "--locked"], ["test", "--locked", "--no-run"]],
+          "b": []
+        }
+      },
+      {
+        "name": "shared-back",
+        "target": "shared",
+        "commits": {"a": 24, "b": 19},
+        "commands": {
+          "a": [],
+          "b": [["build", "--locked"], ["test", "--locked", "--no-fail-fast", "--bins"]]
+        }
+      },
+      {
+        "name": "shared-lease",
+        "target": "shared",
+        "commits": {"a": 24, "b": 21},
+        "start": {"b": {"after_build_of": "a", "seconds": 5}},
+        "commands": {
+          "a": [["run", "--locked", "--bin", "nu", "--", "--no-config-file", "-c", "sleep 120sec; [1 2 3] | math sum"]],
+          "b": [["build", "--locked"], ["test", "--locked", "--no-fail-fast", "-p", "nu-parser"]]
+        }
+      },
+      {
+        "name": "shared-after",
+        "target": "shared",
+        "commits": {"a": 24, "b": 21},
+        "commands": {
+          "a": [["build", "--locked"], ["test", "--locked", "--no-fail-fast", "--bins"]],
+          "b": []
+        }
+      },
+      {
+        "name": "shared-return",
+        "target": "shared",
+        "commits": {"a": 24, "b": 19},
+        "commands": {
+          "a": [],
+          "b": [["build", "--locked"], ["test", "--locked", "--no-fail-fast", "-p", "nu-parser"]]
+        }
+      }
+    ]
   }
 }
