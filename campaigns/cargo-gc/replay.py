@@ -633,9 +633,12 @@ class Ledger:
     def record(self, arm: Arm, run: Invocation, step: int, label: str) -> None:
         self.record_events(arm.name, arm.target, arm.store, run.events, step, label)
 
-    def record_events(self, name: str, target: Path, store: Path, events: list[dict], step: int, label: str) -> None:
+    def remember_stored(self, store: Path, events: list[dict]) -> None:
         stored = self.stored.setdefault(store, set())
         stored.update(event["cache_key"] for event in events if event["result"] in ("miss", "dup") and event.get("cache_key") and not (event.get("skip_reason") or event.get("store_error")))
+
+    def record_events(self, name: str, target: Path, store: Path, events: list[dict], step: int, label: str) -> None:
+        self.remember_stored(store, events)
         for unit, event in self.units_of(target, events).items():
             self.history.setdefault(unit, []).append({"step": step, "arm": name, "command": label, "result": event["result"], "reason": event_reason(event)})
 
@@ -1016,7 +1019,7 @@ class Pair:
     def learn(self, events: list[dict]) -> None:
         for target in self.targets.values():
             self.ledger.learn(target, events)
-        self.ledger.record_events(self.name, self.root, self.store, events, 0, "")
+        self.ledger.remember_stored(self.store, events)
 
     def create(self, source: Path, commit: str) -> None:
         git(["clone", "--quiet", "--shared", "--no-checkout", str(source), str(self.repo)], source.parent)
