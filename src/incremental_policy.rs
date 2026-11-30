@@ -21,8 +21,14 @@ use std::fs::{self, File, OpenOptions};
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod managed_dir;
+
+pub(crate) use managed_dir::{is_managed_name, managed_dirs, retire};
+
 /// Sibling of Cargo's `<profile>/incremental` that holds every managed unit.
-const AUTO_ROOT: &str = "incremental.kache-auto";
+pub(crate) const AUTO_ROOT: &str = "incremental.kache-auto";
+const LOCK_FILE: &str = "unit.lock";
+const STATE_FILE: &str = "state.json";
 // v2 state may carry a cross-checkout seed marker. Never reuse or import it.
 const POLICY_VERSION: &str = "v3";
 const STATE_SCHEMA: u32 = 1;
@@ -42,6 +48,7 @@ pub(crate) struct AdaptiveUnit {
     state_path: PathBuf,
     lock_path: PathBuf,
     rustc_dir: PathBuf,
+    cargo_unit: Option<String>,
 }
 
 /// Why the policy granted a compiler lease.
@@ -70,6 +77,29 @@ pub(crate) struct Lease {
 }
 
 struct UnitLock(File);
+
+impl UnitLock {
+    fn try_acquire(path: &Path) -> Option<Self> {
+        if unsafe_file(path) {
+            return None;
+        }
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(path)
+            .ok()?;
+        let meta = fs::symlink_metadata(path).ok()?;
+        if !meta.is_file() {
+            return None;
+        }
+        match file.try_lock() {
+            Ok(()) => Some(UnitLock(file)),
+            Err(std::fs::TryLockError::WouldBlock | std::fs::TryLockError::Error(_)) => None,
+        }
+    }
+}
 
 impl Drop for UnitLock {
     fn drop(&mut self) {
@@ -253,9 +283,10 @@ impl AdaptiveUnit {
         Some(Self {
             original_incremental: original_incremental.clone(),
             policy_guard: policy_guard.to_vec(),
-            state_path: unit_dir.join("state.json"),
-            lock_path: unit_dir.join("unit.lock"),
+            state_path: unit_dir.join(STATE_FILE),
+            lock_path: unit_dir.join(LOCK_FILE),
             rustc_dir: unit_dir.join("rustc"),
+            cargo_unit: managed_dir::fingerprint_dir(args, out_dir, &unit_id),
             unit_key,
             unit_dir,
         })
@@ -517,33 +548,22 @@ impl AdaptiveUnit {
         if !self.ensure_layout() {
             return None;
         }
-        if unsafe_file(&self.lock_path) {
-            return None;
+        let lock = UnitLock::try_acquire(&self.lock_path)?;
+        if let (Some(fingerprint), Some(profile)) = (&self.cargo_unit, self.profile()) {
+            managed_dir::record_cargo_unit(&self.unit_dir, profile, fingerprint);
         }
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(&self.lock_path)
-            .ok()?;
-        let meta = fs::symlink_metadata(&self.lock_path).ok()?;
-        if !meta.is_file() {
-            return None;
-        }
-        match file.try_lock() {
-            Ok(()) => Some(UnitLock(file)),
-            Err(std::fs::TryLockError::WouldBlock | std::fs::TryLockError::Error(_)) => None,
-        }
+        Some(lock)
     }
 
-    fn ensure_layout(&self) -> bool {
-        let Some(profile) = self
-            .unit_dir
+    fn profile(&self) -> Option<&Path> {
+        self.unit_dir
             .parent()
             .and_then(Path::parent)
             .and_then(Path::parent)
-        else {
+    }
+
+    fn ensure_layout(&self) -> bool {
+        let Some(profile) = self.profile() else {
             return false;
         };
         if !real_directory(profile)
@@ -2865,5 +2885,154 @@ mod tests {
         assert!(remove_path_safely(&link));
         assert!(!link.exists());
         assert_eq!(fs::read(&target).unwrap(), b"keep");
+    }
+
+    fn legacy_unit(package: Option<&str>, extra_filename: &str) -> (TempDir, PathBuf, AdaptiveUnit) {
+        let temp = tempfile::tempdir_in("/tmp").unwrap();
+        let profile = temp.path().join("target/debug");
+        let deps = profile.join("deps");
+        let incremental = profile.join("incremental");
+        fs::create_dir_all(&deps).unwrap();
+        fs::create_dir(&incremental).unwrap();
+        let env = crate::invocation::InvocationEnv::from_parts(
+            package.map(|package| ("CARGO_PKG_NAME", package)),
+            Some(temp.path().to_path_buf()),
+            None,
+            temp.path().to_path_buf(),
+        );
+        let argv: Vec<String> = vec![
+            "/toolchain/bin/rustc".into(),
+            "--crate-name".into(),
+            "my_dep".into(),
+            "src/lib.rs".into(),
+            "--out-dir".into(),
+            deps.to_string_lossy().into_owned(),
+            "-C".into(),
+            format!("incremental={}", incremental.display()),
+            format!("-Cextra-filename=-{extra_filename}"),
+        ];
+        let unit = AdaptiveUnit::eligible(&RustcArgs::parse_for(&argv, &env).unwrap(), b"").unwrap();
+        (temp, profile, unit)
+    }
+
+    fn started_by_cargo(profile: &Path, fingerprint: &str) {
+        fs::create_dir_all(profile.join(fingerprint)).unwrap();
+        fs::write(profile.join(fingerprint).join("invoked.timestamp"), b"").unwrap();
+    }
+
+    fn markers(profile: &Path) -> Vec<Option<String>> {
+        managed_dirs(profile).unwrap().into_iter().map(|dir| dir.fingerprint).collect()
+    }
+
+    #[test]
+    fn a_lock_names_the_cargo_unit_only_once_cargo_has_started_it() {
+        let (_temp, profile, unit) = legacy_unit(Some("my-dep"), "79e076832f50e6da");
+        let fingerprint = ".fingerprint/my-dep-79e076832f50e6da";
+        teach(&unit, 1);
+        assert_eq!(markers(&profile), [None]);
+        started_by_cargo(&profile, fingerprint);
+        let identity = (unit.unit_key.clone(), unit.state_path.clone(), unit.rustc_dir.clone());
+        teach(&unit, 2);
+        let dirs = managed_dirs(&profile).unwrap();
+        assert_eq!(dirs.len(), 1);
+        assert_eq!((dirs[0].fingerprint.as_deref(), &dirs[0].path), (Some(fingerprint), &unit.unit_dir));
+        assert_eq!(dirs[0].name, format!("{POLICY_VERSION}/{}", unit.unit_key));
+        assert!(is_managed_name(&dirs[0].name));
+        assert!(dirs[0].modified.is_some());
+        assert_eq!((unit.unit_key.clone(), unit.state_path.clone(), unit.rustc_dir.clone()), identity);
+        assert_eq!(read_state(&unit).observation.unwrap().at_secs, 2);
+
+        fs::write(unit.unit_dir.join("cargo-unit.json"), b"{").unwrap();
+        assert_eq!(markers(&profile), [None]);
+        assert!(unit.reset());
+        assert_eq!(markers(&profile), [Some(fingerprint.to_owned())]);
+    }
+
+    #[test]
+    fn a_marker_needs_a_package_name_and_a_cargo_unit_hash() {
+        for (package, extra_filename) in [(None, "79e076832f50e6da"), (Some(""), "79e076832f50e6da"), (Some("../x"), "79e076832f50e6da"), (Some("my-dep"), "1234abcd"), (Some("my-dep"), "79E076832F50E6DA")] {
+            let (_temp, profile, unit) = legacy_unit(package, extra_filename);
+            started_by_cargo(&profile, &format!(".fingerprint/{}-{extra_filename}", package.unwrap_or("my-dep")));
+            teach(&unit, 1);
+            assert_eq!(markers(&profile), [None], "{package:?} {extra_filename}");
+        }
+    }
+
+    #[test]
+    fn a_per_unit_marker_names_the_unit_directory_cargo_gave_rustc() {
+        let temp = tempfile::tempdir_in("/tmp").unwrap();
+        let profile = temp.path().join("target/debug");
+        let out = profile.join("build/my-bin/1234abcd1234abcd/out");
+        let incremental = profile.join("incremental");
+        fs::create_dir_all(&out).unwrap();
+        fs::create_dir(&incremental).unwrap();
+        let args = RustcArgs::parse(&[
+            "/toolchain/bin/rustc".into(),
+            "--crate-name".into(),
+            "my_bin".into(),
+            "src/main.rs".into(),
+            "--out-dir".into(),
+            out.to_string_lossy().into_owned(),
+            "-C".into(),
+            format!("incremental={}", incremental.display()),
+        ])
+        .unwrap();
+        let unit = AdaptiveUnit::eligible(&args, b"").unwrap();
+        started_by_cargo(&profile, "build/my-bin/1234abcd1234abcd/fingerprint");
+        teach(&unit, 1);
+        assert_eq!(markers(&profile), [Some("build/my-bin/1234abcd1234abcd/fingerprint".to_owned())]);
+    }
+
+    #[test]
+    fn only_real_unit_directories_of_this_policy_version_are_listed() {
+        let (_temp, profile, unit) = legacy_unit(Some("my-dep"), "79e076832f50e6da");
+        teach(&unit, 1);
+        let version_root = profile.join(AUTO_ROOT).join(POLICY_VERSION);
+        fs::create_dir_all(version_root.join("not-a-unit-key")).unwrap();
+        fs::write(version_root.join("a".repeat(64)), b"").unwrap();
+        fs::create_dir_all(profile.join(AUTO_ROOT).join("v2").join("b".repeat(64))).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&unit.unit_dir, version_root.join("c".repeat(64))).unwrap();
+        let names: Vec<String> = managed_dirs(&profile).unwrap().into_iter().map(|dir| dir.name).collect();
+        assert_eq!(names, [format!("{POLICY_VERSION}/{}", unit.unit_key)]);
+        assert!(managed_dirs(&profile.join("missing")).unwrap().is_empty());
+        for name in ["v3".to_owned(), "v/aa".to_owned(), format!("3/{}", "a".repeat(64)), format!("v3/{}", "A".repeat(64)), format!("v3/{}", "a".repeat(63)), format!("v3/{}/x", "a".repeat(64))] {
+            assert!(!is_managed_name(&name), "{name}");
+        }
+        assert!(is_managed_name(&format!("v12/{}", "a".repeat(64))));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_policy_root_lists_nothing() {
+        let (temp, profile, unit) = legacy_unit(Some("my-dep"), "79e076832f50e6da");
+        teach(&unit, 1);
+        let elsewhere = temp.path().join("elsewhere");
+        fs::rename(profile.join(AUTO_ROOT), &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, profile.join(AUTO_ROOT)).unwrap();
+        assert!(managed_dirs(&profile).unwrap().is_empty());
+    }
+
+    #[test]
+    fn retiring_a_unit_waits_for_its_lease_and_takes_the_whole_directory() {
+        let (temp, _args, unit) = fixture();
+        activate(&unit, 10);
+        let lease = unit.try_active_at(12).unwrap();
+        let moved = temp.path().join("moved");
+        let take = |dir: &Path| fs::rename(dir, &moved);
+        let held = retire(&unit.unit_dir, take).unwrap_err();
+        assert_eq!(held.kind(), std::io::ErrorKind::WouldBlock);
+        assert!(unit.rustc_dir.join("dep-graph.bin").is_file() && !moved.exists());
+        assert!(lease.finish_at(CompileOutcome::Success, 13));
+
+        let failed = retire(&unit.unit_dir, |_| Err(std::io::Error::other("no room"))).unwrap_err();
+        assert_eq!(failed.to_string(), "no room");
+        assert!(unit.try_active_at(14).is_some_and(|lease| lease.finish_at(CompileOutcome::Success, 15)));
+
+        retire(&unit.unit_dir, take).unwrap();
+        assert!(!unit.unit_dir.exists());
+        assert!(moved.join("rustc/dep-graph.bin").is_file() && moved.join(STATE_FILE).is_file());
+        assert!(unit.try_active_at(16).is_none());
+        assert!(!unit.has_policy_state());
     }
 }

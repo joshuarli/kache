@@ -9,6 +9,7 @@ use std::time::{Duration, SystemTime};
 
 use crate::target_gc::fingerprint;
 use crate::target_gc::fingerprint::Fingerprint;
+use crate::target_gc::kache_auto;
 use crate::target_gc::layout;
 use crate::target_gc::layout::{ArtifactId, DiskArtifact, Layout, UnitId};
 use crate::target_gc::lockfile;
@@ -17,7 +18,7 @@ use crate::target_gc::outdated;
 use crate::target_gc::outdated::{Cache, Current, PackageVersion, UnitFacts};
 use crate::target_gc::state;
 use crate::target_gc::state::{CargoLock, GcDir, Measured, State, Trash};
-use crate::target_gc::store::{Generation, Observation, Retention};
+use crate::target_gc::store::{Generation, Observation, Retention, Store};
 
 pub(crate) const FAULT_ENV: &str = "KACHE_CARGO_GC_TEST_FAULT";
 const FAULT_AFTER_LEGACY_FINGERPRINT: &str = "after-legacy-fingerprint";
@@ -50,6 +51,7 @@ pub(crate) struct Removal {
     pub artifact: ArtifactId,
     pub bytes: u64,
     pub why: Why,
+    pub serves: Option<UnitId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +59,7 @@ pub(crate) enum Why {
     Aged(LastUsed),
     Outdated,
     ExtraCache,
+    UnitGone,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -221,9 +224,16 @@ fn load_state(gc_dir: &GcDir) -> (State, Vec<String>) {
 
 fn plan(state: &mut State, profile: &Path, run: Option<&RunEvidence>, retention: Retention) -> io::Result<Plan> {
     let looked_at = SystemTime::now();
-    let disk: BTreeMap<ArtifactId, DiskArtifact> = layout::scan(profile)?.into_iter().map(|artifact| (artifact.id.clone(), artifact)).collect();
+    let mut disk: BTreeMap<ArtifactId, DiskArtifact> = layout::scan(profile)?.into_iter().map(|artifact| (artifact.id.clone(), artifact)).collect();
+    let mut serves = BTreeMap::new();
+    for managed in kache_auto::scan(profile)? {
+        if let Some(unit) = managed.serves {
+            serves.insert(managed.artifact.id.clone(), unit);
+        }
+        disk.insert(managed.artifact.id.clone(), managed.artifact);
+    }
     let scope = recompiled_since(&disk, run.and(state.observed_at));
-    let (removals, adopted) = observe_and_plan(state, profile, &disk, run, retention);
+    let (removals, adopted) = observe_and_plan(state, profile, &disk, &serves, run, retention);
     let superseded = plan_superseded(profile, &removals, scope.as_ref().map_or(objects::Scope::All, objects::Scope::Only))?;
     state.observed_at = Some(looked_at);
     Ok(Plan { disk, removals, superseded, adopted })
@@ -241,8 +251,8 @@ fn recompiled_since(disk: &BTreeMap<ArtifactId, DiskArtifact>, since: Option<Sys
     )
 }
 
-fn observe_and_plan(state: &mut State, profile: &Path, disk: &BTreeMap<ArtifactId, DiskArtifact>, run: Option<&RunEvidence>, retention: Retention) -> (Vec<Removal>, usize) {
-    let observation = observe(disk, run, state.observed_at);
+fn observe_and_plan(state: &mut State, profile: &Path, disk: &BTreeMap<ArtifactId, DiskArtifact>, serves: &BTreeMap<ArtifactId, UnitId>, run: Option<&RunEvidence>, retention: Retention) -> (Vec<Removal>, usize) {
+    let observation = observe(disk, serves, &state.store, run, state.observed_at);
     let observed = state.store.observe(&observation, ArtifactId::starts_generation);
     state.sizes.retain(|artifact, _| disk.contains_key(artifact));
     state.packages.retain(|unit, _| disk.contains_key(&ArtifactId::Unit(unit.clone())));
@@ -256,7 +266,11 @@ fn observe_and_plan(state: &mut State, profile: &Path, disk: &BTreeMap<ArtifactI
         }
     }
     let sizes = &state.sizes;
-    let aged = state.store.plan(retention, |artifact| sizes.get(artifact).map_or(0, |measured| measured.bytes));
+    let mut served_bytes: BTreeMap<ArtifactId, u64> = BTreeMap::new();
+    for (managed, unit) in serves {
+        *served_bytes.entry(ArtifactId::Unit(unit.clone())).or_default() += sizes.get(managed).map_or(0, |measured| measured.bytes);
+    }
+    let aged = state.store.plan(retention, |artifact| sizes.get(artifact).map_or(0, |measured| measured.bytes) + served_bytes.get(artifact).copied().unwrap_or(0));
     let generation = state.store.generation();
     let mut planned: Vec<(ArtifactId, Why)> = Vec::new();
     for artifact in aged {
@@ -265,12 +279,14 @@ fn observe_and_plan(state: &mut State, profile: &Path, disk: &BTreeMap<ArtifactI
     }
     let units: Vec<UnitId> = disk.keys().filter_map(|artifact| match artifact {
         ArtifactId::Unit(unit) => Some(unit.clone()),
-        ArtifactId::Incremental(_) => None,
+        ArtifactId::Incremental(_) | ArtifactId::KacheAuto(_) => None,
     }).collect();
     let fingerprints = fingerprint::read_all(profile, &units);
     let more = plan_outdated(state, &current, disk, &fingerprints, &observation.used, &planned);
     planned.extend(more);
-    let removals = planned.into_iter().map(|(artifact, why)| Removal { bytes: size_of(&disk[&artifact], &mut state.sizes), why, artifact }).collect();
+    let followed = kache_auto::follow_units(serves, &planned, disk);
+    planned.extend(followed);
+    let removals = planned.into_iter().map(|(artifact, why)| Removal { bytes: size_of(&disk[&artifact], &mut state.sizes), why, serves: serves.get(&artifact).cloned(), artifact }).collect();
     (removals, observed.adopted)
 }
 
@@ -285,7 +301,7 @@ fn learn(state: &mut State, profile: &Path, disk: &BTreeMap<ArtifactId, DiskArti
         .iter()
         .filter_map(|artifact| match artifact {
             ArtifactId::Unit(unit) => Some((disk.get(artifact)?.modified, unit)),
-            ArtifactId::Incremental(_) => None,
+            ArtifactId::Incremental(_) | ArtifactId::KacheAuto(_) => None,
         })
         .collect();
     newest.sort_by(|a, b| b.cmp(a));
@@ -352,17 +368,19 @@ fn plan_outdated(state: &State, current: &Current, disk: &BTreeMap<ArtifactId, D
     outdated.chain(extra.into_iter().map(|cache| (cache, Why::ExtraCache))).collect()
 }
 
-fn observe(disk: &BTreeMap<ArtifactId, DiskArtifact>, run: Option<&RunEvidence>, since: Option<SystemTime>) -> Observation<ArtifactId> {
+fn observe(disk: &BTreeMap<ArtifactId, DiskArtifact>, serves: &BTreeMap<ArtifactId, UnitId>, store: &Store<ArtifactId>, run: Option<&RunEvidence>, since: Option<SystemTime>) -> Observation<ArtifactId> {
     let since = since.or(run.map(|run| run.started_at));
     let written_since = |artifact: &DiskArtifact| match (artifact.modified, since) {
         (Some(modified), Some(since)) => modified >= since,
         _ => false,
     };
-    let mut used: BTreeSet<ArtifactId> = disk.values().filter(|artifact| written_since(artifact)).map(|artifact| artifact.id.clone()).collect();
+    let unmarked_first_seen = |artifact: &DiskArtifact| matches!(artifact.id, ArtifactId::KacheAuto(_)) && store.stamp(&artifact.id).is_none();
+    let tracked: Vec<&DiskArtifact> = disk.values().filter(|artifact| !serves.contains_key(&artifact.id)).collect();
+    let mut used: BTreeSet<ArtifactId> = tracked.iter().filter(|artifact| written_since(artifact) || unmarked_first_seen(artifact)).map(|artifact| artifact.id.clone()).collect();
     if let Some(run) = run {
         used.extend(run.used.iter().cloned());
     }
-    Observation { present: disk.keys().cloned().collect(), used }
+    Observation { present: tracked.iter().map(|artifact| artifact.id.clone()).collect(), used }
 }
 
 fn size_of(artifact: &DiskArtifact, sizes: &mut BTreeMap<ArtifactId, Measured>) -> u64 {
@@ -394,7 +412,7 @@ fn plan_superseded(profile: &Path, removals: &[Removal], scope: objects::Scope) 
         .iter()
         .filter_map(|removal| match &removal.artifact {
             ArtifactId::Unit(unit) => Some(unit),
-            ArtifactId::Incremental(_) => None,
+            ArtifactId::Incremental(_) | ArtifactId::KacheAuto(_) => None,
         })
         .collect();
     let mut found = Vec::new();
@@ -450,7 +468,11 @@ fn move_to_trash(plan: &[Removal], disk: &BTreeMap<ArtifactId, DiskArtifact>, tr
         let artifact = &removal.artifact;
         let mut paths = disk[artifact].paths.iter();
         let Some(first) = paths.next() else { continue };
-        if let Err(err) = trash.take(first) {
+        let taken = match artifact {
+            ArtifactId::KacheAuto(_) => kache_auto::retire(first, trash),
+            _ => trash.take(first),
+        };
+        if let Err(err) = taken {
             warnings.push(format!("kept {artifact}: could not move {}: {err}", first.display()));
             continue;
         }
@@ -558,6 +580,43 @@ mod tests {
         assert!(report.removals.is_empty());
         assert!(profile.join("incremental/app-1aaa").is_dir() && profile.join("incremental/app-2bbb").is_dir());
         assert_eq!(report.adopted, 3);
+    }
+
+    #[test]
+    fn kache_auto_state_follows_its_unit_and_unmarked_state_waits_for_a_generation() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = dir.path();
+        touch(&profile.join(".cargo-lock"));
+        let unit = profile.join("build/app/79e076832f50e6da");
+        touch(&unit.join("fingerprint/invoked.timestamp"));
+        let managed = |key: char, fingerprint: Option<&str>| {
+            let dir = profile.join("incremental.kache-auto/v3").join(key.to_string().repeat(64));
+            touch(&dir.join("rustc/s-1/dep-graph.bin"));
+            touch(&dir.join("state.json"));
+            if let Some(fingerprint) = fingerprint {
+                fs::write(dir.join("cargo-unit.json"), format!("{{\"schema\":1,\"fingerprint\":\"{fingerprint}\"}}")).unwrap();
+            }
+            dir
+        };
+        let served = managed('a', Some("build/app/79e076832f50e6da/fingerprint"));
+        let orphan = managed('b', Some("build/app/855cbe78cdaa3efc/fingerprint"));
+        let unmarked = managed('c', None);
+        let adopted = collect_profile(profile, None, keep_one()).unwrap();
+        assert!(matches!(adopted.outcome, Outcome::Adopting | Outcome::NothingDue), "{adopted:?}");
+        assert!(adopted.removals.is_empty() && served.is_dir() && orphan.is_dir() && unmarked.is_dir(), "{adopted:?}");
+
+        fs::File::options().write(true).open(unit.join("fingerprint/invoked.timestamp")).unwrap().set_modified(SystemTime::now() + Duration::from_secs(1)).unwrap();
+        let report = collect_profile(profile, None, keep_one()).unwrap();
+        assert_eq!(report.outcome, Outcome::Removed, "{report:?}");
+        let removed: BTreeMap<String, (Why, Option<String>)> = report.removals.iter().map(|removal| (removal.artifact.key(), (removal.why, removal.serves.as_ref().map(ToString::to_string)))).collect();
+        assert_eq!(removed, BTreeMap::from([
+            (format!("incremental.kache-auto/v3/{}", "b".repeat(64)), (Why::UnitGone, Some("app-855cbe78cdaa3efc".to_owned()))),
+            (format!("incremental.kache-auto/v3/{}", "c".repeat(64)), (Why::Aged(LastUsed::GenerationsAgo(1)), None)),
+        ]));
+        assert!(report.removals.iter().all(|removal| removal.bytes > 0), "{report:?}");
+        assert!(served.join("rustc/s-1/dep-graph.bin").is_file() && unit.is_dir());
+        assert!(!orphan.exists() && !unmarked.exists());
+        assert!(profile.join("incremental.kache-auto/v3").is_dir());
     }
 
     #[test]

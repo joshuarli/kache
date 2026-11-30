@@ -1378,7 +1378,8 @@ fn cargo_gc_collecting() -> String {
 const CARGO_GC_NOTES: &str = "A generation is a run that used a unit no earlier run used, as after a dependency, feature,
 flag or toolchain change; rebuilding known units ages nothing. A unit built from a package
 version no Cargo.lock above the built packages lists, or by a rustc no build uses any more,
-is removed with everything built on it, whatever --keep says. Removal happens only while
+is removed with everything built on it, whatever --keep says. kache's own incremental state
+in <profile>/incremental.kache-auto goes with the unit it served. Removal happens only while
 kache holds Cargo's locks on the profile. State lives in <profile>/.kache-gc/; without it,
 nothing is removed until a run starts a generation.
 ";
