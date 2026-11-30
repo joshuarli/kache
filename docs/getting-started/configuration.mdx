@@ -168,18 +168,17 @@ Below 10 GiB of free space on the store's volume (no floor in CI), Kache evicts 
 
 ## Cargo build directories
 
-Set `cargo_gc.auto` and the `cargo` shim and `kache cargo` collect the Cargo build directory after every build, as `kache cargo-gc run` does. What they collect, and after which commands, is in [Cargo build-directory GC](/docs/target-gc#after-every-build).
+The `cargo` shim and `kache cargo` collect the Cargo build directory after every build, as `kache cargo-gc run` does. Set `cargo_gc.auto = false` to turn this off. What they collect, and after which commands, is in [Cargo build-directory GC](/docs/target-gc#after-every-build).
 
 | Environment | TOML key | Default | Purpose |
 | --- | --- | --- | --- |
-| `KACHE_CARGO_GC` | `cargo_gc.auto` | `false` | `1` or `true` collects after every build; any other value turns collection off |
+| `KACHE_CARGO_GC` | `cargo_gc.auto` | `true` | `1` or `true` collects after every build; any other value turns collection off. A `[cargo_gc]` section kache cannot read turns it off too |
 | none | `cargo_gc.keep` | `8` | Remove what no build in the last N generations used, at least 1, like `kache cargo-gc --keep` |
 | none | `cargo_gc.max_size` | none | Past this size per profile, also remove whole generations, oldest first, like `kache cargo-gc --max-size`: `"512M"` or `"20G"`, in powers of 1024 |
 | none | `cargo_gc.output` | `"summary"` | `"summary"` prints one line when something was removed and one warning when collecting failed; `"silent"` prints nothing; `"verbose"` lists every removal and every profile |
 
 ```toml title="~/.config/kache/config.toml"
 [cargo_gc]
-auto = true
 keep = 4
 ```
 

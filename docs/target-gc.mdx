@@ -3,9 +3,9 @@ title: Cargo build-directory GC
 description: How kache cargo-gc decides which Cargo units to remove, and why removal only costs a rebuild
 ---
 
-`kache cargo-gc run` and `kache cargo-gc collect` remove units from a Cargo build directory that no build is likely to use again. With [`cargo_gc.auto`](/docs/getting-started/configuration#cargo-build-directories), the `cargo` shim and `kache cargo` do the same [after every build](#after-every-build). The liveness model is adapted from [cargo-gc](https://github.com/leostera/cargo-gc) (MIT). The flags are in the [command reference](/docs/commands/reference#kache-cargo-gc).
+`kache cargo-gc run` and `kache cargo-gc collect` remove units from a Cargo build directory that no build is likely to use again. The `cargo` shim and `kache cargo` do the same [after every build](#after-every-build) unless [`cargo_gc.auto`](/docs/getting-started/configuration#cargo-build-directories) is off. The liveness model is adapted from [cargo-gc](https://github.com/leostera/cargo-gc) (MIT). The flags are in the [command reference](/docs/commands/reference#kache-cargo-gc).
 
-Collection is opt-in. Without `cargo_gc.auto`, the `cargo` shim and `kache cargo` run Cargo exactly as before, and the `RUSTC_WRAPPER` path never collects.
+Collection after builds is on by default. With `cargo_gc.auto = false` or `KACHE_CARGO_GC=0`, the `cargo` shim and `kache cargo` run Cargo exactly as they did before collection existed. The `RUSTC_WRAPPER` path never collects.
 
 ## Which units a build uses
 
@@ -62,7 +62,7 @@ Finding outdated units means reading every unit's fingerprint. kache keeps a dig
 
 ## After every build
 
-With `cargo_gc.auto = true` or `KACHE_CARGO_GC=1`, the `cargo` shim and `kache cargo` run a command that builds in a build directory the way `kache cargo-gc run` does. Those commands are `build`, `check`, `test`, `bench`, `run`, `doc`, `rustc`, `rustdoc` and `clippy`, their aliases `b`, `c`, `t`, `r` and `d`, after a `+toolchain` and Cargo's global options. Every other command, such as `cargo metadata`, `fmt`, `install`, `publish`, `--version`, `--help`, an alias from `.cargo/config.toml` or an external subcommand, runs exactly as without kache. `cargo install` builds in a directory of its own and is left alone.
+Unless `cargo_gc.auto = false` or `KACHE_CARGO_GC` is set to a value other than `1` or `true`, the `cargo` shim and `kache cargo` run a command that builds in a build directory the way `kache cargo-gc run` does. Those commands are `build`, `check`, `test`, `bench`, `run`, `doc`, `rustc`, `rustdoc` and `clippy`, their aliases `b`, `c`, `t`, `r` and `d`, after a `+toolchain` and Cargo's global options. Every other command, such as `cargo metadata`, `fmt`, `install`, `publish`, `--version`, `--help`, an alias from `.cargo/config.toml` or an external subcommand, runs exactly as without kache. `cargo install` builds in a directory of its own and is left alone.
 
 Cargo keeps your stdin and stdout, so a program under `cargo run` and a reader of `--message-format json` get the same bytes. Only stderr passes through kache, without the log lines. kache exits with Cargo's status, or by Cargo's signal, whether or not collecting succeeds.
 

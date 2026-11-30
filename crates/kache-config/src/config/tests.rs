@@ -2757,10 +2757,10 @@ fn cargo_gc_for(vars: &[(&str, &str)], chosen: Option<&str>, host: Option<&str>)
 }
 
 #[test]
-fn cargo_gc_auto_is_opt_in_from_env_or_file() {
+fn cargo_gc_auto_is_on_by_default_and_turned_off_by_env_or_file() {
     assert_eq!(cargo_gc_for(&[], None, None), CargoGcConfig::default());
-    assert!(!CargoGcConfig::default().auto);
-    for (text, expected) in [("", false), ("[cargo_gc]\nauto = false", false), ("[cargo_gc]\nauto = true", true)] {
+    assert!(CargoGcConfig::default().auto);
+    for (text, expected) in [("", true), ("[cargo_gc]\nkeep = 3", true), ("[cargo_gc]\nauto = false", false), ("[cargo_gc]\nauto = true", true)] {
         assert_eq!(cargo_gc_for(&[], Some(text), None).auto, expected, "{text:?}");
         for (value, expected) in [("1", true), ("true", true), ("TRUE", true), ("0", false), ("false", false), ("yes", false), ("", false)] {
             assert_eq!(cargo_gc_for(&[("KACHE_CARGO_GC", value)], Some(text), None).auto, expected, "{text:?} {value:?}");
@@ -2768,7 +2768,8 @@ fn cargo_gc_auto_is_opt_in_from_env_or_file() {
     }
     let pinned = "[cache]\nignore_env = true\n[cargo_gc]\nauto = true";
     assert!(cargo_gc_for(&[("KACHE_CARGO_GC", "0")], Some(pinned), None).auto);
-    assert!(!cargo_gc_for(&[("KACHE_CARGO_GC", "1")], Some("[cache]\nignore_env = true"), None).auto);
+    assert!(cargo_gc_for(&[("KACHE_CARGO_GC", "0")], Some("[cache]\nignore_env = true"), None).auto);
+    assert!(!cargo_gc_for(&[("KACHE_CARGO_GC", "1")], Some("[cache]\nignore_env = true\n[cargo_gc]\nauto = false"), None).auto);
 }
 
 #[test]
@@ -2785,8 +2786,9 @@ fn cargo_gc_retention_defaults_to_the_collector_defaults_and_bad_values_fall_bac
     assert_eq!(bad.problems.len(), 3, "{:?}", bad.problems);
     assert!(bad.problems[0].contains("keep") && bad.problems[1].contains("\"lots\"") && bad.problems[2].contains("\"loud\""), "{:?}", bad.problems);
     let mistyped = cargo_gc_for(&[], Some("[cargo_gc]\nauto = \"yes\""), None);
-    assert!(!mistyped.auto);
+    assert!(!mistyped.auto, "an unreadable [cargo_gc] turns collection off");
     assert_eq!(mistyped.problems.len(), 1, "{:?}", mistyped.problems);
+    assert!(!cargo_gc_for(&[], Some("[cargo_gc]\nkeep = \"few\""), None).auto);
 }
 
 #[test]

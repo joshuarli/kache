@@ -199,7 +199,6 @@ fn without_timing(stderr: &[u8]) -> String {
 #[test]
 fn plain_cargo_build_through_the_shim_collects_an_outdated_dependency_and_the_revert_is_a_kache_hit() {
     let project = Project::new();
-    project.write("kache.toml", "[cargo_gc]\nauto = true\n");
     ok(project.cargo(None, &["build"]));
     let target = project.target();
     let (old_dep, old_app) = (project.units(&target, "dep"), project.units(&target, "app"));
@@ -236,7 +235,7 @@ fn with_auto_off_cargo_sees_its_own_environment_and_its_output_is_untouched() {
     assert!(text(&direct.stderr).contains("fingerprint at:"));
     let direct_record = project.fake_records();
     assert_eq!(direct_record, ["CARGO_LOG=| NESTED=| ARGS=build --offline"]);
-    for (config, auto) in [("", None), ("[cargo_gc]\nauto = false\n", None), ("[cargo_gc]\nauto = true\n", Some(false))] {
+    for (config, auto) in [("", Some(false)), ("[cargo_gc]\nauto = false\n", None), ("[cargo_gc]\nauto = true\n", Some(false))] {
         project.write("kache.toml", config);
         let mut shim = project.shim(auto, &["build", "--offline"]);
         shim.env("PATH", project.path_with(&fake));
@@ -245,7 +244,7 @@ fn with_auto_off_cargo_sees_its_own_environment_and_its_output_is_untouched() {
         assert_eq!(project.fake_records(), direct_record, "{config:?} {auto:?}");
     }
 
-    project.write("kache.toml", "");
+    project.write("kache.toml", "[cargo_gc]\nauto = false\n");
     ok(project.cargo(None, &["build"]));
     let through = ok(project.cargo(None, &["build"]));
     let plain = ok(project.real_cargo(&["build"]));

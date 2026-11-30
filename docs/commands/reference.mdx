@@ -70,7 +70,7 @@ kache cargo -- build
 kache cargo -- check --workspace
 ```
 
-Pass Cargo arguments after `--`. Kache sets `RUSTC_WRAPPER` to its frontend and forwards the arguments to Cargo. With [`cargo_gc.auto`](/docs/getting-started/configuration#cargo-build-directories), `kache cargo` and the `cargo` shim also collect the build directory after the commands that build, as `kache cargo-gc run` does; see [After every build](/docs/target-gc#after-every-build).
+Pass Cargo arguments after `--`. Kache sets `RUSTC_WRAPPER` to its frontend and forwards the arguments to Cargo. Unless [`cargo_gc.auto`](/docs/getting-started/configuration#cargo-build-directories) is off, `kache cargo` and the `cargo` shim also collect the build directory after the commands that build, as `kache cargo-gc run` does; see [After every build](/docs/target-gc#after-every-build).
 
 ## `kache list`
 

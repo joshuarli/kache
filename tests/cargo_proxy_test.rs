@@ -183,6 +183,7 @@ fn configured_build_dir_reaches_cargo_without_proxy_override() {
         .env("CARGO_HOME", home.join(".cargo"))
         .env("KACHE_REAL_CARGO", &fake_cargo)
         .env("KACHE_TEST_CAPTURE", &capture)
+        .env("KACHE_CARGO_GC", "0")
         .env_remove("CARGO_BUILD_BUILD_DIR")
         .output()
         .unwrap();

@@ -1238,7 +1238,7 @@ impl CargoGcOutput {
 impl Default for CargoGcConfig {
     fn default() -> Self {
         Self {
-            auto: false,
+            auto: true,
             keep: default_cargo_gc_keep(),
             max_size: None,
             output: CargoGcOutput::Summary,
@@ -1291,13 +1291,13 @@ impl CargoGcConfig {
             match deser_value::from_value(&deser_value::Value::from(table)) {
                 Ok(file) => file,
                 Err(error) => {
-                    config.problems.push(format!("ignoring [cargo_gc]: {}", describe_toml_error(&error)));
-                    CargoGcFileConfig::default()
+                    config.problems.push(format!("ignoring [cargo_gc], collection is off: {}", describe_toml_error(&error)));
+                    CargoGcFileConfig { auto: Some(false), ..CargoGcFileConfig::default() }
                 }
             };
         config.auto = match env_or_ignored_for(invocation, "KACHE_CARGO_GC", ignore_env) {
             Ok(value) => value == "1" || value.eq_ignore_ascii_case("true"),
-            Err(_) => file.auto.unwrap_or(false),
+            Err(_) => file.auto.unwrap_or(true),
         };
         if let Some(keep) = file.keep {
             match std::num::NonZeroU64::new(keep) {
