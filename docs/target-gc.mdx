@@ -1,0 +1,48 @@
+---
+title: Cargo build-directory GC
+description: How kache cargo-gc decides which Cargo units to remove, and why removal only costs a rebuild
+---
+
+`kache cargo-gc run` and `kache cargo-gc collect` remove units from a Cargo build directory that no build is likely to use again. The liveness model is adapted from [cargo-gc](https://github.com/leostera/cargo-gc) (MIT). The flags are in the [command reference](/docs/commands/reference#kache-cargo-gc).
+
+Collection is opt-in. Neither `kache cargo` nor the `RUSTC_WRAPPER` path collects anything.
+
+## Which units a build uses
+
+While Cargo plans a build, it checks every unit in the graph, fresh or not. `run` sets `CARGO_LOG` so that Cargo logs each unit's fingerprint path from `prepare_target`, reads those lines from Cargo's stderr, and removes them before they reach you. Everything else passes through unchanged. When kache's stderr is a terminal, Cargo's stderr is a pseudo-terminal, so colors and progress bars look as they do without kache. If you set `CARGO_LOG` yourself, you see every line.
+
+Units that a build outside kache wrote since the last collection also count as used, as far as that build rebuilt them.
+
+The log wording is not a Cargo promise. If Cargo built units that its log did not name, kache warns and removes nothing in that profile.
+
+## Outdated units
+
+A unit built from a package version that no `Cargo.lock` above the built packages lists, or by a rustc that no build uses any more, is only used again if the old lock file comes back. kache removes such a unit after the first run that moved on, together with every unit built on it, whatever `--keep` says. The package version comes from Cargo's log, and the rustc hash and the units a unit was built on come from its fingerprint. A fact kache cannot read never makes a unit outdated.
+
+## Generations
+
+A generation is a run that used a unit no earlier run used. New unit hashes are what grow a build directory: a dependency bump, a feature or `RUSTFLAGS` change, a new toolchain. Rebuilding after an edit, or switching between configurations kache has already seen, ages nothing.
+
+Every unit carries the newest generation that used it. Collection removes what no generation in the last `--keep` used. With `--max-size`, it then drops whole generations, oldest first, while the profile is over the size. The current generation is always kept, so a build bigger than the cap leaves its profile over it.
+
+## Incremental caches and object files
+
+rustc names an incremental cache `incremental/<crate>-<id>/` with an id that cannot be traced to a unit. Of a crate's caches, kache keeps as many as the crate has units left, the most recently written. A wrong guess costs one compile without the cache. kache's own `incremental.kache-auto` is never touched.
+
+With `split-debuginfo=unpacked` and incremental compilation, rustc leaves every invocation's codegen objects in the unit. kache deletes the sets of earlier invocations from units it keeps, once a later set exists. A set is current when one of its objects was written after the unit's `invoked.timestamp`. When that cannot be told, every set stays.
+
+## Why removal only costs a rebuild
+
+Cargo checks every unit's fingerprint and rebuilds whatever is missing. kache keeps that guarantee by never leaving a unit half present:
+
+- kache removes files only while it holds Cargo's three profile locks, `.cargo-lock`, `.cargo-build-lock` and `.cargo-artifact-lock`, exclusively. If Cargo holds one, kache waits up to `--lock-timeout` seconds, then skips removal and says so.
+- In the per-unit layout, `build/<package>/<hash>/`, one rename moves the whole unit into `<profile>/.kache-gc/trash/<run-id>/`.
+- In the legacy layout, kache moves the unit's `.fingerprint/<package>-<hash>/` first. After that rename Cargo rebuilds the unit, so a stop at any later point leaves only stale files. kache then moves the unit's own files from `deps/`, `examples/` and `build/<package>-<hash>/` one at a time, and never a directory that other units share.
+- The trash holds only what kache moved there. kache deletes it after releasing Cargo's locks, and on the next collection if a run stopped first.
+- Uplifted binaries, `doc/`, `tmp/`, `incremental.kache-auto` and anything kache does not recognize stay.
+
+Because kache restores outputs from its cache, a removed unit that a later build needs again is usually a cache hit rather than a compile.
+
+## State
+
+kache keeps the generations in `<profile>/.kache-gc/state.json`. If the directory is lost or the file is unreadable, kache adopts what is on disk and removes nothing until a run through `kache cargo-gc run` starts a generation of its own.

@@ -7,8 +7,7 @@ pub(crate) enum Commands {
     },
 
     CargoGc {
-        dry_run: bool,
-        target_dir: Option<PathBuf>,
+        command: CargoGcCommands,
     },
 
     /// List cache entries, or one crate's entries in detail

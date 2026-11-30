@@ -130,6 +130,28 @@ impl BenchPhase {
     }
 }
 
+pub(crate) enum CargoGcCommands {
+    Report {
+        target_dir: Option<PathBuf>,
+    },
+    Run {
+        options: CargoGcOptions,
+        args: Vec<std::ffi::OsString>,
+    },
+    Collect {
+        options: CargoGcOptions,
+        target_dir: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct CargoGcOptions {
+    pub keep: Option<std::num::NonZeroU64>,
+    pub max_bytes: Option<u64>,
+    pub dry_run: bool,
+    pub lock_timeout: Option<std::time::Duration>,
+}
+
 pub(crate) enum DaemonCommands {
     /// Show daemon status (also bare `kache daemon`)
     Status,
@@ -171,7 +193,6 @@ fn command_supports_json(command: &Option<Commands>) -> bool {
     };
     match command {
         Commands::List { .. }
-        | Commands::CargoGc { .. }
         | Commands::Gc { .. }
         | Commands::Clean { .. }
         | Commands::Doctor { .. }
@@ -179,6 +200,7 @@ fn command_supports_json(command: &Option<Commands>) -> bool {
         | Commands::Explain { .. }
         | Commands::Report { .. } => true,
         Commands::Init { shims, .. } => shims.is_none(),
+        Commands::CargoGc { command } => !matches!(command, CargoGcCommands::Run { .. }),
         Commands::Config { .. } => true,
         Commands::Daemon { command } => match command {
             None | Some(DaemonCommands::Status) => true,
@@ -213,6 +235,7 @@ fn json_refusal(command: &Option<Commands>) -> Option<&'static str> {
         }
         // The other forms of init have one.
         Some(Commands::Init { .. }) => "`kache init --shims` has no JSON form.",
+        Some(Commands::CargoGc { .. }) => "`kache cargo-gc run` shows Cargo's own output and has no JSON form; run `kache cargo-gc collect --json` after it.",
         _ => {
             "`--json` is supported on init, stats, clean, doctor, explain, list, and daemon status."
         }
@@ -617,7 +640,7 @@ fn run_cli(cli: Cli, readiness: Option<kache_daemon::readiness::channel::Notifie
             );
         }
         Some(Commands::Cargo { args }) => return cargo_proxy::run(args.clone()),
-        Some(Commands::CargoGc { dry_run, target_dir }) => return cli::cargo_gc(*dry_run, target_dir.as_deref(), json),
+        Some(Commands::CargoGc { command }) => return cli::cargo_gc(command, json),
         _ => {}
     }
 
@@ -1566,6 +1589,7 @@ mod tests {
         for name in kache_client::engine_command_names() {
             let argv: Vec<&str> = match *name {
                 "telemetry" => vec!["kache", name, "write", "telemetry-probe-dir"],
+                "cargo-gc" => vec!["kache", name, "report"],
                 "explain" | "why-miss" => vec!["kache", name, "example"],
                 _ => vec!["kache", name],
             };
@@ -1996,6 +2020,45 @@ mod tests {
             Ok(cli_args::ParseOutcome::Help { text, .. }) => text,
             other => panic!("expected help for {argv:?}: {}", other.is_ok()),
         }
+    }
+
+    #[test]
+    fn cargo_gc_subcommands_parse_their_options_and_cargo_arguments() {
+        let Some(Commands::CargoGc { command: CargoGcCommands::Run { options, args } }) = parse(&["kache", "cargo-gc", "run", "--keep=3", "--max-size", "1.5GiB", "--dry-run", "--lock-timeout", "0", "--", "build", "--release", "-v"]).command else { panic!("not a run") };
+        assert_eq!(options, CargoGcOptions { keep: std::num::NonZeroU64::new(3), max_bytes: Some(3 << 29), dry_run: true, lock_timeout: Some(std::time::Duration::ZERO) });
+        assert_eq!(args, ["build", "--release", "-v"]);
+        let Some(Commands::CargoGc { command: CargoGcCommands::Run { options, args } }) = parse(&["kache", "cargo-gc", "run", "+nightly", "test", "--", "--nocapture"]).command else { panic!("not a run") };
+        assert_eq!((options, args), (CargoGcOptions::default(), vec!["+nightly".into(), "test".into(), "--".into(), "--nocapture".into()]));
+        let Some(Commands::CargoGc { command: CargoGcCommands::Collect { options, target_dir } }) = parse(&["kache", "cargo-gc", "collect", "--max-size", "20G", "--target-dir", "t"]).command else { panic!("not a collect") };
+        assert_eq!((options.max_bytes, target_dir), (Some(20 << 30), Some(PathBuf::from("t"))));
+        for report in [&["kache", "cargo-gc", "--dry-run"][..], &["kache", "--json", "cargo-gc", "report", "--target-dir", "t"]] {
+            assert!(matches!(parse(report).command, Some(Commands::CargoGc { command: CargoGcCommands::Report { .. } })), "{report:?}");
+        }
+        assert!(help_text(&["kache", "cargo-gc"]).contains("kache cargo-gc run [OPTIONS] -- <CARGO_ARGS>..."));
+        let keep = format!("[default: {}]", target_gc::store::DEFAULT_KEEP);
+        let timeout = format!("[default: {}]", target_gc::command::DEFAULT_LOCK_TIMEOUT.as_secs());
+        for page in [help_text(&["kache", "cargo-gc", "run", "--help"]), help_text(&["kache", "cargo-gc", "collect", "--help"])] {
+            assert!(page.contains(&keep) && page.contains(&timeout), "{page}");
+        }
+        let tree = deser_json::to_string(&cli_args::help_tree()).unwrap();
+        assert!(tree.contains(&keep) && tree.contains(&timeout), "{tree}");
+        assert!(help_text(&["kache", "help", "cargo-gc", "collect"]).contains("--lock-timeout"));
+        for (bad, message) in [
+            (&["kache", "cargo-gc", "run"][..], "needs a Cargo command"),
+            (&["kache", "cargo-gc", "run", "--keep", "0", "build"], "at least 1"),
+            (&["kache", "cargo-gc", "collect", "--max-size", "lots"], "512M or 20G"),
+            (&["kache", "cargo-gc", "collect", "--max-size", "1P"], "512M or 20G"),
+            (&["kache", "cargo-gc", "collect", "--lock-timeout", "-1"], "whole number of seconds"),
+            (&["kache", "cargo-gc", "collect", "extra"], "unexpected argument"),
+            (&["kache", "cargo-gc", "--target-dir", "t"], "needs a subcommand"),
+            (&["kache", "cargo-gc", "prune"], "unrecognized cargo-gc subcommand"),
+            (&["kache", "cargo-gc", "--dry-run", "collect"], "unexpected argument"),
+        ] {
+            let error = parse_err(bad).to_string();
+            assert!(error.contains(message), "{bad:?}: {error}");
+        }
+        assert!(json_refusal(&parse(&["kache", "--json", "cargo-gc", "run", "build"]).command).unwrap().contains("cargo-gc collect --json"));
+        assert_eq!(json_refusal(&parse(&["kache", "--json", "cargo-gc", "collect"]).command), None);
     }
 
     #[test]

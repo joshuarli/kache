@@ -7,7 +7,7 @@
 
 use crate::config_cli;
 use crate::machine;
-use crate::{BenchPhase, Commands, DaemonCommands, ListSort, TelemetryCommands};
+use crate::{BenchPhase, CargoGcCommands, CargoGcOptions, Commands, DaemonCommands, ListSort, TelemetryCommands};
 use std::ffi::OsString;
 use std::path::PathBuf;
 
@@ -23,6 +23,7 @@ declare_cli_names!(COMMAND_NAMES, &str;
     cli_command_cargo => "cargo",
     cli_command_cargo_gc => "cargo-gc",
     cli_command_clean => "clean",
+    cli_command_collect => "collect",
     cli_command_config => "config",
     cli_command_daemon => "daemon",
     cli_command_doctor => "doctor",
@@ -70,7 +71,10 @@ declare_cli_names!(LONG_FLAGS, &str;
     cli_flag_global => "global",
     cli_flag_help => "help",
     cli_flag_json => "json",
+    cli_flag_keep => "keep",
+    cli_flag_lock_timeout => "lock-timeout",
     cli_flag_max_age => "max-age",
+    cli_flag_max_size => "max-size",
     cli_flag_no_pager => "no-pager",
     cli_flag_no_service => "no-service",
     cli_flag_no_shell => "no-shell",
@@ -118,7 +122,14 @@ impl Cli {
         match &self.command {
             None => {}
             Some(Commands::Cargo { .. }) => names.push(cli_command_cargo!()),
-            Some(Commands::CargoGc { .. }) => names.push(cli_command_cargo_gc!()),
+            Some(Commands::CargoGc { command }) => {
+                names.push(cli_command_cargo_gc!());
+                match command {
+                    CargoGcCommands::Report { .. } => {}
+                    CargoGcCommands::Run { .. } => names.push(cli_command_run!()),
+                    CargoGcCommands::Collect { .. } => names.push(cli_command_collect!()),
+                }
+            }
             Some(Commands::List { .. }) => names.push(cli_command_list!()),
             Some(Commands::Gc { .. }) => names.push(cli_command_gc!()),
             Some(Commands::Purge { .. }) => names.push(cli_command_purge!()),
@@ -234,19 +245,141 @@ fn parse_cargo(parser: &mut lexopt::Parser, json: bool) -> ParseResult {
 fn parse_cargo_gc(parser: &mut lexopt::Parser, mut json: bool) -> ParseResult {
     let mut dry_run = false;
     let mut target_dir = None;
+    let mut any = false;
     while let Some(arg) = parser.next().map_err(|error| lexopt_error(error, json))? {
         match arg {
             lexopt::Arg::Short(cli_short_h!()) | lexopt::Arg::Long(cli_flag_help!()) => return Ok(ParseOutcome::Help { text: cargo_gc_help(), json }),
             lexopt::Arg::Short(cli_short_V!()) | lexopt::Arg::Long(cli_flag_version!()) => return Ok(ParseOutcome::Version { json }),
             lexopt::Arg::Long(cli_flag_json!()) => { no_value(parser, "json", json)?; json = true; }
-            lexopt::Arg::Long(cli_flag_dry_run!()) => { no_value(parser, "dry-run", json)?; dry_run = true; }
+            lexopt::Arg::Long(cli_flag_dry_run!()) => { no_value(parser, "dry-run", json)?; dry_run = true; any = true; }
+            lexopt::Arg::Long(cli_flag_target_dir!()) => { target_dir = Some(next_path(parser, "target-dir", json)?); any = true; }
+            lexopt::Arg::Value(value) if !any => {
+                return match value.to_str() {
+                    Some(cli_command_report!()) => parse_cargo_gc_report(parser, json),
+                    Some(cli_command_run!()) => parse_cargo_gc_run(parser, json),
+                    Some(cli_command_collect!()) => parse_cargo_gc_collect(parser, json),
+                    _ => Err(fail(json, format!("unrecognized cargo-gc subcommand '{}'; see 'kache cargo-gc --help'", value.to_string_lossy()))),
+                };
+            }
+            lexopt::Arg::Value(value) => return Err(fail(json, format!("unexpected argument '{}'", value.to_string_lossy()))),
+            lexopt::Arg::Short(flag) => return Err(fail(json, format!("unrecognized flag '-{flag}'"))),
+            lexopt::Arg::Long(flag) => return Err(fail(json, format!("unrecognized option '--{flag}'"))),
+        }
+    }
+    if !any {
+        return Ok(ParseOutcome::Help { text: cargo_gc_help(), json });
+    }
+    if !dry_run {
+        return Err(fail(json, "kache cargo-gc needs a subcommand: report, run or collect; see 'kache cargo-gc --help'"));
+    }
+    run(json, Commands::CargoGc { command: CargoGcCommands::Report { target_dir } })
+}
+
+fn parse_cargo_gc_report(parser: &mut lexopt::Parser, mut json: bool) -> ParseResult {
+    let mut target_dir = None;
+    while let Some(arg) = parser.next().map_err(|error| lexopt_error(error, json))? {
+        match arg {
+            lexopt::Arg::Short(cli_short_h!()) | lexopt::Arg::Long(cli_flag_help!()) => return Ok(ParseOutcome::Help { text: cargo_gc_report_help(), json }),
+            lexopt::Arg::Long(cli_flag_json!()) => { no_value(parser, "json", json)?; json = true; }
             lexopt::Arg::Long(cli_flag_target_dir!()) => target_dir = Some(next_path(parser, "target-dir", json)?),
             lexopt::Arg::Value(value) => return Err(fail(json, format!("unexpected argument '{}'", value.to_string_lossy()))),
             lexopt::Arg::Short(flag) => return Err(fail(json, format!("unrecognized flag '-{flag}'"))),
             lexopt::Arg::Long(flag) => return Err(fail(json, format!("unrecognized option '--{flag}'"))),
         }
     }
-    run(json, Commands::CargoGc { dry_run, target_dir })
+    run(json, Commands::CargoGc { command: CargoGcCommands::Report { target_dir } })
+}
+
+#[derive(Clone, Copy)]
+enum CargoGcFlag {
+    Keep,
+    MaxSize,
+    LockTimeout,
+    DryRun,
+}
+
+fn parse_cargo_gc_option(flag: CargoGcFlag, parser: &mut lexopt::Parser, options: &mut CargoGcOptions, json: bool) -> Result<(), ParseFail> {
+    match flag {
+        CargoGcFlag::Keep => options.keep = Some(parse_keep(&next_string(parser, "--keep", json)?).map_err(|message| fail(json, message))?),
+        CargoGcFlag::MaxSize => options.max_bytes = Some(parse_size(&next_string(parser, "--max-size", json)?).map_err(|message| fail(json, message))?),
+        CargoGcFlag::LockTimeout => options.lock_timeout = Some(parse_seconds(&next_string(parser, "--lock-timeout", json)?).map_err(|message| fail(json, message))?),
+        CargoGcFlag::DryRun => { no_value(parser, "dry-run", json)?; options.dry_run = true; }
+    }
+    Ok(())
+}
+
+fn parse_cargo_gc_run(parser: &mut lexopt::Parser, mut json: bool) -> ParseResult {
+    let mut options = CargoGcOptions::default();
+    while let Some(arg) = parser.next().map_err(|error| lexopt_error(error, json))? {
+        match arg {
+            lexopt::Arg::Long(cli_flag_keep!()) => parse_cargo_gc_option(CargoGcFlag::Keep, parser, &mut options, json)?,
+            lexopt::Arg::Long(cli_flag_max_size!()) => parse_cargo_gc_option(CargoGcFlag::MaxSize, parser, &mut options, json)?,
+            lexopt::Arg::Long(cli_flag_lock_timeout!()) => parse_cargo_gc_option(CargoGcFlag::LockTimeout, parser, &mut options, json)?,
+            lexopt::Arg::Long(cli_flag_dry_run!()) => parse_cargo_gc_option(CargoGcFlag::DryRun, parser, &mut options, json)?,
+            lexopt::Arg::Short(cli_short_h!()) | lexopt::Arg::Long(cli_flag_help!()) => return Ok(ParseOutcome::Help { text: cargo_gc_run_help(), json }),
+            lexopt::Arg::Long(cli_flag_json!()) => { no_value(parser, "json", json)?; json = true; }
+            lexopt::Arg::Value(value) => {
+                let mut args = vec![value];
+                args.extend(parser.raw_args().map_err(|error| lexopt_error(error, json))?);
+                return run(json, Commands::CargoGc { command: CargoGcCommands::Run { options, args } });
+            }
+            lexopt::Arg::Short(flag) => return Err(fail(json, format!("unrecognized flag '-{flag}'; Cargo's arguments go after '--'"))),
+            lexopt::Arg::Long(flag) => return Err(fail(json, format!("unrecognized option '--{flag}'; Cargo's arguments go after '--'"))),
+        }
+    }
+    Err(fail(json, "kache cargo-gc run needs a Cargo command, like 'kache cargo-gc run -- build'"))
+}
+
+fn parse_cargo_gc_collect(parser: &mut lexopt::Parser, mut json: bool) -> ParseResult {
+    let mut options = CargoGcOptions::default();
+    let mut target_dir = None;
+    while let Some(arg) = parser.next().map_err(|error| lexopt_error(error, json))? {
+        match arg {
+            lexopt::Arg::Long(cli_flag_keep!()) => parse_cargo_gc_option(CargoGcFlag::Keep, parser, &mut options, json)?,
+            lexopt::Arg::Long(cli_flag_max_size!()) => parse_cargo_gc_option(CargoGcFlag::MaxSize, parser, &mut options, json)?,
+            lexopt::Arg::Long(cli_flag_lock_timeout!()) => parse_cargo_gc_option(CargoGcFlag::LockTimeout, parser, &mut options, json)?,
+            lexopt::Arg::Long(cli_flag_dry_run!()) => parse_cargo_gc_option(CargoGcFlag::DryRun, parser, &mut options, json)?,
+            lexopt::Arg::Short(cli_short_h!()) | lexopt::Arg::Long(cli_flag_help!()) => return Ok(ParseOutcome::Help { text: cargo_gc_collect_help(), json }),
+            lexopt::Arg::Long(cli_flag_json!()) => { no_value(parser, "json", json)?; json = true; }
+            lexopt::Arg::Long(cli_flag_target_dir!()) => target_dir = Some(next_path(parser, "target-dir", json)?),
+            lexopt::Arg::Value(value) => return Err(fail(json, format!("unexpected argument '{}'", value.to_string_lossy()))),
+            lexopt::Arg::Short(flag) => return Err(fail(json, format!("unrecognized flag '-{flag}'"))),
+            lexopt::Arg::Long(flag) => return Err(fail(json, format!("unrecognized option '--{flag}'"))),
+        }
+    }
+    run(json, Commands::CargoGc { command: CargoGcCommands::Collect { options, target_dir } })
+}
+
+fn parse_keep(text: &str) -> Result<std::num::NonZeroU64, String> {
+    text.parse().map_err(|_| format!("--keep takes a number of generations, at least 1, not {text:?}"))
+}
+
+fn parse_size(text: &str) -> Result<u64, String> {
+    let invalid = || format!("--max-size takes a size like 512M or 20G, not {text:?}");
+    let trimmed = text.trim();
+    let digits_end = trimmed.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(trimmed.len());
+    let (number, unit) = trimmed.split_at(digits_end);
+    let number: f64 = number.parse().map_err(|_| invalid())?;
+    let unit = unit.trim().to_ascii_lowercase();
+    let unit = unit.strip_suffix('b').unwrap_or(&unit);
+    let unit = unit.strip_suffix('i').unwrap_or(unit);
+    let multiplier: u64 = match unit {
+        "" => 1,
+        "k" => 1 << 10,
+        "m" => 1 << 20,
+        "g" => 1 << 30,
+        "t" => 1 << 40,
+        _ => return Err(invalid()),
+    };
+    let bytes = number * multiplier as f64;
+    if !bytes.is_finite() || bytes < 0.0 || bytes > u64::MAX as f64 {
+        return Err(invalid());
+    }
+    Ok(bytes as u64)
+}
+
+fn parse_seconds(text: &str) -> Result<std::time::Duration, String> {
+    text.parse::<u64>().map(std::time::Duration::from_secs).map_err(|_| format!("--lock-timeout takes a whole number of seconds, not {text:?}"))
 }
 
 fn parse_help(parser: &mut lexopt::Parser, json: bool) -> ParseResult {
@@ -1147,7 +1280,9 @@ const REFERENCE: &[(&[&str], &str)] = &[
     (&[cli_command_config!(), cli_command_unset!()], concat!("kache ", cli_command_config!(), " ", cli_command_unset!(), " cache.local_store")),
     (&[cli_command_config!(), cli_command_path!()], concat!("kache ", cli_command_config!(), " ", cli_command_path!())),
     (&[cli_command_stats!()], concat!("kache ", cli_command_stats!(), " ", "--", cli_flag_since!(), " 7d")),
-    (&[cli_command_cargo_gc!()], concat!("kache ", cli_command_cargo_gc!(), " --", cli_flag_dry_run!())),
+    (&[cli_command_cargo_gc!()], concat!("kache ", cli_command_cargo_gc!(), " ", cli_command_report!(), " --", cli_flag_target_dir!(), " ./target")),
+    (&[cli_command_cargo_gc!(), cli_command_run!()], concat!("kache ", cli_command_cargo_gc!(), " ", cli_command_run!(), " --", cli_flag_keep!(), " 4 -- build --release")),
+    (&[cli_command_cargo_gc!(), cli_command_collect!()], concat!("kache ", cli_command_cargo_gc!(), " ", cli_command_collect!(), " --", cli_flag_dry_run!(), " --", cli_flag_max_size!(), " 20G")),
     (&[cli_command_clean!()], concat!("kache ", cli_command_clean!(), " ", "--", cli_flag_dry_run!())),
     (&[cli_command_explain!()], concat!("kache ", cli_command_explain!(), " serde")),
     (&[cli_command_list!()], concat!("kache ", cli_command_list!(), " ", "--", cli_flag_sort!(), " size")),
@@ -1209,7 +1344,88 @@ fn top_help() -> String {
 }
 
 fn cargo_gc_help() -> String {
-    "Measure Cargo build-directory usage without removing files\n\nUsage: kache cargo-gc --dry-run [--target-dir PATH] [--json]\n\nOptions:\n  --dry-run          Measure without removing files\n  --target-dir PATH  Build directory [default: $CARGO_TARGET_DIR or ./target]\n  --json             Machine-readable JSON on stdout\n  -h, --help         Print help\n".to_string()
+    format!(concat!("\
+Collect a Cargo build directory, or measure its disk usage
+
+Usage: kache ", cli_command_cargo_gc!(), " ", cli_command_report!(), " [--", cli_flag_target_dir!(), " PATH] [--", cli_flag_json!(), "]
+       kache ", cli_command_cargo_gc!(), " ", cli_command_run!(), " [OPTIONS] -- <CARGO_ARGS>...
+       kache ", cli_command_cargo_gc!(), " ", cli_command_collect!(), " [OPTIONS]
+
+Commands:
+  ", cli_command_report!(), "   Measure build-directory usage without removing files.
+           `kache ", cli_command_cargo_gc!(), " --", cli_flag_dry_run!(), "` is the same report
+  ", cli_command_run!(), "      Run Cargo, record the units it used, then collect the profiles it built in
+  ", cli_command_collect!(), "  Collect every profile in the build directory without building
+
+Options:
+  --", cli_flag_target_dir!(), " PATH  Build directory [default: $CARGO_TARGET_DIR or ./target]
+  --", cli_flag_json!(), "             Machine-readable JSON on stdout
+  -", cli_short_h!(), ", --", cli_flag_help!(), "         Print ", cli_command_help!(), "
+
+{notes}{interrupt}"), notes = CARGO_GC_NOTES, interrupt = CARGO_GC_INTERRUPT)
+}
+
+fn cargo_gc_collecting() -> String {
+    format!(concat!("  --", cli_flag_keep!(), " N                 Remove what no build in the last N generations used [default: {keep}]
+  --", cli_flag_max_size!(), " SIZE          Past SIZE per profile, like 20G, also remove whole generations,
+                           oldest first, never the newest [default: no limit]
+  --", cli_flag_dry_run!(), "                List what would be removed and change nothing
+  --", cli_flag_lock_timeout!(), " SECONDS   Wait this long for Cargo's build-directory lock, then skip
+                           removal [default: {timeout}]
+"), keep = crate::target_gc::store::DEFAULT_KEEP, timeout = crate::target_gc::command::DEFAULT_LOCK_TIMEOUT.as_secs())
+}
+
+const CARGO_GC_NOTES: &str = "A generation is a run that used a unit no earlier run used, as after a dependency, feature,
+flag or toolchain change; rebuilding known units ages nothing. A unit built from a package
+version no Cargo.lock above the built packages lists, or by a rustc no build uses any more,
+is removed with everything built on it, whatever --keep says. Removal happens only while
+kache holds Cargo's locks on the profile. State lives in <profile>/.kache-gc/; without it,
+nothing is removed until a run starts a generation.
+";
+
+const CARGO_GC_INTERRUPT: &str = "Ctrl-C stops collecting after the current unit; kache then exits by the signal.\n";
+
+fn cargo_gc_report_help() -> String {
+    concat!("\
+Measure Cargo build-directory usage without removing files
+
+Usage: kache ", cli_command_cargo_gc!(), " ", cli_command_report!(), " [OPTIONS]
+
+Options:
+  --", cli_flag_target_dir!(), " PATH  Build directory [default: $CARGO_TARGET_DIR or ./target]
+  --", cli_flag_json!(), "             Machine-readable JSON on stdout
+  -", cli_short_h!(), ", --", cli_flag_help!(), "         Print ", cli_command_help!(), "
+").to_owned()
+}
+
+fn cargo_gc_run_help() -> String {
+    format!(concat!("\
+Run Cargo, record which units it used, then collect the profiles it built in. Cargo's
+output and exit status are passed through; its fingerprint log lines are removed
+
+Usage: kache ", cli_command_cargo_gc!(), " ", cli_command_run!(), " [OPTIONS] -- <CARGO_ARGS>...
+
+Arguments:
+  <CARGO_ARGS>...          The Cargo command and its arguments, like `build --release`
+
+Options:
+{options}  -", cli_short_h!(), ", --", cli_flag_help!(), "               Print ", cli_command_help!(), "
+
+{interrupt}"), options = cargo_gc_collecting(), interrupt = CARGO_GC_INTERRUPT)
+}
+
+fn cargo_gc_collect_help() -> String {
+    format!(concat!("\
+Collect every Cargo profile in a build directory without building
+
+Usage: kache ", cli_command_cargo_gc!(), " ", cli_command_collect!(), " [OPTIONS]
+
+Options:
+{options}  --", cli_flag_target_dir!(), " PATH        Build directory [default: $CARGO_TARGET_DIR or ./target]
+  --", cli_flag_json!(), "                   Machine-readable JSON on stdout
+  -", cli_short_h!(), ", --", cli_flag_help!(), "               Print ", cli_command_help!(), "
+
+{interrupt}"), options = cargo_gc_collecting(), interrupt = CARGO_GC_INTERRUPT)
 }
 
 fn cargo_help() -> String {
@@ -1557,6 +1773,9 @@ Options:
             sub = sub,
         )),
         (cli_command_telemetry!(), cli_command_write!()) => Ok(telemetry_write_help()),
+        (cli_command_cargo_gc!(), cli_command_report!()) => Ok(cargo_gc_report_help()),
+        (cli_command_cargo_gc!(), cli_command_run!()) => Ok(cargo_gc_run_help()),
+        (cli_command_cargo_gc!(), cli_command_collect!()) => Ok(cargo_gc_collect_help()),
         (cli_command_config!(), sub @ (cli_command_get!() | cli_command_set!() | cli_command_unset!() | cli_command_list!() | cli_command_path!())) => Ok(config_sub_help(sub)),
         _ => Err(fail(
             json,
@@ -1627,6 +1846,17 @@ fn json_arg() -> HelpArgument {
     )
 }
 
+fn cargo_gc_collecting_args(mut extra: Vec<HelpArgument>) -> Vec<HelpArgument> {
+    let mut args = vec![
+        arg("keep", Some("keep"), None, false, "Remove what no build in the last N generations used [default: 8]", &[]),
+        arg("max-size", Some("max-size"), None, false, "Past this size per profile, also remove whole generations, oldest first [default: no limit]", &[]),
+        flag("dry-run", "dry-run", "List what would be removed and change nothing"),
+        arg("lock-timeout", Some("lock-timeout"), None, false, "Seconds to wait for Cargo's build-directory lock [default: 10]", &[]),
+    ];
+    args.append(&mut extra);
+    args
+}
+
 /// The whole command tree for `machine::emit_help`: visible commands only,
 /// in help order. Descriptions match the text help above.
 pub(crate) fn help_tree() -> HelpCommand {
@@ -1638,10 +1868,32 @@ pub(crate) fn help_tree() -> HelpCommand {
         subcommands: vec![
             HelpCommand {
                 name: cli_command_cargo_gc!(),
-                description: Some("Measure Cargo build-directory usage without removing files"),
-                usage: "Usage: kache cargo-gc --dry-run [--target-dir PATH] [--json]",
-                arguments: vec![flag("dry-run", "dry-run", "Measure without removing files"), arg("target-dir", Some("target-dir"), None, false, "Cargo build directory", &[]), json_arg()],
-                subcommands: vec![],
+                description: Some("Collect a Cargo build directory, or measure its disk usage"),
+                usage: "Usage: kache cargo-gc report|run|collect [OPTIONS]",
+                arguments: vec![flag("dry-run", "dry-run", "The same as `kache cargo-gc report`"), arg("target-dir", Some("target-dir"), None, false, "Build directory [default: $CARGO_TARGET_DIR or ./target]", &[]), json_arg()],
+                subcommands: vec![
+                    HelpCommand {
+                        name: cli_command_report!(),
+                        description: Some("Measure build-directory usage without removing files"),
+                        usage: "Usage: kache cargo-gc report [OPTIONS]",
+                        arguments: vec![arg("target-dir", Some("target-dir"), None, false, "Build directory [default: $CARGO_TARGET_DIR or ./target]", &[]), json_arg()],
+                        subcommands: vec![],
+                    },
+                    HelpCommand {
+                        name: cli_command_run!(),
+                        description: Some("Run Cargo, record the units it used, then collect the profiles it built in"),
+                        usage: "Usage: kache cargo-gc run [OPTIONS] -- <CARGO_ARGS>...",
+                        arguments: cargo_gc_collecting_args(vec![arg("cargo-args", None, None, true, "The Cargo command and its arguments", &[])]),
+                        subcommands: vec![],
+                    },
+                    HelpCommand {
+                        name: cli_command_collect!(),
+                        description: Some("Collect every profile in the build directory without building"),
+                        usage: "Usage: kache cargo-gc collect [OPTIONS]",
+                        arguments: cargo_gc_collecting_args(vec![arg("target-dir", Some("target-dir"), None, false, "Build directory [default: $CARGO_TARGET_DIR or ./target]", &[]), json_arg()]),
+                        subcommands: vec![],
+                    },
+                ],
             },
             HelpCommand {
                 name: cli_command_init!(),

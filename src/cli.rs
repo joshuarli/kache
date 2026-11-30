@@ -7199,10 +7199,71 @@ mod shim_install_tests {
     }
 }
 
-pub(crate) fn cargo_gc(dry_run: bool, target_dir: Option<&std::path::Path>, json: bool) -> anyhow::Result<()> {
-    if !dry_run { anyhow::bail!("cargo-gc removal is not implemented yet; use --dry-run"); }
-    let default = std::env::var_os("CARGO_TARGET_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from("./target"));
-    let report = crate::target_gc::scan(target_dir.unwrap_or(&default))?;
+pub(crate) fn cargo_gc(command: &crate::CargoGcCommands, json: bool) -> anyhow::Result<()> {
+    match command {
+        crate::CargoGcCommands::Report { target_dir } => cargo_gc_report(target_dir.as_deref(), json),
+        crate::CargoGcCommands::Collect { options, target_dir } => cargo_gc_collect(options, target_dir.as_deref(), json),
+        crate::CargoGcCommands::Run { options, args } => cargo_gc_run(options, args),
+    }
+}
+
+fn cargo_gc_target_dir(target_dir: Option<&std::path::Path>) -> std::path::PathBuf {
+    target_dir.map(std::path::Path::to_path_buf).unwrap_or_else(|| std::env::var_os("CARGO_TARGET_DIR").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from("./target")))
+}
+
+fn cargo_gc_settings(options: &crate::CargoGcOptions) -> crate::target_gc::collect::Settings {
+    crate::target_gc::command::settings(options.keep, options.max_bytes, options.dry_run, options.lock_timeout)
+}
+
+fn cargo_gc_collect(options: &crate::CargoGcOptions, target_dir: Option<&std::path::Path>, json: bool) -> anyhow::Result<()> {
+    use crate::target_gc::printer;
+    let target = cargo_gc_target_dir(target_dir);
+    if !std::fs::metadata(&target).with_context(|| format!("reading the build directory {}", target.display()))?.is_dir() {
+        anyhow::bail!("{} is not a directory", target.display());
+    }
+    let settings = cargo_gc_settings(options);
+    let collected = crate::target_gc::command::collect_target(&target, settings).with_context(|| format!("collecting {}", target.display()))?;
+    let failure = (!collected.failures.is_empty()).then(|| format!("could not collect {} of the profiles in {}", collected.failures.len(), target.display()));
+    if json {
+        crate::machine::emit_outcome("cargo-gc-collect", failure.as_deref(), printer::document(&target, options.dry_run, &collected), Vec::new())?;
+    } else {
+        printer::Printer::new(printer::Verbosity::Summary, settings.lock_timeout).collected(&collected);
+        if collected.reports.is_empty() && collected.failures.is_empty() {
+            eprintln!("{:>12} nothing built in {}", "Clean", target.display());
+        }
+    }
+    if let Some(signal) = collected.interrupted {
+        kache_client::raise_to_signal(signal);
+    }
+    match failure {
+        Some(message) if !json => Err(anyhow::anyhow!(message)),
+        Some(message) => Err(crate::machine::Reported(message).into()),
+        None => Ok(()),
+    }
+}
+
+fn cargo_gc_run(options: &crate::CargoGcOptions, args: &[std::ffi::OsString]) -> anyhow::Result<()> {
+    use crate::target_gc::printer;
+    use std::os::unix::process::ExitStatusExt as _;
+    let settings = cargo_gc_settings(options);
+    let ran = crate::target_gc::command::run_and_collect(args, settings).context("running Cargo")?;
+    if let Some(collected) = &ran.collected {
+        printer::Printer::new(printer::Verbosity::Quiet, settings.lock_timeout).collected(collected);
+        if let Some(signal) = collected.interrupted {
+            kache_client::raise_to_signal(signal);
+        }
+    }
+    if let Some(code) = ran.cargo.status.code() {
+        std::process::exit(code);
+    }
+    if let Some(signal) = ran.cargo.status.signal() {
+        kache_client::raise_to_signal(signal);
+    }
+    std::process::exit(101)
+}
+
+fn cargo_gc_report(target_dir: Option<&std::path::Path>, json: bool) -> anyhow::Result<()> {
+    let report = crate::target_gc::scan(&cargo_gc_target_dir(target_dir))?;
     if json { return crate::machine::emit("cargo-gc", &report, Vec::new()); }
     println!("Cargo build directory: {}", report.target_dir);
     println!("Measurement: {}", report.measurement);
