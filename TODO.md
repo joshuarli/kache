@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 91
+Next: 92
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -20,6 +20,15 @@ Next: 91
 - **Recommendation:** Fingerprint every config file the driver loads (explicit and default search locations) in the probe cache key. Regression: probe clang with `--config=flags.cfg -std=c++20 -c unit.cc`, rewrite flags.cfg from `-Xclang -fno-trigraphs` to `-Xclang -ftrigraphs`, probe again through the cache, and assert the resolved tokens equal a fresh uncached probe; this fails on `1998c34`.
 - **Fix with:** root-cause
 - **Effort:** M
+
+### KACH-91 · P3 · Share a remote store across fleet repositories through stuff
+
+- **Area:** Remote storage, fleet CI
+- **Where:** docs/roadmap.md ("Remote storage" follow-on); laputa-systems/stuff `docs/roadmap.md` CI6 (fleet kache setup action)
+- **Problem:** Each repository's CI can at best reuse its own earlier runs through a per-repository Actions cache, while the fleet compiles the same crates (smolith, rustls, graviola, h12tiny and their dependencies) in dozens of repositories. 62 Rust repositories have CI workflows; 38 persisted no compile cache on 2026-11-30, and only 3 mentioned kache.
+- **Recommendation:** After local C/C++ parity (KACH-26), decide the remote-storage design the roadmap defers (versioned artifacts, verified transfers, authentication, retention) with a stuff-hosted backend as the first target, so a crate compiled in one fleet repository hits in another. Requested by the owner on 2026-11-30 as the follow-on to the fleet kache setup action.
+- **Fix with:** architect
+- **Effort:** L
 
 ### KACH-22 · P3 · Changed-line mutation testing runs in no gate
 
