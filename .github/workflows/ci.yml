@@ -152,6 +152,7 @@ jobs:
           load: true
           tags: kache-builder:${{ matrix.target }}
           cache-from: type=gha,scope=kache-${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=kache-${{ matrix.target }}
       - name: test in image
         run: |
           docker run --rm --init \
@@ -163,25 +164,6 @@ jobs:
             sh -ec '
               make test TARGET=${{ matrix.target }}
             '
-      - name: C/C++ differential oracle in image
-        run: |
-          docker run --rm --init \
-            --platform "${{ matrix.platform }}" \
-            -e CI \
-            -v "$GITHUB_WORKSPACE:/kache" \
-            -w /kache \
-            kache-builder:${{ matrix.target }} \
-            sh -ec '
-              make cc-oracle cc-oracle-negative-control TOOLCHAINS="gcc clang"
-            '
-      - name: Upload oracle reports
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: cc-oracle-musl-${{ matrix.arch }}-${{ github.run_id }}
-          path: .work/tmp/cc-oracle/*/report.*
-          include-hidden-files: true
-          if-no-files-found: warn
       - name: e2e in image
         run: |
           docker run --rm --init \
@@ -203,8 +185,95 @@ jobs:
           path: tmp/e2e/
           if-no-files-found: warn
 
+  cc-oracle-linux-musl:
+    name: cc-oracle (Linux ${{ matrix.arch }} musl, ${{ matrix.shard }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-26.04
+            target: x86_64-unknown-linux-musl
+            platform: linux/amd64
+            shard: base
+            controls: ""
+          - arch: x86_64
+            runner: ubuntu-26.04
+            target: x86_64-unknown-linux-musl
+            platform: linux/amd64
+            shard: controls-a
+            controls: "stale-output omit-sidecar disabled-invalidation"
+          - arch: x86_64
+            runner: ubuntu-26.04
+            target: x86_64-unknown-linux-musl
+            platform: linux/amd64
+            shard: controls-b
+            controls: "cache-disabled reference-failure wrong-effective-args"
+          - arch: ARM64
+            runner: ubuntu-26.04-arm
+            target: aarch64-unknown-linux-musl
+            platform: linux/arm64
+            shard: base
+            controls: ""
+          - arch: ARM64
+            runner: ubuntu-26.04-arm
+            target: aarch64-unknown-linux-musl
+            platform: linux/arm64
+            shard: controls-a
+            controls: "stale-output omit-sidecar disabled-invalidation"
+          - arch: ARM64
+            runner: ubuntu-26.04-arm
+            target: aarch64-unknown-linux-musl
+            platform: linux/arm64
+            shard: controls-b
+            controls: "cache-disabled reference-failure wrong-effective-args"
+    defaults:
+      run:
+        shell: bash -euo pipefail {0}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build Linux image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: kache-builder:${{ matrix.target }}
+          cache-from: type=gha,scope=kache-${{ matrix.target }}
+      - name: Oracle shard in image
+        run: |
+          docker run --rm --init \
+            --platform "${{ matrix.platform }}" \
+            -e CI \
+            -v "$GITHUB_WORKSPACE:/kache" \
+            -w /kache \
+            kache-builder:${{ matrix.target }} \
+            sh -ec '
+              if [ -n "${{ matrix.controls }}" ]; then
+                make cc-oracle-negative-control CC_ORACLE_CONTROLS="${{ matrix.controls }}" CC_ORACLE_CONTROL_JOBS=3 TOOLCHAINS="gcc clang"
+              else
+                make cc-oracle TOOLCHAINS="gcc clang"
+              fi
+            '
+      - name: Upload oracle reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cc-oracle-musl-${{ matrix.arch }}-${{ matrix.shard }}-${{ github.run_id }}
+          path: .work/tmp/cc-oracle/*/report.*
+          include-hidden-files: true
+          if-no-files-found: warn
+
   cc-oracle-linux-glibc:
-    name: cc-oracle (Linux ${{ matrix.arch }} glibc)
+    name: cc-oracle (Linux ${{ matrix.arch }} glibc, ${{ matrix.shard }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:
@@ -215,8 +284,28 @@ jobs:
         include:
           - arch: x86_64
             runner: ubuntu-26.04
+            shard: base
+            controls: ""
+          - arch: x86_64
+            runner: ubuntu-26.04
+            shard: controls-a
+            controls: "stale-output omit-sidecar disabled-invalidation"
+          - arch: x86_64
+            runner: ubuntu-26.04
+            shard: controls-b
+            controls: "cache-disabled reference-failure wrong-effective-args"
           - arch: ARM64
             runner: ubuntu-26.04-arm
+            shard: base
+            controls: ""
+          - arch: ARM64
+            runner: ubuntu-26.04-arm
+            shard: controls-a
+            controls: "stale-output omit-sidecar disabled-invalidation"
+          - arch: ARM64
+            runner: ubuntu-26.04-arm
+            shard: controls-b
+            controls: "cache-disabled reference-failure wrong-effective-args"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -225,21 +314,24 @@ jobs:
         run: rustup show active-toolchain
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: cc-oracle-linux-glibc-${{ matrix.arch }}
+          key: cc-oracle-linux-glibc-${{ matrix.arch }}-${{ matrix.shard }}
       - name: Install compilers
         run: |
           sudo apt-get update
           # llvm-prebuilt-musl publishes Linux musl assets; this job runs on glibc.
           sudo apt-get install -y --no-install-recommends build-essential clang
-      - name: C/C++ differential oracle
-        run: make cc-oracle TOOLCHAINS="gcc clang"
-      - name: C/C++ oracle negative controls
-        run: make cc-oracle-negative-control TOOLCHAINS="gcc clang"
+      - name: Oracle shard
+        run: |
+          if [ -n "${{ matrix.controls }}" ]; then
+            make cc-oracle-negative-control CC_ORACLE_CONTROLS="${{ matrix.controls }}" CC_ORACLE_CONTROL_JOBS=3 TOOLCHAINS="gcc clang"
+          else
+            make cc-oracle TOOLCHAINS="gcc clang"
+          fi
       - name: Upload oracle reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: cc-oracle-glibc-${{ matrix.arch }}-${{ github.run_id }}
+          name: cc-oracle-glibc-${{ matrix.arch }}-${{ matrix.shard }}-${{ github.run_id }}
           path: .work/tmp/cc-oracle/*/report.*
           include-hidden-files: true
           if-no-files-found: warn
