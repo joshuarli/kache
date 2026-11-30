@@ -28,7 +28,7 @@ trap cleanup EXIT
 case "$CGC_FS" in
 xfs | ext4-image)
 	apk add --no-cache --quiet xfsprogs e2fsprogs || exit 1
-	for arm in plain gc; do
+	for arm in arm-0 arm-1; do
 		name=$CGC_NAME-$arm.img
 		image=/w/images/$name
 		root=$CGC_WORK/$arm

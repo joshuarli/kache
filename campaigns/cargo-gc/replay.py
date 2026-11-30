@@ -18,6 +18,7 @@ from pathlib import Path
 
 SCHEMA = 2
 ARMS = ("plain", "gc")
+ARM_DIRS = {"plain": "arm-0", "gc": "arm-1"}
 ARM_TITLES = {"run": {"plain": "plain", "gc": "gc"}, "shim": {"plain": "off", "gc": "on"}}
 FRONTENDS = ("run", "shim")
 STORES = ("shared", "per-arm")
@@ -751,7 +752,7 @@ class Workspace:
             raise Failure(f"store {store} is neither shared nor per-arm")
         self.work = Path(args.work).resolve()
         self.results = Path(args.results).resolve()
-        self.roots = {name: self.work / name for name in ARMS}
+        self.roots = {name: self.work / ARM_DIRS[name] for name in ARMS}
         self.stores = {name: self.work / "store" if store == "shared" else self.roots[name] / "store" for name in ARMS}
         if resume and not self.results.is_file():
             raise Failure(f"--resume needs the results file {self.results} of an interrupted run")
@@ -1145,9 +1146,9 @@ def concurrent_phase(phase: dict, shas: dict[str, str], pair: Pair, space: Works
         target_key = pair.target_of(key, shared)
         target = pair.targets[target_key]
         commands[key] = []
+        tree_events = events if shared else [event for event in events if Path(event.get("root") or "/") == pair.trees[key]]
+        by_unit = pair.ledger.units_of(target, tree_events)
         for position, (run, units) in enumerate(runs[key]):
-            run.events = events
-            by_unit = pair.ledger.units_of(target, events)
             built = []
             for message in run.artifacts:
                 if message["fresh"]:
@@ -1388,8 +1389,11 @@ def variant_figures(results: dict) -> list[Row]:
 
 
 def outputs_row(figure: str, outputs: dict) -> Row:
-    unexplained = outputs["differing"].get("unexplained", 0)
-    return (f"{figure}: identical / differing, explained / unexplained / units with other files", f"{outputs['identical']} of {outputs['files']} / {sum(outputs['differing'].values()) - unexplained} / {unexplained} / {len(outputs['units_with_other_files'])}", "")
+    differing = outputs["differing"]
+    rooted = differing.get("identical once each arm's root is replaced", 0)
+    unexplained = differing.get("unexplained", 0)
+    explained = sum(differing.values()) - rooted - unexplained
+    return (f"{figure}: identical / identical but for the arm's root / differing, explained / unexplained / units with other files", f"{outputs['identical']} of {outputs['files']} / {rooted} / {explained} / {unexplained} / {len(outputs['units_with_other_files'])}", "")
 
 
 def concurrent_figures(results: dict) -> list[Row]:
@@ -1487,6 +1491,13 @@ def embeds(path: Path, needle: bytes) -> bool:
         return needle in file.read()
 
 
+def same_but_root(paths: dict[str, Path], needles: dict[str, bytes]) -> bool:
+    if len(needles["plain"]) != len(needles["gc"]):
+        return False
+    with open(paths["plain"], "rb") as plain, open(paths["gc"], "rb") as gc:
+        return plain.read() == gc.read().replace(needles["gc"], needles["plain"])
+
+
 def path_packages(tree: Path) -> set[str]:
     names = set()
     for manifest in tree.rglob("Cargo.toml"):
@@ -1512,6 +1523,8 @@ def compare_outputs(targets: dict[str, Path], roots: dict[str, Path], workspace:
             report["files"] += 1
             if digest(files["plain"][name]) == digest(files["gc"][name]):
                 report["identical"] += 1
+            elif same_but_root({arm: files[arm][name] for arm in ARMS}, needles):
+                report["differing"]["identical once each arm's root is replaced"] += 1
             elif all(embeds(files[arm][name], needles[arm]) for arm in ARMS):
                 report["differing"]["embeds its own arm's path"] += 1
             elif package in workspace:
@@ -1525,7 +1538,7 @@ def compare_outputs(targets: dict[str, Path], roots: dict[str, Path], workspace:
 
 def outputs(args: argparse.Namespace) -> int:
     work = Path(args.work).resolve()
-    roots = {name: work / name for name in ARMS}
+    roots = {name: work / ARM_DIRS[name] for name in ARMS}
     report = compare_outputs({name: root / "target" for name, root in roots.items()}, roots, path_packages(roots["plain"] / "checkout"))
     save(Path(args.results).resolve(), report)
     print(json.dumps({key: value if not isinstance(value, list) else len(value) for key, value in report.items()}))
@@ -1548,7 +1561,7 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument("--config", required=True, help="project config, such as campaigns/cargo-gc/nushell.json")
         sub.add_argument("--kache", required=True, help="kache binary used by both arms")
         sub.add_argument("--source", required=True, help="local git clone of the project that contains the pinned head")
-        sub.add_argument("--work", required=True, help="work directory; each arm lives in <work>/plain and <work>/gc, which may be mount points of their own file systems")
+        sub.add_argument("--work", required=True, help="work directory; each arm lives in <work>/arm-0 (collection off, or plain kache) and <work>/arm-1, which may be mount points of their own file systems")
         sub.add_argument("--results", required=True, help="JSON results file, rewritten after every step")
         sub.add_argument("--label", required=True, help="name of this run in the summary, such as ext4 or apfs")
         sub.add_argument("--cargo-home", help="CARGO_HOME for every Cargo command [default: <work>/cargo-home]")
