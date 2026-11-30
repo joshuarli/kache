@@ -63,7 +63,9 @@ impl Project {
     }
 
     fn path_with(&self, cargo_dir: &Path) -> OsString {
-        std::env::join_paths([self.root().join("shims").as_path(), cargo_dir, Path::new("/usr/bin"), Path::new("/bin")]).unwrap()
+        let inherited = std::env::var_os("PATH").unwrap_or_default();
+        let front = [self.root().join("shims"), cargo_dir.to_path_buf()];
+        std::env::join_paths(front.into_iter().chain(std::env::split_paths(&inherited))).unwrap()
     }
 
     fn command(&self, program: impl AsRef<std::ffi::OsStr>, auto: Option<bool>) -> Command {
