@@ -1,0 +1,40 @@
+{
+  "project": "nushell",
+  "repo": "https://github.com/nushell/nushell",
+  "head": "5e19fc357da07eb56dfe4d9ee6b361d62b24d19d",
+  "commits": 48,
+  "toolchain": "nightly-2026-11-09",
+  "jobs": 16,
+  "cargo_env": {"CARGO_PROFILE_DEV_DEBUG": "line-tables-only"},
+  "kache_max_size": "400G",
+  "min_free_gib": 30,
+  "commands": [
+    ["build", "--locked"],
+    ["test", "--locked", "--no-run"]
+  ],
+  "test_suite": [
+    ["test", "--locked", "--no-fail-fast", "--bins"],
+    ["test", "--locked", "--no-fail-fast", "-p", "nu-parser"]
+  ],
+  "runs": {
+    "main": {
+      "layout": "per-unit",
+      "first": 1,
+      "steps": 48,
+      "switch": {"after": 24, "back": 15},
+      "tests": ["first", "switch", "return", "last"]
+    },
+    "legacy": {
+      "layout": "legacy",
+      "first": 19,
+      "steps": 10,
+      "tests": ["first", "last"]
+    }
+  },
+  "concurrent": {
+    "old": 19,
+    "new": 24,
+    "lock_wait": 900,
+    "probe_keep": 1
+  }
+}
