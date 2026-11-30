@@ -17,10 +17,12 @@ use crate::target_gc::lockfile;
 use crate::target_gc::outdated::PackageVersion;
 use crate::target_gc::signals;
 use crate::target_gc::signals::Signals;
+use crate::target_gc::state;
 
 pub(crate) const DEFAULT_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
 
 const BUILDING: [&str; 14] = ["build", "b", "check", "c", "test", "t", "bench", "run", "r", "doc", "d", "rustc", "rustdoc", "clippy"];
+const RUNS_PROGRAMS: [&str; 5] = ["test", "t", "bench", "run", "r"];
 
 #[derive(Debug)]
 pub(crate) struct Failure {
@@ -60,9 +62,44 @@ pub(crate) fn collect_target(target_dir: &Path, settings: Settings) -> io::Resul
 }
 
 pub(crate) fn run_and_collect(args: &[OsString], settings: Settings) -> io::Result<Ran> {
+    let program = cargo_run::cargo_program(args, std::env::var_os("CARGO"));
+    let lease = lease(&program, args, settings.lock_timeout);
     let cargo = cargo_run::run(args)?;
-    let collected = collect_ran(&cargo, args, settings, &cargo_run::cargo_program(args, std::env::var_os("CARGO")));
+    let problem = lease.release();
+    let mut collected = collect_ran(&cargo, args, settings, &program);
+    if let (Some(collected), Some(problem)) = (collected.as_mut(), problem) {
+        collected.warnings.push(problem);
+    }
     Ok(Ran { cargo, collected })
+}
+
+pub(crate) enum Lease {
+    None,
+    Held { _in_use: state::InUse },
+    Failed(String),
+}
+
+impl Lease {
+    pub(crate) fn release(self) -> Option<String> {
+        match self {
+            Lease::None | Lease::Held { .. } => None,
+            Lease::Failed(problem) => Some(problem),
+        }
+    }
+}
+
+pub(crate) fn lease(cargo: &OsStr, args: &[OsString], timeout: Duration) -> Lease {
+    let Some(building) = building(args).filter(|building| building.runs_programs) else { return Lease::None };
+    let Ok(build_dir) = build_directory(cargo, &building) else { return Lease::None };
+    if !build_dir.is_dir() {
+        return Lease::None;
+    }
+    let unprotected = |why: String| Lease::Failed(format!("could not keep other collections out of {} while this command runs: {why}", build_dir.display()));
+    match state::hold_in_use(&build_dir, timeout, signals::interrupted) {
+        Ok(Some(in_use)) => Lease::Held { _in_use: in_use },
+        Ok(None) => unprotected(format!("another process held its in-use lock for {}s", timeout.as_secs_f64())),
+        Err(err) => unprotected(err.to_string()),
+    }
 }
 
 pub(crate) fn collect_ran(run: &CargoRun, args: &[OsString], settings: Settings, cargo: &OsStr) -> Option<Collected> {
@@ -128,35 +165,98 @@ fn collect_used(run: &CargoRun, args: &[OsString], settings: Settings, cargo: &O
 }
 
 fn wrote_units_since(since: SystemTime, cargo: &OsStr, args: &[OsString]) -> bool {
-    let Ok(build_dir) = build_directory(cargo, args) else { return true };
+    let Some(building) = building(args) else { return true };
+    let Ok(build_dir) = build_directory(cargo, &building) else { return true };
     let Ok(profiles) = layout::profile_dirs(&build_dir) else { return true };
     profiles.iter().any(|profile| layout::scan(profile).map_or(true, |artifacts| artifacts.iter().any(|artifact| artifact.modified.is_some_and(|modified| modified >= since))))
 }
 
 pub(crate) fn builds_units(command: &[OsString]) -> bool {
-    let mut args = command.iter().map(|arg| arg.as_encoded_bytes()).peekable();
-    args.next_if(|arg| arg.starts_with(b"+"));
+    building(command).is_some()
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Building {
+    runs_programs: bool,
+    global: Vec<OsString>,
+    manifest_path: Option<OsString>,
+    target_dir: Option<OsString>,
+}
+
+fn building(command: &[OsString]) -> Option<Building> {
+    let mut building = Building::default();
+    let mut args = command.iter().peekable();
+    building.global.extend(args.next_if(|arg| arg.as_encoded_bytes().starts_with(b"+")).cloned());
     while let Some(arg) = args.next() {
-        match arg {
-            b"--color" | b"--config" | b"-C" | b"-Z" => {
+        let bytes = arg.as_encoded_bytes();
+        match bytes {
+            b"--color" => {
                 args.next();
             }
+            b"--config" | b"-C" | b"-Z" => {
+                building.global.push(arg.clone());
+                building.global.extend(args.next().cloned());
+            }
             b"-q" | b"--quiet" | b"--verbose" | b"--frozen" | b"--locked" | b"--offline" => {}
-            _ if arg.len() > 1 && arg[0] == b'-' && arg[1..].iter().all(|b| *b == b'v') => {}
-            _ if arg.starts_with(b"--color=") || arg.starts_with(b"--config=") || (arg.len() > 2 && (arg.starts_with(b"-C") || arg.starts_with(b"-Z"))) => {}
-            _ if arg.starts_with(b"-") => return false,
+            _ if bytes.len() > 1 && bytes[0] == b'-' && bytes[1..].iter().all(|b| *b == b'v') => {}
+            _ if bytes.starts_with(b"--color=") => {}
+            _ if bytes.starts_with(b"--config=") || (bytes.len() > 2 && (bytes.starts_with(b"-C") || bytes.starts_with(b"-Z"))) => building.global.push(arg.clone()),
+            _ if bytes.starts_with(b"-") => return None,
             subcommand => {
-                return BUILDING.iter().any(|building| building.as_bytes() == subcommand) && !args.by_ref().take_while(|arg| *arg != b"--").any(|arg| arg == b"-h" || arg == b"--help");
+                let rest: Vec<&OsString> = args.take_while(|arg| arg.as_encoded_bytes() != b"--").collect();
+                if !BUILDING.iter().any(|building| building.as_bytes() == subcommand) || rest.iter().any(|arg| matches!(arg.as_encoded_bytes(), b"-h" | b"--help")) {
+                    return None;
+                }
+                building.runs_programs = RUNS_PROGRAMS.iter().any(|running| running.as_bytes() == subcommand) && !rest.iter().any(|arg| arg.as_encoded_bytes() == b"--no-run");
+                building.read_options(&rest);
+                return Some(building);
             }
         }
     }
-    false
+    None
 }
 
-fn build_directory(cargo: &OsStr, args: &[OsString]) -> io::Result<PathBuf> {
-    let mut command = Command::new(cargo);
-    command.args(args.first().filter(|arg| arg.as_encoded_bytes().starts_with(b"+")));
-    let output = command.args(["metadata", "--format-version", "1", "--no-deps"]).env_remove("CARGO_LOG").env_remove(cargo_run::NESTED_ENV).stdin(Stdio::null()).stderr(Stdio::null()).output()?;
+impl Building {
+    fn read_options(&mut self, options: &[&OsString]) {
+        use std::os::unix::ffi::OsStrExt;
+        let value = |bytes: &[u8]| OsStr::from_bytes(bytes).to_owned();
+        let mut options = options.iter();
+        while let Some(option) = options.next() {
+            let bytes = option.as_encoded_bytes();
+            match bytes {
+                b"--config" | b"-Z" => {
+                    self.global.push((*option).clone());
+                    self.global.extend(options.next().map(|value| (*value).clone()));
+                }
+                b"--manifest-path" => self.manifest_path = options.next().map(|path| (*path).clone()),
+                b"--target-dir" => self.target_dir = options.next().map(|dir| (*dir).clone()),
+                _ if bytes.starts_with(b"--config=") || (bytes.len() > 2 && bytes.starts_with(b"-Z")) => self.global.push((*option).clone()),
+                _ => {
+                    if let Some(path) = bytes.strip_prefix(b"--manifest-path=") {
+                        self.manifest_path = Some(value(path));
+                    } else if let Some(dir) = bytes.strip_prefix(b"--target-dir=") {
+                        self.target_dir = Some(value(dir));
+                    }
+                }
+            }
+        }
+    }
+
+    fn metadata(&self, cargo: &OsStr) -> Command {
+        let mut command = Command::new(cargo);
+        command.args(&self.global).args(["metadata", "--format-version", "1", "--no-deps"]);
+        if let Some(path) = &self.manifest_path {
+            command.arg("--manifest-path").arg(path);
+        }
+        if let Some(dir) = &self.target_dir {
+            command.env("CARGO_TARGET_DIR", dir);
+        }
+        command
+    }
+}
+
+fn build_directory(cargo: &OsStr, building: &Building) -> io::Result<PathBuf> {
+    let output = building.metadata(cargo).env_remove("CARGO_LOG").env_remove(cargo_run::NESTED_ENV).stdin(Stdio::null()).stderr(Stdio::null()).output()?;
     if !output.status.success() {
         return Err(io::Error::other("`cargo metadata` failed"));
     }
@@ -197,5 +297,30 @@ mod tests {
         assert!(builds_units(&args(&["run", "--", "--help"])));
         assert!(builds_units(&args(&["-C", "build", "check"])));
         assert!(!builds_units(&args(&["-C", "build", "metadata"])));
+    }
+
+    #[test]
+    fn only_a_command_that_runs_programs_after_cargo_unlocks_finds_its_build_directory() {
+        let args = |list: &[&str]| list.iter().map(OsString::from).collect::<Vec<_>>();
+        for running in RUNS_PROGRAMS {
+            assert!(building(&args(&["-q", running])).unwrap().runs_programs, "{running}");
+        }
+        for other in BUILDING.iter().filter(|building| !RUNS_PROGRAMS.contains(building)) {
+            assert!(!building(&args(&[other])).unwrap().runs_programs, "{other}");
+        }
+        for compiled_only in [&["test", "--no-run"][..], &["t", "-p", "app", "--no-run"], &["bench", "--no-run"]] {
+            assert!(!building(&args(compiled_only)).unwrap().runs_programs, "{compiled_only:?}");
+        }
+        assert!(building(&args(&["test", "--", "--no-run"])).unwrap().runs_programs);
+        assert!(building(&args(&["run", "--", "--no-run"])).unwrap().runs_programs);
+        let found = building(&args(&["+nightly", "-v", "--color", "never", "--color=never", "-C", "sub", "--config", "a=1", "-Zx", "--locked", "test", "-p", "app", "--manifest-path", "m/Cargo.toml", "--target-dir=t", "--config=b=2", "-Z", "y", "--", "--target-dir", "no", "--manifest-path=no", "--config", "no"])).unwrap();
+        assert_eq!(found, Building { runs_programs: true, global: args(&["+nightly", "-C", "sub", "--config", "a=1", "-Zx", "--config=b=2", "-Z", "y"]), manifest_path: Some("m/Cargo.toml".into()), target_dir: Some("t".into()) });
+        let metadata = found.metadata(OsStr::new("cargo"));
+        assert_eq!(metadata.get_args().collect::<Vec<_>>(), ["+nightly", "-C", "sub", "--config", "a=1", "-Zx", "--config=b=2", "-Z", "y", "metadata", "--format-version", "1", "--no-deps", "--manifest-path", "m/Cargo.toml"]);
+        assert_eq!(metadata.get_envs().collect::<Vec<_>>(), [(OsStr::new("CARGO_TARGET_DIR"), Some(OsStr::new("t")))]);
+        let other = building(&args(&["run", "--target-dir", "a", "--manifest-path=b", "--release"])).unwrap();
+        assert_eq!((other.global, other.manifest_path, other.target_dir), (Vec::new(), Some("b".into()), Some("a".into())));
+        let plain = building(&args(&["build"])).unwrap().metadata(OsStr::new("cargo"));
+        assert_eq!((plain.get_args().count(), plain.get_envs().count()), (4, 0));
     }
 }

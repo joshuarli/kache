@@ -49,7 +49,7 @@ kache cargo-gc collect --dry-run --keep 1
 
 `report` measures a build directory without removing files; `kache cargo-gc --dry-run` is the same report. It describes each Cargo profile's layouts, unit count and allocated bytes, with shared, private and unknown bytes and a breakdown of private bytes. Bytes outside profiles appear in `other` and the total. Shared bytes include hardlinks and filesystem-reported clones. The scan measures regular files without following symlinks. Allocated bytes count each file, so shared blocks can appear more than once in a total. Unsupported sharing measurements are unknown.
 
-`run` runs Cargo with the arguments after `--`, reads from Cargo's log which units the build used, then collects every profile the build used. Cargo's output, colors and exit status are unchanged; on Linux and macOS Cargo's stderr is a pseudo-terminal when kache's is a terminal. `run` has no JSON form.
+`run` runs Cargo with the arguments after `--`, reads from Cargo's log which units the build used, then collects every profile the build used. While a `test`, `bench` or `run` it starts is running, other collections remove nothing from its build directory. Cargo's output, colors and exit status are unchanged; on Linux and macOS Cargo's stderr is a pseudo-terminal when kache's is a terminal. `run` has no JSON form.
 
 `collect` collects every profile in the build directory without building. Units that builds outside `kache cargo-gc run` wrote since the last collection count as used.
 
@@ -61,7 +61,7 @@ kache cargo-gc collect --dry-run --keep 1
 | `--lock-timeout SECONDS` | `run`, `collect` | 10 | Wait this long for Cargo's build-directory lock, and for another kache collection of the profile, then skip removal |
 | `--target-dir PATH` | `report`, `collect` | `CARGO_TARGET_DIR`, then `./target` | Build directory |
 
-`collect --json` reports each profile's `outcome` (`removed`, `planned`, `nothing_due`, `adopting`, `skipped_cargo_lock_held`, `skipped_collector_busy`, `skipped_no_cargo_lock` or `interrupted`), its generation, the bytes of kache's own incremental state it removed or would remove (`kache_auto_bytes`), and every removal with its `kind` (`unit`, `incremental` or `kache_auto`) and `reason` (`aged`, `outdated`, `extra_cache` or `unit_gone`). A `kache_auto` removal names the unit it served in `unit` when its directory said which. A held lock is a skip, not a failure: the command exits 0. `skipped_collector_busy` means another kache collection held the profile's `.kache-gc/lock` for `--lock-timeout` seconds. A profile that could not be collected makes `success` false and the exit status 1. Ctrl-C stops collecting after the current unit, and kache exits by the signal. How units are chosen and removed is in [Cargo build-directory GC](/docs/target-gc).
+`collect --json` reports each profile's `outcome` (`removed`, `planned`, `nothing_due`, `adopting`, `skipped_cargo_lock_held`, `skipped_in_use`, `skipped_collector_busy`, `skipped_no_cargo_lock` or `interrupted`), its generation, the bytes of kache's own incremental state it removed or would remove (`kache_auto_bytes`), and every removal with its `kind` (`unit`, `incremental` or `kache_auto`) and `reason` (`aged`, `outdated`, `extra_cache` or `unit_gone`). A `kache_auto` removal names the unit it served in `unit` when its directory said which. A held lock is a skip, not a failure: the command exits 0. `skipped_in_use` means a `cargo test`, `bench` or `run` that kache started was still running in that build directory; see [While a command runs](/docs/target-gc#while-a-command-runs). `skipped_collector_busy` means another kache collection held the profile's `.kache-gc/lock` for `--lock-timeout` seconds. A profile that could not be collected makes `success` false and the exit status 1. Ctrl-C stops collecting after the current unit, and kache exits by the signal. How units are chosen and removed is in [Cargo build-directory GC](/docs/target-gc).
 
 ## `kache cargo`
 
@@ -70,7 +70,7 @@ kache cargo -- build
 kache cargo -- check --workspace
 ```
 
-Pass Cargo arguments after `--`. Kache sets `RUSTC_WRAPPER` to its frontend and forwards the arguments to Cargo. Unless [`cargo_gc.auto`](/docs/getting-started/configuration#cargo-build-directories) is off, `kache cargo` and the `cargo` shim also collect the build directory after the commands that build, as `kache cargo-gc run` does; see [After every build](/docs/target-gc#after-every-build).
+Pass Cargo arguments after `--`. Kache sets `RUSTC_WRAPPER` to its frontend and forwards the arguments to Cargo. Unless [`cargo_gc.auto`](/docs/getting-started/configuration#cargo-build-directories) is off, `kache cargo` and the `cargo` shim also collect the build directory after the commands that build, as `kache cargo-gc run` does; see [After every build](/docs/target-gc#after-every-build). On or off, a `test`, `bench` or `run` holds its build directory's lease while Cargo runs; see [While a command runs](/docs/target-gc#while-a-command-runs).
 
 ## `kache list`
 
