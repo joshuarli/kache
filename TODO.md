@@ -10,6 +10,7 @@ Next: 89
 - **Fix with:** reference-parity
 - **Effort:** L
 - **Design:** [C/C++ parity](docs/roadmap.md#campaign-cc-parity)
+- **Evidence:** `kache 1.0.0` rejects `kache cargo-wrapper-cxx` with "unrecognized subcommand", while `~/.cargo/config.toml` sets `HOST_CXX = "cargo-wrapper-cxx"`. Building img 0.14.0 then fails inside cc-rs on macOS ARM64; `CXX=clang++ HOST_CXX=clang++` completes the build. Reproduced 2026-11-29.
 
 ### KACH-85 · P2 · The cached cc driver probe ignores clang config file contents
 
