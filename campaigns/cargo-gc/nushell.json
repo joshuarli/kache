@@ -104,16 +104,6 @@
         }
       },
       {
-        "name": "shared-lease",
-        "target": "shared",
-        "commits": {"a": 24, "b": 19},
-        "start": {"b": {"after_build_of": "a", "seconds": 5}},
-        "commands": {
-          "a": [["run", "--locked", "--bin", "nu", "--", "--no-config-file", "-c", "sleep 120sec; [1 2 3] | math sum"]],
-          "b": [["build", "--locked"], ["test", "--locked", "--no-fail-fast", "-p", "nu-parser"]]
-        }
-      },
-      {
         "name": "shared-alone",
         "target": "shared",
         "commits": {"a": 24, "b": 19},
@@ -129,6 +119,34 @@
         "commands": {
           "a": [],
           "b": [["build", "--locked"], ["test", "--locked", "--no-fail-fast", "--bins"]]
+        }
+      },
+      {
+        "name": "shared-lease",
+        "target": "shared",
+        "commits": {"a": 24, "b": 21},
+        "start": {"b": {"after_build_of": "a", "seconds": 5}},
+        "commands": {
+          "a": [["run", "--locked", "--bin", "nu", "--", "--no-config-file", "-c", "sleep 120sec; [1 2 3] | math sum"]],
+          "b": [["build", "--locked"], ["test", "--locked", "--no-fail-fast", "-p", "nu-parser"]]
+        }
+      },
+      {
+        "name": "shared-after",
+        "target": "shared",
+        "commits": {"a": 24, "b": 21},
+        "commands": {
+          "a": [["build", "--locked"], ["test", "--locked", "--no-fail-fast", "--bins"]],
+          "b": []
+        }
+      },
+      {
+        "name": "shared-return",
+        "target": "shared",
+        "commits": {"a": 24, "b": 19},
+        "commands": {
+          "a": [],
+          "b": [["build", "--locked"], ["test", "--locked", "--no-fail-fast", "-p", "nu-parser"]]
         }
       }
     ]
