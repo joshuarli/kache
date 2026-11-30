@@ -237,6 +237,15 @@ Next: 89
 - **Fix with:** none
 - **Effort:** S
 
+### KACH-89 · P3 · A hit served by killing rustc can leave its rmeta temp directory in the unit's out dir
+
+- **Area:** compile
+- **Where:** `capture_rustc_output_with` in `src/compile.rs` (`child.kill()` once the dep-info gives the key); found by CGC-07 (#194)
+- **Problem:** When kache serves a cache hit by killing rustc after reading its dep-info, rustc can already have created its metadata temp directory (`rmeta??????/`) in the unit's `out/`. The kill leaves it behind, sometimes holding a partial `full.rmeta` (65,530 bytes in one case). Seen twice in a nushell replay: `nu-std` unit `a1dadb5d1c6c0468`, a hit with `dep_info_runs` 1 and `compiler_runs` 0, and `nu-color-config`. The same hit in the other arm left nothing, so it is a race. Cargo and rustc ignore the directory, so builds and outputs are unaffected. It is stray disk use that build-directory collection does not count.
+- **Recommendation:** After killing rustc on a hit, remove `rmeta*` temp directories rustc created in the unit's out dir during that invocation (compare against the directory listing before spawn), or stop rustc before it reaches metadata emission. Add a regression test that forces the kill after the temp directory exists.
+- **Fix with:** root-cause
+- **Effort:** S
+
 ### KACH-35 · P4 · No read-only store mode for shared or CI caches
 
 - **Area:** Store
