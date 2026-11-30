@@ -22,6 +22,7 @@ use crate::target_gc::state;
 pub(crate) const DEFAULT_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
 
 const BUILDING: [&str; 14] = ["build", "b", "check", "c", "test", "t", "bench", "run", "r", "doc", "d", "rustc", "rustdoc", "clippy"];
+const RUNS_PROGRAMS: [&str; 5] = ["test", "t", "bench", "run", "r"];
 
 #[derive(Debug)]
 pub(crate) struct Failure {
@@ -88,7 +89,7 @@ impl Lease {
 }
 
 pub(crate) fn lease(cargo: &OsStr, args: &[OsString], timeout: Duration) -> Lease {
-    let Some(building) = building(args) else { return Lease::None };
+    let Some(building) = building(args).filter(|building| building.runs_programs) else { return Lease::None };
     let Ok(build_dir) = build_directory(cargo, &building) else { return Lease::None };
     if !build_dir.is_dir() {
         return Lease::None;
@@ -176,6 +177,7 @@ pub(crate) fn builds_units(command: &[OsString]) -> bool {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Building {
+    runs_programs: bool,
     global: Vec<OsString>,
     manifest_path: Option<OsString>,
     target_dir: Option<OsString>,
@@ -205,6 +207,7 @@ fn building(command: &[OsString]) -> Option<Building> {
                 if !BUILDING.iter().any(|building| building.as_bytes() == subcommand) || rest.iter().any(|arg| matches!(arg.as_encoded_bytes(), b"-h" | b"--help")) {
                     return None;
                 }
+                building.runs_programs = RUNS_PROGRAMS.iter().any(|running| running.as_bytes() == subcommand) && !rest.iter().any(|arg| arg.as_encoded_bytes() == b"--no-run");
                 building.read_options(&rest);
                 return Some(building);
             }
@@ -297,10 +300,21 @@ mod tests {
     }
 
     #[test]
-    fn a_building_command_finds_its_build_directory_with_its_own_options() {
+    fn only_a_command_that_runs_programs_after_cargo_unlocks_finds_its_build_directory() {
         let args = |list: &[&str]| list.iter().map(OsString::from).collect::<Vec<_>>();
+        for running in RUNS_PROGRAMS {
+            assert!(building(&args(&["-q", running])).unwrap().runs_programs, "{running}");
+        }
+        for other in BUILDING.iter().filter(|building| !RUNS_PROGRAMS.contains(building)) {
+            assert!(!building(&args(&[other])).unwrap().runs_programs, "{other}");
+        }
+        for compiled_only in [&["test", "--no-run"][..], &["t", "-p", "app", "--no-run"], &["bench", "--no-run"]] {
+            assert!(!building(&args(compiled_only)).unwrap().runs_programs, "{compiled_only:?}");
+        }
+        assert!(building(&args(&["test", "--", "--no-run"])).unwrap().runs_programs);
+        assert!(building(&args(&["run", "--", "--no-run"])).unwrap().runs_programs);
         let found = building(&args(&["+nightly", "-v", "--color", "never", "--color=never", "-C", "sub", "--config", "a=1", "-Zx", "--locked", "test", "-p", "app", "--manifest-path", "m/Cargo.toml", "--target-dir=t", "--config=b=2", "-Z", "y", "--", "--target-dir", "no", "--manifest-path=no", "--config", "no"])).unwrap();
-        assert_eq!(found, Building { global: args(&["+nightly", "-C", "sub", "--config", "a=1", "-Zx", "--config=b=2", "-Z", "y"]), manifest_path: Some("m/Cargo.toml".into()), target_dir: Some("t".into()) });
+        assert_eq!(found, Building { runs_programs: true, global: args(&["+nightly", "-C", "sub", "--config", "a=1", "-Zx", "--config=b=2", "-Z", "y"]), manifest_path: Some("m/Cargo.toml".into()), target_dir: Some("t".into()) });
         let metadata = found.metadata(OsStr::new("cargo"));
         assert_eq!(metadata.get_args().collect::<Vec<_>>(), ["+nightly", "-C", "sub", "--config", "a=1", "-Zx", "--config=b=2", "-Z", "y", "metadata", "--format-version", "1", "--no-deps", "--manifest-path", "m/Cargo.toml"]);
         assert_eq!(metadata.get_envs().collect::<Vec<_>>(), [(OsStr::new("CARGO_TARGET_DIR"), Some(OsStr::new("t")))]);

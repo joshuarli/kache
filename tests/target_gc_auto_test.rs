@@ -177,7 +177,7 @@ const PROBE_BUILD: &str = "fn main() {\n    let out = std::path::PathBuf::from(s
 
 const PROBE_LIB: &str = "/// ```\n/// assert_eq!(probe::value(), \"1\");\n/// ```\npub fn value() -> String {\n    std::fs::read_to_string(std::path::Path::new(env!(\"OUT_DIR\")).join(\"value\")).unwrap()\n}\n\npub fn hold() {\n    let gate = std::env::var(\"PROBE_GATE\").unwrap();\n    std::fs::write(format!(\"{gate}.writing\"), env!(\"OUT_DIR\")).unwrap();\n    std::fs::rename(format!(\"{gate}.writing\"), format!(\"{gate}.started\")).unwrap();\n    while !std::path::Path::new(&gate).exists() {\n        std::thread::sleep(std::time::Duration::from_millis(20));\n    }\n}\n";
 
-const IN_USE: &str = "a Cargo command that kache started is still running there";
+const IN_USE: &str = "a cargo test, bench or run that kache started is still running there";
 
 const LEASE_QUERY: &str = "CARGO_LOG=| NESTED=| ARGS=metadata --format-version 1 --no-deps";
 
@@ -323,7 +323,7 @@ fn with_auto_off_cargo_sees_its_own_environment_and_its_output_is_untouched() {
         shim.env("PATH", project.path_with(&fake));
         let through = bounded(&mut shim);
         assert_eq!((through.status.code(), &through.stdout, &through.stderr), (direct.status.code(), &direct.stdout, &direct.stderr), "{config:?} {auto:?}: {}", text(&through.stderr));
-        assert_eq!(after_the_lease_query(project.fake_records()), direct_record, "{config:?} {auto:?}");
+        assert_eq!(project.fake_records(), direct_record, "{config:?} {auto:?}");
     }
 
     project.write("kache.toml", "[cargo_gc]\nauto = false\n");
@@ -484,15 +484,22 @@ fn with_auto_on_commands_that_build_nothing_pass_through_untouched() {
     let observed = bounded(&mut observed);
     assert_eq!(observed.status.code(), Some(7));
     assert!(!text(&observed.stderr).contains("fingerprint at:"), "{}", text(&observed.stderr));
-    let record = after_the_lease_query(project.fake_records());
-    assert!(record.len() == 1 && record[0].starts_with("CARGO_LOG=set|cargo::") && record[0].contains("NESTED=set|"), "{record:?}");
+    let record = project.fake_records();
+    assert!(record.len() == 1 && record[0].starts_with("CARGO_LOG=set|cargo::") && record[0].contains("NESTED=set|"), "a no-op build ran more than Cargo: {record:?}");
+    for (args, queried) in [(&["test", "--offline"][..], true), (&["test", "--no-run", "--offline"], false), (&["run", "--offline"], true), (&["check", "--offline"], false)] {
+        let mut shim = project.shim(Some(true), args);
+        shim.env("PATH", project.path_with(&fake));
+        assert_eq!(bounded(&mut shim).status.code(), Some(7), "{args:?}");
+        let record = if queried { after_the_lease_query(project.fake_records()) } else { project.fake_records() };
+        assert!(record.len() == 1 && record[0].ends_with(&format!("ARGS={}", args.join(" "))), "{args:?}: {record:?}");
+    }
     for (args, observed) in [(&["cargo", "--", "build", "--offline"][..], true), (&["cargo", "--", "metadata"], false)] {
         let mut proxy = project.command(&project.kache, Some(true));
         proxy.args(args).env("KACHE_REAL_CARGO", fake.join("cargo"));
         let run = bounded(&mut proxy);
         assert_eq!(run.status.code(), Some(7), "{args:?}");
         assert_eq!(text(&run.stderr).contains("fingerprint at:"), !observed, "{args:?}: {}", text(&run.stderr));
-        let record = if observed { after_the_lease_query(project.fake_records()) } else { project.fake_records() };
+        let record = project.fake_records();
         assert_eq!(record.len(), 1, "{args:?}");
         assert_eq!(record[0].starts_with("CARGO_LOG=set|"), observed, "{args:?}: {record:?}");
     }

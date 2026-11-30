@@ -6,8 +6,8 @@
 //! exclusively. Holding every one of them exclusively keeps any Cargo out.
 //!
 //! Cargo releases all three before it runs tests, benchmarks or a program, which still read
-//! the build directory. Every building command kache starts holds `<build-dir>/.kache-gc/in-use`
-//! shared from before Cargo starts until it exits.
+//! the build directory. A `test`, `bench` or `run` that kache starts holds
+//! `<build-dir>/.kache-gc/in-use` shared from before Cargo starts until it exits.
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
