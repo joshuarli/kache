@@ -258,27 +258,10 @@ impl Driver for KacheReplacement<'_> {
                     ObservedOwner::Ready(_) | ObservedOwner::Pending => return Ok(Progress::Done),
                     ObservedOwner::AbsentOrOutdated => {}
                 }
-                if crate::service::manages_instance(config)? {
-                    anyhow::ensure!(
-                        crate::service::kickstart(deadline)?,
-                        "installed service disappeared during replacement"
-                    );
-                } else {
-                    let log = socket.with_extension("log");
-                    rotate_daemon_log_if_large(&log);
-                    let written = std::fs::metadata(&log).map_or(0, |meta| meta.len());
-                    self.log_start = Some((log.clone(), written));
-                    let stderr = std::fs::OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(log)
-                        .map(kache_daemon::launch::DaemonOutput::File)
-                        .unwrap_or(kache_daemon::launch::DaemonOutput::Null);
-                    let executable = self
-                        .executable
-                        .as_deref()
-                        .context("replacement executable was not prepared")?;
-                    self.child = Some(spawn_detached_daemon(executable, stderr)?);
+                if !crate::service::manages_instance(config)?
+                    || spawns_directly(crate::service::kickstart(deadline)?)?
+                {
+                    self.spawn_candidate(&socket)?;
                 }
             }
             Step::Verify | Step::Validate => {
@@ -330,6 +313,44 @@ impl Driver for KacheReplacement<'_> {
         Ok(Progress::Done)
     }
 }
+impl KacheReplacement<'_> {
+    fn spawn_candidate(&mut self, socket: &Path) -> Result<()> {
+        let log = socket.with_extension("log");
+        rotate_daemon_log_if_large(&log);
+        let written = std::fs::metadata(&log).map_or(0, |meta| meta.len());
+        self.log_start = Some((log.clone(), written));
+        let stderr = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log)
+            .map(kache_daemon::launch::DaemonOutput::File)
+            .unwrap_or(kache_daemon::launch::DaemonOutput::Null);
+        let executable = self
+            .executable
+            .as_deref()
+            .context("replacement executable was not prepared")?;
+        self.child = Some(spawn_detached_daemon(executable, stderr)?);
+        Ok(())
+    }
+}
+
+/// Whether the replacement starts the daemon itself after asking the
+/// installed service manager to.
+fn spawns_directly(start: crate::service::ServiceStart) -> Result<bool> {
+    use crate::service::ServiceStart;
+    match start {
+        ServiceStart::Started => Ok(false),
+        ServiceStart::NotInstalled => {
+            anyhow::bail!("installed service disappeared during replacement")
+        }
+        #[cfg(any(test, target_os = "macos"))]
+        ServiceStart::Unavailable(reason) => {
+            log::warn!("{reason}; starting the daemon directly");
+            Ok(true)
+        }
+    }
+}
+
 impl Drop for KacheReplacement<'_> {
     fn drop(&mut self) {
         // A timeout does not prove that the child stopped. Its process lock and
@@ -477,6 +498,22 @@ mod tests {
             ))),
             "legacy connection closure remains retryable"
         );
+    }
+
+    #[test]
+    fn a_service_launchd_cannot_run_is_replaced_by_a_directly_started_daemon() {
+        use crate::service::ServiceStart;
+        assert!(!spawns_directly(ServiceStart::Started).unwrap());
+        assert!(
+            spawns_directly(ServiceStart::Unavailable(
+                "launchd cannot run ninja.kunobi.kache in user/501: Bootstrap failed: 5: Input/output error".into()
+            ))
+            .unwrap()
+        );
+        let error = spawns_directly(ServiceStart::NotInstalled)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("disappeared"), "{error}");
     }
 
     #[test]

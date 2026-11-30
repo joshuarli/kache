@@ -6026,13 +6026,13 @@ fn service_action(
     no_service: bool,
     available: bool,
     installed: bool,
-    runs_another_binary: bool,
+    needs_update: bool,
 ) -> Option<&'static str> {
     if no_service {
         None
     } else if !available {
         Some("unavailable")
-    } else if runs_another_binary {
+    } else if needs_update {
         Some("update")
     } else if installed {
         Some("keep")
@@ -6093,6 +6093,7 @@ pub fn init(yes: bool, no_service: bool, no_shell: bool, check: bool) -> Result<
         .as_deref()
         .filter(|p| p.exists())
         .and_then(crate::service::service_exe_problem);
+    let service_outdated = installed_service_path.and_then(crate::service::service_file_outdated);
     let plan_facts = SetupFacts {
         cargo: if cargo_ready { "keep" } else { "configure" },
         cargo_exists: cargo_path.exists(),
@@ -6103,7 +6104,7 @@ pub fn init(yes: bool, no_service: bool, no_shell: bool, check: bool) -> Result<
             no_service,
             service_available,
             service_installed,
-            service_problem.is_some(),
+            service_problem.is_some() || service_outdated.is_some(),
         ),
         service_path: service_path.clone(),
     };
@@ -6237,6 +6238,12 @@ pub fn init(yes: bool, no_service: bool, no_shell: bool, check: bool) -> Result<
     } else if let Some(problem) = service_problem {
         println!("  \x1b[33m→\x1b[0m Background service: update to this kache binary");
         println!("    {}", problem.detail());
+        if !check {
+            service_action_taken = install_login_service();
+        }
+    } else if let Some(outdated) = service_outdated {
+        println!("  \x1b[33m→\x1b[0m Background service: update for this kache");
+        println!("    {}", outdated.detail());
         if !check {
             service_action_taken = install_login_service();
         }
