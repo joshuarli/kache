@@ -59,7 +59,7 @@ impl Printer {
             self.warn(&format!("{profile}: {warning}"));
         }
         let what = Tally::of(report).describe();
-        let planned = matches!(report.outcome, Outcome::Planned | Outcome::CargoBusy | Outcome::NoCargoLock);
+        let planned = matches!(report.outcome, Outcome::Planned | Outcome::CargoBusy | Outcome::InUse | Outcome::NoCargoLock);
         let listed = planned || (self.verbosity == Verbosity::Verbose && matches!(report.outcome, Outcome::Removed | Outcome::Interrupted));
         if listed {
             let label = if planned { "Would remove" } else { "Removed" };
@@ -80,6 +80,7 @@ impl Printer {
             Outcome::NothingDue => {}
             Outcome::Adopting => self.status("Adopted", &format!("{} artifacts in {profile}; nothing is removed until a build through `kache cargo-gc run` starts a generation", report.adopted)),
             Outcome::CargoBusy => self.status("Skipped", &format!("collecting {what} in {profile}: Cargo held its build-directory lock for {}s", self.lock_timeout.as_secs_f64())),
+            Outcome::InUse => self.status("Skipped", &format!("collecting {what} in {profile}: a cargo test, bench or run that kache started is still running there")),
             Outcome::CollectorBusy => self.status("Skipped", &format!("{profile}: another kache collection held it for {}s", self.lock_timeout.as_secs_f64())),
             Outcome::NoCargoLock => self.status("Skipped", &format!("collecting {what} in {profile}: it has no Cargo lock file to hold")),
             Outcome::Planned => self.status("Would collect", &format!("{what} in {profile} (keeping {kept}, generation {generation})")),
@@ -309,6 +310,7 @@ pub(crate) fn document(target_dir: &Path, dry_run: bool, collected: &Collected) 
                 Outcome::NothingDue => "nothing_due",
                 Outcome::Adopting => "adopting",
                 Outcome::CargoBusy => "skipped_cargo_lock_held",
+                Outcome::InUse => "skipped_in_use",
                 Outcome::CollectorBusy => "skipped_collector_busy",
                 Outcome::NoCargoLock => "skipped_no_cargo_lock",
                 Outcome::Interrupted => "interrupted",
@@ -382,7 +384,7 @@ mod tests {
 
     #[test]
     fn a_build_gets_one_line_for_what_was_removed_and_one_for_what_went_wrong() {
-        let quiet = Collected { reports: vec![profile_report("/t/debug", Outcome::NothingDue, Vec::new(), &[]), profile_report("/t/release", Outcome::CargoBusy, vec![unit_removal("79e076832f50e6da", 1)], &[]), profile_report("/t/x", Outcome::UnnamedUnits, Vec::new(), &[])], ..Collected::default() };
+        let quiet = Collected { reports: vec![profile_report("/t/debug", Outcome::NothingDue, Vec::new(), &[]), profile_report("/t/release", Outcome::CargoBusy, vec![unit_removal("79e076832f50e6da", 1)], &[]), profile_report("/t/ci", Outcome::InUse, vec![unit_removal("855cbe78cdaa3efc", 1)], &[]), profile_report("/t/x", Outcome::UnnamedUnits, Vec::new(), &[])], ..Collected::default() };
         assert_eq!(brief(&quiet, &[]), (None, None));
         let one = Collected { reports: vec![profile_report("/t/debug", Outcome::Removed, vec![unit_removal("79e076832f50e6da", 1024), unit_removal("855cbe78cdaa3efc", 1024)], &[])], ..Collected::default() };
         assert_eq!(brief(&one, &[]), (Some("2 stale units, 2.0KiB in /t/debug".to_owned()), None));

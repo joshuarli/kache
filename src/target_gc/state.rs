@@ -4,6 +4,10 @@
 //! Cargo holds an exclusive flock on `.cargo-build-lock` and `.cargo-artifact-lock` and a
 //! shared one on `.cargo-lock` for a whole build (1.102); older Cargo holds `.cargo-lock`
 //! exclusively. Holding every one of them exclusively keeps any Cargo out.
+//!
+//! Cargo releases all three before it runs tests, benchmarks or a program, which still read
+//! the build directory. A `test`, `bench` or `run` that kache starts holds
+//! `<build-dir>/.kache-gc/in-use` shared from before Cargo starts until it exits.
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,6 +24,7 @@ use crate::target_gc::store::{Entry, Generation, Store};
 const FORMAT_VERSION: u32 = 1;
 pub(crate) const CARGO_LOCKS: [&str; 3] = [".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock"];
 pub(crate) const DIR_NAME: &str = ".kache-gc";
+const IN_USE: &str = "in-use";
 
 #[derive(Debug, Clone)]
 pub(crate) struct GcDir {
@@ -52,18 +57,56 @@ impl GcDir {
     }
 
     pub(crate) fn lock(&self, timeout: Duration, interrupted: fn() -> bool) -> io::Result<Option<File>> {
-        const RETRY: Duration = Duration::from_millis(20);
         let file = OpenOptions::new().create(true).truncate(false).write(true).open(self.root.join("lock"))?;
-        let deadline = Instant::now() + timeout;
-        loop {
-            match file.try_lock() {
-                Ok(()) => return Ok(Some(file)),
-                Err(TryLockError::WouldBlock) if Instant::now() < deadline && !interrupted() => std::thread::sleep(RETRY.min(deadline.saturating_duration_since(Instant::now()))),
-                Err(TryLockError::WouldBlock) => return Ok(None),
-                Err(TryLockError::Error(err)) => return Err(err),
-            }
+        Ok(lock_within(&file, File::try_lock, timeout, interrupted)?.then_some(file))
+    }
+
+    fn in_use_file(&self) -> PathBuf {
+        self.root.join(IN_USE)
+    }
+}
+
+fn lock_within(file: &File, try_lock: fn(&File) -> Result<(), TryLockError>, timeout: Duration, interrupted: fn() -> bool) -> io::Result<bool> {
+    const RETRY: Duration = Duration::from_millis(20);
+    let deadline = Instant::now() + timeout;
+    loop {
+        match try_lock(file) {
+            Ok(()) => return Ok(true),
+            Err(TryLockError::WouldBlock) if Instant::now() < deadline && !interrupted() => std::thread::sleep(RETRY.min(deadline.saturating_duration_since(Instant::now()))),
+            Err(TryLockError::WouldBlock) => return Ok(false),
+            Err(TryLockError::Error(err)) => return Err(err),
         }
     }
+}
+
+#[derive(Debug)]
+pub(crate) struct InUse {
+    _held: File,
+}
+
+pub(crate) fn hold_in_use(build_dir: &Path, timeout: Duration, interrupted: fn() -> bool) -> io::Result<Option<InUse>> {
+    let gc_dir = GcDir::of(build_dir);
+    gc_dir.create()?;
+    let file = OpenOptions::new().create(true).truncate(false).write(true).open(gc_dir.in_use_file())?;
+    Ok(lock_within(&file, File::try_lock_shared, timeout, interrupted)?.then_some(InUse { _held: file }))
+}
+
+/// Only meaningful while the caller holds the profile's Cargo locks: a command that takes the
+/// lock after this check starts a Cargo that waits for those locks before it reads the profile.
+pub(crate) fn in_use(profile: &Path) -> io::Result<bool> {
+    for build_dir in profile.ancestors().skip(1).take(2) {
+        let file = match File::open(GcDir::of(build_dir).in_use_file()) {
+            Ok(file) => file,
+            Err(err) if matches!(err.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => continue,
+            Err(err) => return Err(err),
+        };
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return Ok(true),
+            Err(TryLockError::Error(err)) => return Err(err),
+        }
+    }
+    Ok(false)
 }
 
 fn real_dir(path: &Path) -> io::Result<bool> {
@@ -447,6 +490,40 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(30));
         drop(held);
         assert!(gc_dir.lock(Duration::ZERO, || false).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_command_that_holds_its_build_directory_keeps_collectors_out_of_every_profile_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let build_dir = dir.path().join("target");
+        let (host, cross) = (build_dir.join("debug"), build_dir.join("x86_64-unknown-linux-gnu/debug"));
+        fs::create_dir_all(&host).unwrap();
+        fs::create_dir_all(&cross).unwrap();
+        assert!(!in_use(&host).unwrap() && !in_use(&cross).unwrap());
+        assert!(!GcDir::of(&build_dir).exists(), "a collector created the lock");
+        let first = hold_in_use(&build_dir, Duration::ZERO, || false).unwrap().expect("nothing holds the lock");
+        let second = hold_in_use(&build_dir, Duration::ZERO, || false).unwrap().expect("commands share the lock");
+        assert!(in_use(&host).unwrap() && in_use(&cross).unwrap());
+        assert!(!in_use(&dir.path().join("other/debug")).unwrap());
+        drop(first);
+        assert!(in_use(&host).unwrap(), "the second command still runs");
+        drop(second);
+        assert!(!in_use(&host).unwrap() && !in_use(&cross).unwrap());
+        assert!(hold_in_use(&build_dir, Duration::ZERO, || false).unwrap().is_some(), "a collector's check left the lock held");
+
+        let collector = File::open(GcDir::of(&build_dir).in_use_file()).unwrap();
+        collector.lock().unwrap();
+        let started = Instant::now();
+        assert!(hold_in_use(&build_dir, Duration::from_millis(120), || false).unwrap().is_none());
+        assert!(started.elapsed() >= Duration::from_millis(120));
+        drop(collector);
+        assert!(hold_in_use(&build_dir, Duration::ZERO, || false).unwrap().is_some());
+
+        let blocked = dir.path().join("blocked");
+        fs::create_dir_all(blocked.join("debug")).unwrap();
+        fs::write(blocked.join(DIR_NAME), b"").unwrap();
+        assert!(!in_use(&blocked.join("debug")).unwrap());
+        assert!(hold_in_use(&blocked, Duration::ZERO, || false).is_err());
     }
 
     #[test]
