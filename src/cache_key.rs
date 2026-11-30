@@ -1038,6 +1038,15 @@ pub const EXTERN_UNREADABLE: &str = "(sysroot)";
 /// digesting it.
 pub(crate) const CRATE_TREE_MAX_ENTRIES: usize = 20_000;
 
+/// Cap on the size of a file the tree guard reads for its content. The guard
+/// covers a whole workspace, so it also meets what a build wrote there: a
+/// disk image, a virtual machine image, a tarball, a database. Reading one of
+/// those costs its size on every key, and a sparse terabyte file stalls a
+/// compile for minutes while it hashes zeros. A file at or past this size is
+/// keyed by its identity instead ([`guard_file_identity`]); an ordinary source
+/// or asset file is far below it and keeps its content hash.
+pub(crate) const GUARD_CONTENT_MAX_BYTES: u64 = 64 << 20;
+
 /// A content digest of everything under the crate directory and its
 /// `OUT_DIR`, the two places a proc macro reads from by convention
 /// (`CARGO_MANIFEST_DIR`-relative paths and generated files).
@@ -1485,6 +1494,30 @@ struct GuardFileHashes<'a, 'db> {
     memoised: HashMap<FileFingerprint, String>,
 }
 
+/// Is `metadata` a file too large for the guard to read? Its identity answers
+/// instead ([`guard_file_identity`]), so one huge file in the tree cannot
+/// stall a compile.
+///
+/// The identity is the size, times and inode every tree stamp already folds
+/// ([`crate::tree_stamp::fold_metadata_stamp`]), and the guard's memo is
+/// trusted exactly while that stamp holds. A write moves the change time,
+/// which userland cannot set back; a replacement changes the inode; a resize
+/// changes the size. So a content change reaches the digest, and the only
+/// thing the guard gives up for such a file is the checkout-independent
+/// spelling a content hash gives it: two checkouts of one tree then disagree
+/// on the digest and miss the record, which costs a compile, never a stale
+/// artifact. A rewrite in place that keeps the inode, the size and the
+/// microsecond times of the file is what it would take to fool it, which is
+/// the same fingerprint the hash memo trusts for every small file.
+fn guard_file_identity(metadata: &std::fs::Metadata) -> Option<String> {
+    (metadata.is_file() && metadata.len() >= GUARD_CONTENT_MAX_BYTES).then(|| {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(b"kache-guard-file-identity-v1\n");
+        crate::tree_stamp::fold_metadata_stamp(&mut hasher, metadata);
+        format!("large:{}", hasher.finalize().to_hex())
+    })
+}
+
 /// Fold the entries under `directory` by path, kind and content. A symlink
 /// counts by its text and is not followed. With `skips_build_dirs`, a
 /// directory below `root` that Cargo tagged as its build directory counts by
@@ -1549,6 +1582,8 @@ fn crate_tree_fold(
                 hasher,
                 budget,
             )?;
+        } else if let Some(identity) = guard_file_identity(&metadata) {
+            fold_field(hasher, b"large:", identity.as_bytes());
         } else if metadata.is_file() {
             match files.hasher.guard_file_hash_from_metadata(
                 &path,
@@ -2793,21 +2828,22 @@ fn ancestor_top_digest(directory: &Path, file_hasher: &FileHasher<'_>) -> Option
         let content = match std::fs::symlink_metadata(&path) {
             Err(_) => unreadable(),
             Ok(metadata) if metadata.file_type().is_symlink() => match std::fs::read_link(&path) {
-                // Where it points, and what a read through it would find.
+                // Where it points, and what a read through it would find: a
+                // file a read would reach counts by its content, unless it is
+                // too large to read ([`GUARD_CONTENT_MAX_BYTES`]).
                 Ok(target) => {
-                    let found = if path.is_file() {
-                        file_hasher
-                            .hash_unkeyed(&path)
-                            .unwrap_or_else(|_| unreadable())
-                    } else {
-                        String::new()
+                    let found = match std::fs::metadata(&path) {
+                        Err(_) => String::new(),
+                        Ok(reached) if !reached.is_file() => String::new(),
+                        Ok(reached) => match guard_file_identity(&reached) {
+                            Some(identity) => identity,
+                            None => file_hasher
+                                .hash_unkeyed(&path)
+                                .unwrap_or_else(|_| unreadable()),
+                        },
                     };
                     format!("symlink:{}:{found}", target.display())
                 }
-                Err(_) => unreadable(),
-            },
-            Ok(metadata) if metadata.is_file() => match file_hasher.hash_unkeyed(&path) {
-                Ok(hash) => format!("file:{hash}"),
                 Err(_) => unreadable(),
             },
             Ok(metadata)
@@ -2821,7 +2857,14 @@ fn ancestor_top_digest(directory: &Path, file_hasher: &FileHasher<'_>) -> Option
                     tree_digest(roots, file_hasher, CRATE_TREE_MAX_ENTRIES)?
                 )
             }
-            Ok(_) => continue,
+            Ok(metadata) => match guard_file_identity(&metadata) {
+                Some(identity) => format!("file:{identity}"),
+                None if metadata.is_file() => match file_hasher.hash_unkeyed(&path) {
+                    Ok(hash) => format!("file:{hash}"),
+                    Err(_) => unreadable(),
+                },
+                None => continue,
+            },
         };
         fold_field(&mut hasher, b"name:", name.as_encoded_bytes());
         fold_field(&mut hasher, b"entry:", content.as_bytes());

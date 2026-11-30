@@ -4789,6 +4789,144 @@ fn a_vendored_guard_counts_an_unreadable_ancestor_file_as_unreadable() {
     assert_ne!(unreadable, readable);
 }
 
+/// A store-backed hasher for a guard test, whose reads go through
+/// [`set_before_read`], with its memos in `cache` rather than the user's.
+fn guard_hasher<'db>(db: &'db rusqlite::Connection, cache: &Path) -> FileHasher<'db> {
+    let env = client_invocation(cache, &[("KACHE_CACHE_DIR", Some(cache.as_os_str()))]);
+    FileHasher::from_cache_for(FileHashCache::Borrowed(db), &env)
+}
+
+/// Every path the guard read, until [`set_before_read`] is cleared.
+fn record_reads() -> std::rc::Rc<std::cell::RefCell<Vec<PathBuf>>> {
+    let read = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    set_before_read(Some(Box::new({
+        let read = std::rc::Rc::clone(&read);
+        move |path: &Path| read.borrow_mut().push(path.to_path_buf())
+    })));
+    read
+}
+
+/// A sparse file of `len` bytes, written at no offset: it costs the disk
+/// almost nothing and takes minutes to read.
+fn sparse_file(path: &Path, len: u64) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let file = std::fs::File::create(path).unwrap();
+    file.set_len(len).unwrap();
+}
+
+/// A build leaves what it wrote in the workspace: a disk image, a machine
+/// image, a database. A workspace unit's guard covers the whole tree, so it
+/// met that file and hashed it — a sparse terabyte image stalled every
+/// compile for minutes while it hashed zeros, and no proc macro reads one.
+/// The guard keys such a file by its identity instead, and a change to it
+/// still moves the digest.
+#[test]
+fn a_workspace_file_too_large_to_read_is_keyed_by_its_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("w");
+    let cache = dir.path().join("cache");
+    write_file(&root.join("Cargo.toml"), "[workspace]\n");
+    write_file(&root.join("kt/src/lib.rs"), "pub fn a() {}\n");
+    write_file(&root.join("assets/small.txt"), "a\n");
+    let image = root.join("guest/out/data.img");
+    let size = GUARD_CONTENT_MAX_BYTES + (1 << 20);
+    sparse_file(&image, size);
+    let roots = WorkspaceRoots {
+        root: root.clone(),
+        cwd: String::new(),
+        canonical_root: root.canonicalize().unwrap(),
+        target: root.join("target"),
+        canonical_target: root.join("target"),
+        out_dir: None,
+        vendored_package: None,
+    };
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    ensure_file_hash_cache_schema(&db).unwrap();
+    let hasher = guard_hasher(&db, &cache);
+    let read = record_reads();
+    let baseline = workspace_tree_digest(&roots, &hasher).expect("a guard");
+    set_before_read(None);
+
+    let read = read.borrow().clone();
+    assert!(
+        read.contains(&root.join("assets/small.txt")),
+        "the hook is live, so the file below was not read: {read:?}"
+    );
+    assert!(
+        !read.contains(&image),
+        "the guard read all {size} bytes of {}: {read:?}",
+        image.display()
+    );
+
+    // The file is still keyed: a resize moves the identity, and no read.
+    sparse_file(&image, size + 1);
+    assert_ne!(
+        workspace_tree_digest(&roots, &hasher).expect("a guard"),
+        baseline,
+        "a large file that changed"
+    );
+    // A file below the cap keeps its content hash.
+    write_file(&root.join("assets/small.txt"), "b\n");
+    assert_ne!(
+        workspace_tree_digest(&roots, &hasher).expect("a guard"),
+        baseline,
+        "a small file that changed"
+    );
+}
+
+/// The files at the top of the directories between a vendored package and
+/// the workspace root count by identity too when they are too large to read,
+/// and a symlink by the file a read through it would find.
+#[cfg(unix)]
+#[test]
+fn a_large_ancestor_file_and_a_symlink_to_it_are_keyed_by_their_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("w");
+    let cache = dir.path().join("cache");
+    let package = root.join("third_party/rust/foo");
+    write_file(&root.join("Cargo.toml"), "[workspace]\n");
+    write_file(&root.join(".env"), "A=1");
+    write_file(&package.join(".cargo-checksum.json"), "{}");
+    write_file(&package.join("src/lib.rs"), "");
+    let image = root.join("data.img");
+    let size = GUARD_CONTENT_MAX_BYTES + (1 << 20);
+    sparse_file(&image, size);
+    let link = root.join("link.img");
+    std::os::unix::fs::symlink(&image, &link).unwrap();
+    let roots = WorkspaceRoots {
+        root: root.clone(),
+        cwd: String::new(),
+        canonical_root: root.canonicalize().unwrap(),
+        target: root.join("target"),
+        canonical_target: root.join("target"),
+        out_dir: None,
+        vendored_package: Some(package),
+    };
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    ensure_file_hash_cache_schema(&db).unwrap();
+    let hasher = guard_hasher(&db, &cache);
+    let read = record_reads();
+    let baseline = workspace_tree_digest(&roots, &hasher).expect("a guard");
+    set_before_read(None);
+
+    let read = read.borrow().clone();
+    assert!(
+        read.contains(&root.join(".env")),
+        "the hook is live, so the files below were not read: {read:?}"
+    );
+    assert!(
+        !read.contains(&image) && !read.contains(&link),
+        "the guard read all {size} bytes of a top-level file: {read:?}"
+    );
+
+    sparse_file(&image, size + 1);
+    assert_ne!(
+        workspace_tree_digest(&roots, &hasher).expect("a guard"),
+        baseline,
+        "a large top-level file that changed"
+    );
+}
+
 #[test]
 fn same_dir_is_equal_spelling_or_one_place() {
     let dir = tempfile::tempdir().unwrap();
