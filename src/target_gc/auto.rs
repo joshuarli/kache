@@ -37,11 +37,17 @@ pub(crate) fn run_or_hand_back(mut cargo: Command, args: &[OsString]) -> anyhow:
         return Ok(cargo);
     }
     let program = cargo.get_program().to_owned();
+    let protection = command::protect(&program, args, LOCK_TIMEOUT);
     let run = match cargo_run::run_command(cargo, std::env::var_os("CARGO_LOG")).with_context(|| format!("running Cargo program {:?}", program.to_string_lossy()))? {
         Started::Ran(run) => run,
-        Started::Unobserved(cargo, _) => return Ok(cargo),
+        Started::Unobserved(cargo, _) if !protection.holds() => return Ok(cargo),
+        Started::Unobserved(mut cargo, _) => exit_like(cargo.spawn().with_context(|| format!("running Cargo program {:?}", program.to_string_lossy()))?.wait().context("waiting for Cargo")?),
     };
-    let collected = command::collect_ran(&run, args, settings(&config), &program);
+    let problem = protection.release();
+    let mut collected = command::collect_ran(&run, args, settings(&config), &program);
+    if let (Some(collected), Some(problem)) = (collected.as_mut(), problem) {
+        collected.warnings.push(problem);
+    }
     if let Some(collected) = &collected {
         let printer = |verbosity| Printer::new(verbosity, LOCK_TIMEOUT);
         match config.output {

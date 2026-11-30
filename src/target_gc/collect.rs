@@ -82,6 +82,7 @@ pub(crate) enum Outcome {
     NothingDue,
     Adopting,
     CargoBusy,
+    InUse,
     CollectorBusy,
     NoCargoLock,
     Interrupted,
@@ -182,6 +183,10 @@ pub(crate) fn collect_profile(profile: &Path, run: Option<&RunEvidence>, setting
         }
         state.save(&gc_dir.state_file())?;
         return Ok(report(profile, &state, plan, outcome, warnings));
+    }
+    if state::in_use(profile)? {
+        state.save(&gc_dir.state_file())?;
+        return Ok(report(profile, &state, plan, Outcome::InUse, warnings));
     }
     let trash = Trash::new(&gc_dir);
     let removed = move_to_trash(&plan.removals, &plan.disk, &trash, settings.interrupted, &mut warnings)?;

@@ -127,6 +127,38 @@ impl Project {
         dir
     }
 
+    fn add_probe(&self) {
+        self.write("ws/Cargo.toml", "[workspace]\nmembers = [\"app\", \"dep\", \"runner\", \"probe\"]\nresolver = \"2\"\n");
+        self.write("ws/probe/Cargo.toml", "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[build-dependencies]\ndep = { path = \"../dep\" }\n");
+        self.write("ws/probe/build.rs", PROBE_BUILD);
+        self.write("ws/probe/src/lib.rs", PROBE_LIB);
+        self.write("ws/probe/src/main.rs", "fn main() {\n    probe::hold();\n}\n");
+        self.write("ws/probe/tests/hold.rs", "#[test]\nfn hold() {\n    probe::hold();\n}\n");
+        common::settle_writes(&[&self.root().join("ws")]);
+    }
+
+    fn artifacts(&self) -> BTreeSet<String> {
+        let profile = self.profile();
+        let mut artifacts = BTreeSet::new();
+        for package in fs::read_dir(profile.join("build")).into_iter().flatten().flatten() {
+            let package = package.file_name().to_string_lossy().into_owned();
+            artifacts.extend(self.units(&self.target(), &package).into_iter().map(|hash| format!("build/{package}/{hash}")));
+        }
+        for dir in ["incremental", "incremental.kache-auto/v3"] {
+            artifacts.extend(fs::read_dir(profile.join(dir)).into_iter().flatten().flatten().map(|entry| format!("{dir}/{}", entry.file_name().to_string_lossy())));
+        }
+        artifacts
+    }
+
+    fn collect(&self) -> (String, usize) {
+        let run = ok(bounded(self.command(&self.kache, None).args(["--json", "cargo-gc", "collect", "--lock-timeout", "1", "--target-dir"]).arg(self.target())));
+        let document: deser_value::Value = deser_json::from_slice(&run.stdout).unwrap();
+        let profiles = document["profiles"].as_seq().unwrap();
+        assert_eq!(profiles.len(), 1, "{document:?}");
+        let profile = profiles.iter().next().unwrap();
+        (profile["outcome"].as_str().unwrap().to_owned(), profile["removals"].as_seq().unwrap().len())
+    }
+
     fn fake_records(&self) -> Vec<String> {
         let records = fs::read_to_string(self.root().join("fake-record")).unwrap_or_default();
         fs::remove_file(self.root().join("fake-record")).ok();
@@ -136,9 +168,15 @@ impl Project {
 
 const APP: &str = "use std::io::Write;\nfn main() {\n    match std::env::args().nth(1).as_deref() {\n        Some(\"exit3\") => std::process::exit(3),\n        Some(\"term\") => {\n            let _ = std::process::Command::new(\"sh\").arg(\"-c\").arg(format!(\"kill -TERM {}\", std::process::id())).status();\n            std::thread::sleep(std::time::Duration::from_secs(30));\n        }\n        _ => {}\n    }\n    std::io::stdout().write_all(b\"known \\x00\\xff bytes\\n\").unwrap();\n    print!(\"{} without a newline\", dep::value());\n    eprintln!(\"app wrote to stderr\");\n}\n";
 
-const RUNNER: &str = "fn main() {\n    let status = std::process::Command::new(\"cargo\").args([\"build\", \"--offline\", \"-p\", \"app\"]).status().unwrap();\n    assert!(status.success());\n    let units = std::fs::read_dir(std::path::Path::new(&std::env::var(\"CARGO_TARGET_DIR\").unwrap()).join(\"debug/build/dep\")).unwrap().count();\n    println!(\"dep units while the outer cargo ran: {units}\");\n}\n";
+const RUNNER: &str = "fn main() {\n    let status = std::process::Command::new(\"cargo\").args([\"build\", \"--offline\", \"-p\", \"app\"]).status().unwrap();\n    assert!(status.success());\n    let target = std::path::PathBuf::from(std::env::var(\"CARGO_TARGET_DIR\").unwrap());\n    let units = std::fs::read_dir(target.join(\"debug/build/dep\")).unwrap().count();\n    println!(\"dep units while the outer cargo ran: {units}\");\n    let in_use = std::fs::File::open(target.join(\".kache-gc/in-use\")).is_ok_and(|file| file.try_lock().is_err());\n    println!(\"in use: {in_use}\");\n}\n";
 
 const NEST_BUILD: &str = "fn main() {\n    let inner = std::env::var(\"NEST_INNER\").unwrap();\n    let output = std::process::Command::new(\"cargo\").args([\"build\", \"--offline\", \"--manifest-path\", &format!(\"{inner}/Cargo.toml\"), \"--target-dir\", &std::env::var(\"NEST_TARGET\").unwrap()]).output().unwrap();\n    std::fs::write(std::env::var(\"NEST_LOG\").unwrap(), &output.stderr).unwrap();\n    assert!(output.status.success(), \"{}\", String::from_utf8_lossy(&output.stderr));\n    println!(\"cargo:rerun-if-changed=build.rs\");\n}\n";
+
+const PROBE_BUILD: &str = "fn main() {\n    let out = std::path::PathBuf::from(std::env::var(\"OUT_DIR\").unwrap());\n    std::fs::write(out.join(\"value\"), dep::value().to_string()).unwrap();\n    println!(\"cargo:rerun-if-changed=build.rs\");\n}\n";
+
+const PROBE_LIB: &str = "pub fn hold() {\n    let value = std::path::Path::new(env!(\"OUT_DIR\")).join(\"value\");\n    let before = std::fs::read_to_string(&value).unwrap();\n    let gate = std::env::var(\"PROBE_GATE\").unwrap();\n    std::fs::write(format!(\"{gate}.writing\"), env!(\"OUT_DIR\")).unwrap();\n    std::fs::rename(format!(\"{gate}.writing\"), format!(\"{gate}.started\")).unwrap();\n    while !std::path::Path::new(&gate).exists() {\n        std::thread::sleep(std::time::Duration::from_millis(20));\n    }\n    assert_eq!(std::fs::read_to_string(&value).ok(), Some(before.clone()), \"what the build script wrote went away while this ran\");\n    println!(\"held {before}\");\n}\n";
+
+const IN_USE: &str = "a cargo test, bench or run that kache started is still running there";
 
 fn dep_manifest(version: &str) -> String {
     format!("[package]\nname = \"dep\"\nversion = \"{version}\"\nedition = \"2021\"\n")
@@ -152,26 +190,60 @@ fn is_hash(name: &str) -> bool {
     name.len() == 16 && name.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn bounded(command: &mut Command) -> Output {
-    let out = tempfile::tempdir().unwrap();
-    let (stdout, stderr) = (out.path().join("stdout"), out.path().join("stderr"));
-    command.process_group(0).stdin(Stdio::null()).stdout(fs::File::create(&stdout).unwrap()).stderr(fs::File::create(&stderr).unwrap());
-    let mut child = command.spawn().unwrap();
-    let timeout = Duration::from_secs(240);
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            break status;
-        }
-        if Instant::now() >= deadline {
+const BOUND: Duration = Duration::from_secs(240);
+
+struct Running {
+    child: std::process::Child,
+    out: tempfile::TempDir,
+}
+
+impl Running {
+    fn start(command: &mut Command) -> Self {
+        let out = tempfile::tempdir().unwrap();
+        command.process_group(0).stdin(Stdio::null()).stdout(fs::File::create(out.path().join("stdout")).unwrap()).stderr(fs::File::create(out.path().join("stderr")).unwrap());
+        Self { child: command.spawn().unwrap(), out }
+    }
+
+    fn stderr(&self) -> String {
+        fs::read_to_string(self.out.path().join("stderr")).unwrap_or_default()
+    }
+
+    fn exited(&mut self) -> bool {
+        self.child.try_wait().unwrap().is_some()
+    }
+
+    fn finish(mut self, timeout: Duration) -> Output {
+        let deadline = Instant::now() + timeout;
+        let status = loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                self.kill();
+                panic!("still running after {timeout:?}, killed its process group. stderr:\n{}", self.stderr());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        Output { status, stdout: fs::read(self.out.path().join("stdout")).unwrap(), stderr: fs::read(self.out.path().join("stderr")).unwrap() }
+    }
+
+    fn kill(&mut self) {
+        if matches!(self.child.try_wait(), Ok(None)) {
             // SAFETY: the child is not reaped yet, so its pid still names its process group.
-            unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
-            child.wait().unwrap();
-            panic!("still running after {timeout:?}, killed its process group. stderr:\n{}", fs::read_to_string(&stderr).unwrap_or_default());
+            unsafe { libc::kill(-(self.child.id() as libc::pid_t), libc::SIGKILL) };
+            let _ = self.child.wait();
         }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    Output { status, stdout: fs::read(&stdout).unwrap(), stderr: fs::read(&stderr).unwrap() }
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
+fn bounded(command: &mut Command) -> Output {
+    Running::start(command).finish(BOUND)
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -252,6 +324,8 @@ fn with_auto_off_cargo_sees_its_own_environment_and_its_output_is_untouched() {
     let plain = ok(project.real_cargo(&["build"]));
     assert_eq!(without_timing(&through.stderr), without_timing(&plain.stderr));
     assert!(!project.profile().join(".kache-gc").exists(), "auto off wrote collector state");
+    ok(project.cargo(None, &["run", "-q", "-p", "app"]));
+    assert!(!project.target().join(".kache-gc").exists(), "auto off marked the build directory in use");
 }
 
 #[test]
@@ -348,7 +422,7 @@ fn a_cargo_nested_in_a_build_script_or_a_program_never_collects_while_the_outer_
     ok(project.cargo(Some(true), &["build"]));
     project.write("ws/dep/Cargo.toml", &dep_manifest("0.2.0"));
     let run = ok(project.cargo(Some(true), &["run", "-q", "-p", "runner"]));
-    assert_eq!(text(&run.stdout), "dep units while the outer cargo ran: 2\n", "{}", text(&run.stderr));
+    assert_eq!(text(&run.stdout), "dep units while the outer cargo ran: 2\nin use: true\n", "{}", text(&run.stderr));
     let stderr = text(&run.stderr);
     assert!(!stderr.contains("fingerprint at:") && warnings(&run).is_empty(), "{stderr}");
     assert!(stderr.lines().any(|line| line.trim_start().starts_with("Collected 2 stale units")), "{stderr}");
@@ -452,4 +526,147 @@ fn a_profile_another_cargo_holds_is_skipped_quietly_within_a_second() {
     let collected = ok(project.cargo(Some(true), &["build"]));
     assert!(text(&collected.stderr).lines().any(|line| line.trim_start().starts_with("Collected 2 stale units")), "{}", text(&collected.stderr));
     assert_eq!(project.units(&target, "dep").len(), 1);
+}
+
+struct Gate(PathBuf);
+
+impl Gate {
+    fn new(project: &Project, name: &str) -> Self {
+        Self(project.root().join(name))
+    }
+
+    fn wait_until_held(&self, running: &mut Running) -> PathBuf {
+        let started = PathBuf::from(format!("{}.started", self.0.display()));
+        let deadline = Instant::now() + BOUND;
+        loop {
+            if let Ok(out_dir) = fs::read_to_string(&started) {
+                return PathBuf::from(out_dir);
+            }
+            assert!(!running.exited(), "it exited before it held the build directory: {}", running.stderr());
+            assert!(Instant::now() < deadline, "it never held the build directory: {}", running.stderr());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn open(&self) {
+        fs::write(&self.0, b"").unwrap();
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Holder {
+    TestThroughTheShim,
+    RunThroughKacheCargo,
+    TestThroughCargoGcRun,
+}
+
+impl Holder {
+    fn start(self, project: &Project, gate: &Gate) -> Running {
+        let mut command = match self {
+            Holder::TestThroughTheShim => project.shim(Some(true), &["test", "--offline", "-p", "probe", "--test", "hold"]),
+            Holder::RunThroughKacheCargo => {
+                let mut command = project.command(&project.kache, Some(true));
+                command.args(["cargo", "--", "run", "--offline", "-q", "-p", "probe"]);
+                command
+            }
+            Holder::TestThroughCargoGcRun => {
+                let mut command = project.command(&project.kache, Some(false));
+                command.args(["cargo-gc", "run", "--", "test", "--offline", "-p", "probe", "--test", "hold"]).env("CARGO", env!("CARGO"));
+                command
+            }
+        };
+        command.env("PROBE_GATE", &gate.0);
+        Running::start(&mut command)
+    }
+}
+
+fn skipped_in_use(stderr: &[u8]) -> bool {
+    text(stderr).lines().any(|line| line.trim_start().starts_with("Skipped collecting") && line.ends_with(IN_USE))
+}
+
+fn nothing_due_is_removed_while_a_command_uses_the_build_directory(holder: Holder) {
+    let project = Project::new();
+    project.write("kache.toml", "[cargo_gc]\noutput = \"verbose\"\n");
+    project.add_probe();
+    ok(project.cargo(Some(true), &["test", "-p", "probe", "--no-run"]));
+    let gate = Gate::new(&project, "gate");
+    let mut holding = holder.start(&project, &gate);
+    let out_dir = gate.wait_until_held(&mut holding);
+    let before = project.artifacts();
+    assert!(before.iter().any(|artifact| out_dir.starts_with(project.profile().join(artifact))), "{out_dir:?} is in no unit of {before:?}");
+
+    let kept = |after: &str| {
+        let during = project.artifacts();
+        assert!(during.is_superset(&before), "{holder:?}: {after} removed what it used: {:?}", before.difference(&during).collect::<Vec<_>>());
+        assert!(out_dir.join("value").is_file(), "{holder:?}: {after} removed {out_dir:?}");
+    };
+    project.write("ws/dep/Cargo.toml", &dep_manifest("0.2.0"));
+    let second = ok(project.cargo(Some(true), &["build", "-p", "probe"]));
+    kept("a build through the shim");
+    let stderr = text(&second.stderr);
+    assert!(stderr.contains("Compiling dep v0.2.0"), "{stderr}");
+    assert!(skipped_in_use(&second.stderr) && !stderr.contains("Collected") && !stderr.contains("Removed"), "{holder:?}: {stderr}");
+    let (outcome, planned) = project.collect();
+    kept("kache cargo-gc collect");
+    assert_eq!(outcome, "skipped_in_use", "{holder:?}");
+    assert!(planned > 0, "{holder:?}: nothing was due, so nothing was tested");
+
+    gate.open();
+    let held = ok(holding.finish(BOUND));
+    if let Holder::RunThroughKacheCargo = holder {
+        assert_eq!(text(&held.stdout), "held 1\n");
+    }
+    let (outcome, removed) = project.collect();
+    assert_eq!(outcome, "removed", "{holder:?}");
+    assert!(removed > 0 && !out_dir.exists(), "{holder:?}: {removed} removed, {out_dir:?} left");
+    assert!(!project.artifacts().is_superset(&before));
+}
+
+#[test]
+fn nothing_is_removed_from_a_build_directory_while_a_cargo_test_through_the_shim_runs_there() {
+    nothing_due_is_removed_while_a_command_uses_the_build_directory(Holder::TestThroughTheShim);
+}
+
+#[test]
+fn nothing_is_removed_from_a_build_directory_while_a_program_under_kache_cargo_run_runs_there() {
+    nothing_due_is_removed_while_a_command_uses_the_build_directory(Holder::RunThroughKacheCargo);
+}
+
+#[test]
+fn two_commands_running_from_one_build_directory_never_wait_for_each_other_and_the_last_one_collects() {
+    let project = Project::new();
+    project.write("kache.toml", "[cargo_gc]\noutput = \"verbose\"\n");
+    project.add_probe();
+    ok(project.cargo(Some(true), &["test", "-p", "probe", "--no-run"]));
+    let bound = Duration::from_secs(8);
+    for (round, version) in ["0.2.0", "0.3.0"].into_iter().enumerate() {
+        project.write("ws/dep/Cargo.toml", &dep_manifest(version));
+        ok(project.cargo(Some(false), &["test", "-p", "probe", "--no-run"]));
+        let stale = project.artifacts();
+        let (gate_a, gate_b) = (Gate::new(&project, &format!("a{round}")), Gate::new(&project, &format!("b{round}")));
+        let mut a = Holder::TestThroughTheShim.start(&project, &gate_a);
+        gate_a.wait_until_held(&mut a);
+        let mut b = Holder::TestThroughCargoGcRun.start(&project, &gate_b);
+        gate_b.wait_until_held(&mut b);
+        if round == 0 {
+            gate_a.open();
+            let started = Instant::now();
+            let first = ok(a.finish(BOUND));
+            assert!(started.elapsed() < bound, "{:?}", started.elapsed());
+            assert!(skipped_in_use(&first.stderr), "{}", text(&first.stderr));
+            assert!(project.artifacts().is_superset(&stale), "removed while the other command ran");
+            gate_b.open();
+            let started = Instant::now();
+            let second = ok(b.finish(BOUND));
+            assert!(started.elapsed() < bound, "{:?}", started.elapsed());
+            assert!(text(&second.stderr).lines().any(|line| line.trim_start().starts_with("Collected")), "{}", text(&second.stderr));
+            assert!(!project.artifacts().is_superset(&stale));
+        } else {
+            gate_a.open();
+            gate_b.open();
+            let started = Instant::now();
+            let (first, second) = (ok(a.finish(BOUND)), ok(b.finish(BOUND)));
+            assert!(started.elapsed() < bound, "{:?}: {}\n{}", started.elapsed(), text(&first.stderr), text(&second.stderr));
+        }
+    }
 }
