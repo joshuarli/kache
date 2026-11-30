@@ -34,16 +34,14 @@ enum LaunchdDomain {
 
 impl LaunchdDomain {
     fn current() -> Self {
-        let uid = crate::platform::current_uid();
-        Self::select(uid, launchctl_succeeds(&["print", &Self::Gui(uid).to_string()]))
+        Self::choose(crate::platform::current_uid(), |gui| {
+            launchctl_succeeds(&["print", &gui.to_string()])
+        })
     }
 
-    fn select(uid: u32, gui_session: bool) -> Self {
-        if gui_session {
-            Self::Gui(uid)
-        } else {
-            Self::User(uid)
-        }
+    fn choose(uid: u32, exists: impl FnOnce(Self) -> bool) -> Self {
+        let gui = Self::Gui(uid);
+        if exists(gui) { gui } else { Self::User(uid) }
     }
 
     /// A job loaded into the user domain stays there after a GUI login creates the GUI domain.
@@ -1654,8 +1652,14 @@ WantedBy=default.target
 
     #[test]
     fn launchd_jobs_run_in_the_gui_domain_only_while_someone_is_logged_in_there() {
-        let gui = LaunchdDomain::select(501, true);
-        let user = LaunchdDomain::select(501, false);
+        let probed = |exists: bool| {
+            move |domain: LaunchdDomain| {
+                assert_eq!(domain.to_string(), "gui/501");
+                exists
+            }
+        };
+        let gui = LaunchdDomain::choose(501, probed(true));
+        let user = LaunchdDomain::choose(501, probed(false));
         assert_eq!(gui, LaunchdDomain::Gui(501));
         assert_eq!(user, LaunchdDomain::User(501));
         assert_eq!(launchd_target(gui, LABEL), "gui/501/com.joshuarli.kache");
@@ -1756,7 +1760,7 @@ WantedBy=default.target
         let (label, plist) = select_launchd_service(fixtures, |_| false).unwrap();
         assert_eq!((label, &plist), (LEGACY_LABEL, &legacy_plist));
 
-        let domain = LaunchdDomain::select(501, false);
+        let domain = LaunchdDomain::choose(501, |_| false);
         let bootstrapped = std::cell::Cell::new(false);
         let start = start_launchd_job(
             domain,
