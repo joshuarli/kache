@@ -160,10 +160,12 @@ PROFILES ?=
 CC_ORACLE_CCACHE_DIR ?= .work/tmp/ccache
 CC_ORACLE_OUT ?= .work/tmp/cc-oracle
 CC_ORACLE_CONTROLS := stale-output omit-sidecar disabled-invalidation cache-disabled reference-failure wrong-effective-args
-cc_oracle = ccache="$$(./scripts/fetch-ccache.sh $(CC_ORACLE_CCACHE_DIR) ./target/release/kache-cc-oracle)" && \
-  ./target/release/kache-cc-oracle --kache ./target/release/kache --ccache "$$ccache" --out $(CC_ORACLE_OUT) \
+CC_ORACLE_CONTROL_JOBS ?= 4
+cc_oracle_run = ./target/release/kache-cc-oracle --kache ./target/release/kache --ccache "$$ccache" --out $(CC_ORACLE_OUT) \
   $(foreach t,$(TOOLCHAINS),--toolchain $(t)) $(foreach c,$(CASE),--case $(c)) \
   $(foreach p,$(PROFILES),--profile $(p))
+cc_oracle = ccache="$$(./scripts/fetch-ccache.sh $(CC_ORACLE_CCACHE_DIR) ./target/release/kache-cc-oracle)" && \
+  $(cc_oracle_run)
 
 cc-oracle-tools:
 	cargo build --release -p kache
@@ -214,9 +216,21 @@ cc-bench: cc-oracle-tools
 	  ./scripts/cc-bench.sh ./target/release/kache-cc-bench ./target/release/kache "$$ccache" $(CC_BENCH_OUT) "$(TOOLCHAINS)" $(BENCH_ARGS)
 
 cc-oracle-negative-control: cc-oracle-tools
-	@for control in $(CC_ORACLE_CONTROLS); do \
-	  $(cc_oracle) --negative-control $$control || exit 1; \
-	done
+	@set -eu; \
+	ccache="$$(./scripts/fetch-ccache.sh $(CC_ORACLE_CCACHE_DIR) ./target/release/kache-cc-oracle)"; \
+	export ccache; \
+	pids=; running=0; fail=0; \
+	for control in $(CC_ORACLE_CONTROLS); do \
+	  ( $(cc_oracle_run) --negative-control "$$control" ) & \
+	  pids="$$pids $$!"; \
+	  running=$$((running + 1)); \
+	  if [ "$$running" -ge $(CC_ORACLE_CONTROL_JOBS) ]; then \
+	    for pid in $$pids; do wait "$$pid" || fail=1; done; \
+	    pids=; running=0; \
+	  fi; \
+	done; \
+	for pid in $$pids; do wait "$$pid" || fail=1; done; \
+	exit $$fail
 
 # Bench a scenario twice against one shared kache cache — cold, then warm —
 # and report wall-clock, speedup, hit rate and a verdict. Omit PROFILE to

@@ -152,6 +152,7 @@ jobs:
           load: true
           tags: kache-builder:${{ matrix.target }}
           cache-from: type=gha,scope=kache-${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=kache-${{ matrix.target }}
       - name: test in image
         run: |
           docker run --rm --init \
