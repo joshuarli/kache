@@ -1,5 +1,21 @@
 //! unit scanning adapted from cargo-gc, MIT.
 
+mod cargo_log;
+mod cargo_run;
+pub(crate) mod collect;
+pub(crate) mod command;
+mod fingerprint;
+mod layout;
+mod lockfile;
+mod objects;
+mod outdated;
+pub(crate) mod printer;
+mod signals;
+mod state;
+pub(crate) mod store;
+#[cfg(test)]
+mod test_rng;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;

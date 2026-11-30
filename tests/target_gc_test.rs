@@ -79,6 +79,7 @@ fn reports_restored_dependency_and_incremental_without_modifying_target() {
     let log = target.join("must-not-create.log");
     let before = listing(&target);
     let output = run(Command::new(&binary).args(["cargo-gc", "--dry-run", "--json", "--target-dir"]).arg(&target).env("KACHE_LOG_FILE_PATH", &log));
+    let profiles_of = |stdout: &[u8]| deser_json::from_slice::<deser_value::Value>(stdout).unwrap()["profiles"].clone();
     assert_eq!(before, listing(&target), "measurement changed target files");
     let report: deser_value::Value = deser_json::from_slice(&output.stdout).unwrap();
     let profiles = report["profiles"].as_seq().unwrap();
@@ -97,9 +98,14 @@ fn reports_restored_dependency_and_incremental_without_modifying_target() {
     let defaulted = run(Command::new(&binary).args(["--json", "cargo-gc", "--dry-run"]).env("CARGO_TARGET_DIR", &target).env("KACHE_LOG_FILE_PATH", &log));
     let defaulted: deser_value::Value = deser_json::from_slice(&defaulted.stdout).unwrap();
     assert_eq!(defaulted["target_dir"], target.to_string_lossy().as_ref());
-    let output = Command::new(binary).arg("cargo-gc").arg("--target-dir").arg(&target).env("KACHE_LOG_FILE_PATH", &log).output().unwrap();
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("removal is not implemented yet"));
+    let report = run(Command::new(&binary).args(["cargo-gc", "report", "--json", "--target-dir"]).arg(&target).env("KACHE_LOG_FILE_PATH", &log));
+    let report: deser_value::Value = deser_json::from_slice(&report.stdout).unwrap();
+    assert_eq!(report["profiles"], profiles_of(&output.stdout));
+    let output = Command::new(&binary).arg("cargo-gc").arg("--target-dir").arg(&target).env("KACHE_LOG_FILE_PATH", &log).output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("kache cargo-gc needs a subcommand"));
+    let help = run(Command::new(&binary).arg("cargo-gc").env("KACHE_LOG_FILE_PATH", &log));
+    assert!(String::from_utf8_lossy(&help.stdout).contains("Usage: kache cargo-gc report"));
     assert_eq!(before, listing(&target));
     assert!(!log.exists());
 }

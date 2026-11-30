@@ -1,0 +1,587 @@
+//! Collecting one profile directory: observe what a run used, plan, and remove, adapted from
+//! cargo-gc, MIT.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use crate::target_gc::fingerprint;
+use crate::target_gc::fingerprint::Fingerprint;
+use crate::target_gc::layout;
+use crate::target_gc::layout::{ArtifactId, DiskArtifact, Layout, UnitId};
+use crate::target_gc::lockfile;
+use crate::target_gc::objects;
+use crate::target_gc::outdated;
+use crate::target_gc::outdated::{Cache, Current, PackageVersion, UnitFacts};
+use crate::target_gc::state;
+use crate::target_gc::state::{CargoLock, GcDir, Measured, State, Trash};
+use crate::target_gc::store::{Generation, Observation, Retention};
+
+pub(crate) const FAULT_ENV: &str = "KACHE_CARGO_GC_TEST_FAULT";
+const FAULT_AFTER_LEGACY_FINGERPRINT: &str = "after-legacy-fingerprint";
+const TOOLCHAIN_WITNESSES: usize = 8;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    Remove,
+    DryRun,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Settings {
+    pub retention: Retention,
+    pub mode: Mode,
+    pub lock_timeout: Duration,
+    pub interrupted: fn() -> bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct RunEvidence {
+    pub used: BTreeSet<ArtifactId>,
+    pub packages: BTreeMap<UnitId, PackageVersion>,
+    pub lockfiles: BTreeSet<PathBuf>,
+    pub started_at: SystemTime,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Removal {
+    pub artifact: ArtifactId,
+    pub bytes: u64,
+    pub why: Why,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Why {
+    Aged(LastUsed),
+    Outdated,
+    ExtraCache,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LastUsed {
+    GenerationsAgo(u64),
+    Never,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Superseded {
+    pub unit: UnitId,
+    pub files: Vec<PathBuf>,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    Removed,
+    Planned,
+    NothingDue,
+    Adopting,
+    CargoBusy,
+    NoCargoLock,
+    Interrupted,
+}
+
+#[derive(Debug)]
+pub(crate) struct Report {
+    pub profile: PathBuf,
+    pub generation: Generation,
+    pub kept: usize,
+    pub adopted: usize,
+    pub removals: Vec<Removal>,
+    pub superseded: Vec<Superseded>,
+    pub outcome: Outcome,
+    pub warnings: Vec<String>,
+}
+
+struct Plan {
+    disk: BTreeMap<ArtifactId, DiskArtifact>,
+    removals: Vec<Removal>,
+    superseded: Vec<Superseded>,
+    adopted: usize,
+}
+
+impl Plan {
+    fn due(&self) -> bool {
+        !self.removals.is_empty() || !self.superseded.is_empty()
+    }
+}
+
+pub(crate) fn collect_profile(profile: &Path, run: Option<&RunEvidence>, settings: Settings) -> io::Result<Report> {
+    let gc_dir = GcDir::of(profile);
+    if settings.mode == Mode::DryRun {
+        return dry_run(profile, &gc_dir, run, settings.retention);
+    }
+    gc_dir.create()?;
+    let _state_lock = gc_dir.lock()?;
+    let (loaded, mut warnings) = load_state(&gc_dir);
+    if let Err(err) = state::empty_trash(&gc_dir.trash_root()) {
+        warnings.push(format!("could not empty {}: {err}", gc_dir.trash_root().display()));
+    }
+    let locks = match state::try_lock_cargo(profile)? {
+        CargoLock::Busy => {
+            let mut preview = loaded.clone();
+            let mut plan = plan(&mut preview, profile, run, settings.retention)?;
+            if !plan.due() {
+                preview.save(&gc_dir.state_file())?;
+                return Ok(report(profile, &preview, plan, Outcome::NothingDue, warnings));
+            }
+            if preview.store.generation() == Generation::default() {
+                plan.removals.clear();
+                plan.superseded.clear();
+                preview.save(&gc_dir.state_file())?;
+                return Ok(report(profile, &preview, plan, Outcome::Adopting, warnings));
+            }
+            match state::wait_for_cargo(profile, settings.lock_timeout, settings.interrupted)? {
+                CargoLock::Held(locks) => Some(locks),
+                CargoLock::Busy => {
+                    preview.save(&gc_dir.state_file())?;
+                    return Ok(report(profile, &preview, plan, Outcome::CargoBusy, warnings));
+                }
+                CargoLock::Missing => None,
+                CargoLock::Interrupted => {
+                    preview.save(&gc_dir.state_file())?;
+                    return Ok(report(profile, &preview, plan, Outcome::Interrupted, warnings));
+                }
+            }
+        }
+        CargoLock::Held(locks) => Some(locks),
+        CargoLock::Missing | CargoLock::Interrupted => None,
+    };
+    let mut state = loaded;
+    let mut plan = plan(&mut state, profile, run, settings.retention)?;
+    let outcome = if state.store.generation() == Generation::default() && plan.due() {
+        Some(Outcome::Adopting)
+    } else if !plan.due() {
+        Some(Outcome::NothingDue)
+    } else if locks.is_none() {
+        Some(Outcome::NoCargoLock)
+    } else {
+        None
+    };
+    if let Some(outcome) = outcome {
+        if outcome == Outcome::Adopting {
+            plan.removals.clear();
+            plan.superseded.clear();
+        }
+        state.save(&gc_dir.state_file())?;
+        return Ok(report(profile, &state, plan, outcome, warnings));
+    }
+    let trash = Trash::new(&gc_dir);
+    let removed = move_to_trash(&plan.removals, &plan.disk, &trash, settings.interrupted, &mut warnings)?;
+    let interrupted = (settings.interrupted)();
+    let superseded = if interrupted { Vec::new() } else { remove_superseded(std::mem::take(&mut plan.superseded), settings.interrupted, &mut warnings) };
+    remove_empty_package_dirs(profile, &removed);
+    drop(locks);
+    plan.removals.retain(|removal| removed.contains(&removal.artifact));
+    plan.superseded = superseded;
+    state.store.forget(&removed);
+    state.sizes.retain(|artifact, _| !removed.contains(artifact));
+    state.packages.retain(|unit, _| !removed.contains(&ArtifactId::Unit(unit.clone())));
+    state.save(&gc_dir.state_file())?;
+    if !interrupted && let Err(err) = trash.empty() {
+        warnings.push(format!("could not empty {}: {err}", gc_dir.trash_root().display()));
+    }
+    let outcome = if interrupted { Outcome::Interrupted } else { Outcome::Removed };
+    let mut report = report(profile, &state, plan, outcome, warnings);
+    report.kept = report.kept.saturating_sub(removed.len());
+    Ok(report)
+}
+
+fn report(profile: &Path, state: &State, plan: Plan, outcome: Outcome, warnings: Vec<String>) -> Report {
+    let kept = match outcome {
+        Outcome::Planned => plan.disk.len() - plan.removals.len(),
+        _ => plan.disk.len(),
+    };
+    Report { profile: profile.to_path_buf(), generation: state.store.generation(), kept, adopted: plan.adopted, removals: plan.removals, superseded: plan.superseded, outcome, warnings }
+}
+
+fn dry_run(profile: &Path, gc_dir: &GcDir, run: Option<&RunEvidence>, retention: Retention) -> io::Result<Report> {
+    let _state_lock = if gc_dir.exists() { Some(gc_dir.lock()?) } else { None };
+    let (mut state, warnings) = load_state(gc_dir);
+    let mut plan = plan(&mut state, profile, run, retention)?;
+    let outcome = if !plan.due() {
+        Outcome::NothingDue
+    } else if state.store.generation() == Generation::default() {
+        plan.removals.clear();
+        plan.superseded.clear();
+        Outcome::Adopting
+    } else {
+        Outcome::Planned
+    };
+    Ok(report(profile, &state, plan, outcome, warnings))
+}
+
+fn load_state(gc_dir: &GcDir) -> (State, Vec<String>) {
+    let (state, unreadable) = State::load(&gc_dir.state_file());
+    let warnings = unreadable.map(|problem| format!("started over: the saved state was unreadable ({problem})"));
+    (state, warnings.into_iter().collect())
+}
+
+fn plan(state: &mut State, profile: &Path, run: Option<&RunEvidence>, retention: Retention) -> io::Result<Plan> {
+    let looked_at = SystemTime::now();
+    let disk: BTreeMap<ArtifactId, DiskArtifact> = layout::scan(profile)?.into_iter().map(|artifact| (artifact.id.clone(), artifact)).collect();
+    let scope = recompiled_since(&disk, run.and(state.observed_at));
+    let (removals, adopted) = observe_and_plan(state, profile, &disk, run, retention);
+    let superseded = plan_superseded(profile, &removals, scope.as_ref().map_or(objects::Scope::All, objects::Scope::Only))?;
+    state.observed_at = Some(looked_at);
+    Ok(Plan { disk, removals, superseded, adopted })
+}
+
+fn recompiled_since(disk: &BTreeMap<ArtifactId, DiskArtifact>, since: Option<SystemTime>) -> Option<BTreeSet<UnitId>> {
+    let since = since?;
+    Some(
+        disk.values()
+            .filter_map(|artifact| match &artifact.id {
+                ArtifactId::Unit(unit) if artifact.modified.is_some_and(|modified| modified >= since) => Some(unit.clone()),
+                _ => None,
+            })
+            .collect(),
+    )
+}
+
+fn observe_and_plan(state: &mut State, profile: &Path, disk: &BTreeMap<ArtifactId, DiskArtifact>, run: Option<&RunEvidence>, retention: Retention) -> (Vec<Removal>, usize) {
+    let observation = observe(disk, run, state.observed_at);
+    let observed = state.store.observe(&observation, ArtifactId::starts_generation);
+    state.sizes.retain(|artifact, _| disk.contains_key(artifact));
+    state.packages.retain(|unit, _| disk.contains_key(&ArtifactId::Unit(unit.clone())));
+    if let Some(run) = run {
+        learn(state, profile, disk, run);
+    }
+    let current = current(state);
+    if retention.max_bytes.is_some() {
+        for artifact in disk.values() {
+            size_of(artifact, &mut state.sizes);
+        }
+    }
+    let sizes = &state.sizes;
+    let aged = state.store.plan(retention, |artifact| sizes.get(artifact).map_or(0, |measured| measured.bytes));
+    let generation = state.store.generation();
+    let mut planned: Vec<(ArtifactId, Why)> = Vec::new();
+    for artifact in aged {
+        let last_used = if state.store.ever_used(&artifact) { LastUsed::GenerationsAgo(generation.since(state.store.stamp(&artifact).unwrap_or(generation))) } else { LastUsed::Never };
+        planned.push((artifact, Why::Aged(last_used)));
+    }
+    let units: Vec<UnitId> = disk.keys().filter_map(|artifact| match artifact {
+        ArtifactId::Unit(unit) => Some(unit.clone()),
+        ArtifactId::Incremental(_) => None,
+    }).collect();
+    let fingerprints = fingerprint::read_all(profile, &units);
+    let more = plan_outdated(state, &current, disk, &fingerprints, &observation.used, &planned);
+    planned.extend(more);
+    let removals = planned.into_iter().map(|(artifact, why)| Removal { bytes: size_of(&disk[&artifact], &mut state.sizes), why, artifact }).collect();
+    (removals, observed.adopted)
+}
+
+fn learn(state: &mut State, profile: &Path, disk: &BTreeMap<ArtifactId, DiskArtifact>, run: &RunEvidence) {
+    for (unit, package) in &run.packages {
+        if disk.contains_key(&ArtifactId::Unit(unit.clone())) {
+            state.packages.insert(unit.clone(), package.clone());
+        }
+    }
+    let mut newest: Vec<(Option<SystemTime>, &UnitId)> = run
+        .used
+        .iter()
+        .filter_map(|artifact| match artifact {
+            ArtifactId::Unit(unit) => Some((disk.get(artifact)?.modified, unit)),
+            ArtifactId::Incremental(_) => None,
+        })
+        .collect();
+    newest.sort_by(|a, b| b.cmp(a));
+    let rustc: BTreeSet<u64> = newest.iter().take(TOOLCHAIN_WITNESSES).filter_map(|(_, unit)| fingerprint::read(&layout::fingerprint_dir(profile, unit)).rustc).collect();
+    for lock in &run.lockfiles {
+        let known = state.workspaces.entry(lock.clone()).or_default();
+        if !rustc.is_empty() {
+            *known = rustc.clone();
+        }
+    }
+}
+
+fn current(state: &mut State) -> Current {
+    let mut packages = Some(BTreeSet::new());
+    state.workspaces.retain(|lock, _| match lockfile::read(lock) {
+        lockfile::Read::Packages(listed) => {
+            if let Some(packages) = packages.as_mut() {
+                packages.extend(listed);
+            }
+            true
+        }
+        lockfile::Read::Missing => false,
+        lockfile::Read::Unknown => {
+            packages = None;
+            true
+        }
+    });
+    if state.workspaces.is_empty() {
+        return Current::default();
+    }
+    let rustc = (!state.workspaces.values().any(BTreeSet::is_empty)).then(|| state.workspaces.values().flatten().copied().collect());
+    Current { packages, rustc }
+}
+
+fn plan_outdated(state: &State, current: &Current, disk: &BTreeMap<ArtifactId, DiskArtifact>, fingerprints: &BTreeMap<UnitId, Fingerprint>, used: &BTreeSet<ArtifactId>, planned: &[(ArtifactId, Why)]) -> Vec<(ArtifactId, Why)> {
+    let planned: BTreeSet<&ArtifactId> = planned.iter().map(|(artifact, _)| artifact).collect();
+    let facts: BTreeMap<ArtifactId, UnitFacts> = fingerprints
+        .iter()
+        .map(|(unit, fingerprint)| {
+            let facts = UnitFacts { package: state.packages.get(unit).cloned(), fingerprint: fingerprint.hash, rustc: fingerprint.rustc, deps: fingerprint.deps.clone() };
+            (ArtifactId::Unit(unit.clone()), facts)
+        })
+        .collect();
+    let outdated: BTreeSet<ArtifactId> = outdated::outdated(&facts, current, used).into_iter().filter(|unit| !planned.contains(unit)).collect();
+    let mut units_left: BTreeMap<String, usize> = BTreeMap::new();
+    for (unit, fingerprint) in fingerprints {
+        let artifact = ArtifactId::Unit(unit.clone());
+        if let Some(krate) = &fingerprint.krate
+            && !planned.contains(&artifact)
+            && !outdated.contains(&artifact)
+        {
+            *units_left.entry(krate.clone()).or_default() += 1;
+        }
+    }
+    let caches: Vec<Cache<ArtifactId>> = disk
+        .values()
+        .filter_map(|artifact| match &artifact.id {
+            ArtifactId::Incremental(name) if !planned.contains(&artifact.id) => Some(Cache { key: artifact.id.clone(), name: name.clone(), modified: artifact.modified }),
+            _ => None,
+        })
+        .collect();
+    let extra = outdated::extra_caches(&caches, &units_left, used);
+    let outdated = outdated.into_iter().map(|unit| (unit, Why::Outdated));
+    outdated.chain(extra.into_iter().map(|cache| (cache, Why::ExtraCache))).collect()
+}
+
+fn observe(disk: &BTreeMap<ArtifactId, DiskArtifact>, run: Option<&RunEvidence>, since: Option<SystemTime>) -> Observation<ArtifactId> {
+    let since = since.or(run.map(|run| run.started_at));
+    let written_since = |artifact: &DiskArtifact| match (artifact.modified, since) {
+        (Some(modified), Some(since)) => modified >= since,
+        _ => false,
+    };
+    let mut used: BTreeSet<ArtifactId> = disk.values().filter(|artifact| written_since(artifact)).map(|artifact| artifact.id.clone()).collect();
+    if let Some(run) = run {
+        used.extend(run.used.iter().cloned());
+    }
+    Observation { present: disk.keys().cloned().collect(), used }
+}
+
+fn size_of(artifact: &DiskArtifact, sizes: &mut BTreeMap<ArtifactId, Measured>) -> u64 {
+    let modified_ns = artifact.modified.and_then(state::unix_nanos);
+    if let Some(measured) = sizes.get(&artifact.id)
+        && measured.modified_ns.is_some()
+        && measured.modified_ns == modified_ns
+    {
+        return measured.bytes;
+    }
+    let bytes = artifact.paths.iter().map(|path| disk_usage(path)).sum();
+    sizes.insert(artifact.id.clone(), Measured { bytes, modified_ns });
+    bytes
+}
+
+fn disk_usage(path: &Path) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(metadata) = fs::symlink_metadata(path) else { return 0 };
+    let own = metadata.blocks() * 512;
+    if !metadata.is_dir() {
+        return own;
+    }
+    let Ok(entries) = fs::read_dir(path) else { return own };
+    own + entries.flatten().map(|entry| disk_usage(&entry.path())).sum::<u64>()
+}
+
+fn plan_superseded(profile: &Path, removals: &[Removal], scope: objects::Scope) -> io::Result<Vec<Superseded>> {
+    let removed: BTreeSet<&UnitId> = removals
+        .iter()
+        .filter_map(|removal| match &removal.artifact {
+            ArtifactId::Unit(unit) => Some(unit),
+            ArtifactId::Incremental(_) => None,
+        })
+        .collect();
+    let mut found = Vec::new();
+    for unit in objects::scan(profile, scope)? {
+        if removed.contains(&unit.unit) {
+            continue;
+        }
+        let files: Vec<PathBuf> = objects::superseded(&unit).into_iter().map(|object| object.path.clone()).collect();
+        if files.is_empty() {
+            continue;
+        }
+        let bytes = objects::freed_bytes(&files.iter().map(PathBuf::as_path).collect::<Vec<_>>());
+        found.push(Superseded { unit: unit.unit, files, bytes });
+    }
+    Ok(found)
+}
+
+fn remove_superseded(planned: Vec<Superseded>, interrupted: fn() -> bool, warnings: &mut Vec<String>) -> Vec<Superseded> {
+    let mut removed = Vec::new();
+    for mut set in planned {
+        if interrupted() {
+            break;
+        }
+        let mut failed = 0;
+        set.files.retain(|path| match fs::remove_file(path) {
+            Ok(()) => true,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => false,
+            Err(err) => {
+                if failed == 0 {
+                    warnings.push(format!("left object files of {} behind: {}: {err}", set.unit, path.display()));
+                }
+                failed += 1;
+                false
+            }
+        });
+        if failed > 0 {
+            set.bytes = 0;
+        }
+        if !set.files.is_empty() {
+            removed.push(set);
+        }
+    }
+    removed
+}
+
+fn move_to_trash(plan: &[Removal], disk: &BTreeMap<ArtifactId, DiskArtifact>, trash: &Trash, interrupted: fn() -> bool, warnings: &mut Vec<String>) -> io::Result<BTreeSet<ArtifactId>> {
+    let fault = std::env::var_os(FAULT_ENV).is_some_and(|value| value == FAULT_AFTER_LEGACY_FINGERPRINT);
+    let mut removed = BTreeSet::new();
+    for removal in plan {
+        if interrupted() {
+            break;
+        }
+        let artifact = &removal.artifact;
+        let mut paths = disk[artifact].paths.iter();
+        let Some(first) = paths.next() else { continue };
+        if let Err(err) = trash.take(first) {
+            warnings.push(format!("kept {artifact}: could not move {}: {err}", first.display()));
+            continue;
+        }
+        removed.insert(artifact.clone());
+        if fault && matches!(artifact, ArtifactId::Unit(UnitId { layout: Layout::Legacy, .. })) {
+            return Err(io::Error::other(format!("{FAULT_ENV} stopped the collector after it moved {}", first.display())));
+        }
+        for path in paths {
+            if let Err(err) = trash.take(path) {
+                warnings.push(format!("left {} behind: {err}", path.display()));
+            }
+        }
+    }
+    Ok(removed)
+}
+
+fn remove_empty_package_dirs(profile: &Path, removed: &BTreeSet<ArtifactId>) {
+    let packages: BTreeSet<&str> = removed
+        .iter()
+        .filter_map(|artifact| match artifact {
+            ArtifactId::Unit(unit) if unit.layout == Layout::PerUnit => Some(unit.package.as_str()),
+            _ => None,
+        })
+        .collect();
+    for package in packages {
+        let _ = fs::remove_dir(profile.join("build").join(package));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::num::NonZeroU64;
+
+    const LOCK: &str = "version = 4\n\n[[package]]\nname = \"itoa\"\nversion = \"1.0.19\"\n";
+
+    fn state_with(locks: &[(&Path, &[u64])]) -> State {
+        let mut state = State::default();
+        for (lock, rustc) in locks {
+            state.workspaces.insert(lock.to_path_buf(), rustc.iter().copied().collect());
+        }
+        state
+    }
+
+    #[test]
+    fn what_is_current_comes_from_every_lock_file_and_toolchain() {
+        let dir = tempfile::tempdir().unwrap();
+        let (one, two) = (dir.path().join("one.lock"), dir.path().join("two.lock"));
+        fs::write(&one, LOCK).unwrap();
+        fs::write(&two, LOCK.replace("itoa", "memchr")).unwrap();
+        let mut state = state_with(&[(&one, &[7]), (&two, &[8])]);
+        let current = current(&mut state);
+        let names: BTreeSet<String> = current.packages.unwrap().into_iter().map(|p| p.name).collect();
+        assert_eq!(names, BTreeSet::from(["itoa".to_owned(), "memchr".to_owned()]));
+        assert_eq!(current.rustc, Some(BTreeSet::from([7, 8])));
+    }
+
+    #[test]
+    fn a_lock_file_that_is_gone_stops_counting() {
+        let dir = tempfile::tempdir().unwrap();
+        let (kept, gone) = (dir.path().join("kept.lock"), dir.path().join("gone.lock"));
+        fs::write(&kept, LOCK).unwrap();
+        let mut state = state_with(&[(&kept, &[7]), (&gone, &[8])]);
+        let current = current(&mut state);
+        assert_eq!(current.packages.map(|packages| packages.len()), Some(1));
+        assert_eq!(current.rustc, Some(BTreeSet::from([7])));
+        assert!(!state.workspaces.contains_key(&gone));
+        assert_eq!(super::current(&mut State::default()), Current::default());
+    }
+
+    #[test]
+    fn what_is_not_known_makes_nothing_current_to_compare_with() {
+        let dir = tempfile::tempdir().unwrap();
+        let (lock, unreadable) = (dir.path().join("Cargo.lock"), dir.path().join("unreadable"));
+        fs::write(&lock, LOCK).unwrap();
+        fs::create_dir(&unreadable).unwrap();
+        let mut state = state_with(&[(&lock, &[7]), (&unreadable, &[7])]);
+        assert_eq!(current(&mut state).packages, None);
+        let other = dir.path().join("other.lock");
+        fs::write(&other, LOCK).unwrap();
+        let mut state = state_with(&[(&lock, &[7]), (&other, &[])]);
+        assert_eq!(current(&mut state).rustc, None);
+    }
+
+    fn touch(path: &Path) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, b"x").unwrap();
+    }
+
+    fn keep_one() -> Settings {
+        Settings { retention: Retention { keep: NonZeroU64::new(1).unwrap(), max_bytes: None }, mode: Mode::Remove, lock_timeout: Duration::ZERO, interrupted: || false }
+    }
+
+    #[test]
+    fn a_profile_without_a_generation_of_its_own_loses_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = dir.path();
+        touch(&profile.join(".cargo-lock"));
+        touch(&profile.join("build/app/79e076832f50e6da/fingerprint/lib-app"));
+        touch(&profile.join("build/app/79e076832f50e6da/out/a.cgu.old.rcgu.o"));
+        touch(&profile.join("incremental/app-1aaa/s-1/dep-graph.bin"));
+        touch(&profile.join("incremental/app-2bbb/s-1/dep-graph.bin"));
+        let report = collect_profile(profile, None, keep_one()).unwrap();
+        assert!(matches!(report.outcome, Outcome::Adopting | Outcome::NothingDue), "{report:?}");
+        assert!(report.removals.is_empty());
+        assert!(profile.join("incremental/app-1aaa").is_dir() && profile.join("incremental/app-2bbb").is_dir());
+        assert_eq!(report.adopted, 3);
+    }
+
+    #[test]
+    fn an_interrupt_stops_before_the_next_unit_and_keeps_the_state_readable() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = dir.path();
+        touch(&profile.join(".cargo-lock"));
+        let old = profile.join("build/app/79e076832f50e6da");
+        let new = profile.join("build/app/855cbe78cdaa3efc");
+        touch(&old.join("fingerprint/invoked.timestamp"));
+        touch(&new.join("fingerprint/invoked.timestamp"));
+        collect_profile(profile, None, keep_one()).unwrap();
+        fs::File::options().write(true).open(new.join("fingerprint/invoked.timestamp")).unwrap().set_modified(SystemTime::now() + Duration::from_secs(1)).unwrap();
+        let interrupted = Settings { interrupted: || true, ..keep_one() };
+        let preview = collect_profile(profile, None, Settings { mode: Mode::DryRun, ..interrupted }).unwrap();
+        assert_eq!(preview.removals.len(), 1, "{preview:?}");
+        let report = collect_profile(profile, None, interrupted).unwrap();
+        assert_eq!(report.outcome, Outcome::Interrupted, "{report:?}");
+        assert!(report.removals.is_empty() && old.is_dir() && new.is_dir());
+        assert!(!profile.join(".kache-gc/trash").exists() || state::empty_trash(&profile.join(".kache-gc/trash")).unwrap() == 0);
+        let (state, problem) = State::load(&GcDir::of(profile).state_file());
+        assert_eq!((problem, state.store.generation()), (None, Generation::new(1)));
+        let report = collect_profile(profile, None, keep_one()).unwrap();
+        assert_eq!(report.outcome, Outcome::Removed, "{report:?}");
+        assert!(!old.exists() && new.is_dir());
+    }
+}
