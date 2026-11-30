@@ -55,7 +55,7 @@
         "interrupted": { "type": "boolean" },
         "profiles": { "type": "array", "items": { "type": "object", "required": ["path", "outcome", "generation", "kept", "adopted", "kache_auto_bytes", "removals", "superseded", "warnings"], "properties": {
           "path": { "type": "string" },
-          "outcome": { "enum": ["removed", "planned", "nothing_due", "adopting", "skipped_cargo_lock_held", "skipped_no_cargo_lock", "interrupted"] },
+          "outcome": { "enum": ["removed", "planned", "nothing_due", "adopting", "skipped_cargo_lock_held", "skipped_collector_busy", "skipped_no_cargo_lock", "interrupted"] },
           "generation": { "type": "integer", "minimum": 0 },
           "kept": { "type": "integer", "minimum": 0 },
           "adopted": { "type": "integer", "minimum": 0 },

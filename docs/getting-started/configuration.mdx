@@ -166,6 +166,25 @@ A live index above 8 GiB is never compacted automatically, because the rewrite w
 
 Below 10 GiB of free space on the store's volume (no floor in CI), Kache evicts eligible cache entries.
 
+## Cargo build directories
+
+Set `cargo_gc.auto` and the `cargo` shim and `kache cargo` collect the Cargo build directory after every build, as `kache cargo-gc run` does. What they collect, and after which commands, is in [Cargo build-directory GC](/docs/target-gc#after-every-build).
+
+| Environment | TOML key | Default | Purpose |
+| --- | --- | --- | --- |
+| `KACHE_CARGO_GC` | `cargo_gc.auto` | `false` | `1` or `true` collects after every build; any other value turns collection off |
+| none | `cargo_gc.keep` | `8` | Remove what no build in the last N generations used, at least 1, like `kache cargo-gc --keep` |
+| none | `cargo_gc.max_size` | none | Past this size per profile, also remove whole generations, oldest first, like `kache cargo-gc --max-size`: `"512M"` or `"20G"`, in powers of 1024 |
+| none | `cargo_gc.output` | `"summary"` | `"summary"` prints one line when something was removed and one warning when collecting failed; `"silent"` prints nothing; `"verbose"` lists every removal and every profile |
+
+```toml title="~/.config/kache/config.toml"
+[cargo_gc]
+auto = true
+keep = 4
+```
+
+The shim reads the file Kache chooses from the directory where you run Cargo. A `keep`, `max_size` or `output` it cannot use is replaced by its default, and the warning after the build says so.
+
 ## Compiler policy
 
 | Environment | TOML key | Default | Purpose |

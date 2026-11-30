@@ -3,9 +3,9 @@ title: Cargo build-directory GC
 description: How kache cargo-gc decides which Cargo units to remove, and why removal only costs a rebuild
 ---
 
-`kache cargo-gc run` and `kache cargo-gc collect` remove units from a Cargo build directory that no build is likely to use again. The liveness model is adapted from [cargo-gc](https://github.com/leostera/cargo-gc) (MIT). The flags are in the [command reference](/docs/commands/reference#kache-cargo-gc).
+`kache cargo-gc run` and `kache cargo-gc collect` remove units from a Cargo build directory that no build is likely to use again. With [`cargo_gc.auto`](/docs/getting-started/configuration#cargo-build-directories), the `cargo` shim and `kache cargo` do the same [after every build](#after-every-build). The liveness model is adapted from [cargo-gc](https://github.com/leostera/cargo-gc) (MIT). The flags are in the [command reference](/docs/commands/reference#kache-cargo-gc).
 
-Collection is opt-in. Neither `kache cargo` nor the `RUSTC_WRAPPER` path collects anything.
+Collection is opt-in. Without `cargo_gc.auto`, the `cargo` shim and `kache cargo` run Cargo exactly as before, and the `RUSTC_WRAPPER` path never collects.
 
 ## Which units a build uses
 
@@ -13,7 +13,7 @@ While Cargo plans a build, it checks every unit in the graph, fresh or not. `run
 
 Units that a build outside kache wrote since the last collection also count as used, as far as that build rebuilt them.
 
-The log wording is not a Cargo promise. If Cargo built units that its log did not name, kache warns and removes nothing in that profile.
+The log wording is not a Cargo promise. If Cargo built units that its log did not name, kache warns and removes nothing in that profile. After every build, kache removes nothing there either, but warns only with `cargo_gc.output = "verbose"`: a Cargo that rust-analyzer runs in the same profile while you build writes units your build's log cannot name.
 
 ## Outdated units
 
@@ -45,7 +45,7 @@ Removing a directory costs at most one compile without incremental state: kache 
 
 Cargo checks every unit's fingerprint and rebuilds whatever is missing. kache keeps that guarantee by never leaving a unit half present:
 
-- kache removes files only while it holds Cargo's three profile locks, `.cargo-lock`, `.cargo-build-lock` and `.cargo-artifact-lock`, exclusively. If Cargo holds one, kache waits up to `--lock-timeout` seconds, then skips removal and says so.
+- kache removes files only while it holds Cargo's three profile locks, `.cargo-lock`, `.cargo-build-lock` and `.cargo-artifact-lock`, exclusively. If Cargo holds one, kache waits up to `--lock-timeout` seconds, then skips removal and says so. After every build it waits at most 1 second and skips without a word.
 - In the per-unit layout, `build/<package>/<hash>/`, one rename moves the whole unit into `<profile>/.kache-gc/trash/<run-id>/`.
 - In the legacy layout, kache moves the unit's `.fingerprint/<package>-<hash>/` first. After that rename Cargo rebuilds the unit, so a stop at any later point leaves only stale files. kache then moves the unit's own files from `deps/`, `examples/` and `build/<package>-<hash>/` one at a time, and never a directory that other units share.
 - A directory of kache's incremental state moves into the trash in one rename while kache also holds the directory's `unit.lock`, which kache holds for the whole of any compile that uses the directory. If another kache process holds it, the directory stays and kache warns.
@@ -56,4 +56,18 @@ Because kache restores outputs from its cache, a removed unit that a later build
 
 ## State
 
-kache keeps the generations in `<profile>/.kache-gc/state.json`. If the directory is lost or the file is unreadable, kache adopts what is on disk and removes nothing until a run through `kache cargo-gc run` starts a generation of its own.
+kache keeps the generations in `<profile>/.kache-gc/state.json`. If the directory is lost or the file is unreadable, kache adopts what is on disk and removes nothing until a run through `kache cargo-gc run`, or a build with `cargo_gc.auto`, starts a generation of its own. The file is replaced in one rename but not flushed to disk: after a crash it may be unreadable, which only delays collection.
+
+Finding outdated units means reading every unit's fingerprint. kache keeps a digest of what that depends on, the units and incremental caches on disk, their package versions, the lock files' packages and the toolchains, from the last collection that found none left. While the digest still matches and nothing is aged out, kache does not read the fingerprints again.
+
+## After every build
+
+With `cargo_gc.auto = true` or `KACHE_CARGO_GC=1`, the `cargo` shim and `kache cargo` run a command that builds in a build directory the way `kache cargo-gc run` does. Those commands are `build`, `check`, `test`, `bench`, `run`, `doc`, `rustc`, `rustdoc` and `clippy`, their aliases `b`, `c`, `t`, `r` and `d`, after a `+toolchain` and Cargo's global options. Every other command, such as `cargo metadata`, `fmt`, `install`, `publish`, `--version`, `--help`, an alias from `.cargo/config.toml` or an external subcommand, runs exactly as without kache. `cargo install` builds in a directory of its own and is left alone.
+
+Cargo keeps your stdin and stdout, so a program under `cargo run` and a reader of `--message-format json` get the same bytes. Only stderr passes through kache, without the log lines. kache exits with Cargo's status, or by Cargo's signal, whether or not collecting succeeds.
+
+After Cargo exits, kache collects the profiles the build used, with `cargo_gc.keep` and `cargo_gc.max_size`. It prints one line when it removed something, at most one warning when it could not collect, and nothing otherwise; `cargo_gc.output` silences both or lists every removal. A profile whose lock another Cargo holds, such as one rust-analyzer is checking, is skipped quietly and collected after a later build. Ctrl-C while Cargo runs reaches Cargo as it would without kache, and nothing is collected. Ctrl-C while kache collects stops it after the current unit, and kache then exits by the signal.
+
+A Cargo that starts while another one runs, from a build script, a test or a program under `cargo run`, never collects: the outermost one collects once it exits, so nothing is removed from a profile a running Cargo uses, even while that Cargo has released its locks to run tests or a program. When the inner Cargo writes to the outer one's stderr, the outer one also learns which units the inner one used. When its stderr is captured, kache gives the inner Cargo the `CARGO_LOG` it would have had without kache.
+
+Programs and tests that Cargo starts inherit `CARGO_LOG`. A Cargo they run without the shim, through `$CARGO` for example, writes the log lines to whatever reads its stderr.

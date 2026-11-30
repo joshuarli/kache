@@ -1434,6 +1434,7 @@ fn test_file_config_roundtrip() {
         cc: None,
         paths: None,
         workspace: None,
+        cargo_gc: None,
         cache: Some(CacheFileConfig {
             bypass_env: None,
             bypass_argv: None,
@@ -2257,6 +2258,7 @@ fn test_load_and_save_raw_file_config_use_resolved_path() {
         cc: None,
         paths: None,
         workspace: None,
+        cargo_gc: None,
         cache: Some(CacheFileConfig {
             local_store: Some("/tmp/managed-cache".to_string()),
             ..Default::default()
@@ -2349,6 +2351,7 @@ fn test_save_and_load_file_config() {
         cc: None,
         paths: None,
         workspace: None,
+        cargo_gc: None,
         cache: Some(CacheFileConfig {
             bypass_env: None,
             bypass_argv: None,
@@ -2744,5 +2747,92 @@ fn kache_disabled_accepts_one_and_true_in_any_case() {
     }
     for off in ["0", "false", "yes", ""] {
         assert!(!disabled(off), "{off:?}");
+    }
+}
+
+fn cargo_gc_for(vars: &[(&str, &str)], chosen: Option<&str>, host: Option<&str>) -> CargoGcConfig {
+    let parse = |text: &str| deser_toml::from_str::<deser_value::Value>(text).unwrap();
+    let invocation = InvocationEnv::from_parts(vars.iter().copied(), None, None, std::env::temp_dir());
+    CargoGcConfig::resolve_for(&invocation, chosen.map(parse).as_ref(), host.map(parse).as_ref())
+}
+
+#[test]
+fn cargo_gc_auto_is_opt_in_from_env_or_file() {
+    assert_eq!(cargo_gc_for(&[], None, None), CargoGcConfig::default());
+    assert!(!CargoGcConfig::default().auto);
+    for (text, expected) in [("", false), ("[cargo_gc]\nauto = false", false), ("[cargo_gc]\nauto = true", true)] {
+        assert_eq!(cargo_gc_for(&[], Some(text), None).auto, expected, "{text:?}");
+        for (value, expected) in [("1", true), ("true", true), ("TRUE", true), ("0", false), ("false", false), ("yes", false), ("", false)] {
+            assert_eq!(cargo_gc_for(&[("KACHE_CARGO_GC", value)], Some(text), None).auto, expected, "{text:?} {value:?}");
+        }
+    }
+    let pinned = "[cache]\nignore_env = true\n[cargo_gc]\nauto = true";
+    assert!(cargo_gc_for(&[("KACHE_CARGO_GC", "0")], Some(pinned), None).auto);
+    assert!(!cargo_gc_for(&[("KACHE_CARGO_GC", "1")], Some("[cache]\nignore_env = true"), None).auto);
+}
+
+#[test]
+fn cargo_gc_retention_defaults_to_the_collector_defaults_and_bad_values_fall_back() {
+    let defaults = cargo_gc_for(&[], Some("[cargo_gc]\nauto = true"), None);
+    assert_eq!((defaults.keep.get(), defaults.max_size, defaults.output), (8, None, CargoGcOutput::Summary));
+    assert!(defaults.problems.is_empty());
+    let set = cargo_gc_for(&[], Some("[cargo_gc]\nkeep = 3\nmax_size = \"20G\"\noutput = \"Verbose\""), None);
+    assert_eq!((set.keep.get(), set.max_size, set.output), (3, Some(20 << 30), CargoGcOutput::Verbose));
+    assert_eq!(cargo_gc_for(&[], Some("[cargo_gc]\noutput = \"silent\""), None).output, CargoGcOutput::Silent);
+    let bad = cargo_gc_for(&[], Some("[cargo_gc]\nauto = true\nkeep = 0\nmax_size = \"lots\"\noutput = \"loud\""), None);
+    assert!(bad.auto);
+    assert_eq!((bad.keep.get(), bad.max_size, bad.output), (8, None, CargoGcOutput::Summary));
+    assert_eq!(bad.problems.len(), 3, "{:?}", bad.problems);
+    assert!(bad.problems[0].contains("keep") && bad.problems[1].contains("\"lots\"") && bad.problems[2].contains("\"loud\""), "{:?}", bad.problems);
+    let mistyped = cargo_gc_for(&[], Some("[cargo_gc]\nauto = \"yes\""), None);
+    assert!(!mistyped.auto);
+    assert_eq!(mistyped.problems.len(), 1, "{:?}", mistyped.problems);
+}
+
+#[test]
+fn cargo_gc_takes_the_chosen_file_over_the_host_key_by_key() {
+    let host = "[cargo_gc]\nauto = true\nkeep = 2\n[cache]\nignore_env = true";
+    let merged = cargo_gc_for(&[], Some("[cargo_gc]\nkeep = 5"), Some(host));
+    assert!(merged.auto);
+    assert_eq!(merged.keep.get(), 5);
+    assert!(!cargo_gc_for(&[], Some("[cargo_gc]\nauto = false"), Some(host)).auto);
+    assert!(!cargo_gc_for(&[("KACHE_CARGO_GC", "0")], None, Some(host)).auto, "a host ignore_env cannot pin the environment");
+}
+
+#[test]
+fn cargo_gc_loads_without_a_usable_chosen_file_as_unset() {
+    let root = tempfile::tempdir().unwrap();
+    let host = root.path().join("host.toml");
+    std::fs::write(&host, "[cargo_gc]\nauto = true\n").unwrap();
+    let chosen = root.path().join("chosen.toml");
+    let load = |chosen: &Path| {
+        let env = InvocationEnv::from_parts(
+            [("KACHE_HOST_CONFIG", host.as_os_str()), ("KACHE_CONFIG", chosen.as_os_str())],
+            Some(root.path().to_owned()),
+            Some(root.path().join("home")),
+            root.path().join("tmp"),
+        );
+        CargoGcConfig::load_for(&env)
+    };
+    assert!(load(&chosen).auto, "a missing chosen file leaves the host layer");
+    std::fs::write(&chosen, "[cargo_gc]\nkeep = 4\n").unwrap();
+    let both = load(&chosen);
+    assert_eq!((both.auto, both.keep.get()), (true, 4));
+    std::fs::write(&chosen, "[cargo_gc\nauto = true\n").unwrap();
+    assert_eq!(load(&chosen), CargoGcConfig::default());
+    std::fs::write(&host, "not toml [").unwrap();
+    std::fs::write(&chosen, "").unwrap();
+    assert_eq!(load(&chosen), CargoGcConfig::default());
+}
+
+#[test]
+fn cargo_gc_sizes_use_powers_of_1024() {
+    assert_eq!(parse_cargo_gc_size("1000"), Some(1000));
+    assert_eq!(parse_cargo_gc_size("512M"), Some(512 << 20));
+    assert_eq!(parse_cargo_gc_size("20g"), Some(20 << 30));
+    assert_eq!(parse_cargo_gc_size("1.5GiB"), Some(3 << 29));
+    assert_eq!(parse_cargo_gc_size(" 2 TB "), Some(2 << 40));
+    for bad in ["-1G", "G", "1P", "", "1..2G"] {
+        assert_eq!(parse_cargo_gc_size(bad), None, "{bad:?}");
     }
 }

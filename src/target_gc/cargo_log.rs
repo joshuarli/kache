@@ -65,12 +65,13 @@ pub(crate) struct LogFilter {
     state: LineState,
     chain: ErrorChain,
     line: Vec<u8>,
+    visible: Vec<u8>,
     units: Vec<LoggedUnit>,
 }
 
 impl LogFilter {
     pub(crate) fn new(echo: Echo) -> Self {
-        Self { echo, state: LineState::Deciding, chain: ErrorChain::Outside, line: Vec::new(), units: Vec::new() }
+        Self { echo, state: LineState::Deciding, chain: ErrorChain::Outside, line: Vec::new(), visible: Vec::new(), units: Vec::new() }
     }
 
     pub(crate) fn feed(&mut self, chunk: &[u8], out: &mut Vec<u8>) {
@@ -110,8 +111,9 @@ impl LogFilter {
         }
     }
 
-    fn classify_line(&self) -> Kind {
-        match (classify_prefix(&self.line), continues(self.chain, &self.line)) {
+    fn classify_line(&mut self) -> Kind {
+        let prefix = if visible_into(&self.line, &mut self.visible) { classify_prefix(&self.visible) } else { Prefix::Undecided };
+        match (prefix, continues(self.chain, &self.line)) {
             (Prefix::Log, _) => Kind::Held(Held::Log),
             (_, Prefix::Log) => Kind::Held(Held::Continuation),
             (Prefix::NotLog, Prefix::NotLog) => Kind::Other,
@@ -292,9 +294,8 @@ enum Prefix {
     Undecided,
 }
 
-fn classify_prefix(line: &[u8]) -> Prefix {
-    let Some(visible) = without_ansi(line) else { return Prefix::Undecided };
-    let mut rest = visible.as_slice();
+fn classify_prefix(visible: &[u8]) -> Prefix {
+    let mut rest = visible;
     let uptime: [Step; 5] = [(|b| b == b' ', 0), (|b| b.is_ascii_digit(), 1), (|b| b == b'.', 1), (|b| b.is_ascii_digit(), 1), (|b| b == b's', 1)];
     match take_runs(&mut rest, &uptime) {
         Prefix::Log => {}
@@ -351,19 +352,31 @@ fn take_run(rest: &mut &[u8], accept: fn(u8) -> bool, at_least: usize) -> Run {
 }
 
 fn without_ansi(line: &[u8]) -> Option<Vec<u8>> {
-    const ESC: u8 = 0x1b;
     let mut visible = Vec::with_capacity(line.len());
+    visible_into(line, &mut visible).then_some(visible)
+}
+
+fn visible_into(line: &[u8], visible: &mut Vec<u8>) -> bool {
+    const ESC: u8 = 0x1b;
+    visible.clear();
     let mut bytes = line.iter().copied();
     while let Some(byte) = bytes.next() {
         if byte != ESC {
             visible.push(byte);
             continue;
         }
-        if bytes.next()? == b'[' {
-            while !(0x40..=0x7e).contains(&bytes.next()?) {}
+        let Some(introducer) = bytes.next() else { return false };
+        if introducer == b'[' {
+            loop {
+                match bytes.next() {
+                    None => return false,
+                    Some(final_byte) if (0x40..=0x7e).contains(&final_byte) => break,
+                    Some(_) => {}
+                }
+            }
         }
     }
-    Some(visible)
+    true
 }
 
 fn logged_unit(line: &[u8]) -> Option<LoggedUnit> {

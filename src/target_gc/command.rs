@@ -1,7 +1,7 @@
 //! `kache cargo-gc run` and `kache cargo-gc collect`, adapted from cargo-gc, MIT.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -19,6 +19,8 @@ use crate::target_gc::signals;
 use crate::target_gc::signals::Signals;
 
 pub(crate) const DEFAULT_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
+
+const BUILDING: [&str; 14] = ["build", "b", "check", "c", "test", "t", "bench", "run", "r", "doc", "d", "rustc", "rustdoc", "clippy"];
 
 #[derive(Debug)]
 pub(crate) struct Failure {
@@ -59,22 +61,31 @@ pub(crate) fn collect_target(target_dir: &Path, settings: Settings) -> io::Resul
 
 pub(crate) fn run_and_collect(args: &[OsString], settings: Settings) -> io::Result<Ran> {
     let cargo = cargo_run::run(args)?;
-    if cargo.was_interrupted() || cargo.interrupted_by.is_some() {
-        return Ok(Ran { cargo, collected: None });
+    let collected = collect_ran(&cargo, args, settings, &cargo_run::cargo_program(args, std::env::var_os("CARGO")));
+    Ok(Ran { cargo, collected })
+}
+
+pub(crate) fn collect_ran(run: &CargoRun, args: &[OsString], settings: Settings, cargo: &OsStr) -> Option<Collected> {
+    if run.was_interrupted() || run.interrupted_by.is_some() {
+        return None;
     }
     let mut collected = Collected::default();
+    if let Some(err) = &run.log_error {
+        collected.warnings.push(format!("nothing collected: could not read Cargo's stderr: {err}"));
+        return Some(collected);
+    }
     match Signals::cancelling() {
         Ok(signals) => {
-            collect_used(&cargo, args, settings, &mut collected);
+            collect_used(run, args, settings, cargo, &mut collected);
             collected.interrupted = signals::received();
             drop(signals);
         }
         Err(err) => collected.warnings.push(format!("nothing collected: could not install signal handlers: {err}")),
     }
-    Ok(Ran { cargo, collected: Some(collected) })
+    Some(collected)
 }
 
-fn collect_used(run: &CargoRun, args: &[OsString], settings: Settings, collected: &mut Collected) {
+fn collect_used(run: &CargoRun, args: &[OsString], settings: Settings, cargo: &OsStr, collected: &mut Collected) {
     let mut used_by_profile: BTreeMap<PathBuf, BTreeSet<ArtifactId>> = BTreeMap::new();
     let mut packages: BTreeMap<UnitId, PackageVersion> = BTreeMap::new();
     for logged in &run.units {
@@ -89,7 +100,7 @@ fn collect_used(run: &CargoRun, args: &[OsString], settings: Settings, collected
     if used_by_profile.is_empty() {
         if !run.units.is_empty() {
             collected.warnings.push("this Cargo lays out its build directory in a way kache does not know; nothing collected".to_owned());
-        } else if run.status.success() && builds_units(args) && wrote_units_since(run.started_at) {
+        } else if run.status.success() && builds_units(args) && wrote_units_since(run.started_at, cargo, args) {
             collected.warnings.push("Cargo built units its log did not name, so nothing was collected; this Cargo logs them in a way kache does not know".to_owned());
         }
         return;
@@ -98,17 +109,8 @@ fn collect_used(run: &CargoRun, args: &[OsString], settings: Settings, collected
         if (settings.interrupted)() {
             break;
         }
-        match unnamed_units(&profile, &used, run.started_at) {
-            Ok(unnamed) if !unnamed.is_empty() => {
-                let names: Vec<String> = unnamed.iter().take(3).map(ToString::to_string).collect();
-                collected.warnings.push(format!("Cargo built {} units in {} that its log did not name ({}), so nothing was removed there", unnamed.len(), profile.display(), names.join(", ")));
-                continue;
-            }
-            Ok(_) => {}
-            Err(error) => {
-                collected.failures.push(Failure { profile, error });
-                continue;
-            }
+        if !layout::is_profile_dir(&profile) {
+            continue;
         }
         let used_packages = used
             .iter()
@@ -125,28 +127,36 @@ fn collect_used(run: &CargoRun, args: &[OsString], settings: Settings, collected
     }
 }
 
-fn unnamed_units(profile: &Path, used: &BTreeSet<ArtifactId>, since: SystemTime) -> io::Result<Vec<ArtifactId>> {
-    Ok(layout::scan(profile)?
-        .into_iter()
-        .filter(|artifact| matches!(artifact.id, ArtifactId::Unit(_)) && artifact.modified.is_some_and(|modified| modified >= since) && !used.contains(&artifact.id))
-        .map(|artifact| artifact.id)
-        .collect())
-}
-
-fn wrote_units_since(since: SystemTime) -> bool {
-    let Ok(build_dir) = build_directory() else { return true };
+fn wrote_units_since(since: SystemTime, cargo: &OsStr, args: &[OsString]) -> bool {
+    let Ok(build_dir) = build_directory(cargo, args) else { return true };
     let Ok(profiles) = layout::profile_dirs(&build_dir) else { return true };
     profiles.iter().any(|profile| layout::scan(profile).map_or(true, |artifacts| artifacts.iter().any(|artifact| artifact.modified.is_some_and(|modified| modified >= since))))
 }
 
-fn builds_units(command: &[OsString]) -> bool {
-    const BUILDING: [&str; 13] = ["build", "b", "check", "c", "test", "t", "bench", "run", "r", "doc", "d", "rustc", "rustdoc"];
-    command.iter().find(|arg| !arg.as_encoded_bytes().starts_with(b"+")).is_some_and(|arg| BUILDING.iter().any(|b| arg == b))
+pub(crate) fn builds_units(command: &[OsString]) -> bool {
+    let mut args = command.iter().map(|arg| arg.as_encoded_bytes()).peekable();
+    args.next_if(|arg| arg.starts_with(b"+"));
+    while let Some(arg) = args.next() {
+        match arg {
+            b"--color" | b"--config" | b"-C" | b"-Z" => {
+                args.next();
+            }
+            b"-q" | b"--quiet" | b"--verbose" | b"--frozen" | b"--locked" | b"--offline" => {}
+            _ if arg.len() > 1 && arg[0] == b'-' && arg[1..].iter().all(|b| *b == b'v') => {}
+            _ if arg.starts_with(b"--color=") || arg.starts_with(b"--config=") || (arg.len() > 2 && (arg.starts_with(b"-C") || arg.starts_with(b"-Z"))) => {}
+            _ if arg.starts_with(b"-") => return false,
+            subcommand => {
+                return BUILDING.iter().any(|building| building.as_bytes() == subcommand) && !args.by_ref().take_while(|arg| *arg != b"--").any(|arg| arg == b"-h" || arg == b"--help");
+            }
+        }
+    }
+    false
 }
 
-fn build_directory() -> io::Result<PathBuf> {
-    let cargo = std::env::var_os("CARGO").filter(|cargo| !cargo.is_empty()).unwrap_or_else(|| "cargo".into());
-    let output = Command::new(cargo).args(["metadata", "--format-version", "1", "--no-deps"]).env_remove("CARGO_LOG").stdin(Stdio::null()).stderr(Stdio::null()).output()?;
+fn build_directory(cargo: &OsStr, args: &[OsString]) -> io::Result<PathBuf> {
+    let mut command = Command::new(cargo);
+    command.args(args.first().filter(|arg| arg.as_encoded_bytes().starts_with(b"+")));
+    let output = command.args(["metadata", "--format-version", "1", "--no-deps"]).env_remove("CARGO_LOG").env_remove(cargo_run::NESTED_ENV).stdin(Stdio::null()).stderr(Stdio::null()).output()?;
     if !output.status.success() {
         return Err(io::Error::other("`cargo metadata` failed"));
     }
@@ -175,5 +185,17 @@ mod tests {
         assert!(builds_units(&args(&["+nightly", "t"])));
         assert!(!builds_units(&args(&["fmt"])));
         assert!(!builds_units(&args(&["nextest", "run"])));
+        for building in BUILDING {
+            assert!(builds_units(&args(&[building])), "{building}");
+        }
+        for global in [&["-v"][..], &["-vv", "-q"], &["--locked", "--offline", "--frozen"], &["--color", "always"], &["--color=never"], &["--config", "build.jobs=2"], &["--config=x=1"], &["-C", "sub"], &["-Csub"], &["-Z", "unstable-options"], &["-Zunstable-options"], &["--verbose", "--quiet"]] {
+            assert!(builds_units(&args(&[&["+stable"][..], global, &["clippy", "--all-targets"]].concat())), "{global:?}");
+        }
+        for passing in [&[][..], &["install", "ripgrep"], &["metadata", "--format-version", "1"], &["--version"], &["-V"], &["--list"], &["publish"], &["xtask"], &["build", "--help"], &["test", "-h"], &["-v", "--explain", "E0001"], &["--color"], &["+nightly"], &["fix"], &["-vq", "build"]] {
+            assert!(!builds_units(&args(passing)), "{passing:?}");
+        }
+        assert!(builds_units(&args(&["run", "--", "--help"])));
+        assert!(builds_units(&args(&["-C", "build", "check"])));
+        assert!(!builds_units(&args(&["-C", "build", "metadata"])));
     }
 }
