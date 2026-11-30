@@ -41,6 +41,9 @@ pub(crate) fn run_or_hand_back(mut cargo: Command, args: &[OsString]) -> anyhow:
     let program = cargo.get_program().to_owned();
     let lease = command::lease(&program, args, LOCK_TIMEOUT);
     let config = CargoGcConfig::load_for(&crate::invocation::InvocationEnv::capture());
+    if let Some(reason) = &config.off_because {
+        Printer::new(Verbosity::Quiet, LOCK_TIMEOUT).warn(reason);
+    }
     if !config.auto {
         return Ok(HandBack { cargo, lease });
     }
