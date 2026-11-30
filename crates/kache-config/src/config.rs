@@ -240,6 +240,10 @@ pub struct CargoGcConfig {
     pub max_size: Option<u64>,
     pub output: CargoGcOutput,
     pub problems: Vec<String>,
+    /// Why collection is off although nothing turned it off: a configuration file or
+    /// `[cargo_gc]` section that exists but cannot be read. An unreadable file may hold an
+    /// opt-out, so it never falls back to the enabled default.
+    pub off_because: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, Default, Clone)]
@@ -1243,6 +1247,7 @@ impl Default for CargoGcConfig {
             max_size: None,
             output: CargoGcOutput::Summary,
             problems: Vec::new(),
+            off_because: None,
         }
     }
 }
@@ -1256,15 +1261,23 @@ const fn default_cargo_gc_keep() -> std::num::NonZeroU64 {
 
 impl CargoGcConfig {
     pub fn load_for(invocation: &InvocationEnv) -> Self {
-        let chosen = resolve_config_path_for(invocation)
-            .map_or(ConfigTable::Unusable, |path| ConfigTable::read(&path));
+        let chosen = match resolve_config_path_for(invocation) {
+            Ok(path) => ConfigTable::read(&path),
+            Err(error) => ConfigTable::Unusable(format!("cannot locate the kache config file: {error}")),
+        };
         let host = host_config_path_for(invocation)
             .and_then(|path| invocation.resolve(&path))
             .map_or(ConfigTable::Absent, |path| ConfigTable::read(&path));
-        match chosen {
-            ConfigTable::Unusable => Self::resolve_for(invocation, None, None),
-            chosen => Self::resolve_for(invocation, chosen.table(), host.table()),
+        for table in [&chosen, &host] {
+            if let ConfigTable::Unusable(reason) = table {
+                return Self::off(reason.clone());
+            }
         }
+        Self::resolve_for(invocation, chosen.table(), host.table())
+    }
+
+    fn off(reason: String) -> Self {
+        Self { auto: false, off_because: Some(format!("{reason}; build-directory collection is off")), ..Self::default() }
     }
 
     fn resolve_for(
@@ -1272,13 +1285,15 @@ impl CargoGcConfig {
         chosen: Option<&deser_value::Value>,
         host: Option<&deser_value::Value>,
     ) -> Self {
-        let section = |file: Option<&deser_value::Value>| {
-            file.and_then(|file| file.get("cargo_gc"))
-                .and_then(|section| section.as_map())
-                .cloned()
+        let section = |file: Option<&deser_value::Value>| match file.and_then(|file| file.get("cargo_gc")) {
+            None => Ok(None),
+            Some(section) => section.as_map().cloned().map(Some).ok_or(()),
         };
-        let mut table = section(host).unwrap_or_default();
-        if let Some(chosen) = section(chosen) {
+        let (Ok(host_section), Ok(chosen_section)) = (section(host), section(chosen)) else {
+            return Self::off("cargo_gc in the kache config is not a table".to_owned());
+        };
+        let mut table = host_section.unwrap_or_default();
+        if let Some(chosen) = chosen_section {
             merge_config_tables(&mut table, chosen);
         }
         let ignore_env = chosen
@@ -1290,10 +1305,7 @@ impl CargoGcConfig {
         let file: CargoGcFileConfig =
             match deser_value::from_value(&deser_value::Value::from(table)) {
                 Ok(file) => file,
-                Err(error) => {
-                    config.problems.push(format!("ignoring [cargo_gc], collection is off: {}", describe_toml_error(&error)));
-                    CargoGcFileConfig { auto: Some(false), ..CargoGcFileConfig::default() }
-                }
+                Err(error) => return Self::off(format!("cannot read [cargo_gc]: {}", describe_toml_error(&error))),
             };
         config.auto = match env_or_ignored_for(invocation, "KACHE_CARGO_GC", ignore_env) {
             Ok(value) => value == "1" || value.eq_ignore_ascii_case("true"),
@@ -1330,22 +1342,23 @@ impl CargoGcConfig {
 enum ConfigTable {
     Absent,
     Read(deser_value::Value),
-    Unusable,
+    Unusable(String),
 }
 
 impl ConfigTable {
     fn read(path: &Path) -> Self {
         match std::fs::read_to_string(path) {
-            Ok(text) => deser_toml::from_str(&text).map_or(Self::Unusable, Self::Read),
+            Ok(text) => deser_toml::from_str(&text)
+                .map_or_else(|error| Self::Unusable(format!("cannot parse {}: {}", path.display(), describe_toml_error(&error))), Self::Read),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::Absent,
-            Err(_) => Self::Unusable,
+            Err(error) => Self::Unusable(format!("cannot read {}: {error}", path.display())),
         }
     }
 
     fn table(&self) -> Option<&deser_value::Value> {
         match self {
             Self::Read(table) => Some(table),
-            Self::Absent | Self::Unusable => None,
+            Self::Absent | Self::Unusable(_) => None,
         }
     }
 }

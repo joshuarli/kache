@@ -82,6 +82,11 @@ impl Fixture {
     /// Builds the variant whose library constant is `salt`.
     /// Returns the one new event Kache recorded for `it`, and the test binary from Cargo's messages.
     fn build(&self, salt: u32) -> Build {
+        self.build_with(salt, &[])
+    }
+
+    /// Like `build`, with `kache` arguments in front of Cargo's, such as `cargo-gc run -- ...`.
+    fn build_with(&self, salt: u32, kache_args: &[&str]) -> Build {
         let source = self.package.join("src/lib.rs");
         fs::write(
             &source,
@@ -103,8 +108,11 @@ impl Fixture {
         settle_writes(&[&self.package]);
 
         let before = self.events().len();
-        let output = hermetic_command(env!("CARGO"), self.cache.path(), Some(&self.config()))
+        let program = if kache_args.is_empty() { PathBuf::from(env!("CARGO")) } else { self.kache.clone() };
+        let output = hermetic_command(&program, self.cache.path(), Some(&self.config()))
+            .args(kache_args)
             .args(["test", "--offline", "--no-run", "--message-format=json"])
+            .env("CARGO", env!("CARGO"))
             .current_dir(&self.package)
             .env("RUSTC_WRAPPER", &self.kache)
             .env("CARGO_TARGET_DIR", &self.target)
@@ -274,4 +282,26 @@ fn adaptive_test_binaries_keep_a_readable_debug_map() {
         "the crate's frames lost their source locations:\n{}",
         unlocated.join("\n")
     );
+}
+
+/// Build-directory collection removes the codegen objects of earlier rustc invocations.
+/// On macOS the test binary's debug map names its objects instead of carrying the debug information,
+/// so a collection after the build must keep every object the current test binary's debug map names.
+#[test]
+fn collecting_after_a_build_keeps_the_debug_map_of_the_current_test_binary() {
+    let fixture = Fixture::new();
+    let gc = ["cargo-gc", "run", "--keep", "1", "--"];
+    fixture.build_with(1, &gc);
+    fixture.build_with(2, &gc);
+    let current = fixture.build_with(3, &gc);
+    assert!(fixture.target.join("debug/.kache-gc/state.json").is_file(), "the builds did not run the collector");
+    let backtrace = fixture.backtrace(&current);
+    assert!(
+        backtrace.library && backtrace.test,
+        "after collection: library frame located {}, test frame located {}\n{}",
+        backtrace.library, backtrace.test, backtrace.output
+    );
+    let again = fixture.build_with(4, &gc);
+    let rerun = fixture.backtrace(&again);
+    assert!(rerun.library && rerun.test, "after a fresh build and a second collection:\n{}", rerun.output);
 }

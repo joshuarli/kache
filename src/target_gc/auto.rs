@@ -33,6 +33,9 @@ pub(crate) fn run_or_hand_back(mut cargo: Command, args: &[OsString]) -> anyhow:
         return Ok(cargo);
     }
     let config = CargoGcConfig::load_for(&crate::invocation::InvocationEnv::capture());
+    if let Some(reason) = &config.off_because {
+        Printer::new(Verbosity::Quiet, LOCK_TIMEOUT).warn(reason);
+    }
     if !config.auto {
         return Ok(cargo);
     }

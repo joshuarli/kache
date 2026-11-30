@@ -191,6 +191,12 @@ fn lines_of(stderr: &[u8]) -> Vec<String> {
     text(stderr).lines().filter(|line| line.trim_start() != "Blocking waiting for file lock on package cache").map(str::to_owned).collect()
 }
 
+fn cargo_part(stderr: &[u8]) -> String {
+    let text = text(stderr);
+    let cargo: Vec<&str> = text.lines().filter(|line| !line.starts_with("warning: kache cargo-gc:")).collect();
+    without_timing(format!("{}\n", cargo.join("\n")).as_bytes())
+}
+
 fn without_timing(stderr: &[u8]) -> String {
     lines_of(stderr).iter().map(|line| match line.split_once(" target(s) in ") {
         Some((head, _)) => format!("{head} target(s) in <time>"),
@@ -259,10 +265,13 @@ fn with_auto_on_stdout_of_cargo_run_and_of_json_messages_is_byte_identical() {
     let project = Project::new();
     ok(project.cargo(Some(true), &["build"]));
     let expected = b"known \x00\xff bytes\n1 without a newline";
+    let plain = ok(project.real_cargo(&["run", "-q", "-p", "app"]));
+    assert_eq!(plain.stdout, expected);
+    assert!(text(&plain.stderr).ends_with("app wrote to stderr\n"), "{}", text(&plain.stderr));
     for auto in [Some(false), Some(true)] {
         let run = ok(project.cargo(auto, &["run", "-q", "-p", "app"]));
         assert_eq!(run.stdout, expected, "{auto:?}");
-        assert_eq!(text(&run.stderr), "app wrote to stderr\n", "{auto:?}");
+        assert_eq!(text(&run.stderr), text(&plain.stderr), "{auto:?}: stderr differs from plain Cargo's");
     }
     let off = ok(project.cargo(Some(false), &["build", "--message-format", "json"]));
     let on = ok(project.cargo(Some(true), &["build", "--message-format", "json"]));
@@ -322,6 +331,7 @@ impl Breakage {
 fn a_collector_that_cannot_write_its_state_warns_once_and_keeps_cargos_success() {
     let project = Project::new();
     ok(project.cargo(Some(true), &["build"]));
+    let plain = without_timing(&ok(project.real_cargo(&["build"])).stderr);
     let gc_dir = project.profile().join(".kache-gc");
     let mut cases = vec![Breakage::FileInPlace];
     if !common::running_as_root() {
@@ -335,8 +345,8 @@ fn a_collector_that_cannot_write_its_state_warns_once_and_keeps_cargos_success()
         let lines = lines_of(&run.stderr);
         let warned = warnings(&run);
         assert_eq!(warned.len(), 1, "{name:?}: {lines:?}");
-        assert_eq!(lines.len(), 2, "{name:?}: cargo's line and one warning: {lines:?}");
-        assert!(lines[0].trim_start().starts_with("Finished"), "{name:?}: {lines:?}");
+        assert_eq!(cargo_part(&run.stderr), plain, "{name:?}: Cargo's output plus one warning: {lines:?}");
+        assert!(plain.lines().last().is_some_and(|line| line.trim_start().starts_with("Finished")), "{plain}");
     }
     let mended = ok(project.cargo(Some(true), &["build"]));
     assert!(warnings(&mended).is_empty(), "{}", text(&mended.stderr));
@@ -452,4 +462,33 @@ fn a_profile_another_cargo_holds_is_skipped_quietly_within_a_second() {
     let collected = ok(project.cargo(Some(true), &["build"]));
     assert!(text(&collected.stderr).lines().any(|line| line.trim_start().starts_with("Collected 2 stale units")), "{}", text(&collected.stderr));
     assert_eq!(project.units(&target, "dep").len(), 1);
+}
+
+#[test]
+fn a_config_that_exists_but_cannot_be_read_turns_collection_off_through_the_shim() {
+    let project = Project::new();
+    ok(project.cargo(Some(false), &["build"]));
+    let plain = without_timing(&ok(project.real_cargo(&["build"])).stderr);
+    let state = project.profile().join(".kache-gc/state.json");
+    let unreadable = project.root().join("kache.toml.d");
+    fs::create_dir(&unreadable).unwrap();
+    for (case, config) in [
+        ("an opt-out followed by a syntax error", Some("[cargo_gc]\nauto = false\n\n[broken\n")),
+        ("a cargo_gc that is not a table", Some("cargo_gc = true\n")),
+        ("a config path that cannot be read", None),
+    ] {
+        let mut shim = project.shim(None, &["build", "--offline"]);
+        match config {
+            Some(config) => project.write("kache.toml", config),
+            None => {
+                shim.env("KACHE_CONFIG", &unreadable);
+            }
+        }
+        let run = ok(bounded(&mut shim));
+        let warned = warnings(&run);
+        assert_eq!(warned.len(), 1, "{case}: {}", text(&run.stderr));
+        assert!(warned[0].ends_with("build-directory collection is off"), "{case}: {warned:?}");
+        assert_eq!(cargo_part(&run.stderr), plain, "{case}");
+        assert!(!state.exists(), "{case}: collected although the config could not be read");
+    }
 }

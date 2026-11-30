@@ -2785,10 +2785,20 @@ fn cargo_gc_retention_defaults_to_the_collector_defaults_and_bad_values_fall_bac
     assert_eq!((bad.keep.get(), bad.max_size, bad.output), (8, None, CargoGcOutput::Summary));
     assert_eq!(bad.problems.len(), 3, "{:?}", bad.problems);
     assert!(bad.problems[0].contains("keep") && bad.problems[1].contains("\"lots\"") && bad.problems[2].contains("\"loud\""), "{:?}", bad.problems);
-    let mistyped = cargo_gc_for(&[], Some("[cargo_gc]\nauto = \"yes\""), None);
-    assert!(!mistyped.auto, "an unreadable [cargo_gc] turns collection off");
-    assert_eq!(mistyped.problems.len(), 1, "{:?}", mistyped.problems);
-    assert!(!cargo_gc_for(&[], Some("[cargo_gc]\nkeep = \"few\""), None).auto);
+    for (text, env) in [
+        ("[cargo_gc]\nauto = \"yes\"", None),
+        ("[cargo_gc]\nkeep = \"few\"", None),
+        ("cargo_gc = true", None),
+        ("cargo_gc = \"off\"", Some("1")),
+        ("[cargo_gc]\nauto = \"no\"", Some("1")),
+    ] {
+        let vars: Vec<(&str, &str)> = env.map(|value| ("KACHE_CARGO_GC", value)).into_iter().collect();
+        let config = cargo_gc_for(&vars, Some(text), None);
+        assert!(!config.auto, "an unreadable cargo_gc turns collection off, even against the environment: {text:?} {env:?}");
+        assert!(config.off_because.as_deref().is_some_and(|reason| reason.ends_with("collection is off")), "{text:?}: {config:?}");
+    }
+    assert!(!cargo_gc_for(&[], Some("[cargo_gc]\nauto = true"), Some("cargo_gc = 1")).auto, "an unreadable host section turns collection off too");
+    assert_eq!(cargo_gc_for(&[], Some("[cargo_gc]\nauto = true"), None).off_because, None);
 }
 
 #[test]
@@ -2802,7 +2812,7 @@ fn cargo_gc_takes_the_chosen_file_over_the_host_key_by_key() {
 }
 
 #[test]
-fn cargo_gc_loads_without_a_usable_chosen_file_as_unset() {
+fn cargo_gc_turns_off_when_a_config_file_exists_but_cannot_be_read() {
     let root = tempfile::tempdir().unwrap();
     let host = root.path().join("host.toml");
     std::fs::write(&host, "[cargo_gc]\nauto = true\n").unwrap();
@@ -2820,11 +2830,19 @@ fn cargo_gc_loads_without_a_usable_chosen_file_as_unset() {
     std::fs::write(&chosen, "[cargo_gc]\nkeep = 4\n").unwrap();
     let both = load(&chosen);
     assert_eq!((both.auto, both.keep.get()), (true, 4));
-    std::fs::write(&chosen, "[cargo_gc\nauto = true\n").unwrap();
-    assert_eq!(load(&chosen), CargoGcConfig::default());
+    std::fs::write(&chosen, "[cargo_gc]\nauto = false\n\n[broken\n").unwrap();
+    let broken = load(&chosen);
+    assert!(!broken.auto, "a syntax error elsewhere in the file must not undo its opt-out");
+    assert!(broken.off_because.as_deref().is_some_and(|reason| reason.contains("cannot parse") && reason.contains("chosen.toml")), "{broken:?}");
+    std::fs::remove_file(&chosen).unwrap();
+    std::fs::create_dir(&chosen).unwrap();
+    let unreadable = load(&chosen);
+    assert!(!unreadable.auto && unreadable.off_because.as_deref().is_some_and(|reason| reason.contains("cannot read")), "{unreadable:?}");
+    std::fs::remove_dir(&chosen).unwrap();
     std::fs::write(&host, "not toml [").unwrap();
     std::fs::write(&chosen, "").unwrap();
-    assert_eq!(load(&chosen), CargoGcConfig::default());
+    let host_broken = load(&chosen);
+    assert!(!host_broken.auto && host_broken.off_because.as_deref().is_some_and(|reason| reason.contains("host.toml")), "{host_broken:?}");
 }
 
 #[test]
