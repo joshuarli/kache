@@ -434,3 +434,13 @@ Next: 92
 - **Recommendation:** Remove rustc temp directories from legacy `deps/` only where no rustc can be live, such as the cargo shim's collection after the build under Cargo's build-directory lock. Regression: stop a fake rustc that made `rmetaXXXXXX/` in a legacy `deps/`, run the collection that follows the build, and assert the directory is gone.
 - **Fix with:** architect
 - **Effort:** S
+
+### KACH-91 · P2 · A declared build-script input directory hashes every file in it
+
+- **Area:** Keying · build-script inputs
+- **Where:** src/build_script/inputs.rs (`hash_directory` → `FileHasher::hash`), src/cache_key.rs (`GUARD_CONTENT_MAX_BYTES`, the tree guard's cap)
+- **Problem:** The workspace tree guard now keys a file past 64 MiB by its identity instead of reading it, but a `cargo:rerun-if-changed=<dir>` declaration is still digested file by file by content, so a package whose build script declares a directory holding a disk image or another huge generated file stalls every compile of that package the way the guard did before CTRS-14.
+- **Recommendation:** Give the declared-input walk the same size cap, or a byte budget per walk, and a regression test that a declared directory holding a large sparse file is not read while a write to it still moves the digest.
+- **Fix with:** root-cause
+- **Effort:** S
+- **Evidence:** ../ctrs CTRS-14, 2026-11-30: with the guard capped, `cargo build -p ctrs-proto` takes 1.8 s and opens nothing under `guest/out`; before it read 1 TiB of `guest/out/data.img`.
