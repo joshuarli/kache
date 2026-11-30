@@ -129,11 +129,12 @@ impl Project {
 
     fn add_probe(&self) {
         self.write("ws/Cargo.toml", "[workspace]\nmembers = [\"app\", \"dep\", \"runner\", \"probe\"]\nresolver = \"2\"\n");
-        self.write("ws/probe/Cargo.toml", "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[build-dependencies]\ndep = { path = \"../dep\" }\n");
+        self.write("ws/probe/Cargo.toml", "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\ntest = false\n\n[[bin]]\nname = \"probe\"\npath = \"src/main.rs\"\ntest = false\n\n[features]\nextra = []\n\n[build-dependencies]\ndep = { path = \"../dep\" }\n");
         self.write("ws/probe/build.rs", PROBE_BUILD);
         self.write("ws/probe/src/lib.rs", PROBE_LIB);
-        self.write("ws/probe/src/main.rs", "fn main() {\n    probe::hold();\n}\n");
-        self.write("ws/probe/tests/hold.rs", "#[test]\nfn hold() {\n    probe::hold();\n}\n");
+        self.write("ws/probe/src/main.rs", "fn main() {\n    let before = probe::value();\n    probe::hold();\n    assert_eq!(probe::value(), before, \"what the build script wrote changed while this ran\");\n    println!(\"held {before}\");\n}\n");
+        self.write("ws/probe/tests/a_hold.rs", "#[test]\nfn hold() {\n    probe::hold();\n}\n");
+        self.write("ws/probe/tests/b_later.rs", "#[test]\nfn later() {\n    assert_eq!(probe::value(), \"1\");\n    assert!(std::path::Path::new(env!(\"CARGO_BIN_EXE_probe\")).is_file());\n}\n");
         common::settle_writes(&[&self.root().join("ws")]);
     }
 
@@ -150,8 +151,8 @@ impl Project {
         artifacts
     }
 
-    fn collect(&self) -> (String, usize) {
-        let run = ok(bounded(self.command(&self.kache, None).args(["--json", "cargo-gc", "collect", "--lock-timeout", "1", "--target-dir"]).arg(self.target())));
+    fn collect(&self, flags: &[&str]) -> (String, usize) {
+        let run = ok(bounded(self.command(&self.kache, None).args(["--json", "cargo-gc", "collect", "--lock-timeout", "1"]).args(flags).arg("--target-dir").arg(self.target())));
         let document: deser_value::Value = deser_json::from_slice(&run.stdout).unwrap();
         let profiles = document["profiles"].as_seq().unwrap();
         assert_eq!(profiles.len(), 1, "{document:?}");
@@ -174,9 +175,11 @@ const NEST_BUILD: &str = "fn main() {\n    let inner = std::env::var(\"NEST_INNE
 
 const PROBE_BUILD: &str = "fn main() {\n    let out = std::path::PathBuf::from(std::env::var(\"OUT_DIR\").unwrap());\n    std::fs::write(out.join(\"value\"), dep::value().to_string()).unwrap();\n    println!(\"cargo:rerun-if-changed=build.rs\");\n}\n";
 
-const PROBE_LIB: &str = "pub fn hold() {\n    let value = std::path::Path::new(env!(\"OUT_DIR\")).join(\"value\");\n    let before = std::fs::read_to_string(&value).unwrap();\n    let gate = std::env::var(\"PROBE_GATE\").unwrap();\n    std::fs::write(format!(\"{gate}.writing\"), env!(\"OUT_DIR\")).unwrap();\n    std::fs::rename(format!(\"{gate}.writing\"), format!(\"{gate}.started\")).unwrap();\n    while !std::path::Path::new(&gate).exists() {\n        std::thread::sleep(std::time::Duration::from_millis(20));\n    }\n    assert_eq!(std::fs::read_to_string(&value).ok(), Some(before.clone()), \"what the build script wrote went away while this ran\");\n    println!(\"held {before}\");\n}\n";
+const PROBE_LIB: &str = "/// ```\n/// assert_eq!(probe::value(), \"1\");\n/// ```\npub fn value() -> String {\n    std::fs::read_to_string(std::path::Path::new(env!(\"OUT_DIR\")).join(\"value\")).unwrap()\n}\n\npub fn hold() {\n    let gate = std::env::var(\"PROBE_GATE\").unwrap();\n    std::fs::write(format!(\"{gate}.writing\"), env!(\"OUT_DIR\")).unwrap();\n    std::fs::rename(format!(\"{gate}.writing\"), format!(\"{gate}.started\")).unwrap();\n    while !std::path::Path::new(&gate).exists() {\n        std::thread::sleep(std::time::Duration::from_millis(20));\n    }\n}\n";
 
-const IN_USE: &str = "a cargo test, bench or run that kache started is still running there";
+const IN_USE: &str = "a Cargo command that kache started is still running there";
+
+const LEASE_QUERY: &str = "CARGO_LOG=| NESTED=| ARGS=metadata --format-version 1 --no-deps";
 
 fn dep_manifest(version: &str) -> String {
     format!("[package]\nname = \"dep\"\nversion = \"{version}\"\nedition = \"2021\"\n")
@@ -244,6 +247,11 @@ impl Drop for Running {
 
 fn bounded(command: &mut Command) -> Output {
     Running::start(command).finish(BOUND)
+}
+
+fn after_the_lease_query(records: Vec<String>) -> Vec<String> {
+    assert_eq!(records.first().map(String::as_str), Some(LEASE_QUERY), "{records:?}");
+    records[1..].to_vec()
 }
 
 fn text(bytes: &[u8]) -> String {
@@ -315,7 +323,7 @@ fn with_auto_off_cargo_sees_its_own_environment_and_its_output_is_untouched() {
         shim.env("PATH", project.path_with(&fake));
         let through = bounded(&mut shim);
         assert_eq!((through.status.code(), &through.stdout, &through.stderr), (direct.status.code(), &direct.stdout, &direct.stderr), "{config:?} {auto:?}: {}", text(&through.stderr));
-        assert_eq!(project.fake_records(), direct_record, "{config:?} {auto:?}");
+        assert_eq!(after_the_lease_query(project.fake_records()), direct_record, "{config:?} {auto:?}");
     }
 
     project.write("kache.toml", "[cargo_gc]\nauto = false\n");
@@ -324,8 +332,13 @@ fn with_auto_off_cargo_sees_its_own_environment_and_its_output_is_untouched() {
     let plain = ok(project.real_cargo(&["build"]));
     assert_eq!(without_timing(&through.stderr), without_timing(&plain.stderr));
     assert!(!project.profile().join(".kache-gc").exists(), "auto off wrote collector state");
-    ok(project.cargo(None, &["run", "-q", "-p", "app"]));
-    assert!(!project.target().join(".kache-gc").exists(), "auto off marked the build directory in use");
+    project.write("ws/dep/Cargo.toml", &dep_manifest("0.2.0"));
+    let run = ok(project.cargo(None, &["run", "-q", "-p", "runner"]));
+    assert_eq!(text(&run.stdout), "dep units while the outer cargo ran: 2\nin use: true\n", "{}", text(&run.stderr));
+    assert_eq!(project.units(&project.target(), "dep").len(), 2, "auto off removed a unit");
+    assert!(!project.profile().join(".kache-gc").exists(), "auto off wrote collector state");
+    let leases: Vec<String> = fs::read_dir(project.target().join(".kache-gc")).unwrap().flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(leases, ["in-use"]);
 }
 
 #[test]
@@ -471,7 +484,7 @@ fn with_auto_on_commands_that_build_nothing_pass_through_untouched() {
     let observed = bounded(&mut observed);
     assert_eq!(observed.status.code(), Some(7));
     assert!(!text(&observed.stderr).contains("fingerprint at:"), "{}", text(&observed.stderr));
-    let record = project.fake_records();
+    let record = after_the_lease_query(project.fake_records());
     assert!(record.len() == 1 && record[0].starts_with("CARGO_LOG=set|cargo::") && record[0].contains("NESTED=set|"), "{record:?}");
     for (args, observed) in [(&["cargo", "--", "build", "--offline"][..], true), (&["cargo", "--", "metadata"], false)] {
         let mut proxy = project.command(&project.kache, Some(true));
@@ -479,7 +492,7 @@ fn with_auto_on_commands_that_build_nothing_pass_through_untouched() {
         let run = bounded(&mut proxy);
         assert_eq!(run.status.code(), Some(7), "{args:?}");
         assert_eq!(text(&run.stderr).contains("fingerprint at:"), !observed, "{args:?}: {}", text(&run.stderr));
-        let record = project.fake_records();
+        let record = if observed { after_the_lease_query(project.fake_records()) } else { project.fake_records() };
         assert_eq!(record.len(), 1, "{args:?}");
         assert_eq!(record[0].starts_with("CARGO_LOG=set|"), observed, "{args:?}: {record:?}");
     }
@@ -556,22 +569,22 @@ impl Gate {
 #[derive(Debug, Clone, Copy)]
 enum Holder {
     TestThroughTheShim,
-    RunThroughKacheCargo,
+    RunThroughKacheCargoWithAutoOff,
     TestThroughCargoGcRun,
 }
 
 impl Holder {
     fn start(self, project: &Project, gate: &Gate) -> Running {
         let mut command = match self {
-            Holder::TestThroughTheShim => project.shim(Some(true), &["test", "--offline", "-p", "probe", "--test", "hold"]),
-            Holder::RunThroughKacheCargo => {
-                let mut command = project.command(&project.kache, Some(true));
+            Holder::TestThroughTheShim => project.shim(Some(true), &["test", "--offline", "-p", "probe", "--test", "a_hold"]),
+            Holder::RunThroughKacheCargoWithAutoOff => {
+                let mut command = project.command(&project.kache, Some(false));
                 command.args(["cargo", "--", "run", "--offline", "-q", "-p", "probe"]);
                 command
             }
             Holder::TestThroughCargoGcRun => {
                 let mut command = project.command(&project.kache, Some(false));
-                command.args(["cargo-gc", "run", "--", "test", "--offline", "-p", "probe", "--test", "hold"]).env("CARGO", env!("CARGO"));
+                command.args(["cargo-gc", "run", "--", "test", "--offline", "-p", "probe", "--test", "a_hold"]).env("CARGO", env!("CARGO"));
                 command
             }
         };
@@ -606,30 +619,73 @@ fn nothing_due_is_removed_while_a_command_uses_the_build_directory(holder: Holde
     let stderr = text(&second.stderr);
     assert!(stderr.contains("Compiling dep v0.2.0"), "{stderr}");
     assert!(skipped_in_use(&second.stderr) && !stderr.contains("Collected") && !stderr.contains("Removed"), "{holder:?}: {stderr}");
-    let (outcome, planned) = project.collect();
+    let (outcome, planned) = project.collect(&[]);
     kept("kache cargo-gc collect");
     assert_eq!(outcome, "skipped_in_use", "{holder:?}");
     assert!(planned > 0, "{holder:?}: nothing was due, so nothing was tested");
 
     gate.open();
     let held = ok(holding.finish(BOUND));
-    if let Holder::RunThroughKacheCargo = holder {
+    if let Holder::RunThroughKacheCargoWithAutoOff = holder {
         assert_eq!(text(&held.stdout), "held 1\n");
     }
-    let (outcome, removed) = project.collect();
+    let (outcome, removed) = project.collect(&[]);
     assert_eq!(outcome, "removed", "{holder:?}");
     assert!(removed > 0 && !out_dir.exists(), "{holder:?}: {removed} removed, {out_dir:?} left");
     assert!(!project.artifacts().is_superset(&before));
 }
 
 #[test]
-fn nothing_is_removed_from_a_build_directory_while_a_cargo_test_through_the_shim_runs_there() {
-    nothing_due_is_removed_while_a_command_uses_the_build_directory(Holder::TestThroughTheShim);
+fn nothing_is_removed_from_a_build_directory_while_a_program_under_kache_cargo_run_with_auto_off_runs_there() {
+    nothing_due_is_removed_while_a_command_uses_the_build_directory(Holder::RunThroughKacheCargoWithAutoOff);
+}
+
+fn executables(messages: &[u8]) -> std::collections::BTreeMap<String, PathBuf> {
+    text(messages)
+        .lines()
+        .filter_map(|line| deser_json::from_str::<deser_value::Value>(line).ok())
+        .filter_map(|message| Some((message["target"]["name"].as_str()?.to_owned(), PathBuf::from(message["executable"].as_str()?))))
+        .collect()
 }
 
 #[test]
-fn nothing_is_removed_from_a_build_directory_while_a_program_under_kache_cargo_run_runs_there() {
-    nothing_due_is_removed_while_a_command_uses_the_build_directory(Holder::RunThroughKacheCargo);
+fn a_cargo_test_through_the_shim_runs_every_harness_while_other_processes_try_to_collect_its_profile() {
+    let project = Project::new();
+    project.write("kache.toml", "[cargo_gc]\nkeep = 1\noutput = \"verbose\"\n");
+    project.add_probe();
+    let built = ok(project.cargo(Some(true), &["test", "-p", "probe", "--no-run", "--message-format", "json"]));
+    let harnesses = executables(&built.stdout);
+    assert!(harnesses.contains_key("a_hold"), "{harnesses:?}");
+    let later = harnesses.get("b_later").cloned().unwrap_or_else(|| panic!("{harnesses:?}"));
+    let barrier = Gate::new(&project, "barrier");
+    let mut testing = project.shim(Some(true), &["test", "--offline", "-p", "probe"]);
+    testing.env("PROBE_GATE", &barrier.0);
+    let mut testing = Running::start(&mut testing);
+    let out_dir = barrier.wait_until_held(&mut testing);
+    let before = project.artifacts();
+    let still_there = |after: &str| {
+        assert!(later.is_file(), "{after} removed {later:?}, the harness that runs next");
+        assert!(out_dir.join("value").is_file(), "{after} removed {out_dir:?}, which the harnesses read");
+        let now = project.artifacts();
+        assert!(now.is_superset(&before), "{after} removed {:?}", before.difference(&now).collect::<Vec<_>>());
+    };
+
+    let other = ok(project.cargo(Some(true), &["build", "-p", "probe", "--features", "extra"]));
+    still_there("a build of another configuration through the shim");
+    assert!(text(&other.stderr).contains("Compiling probe") && skipped_in_use(&other.stderr), "{}", text(&other.stderr));
+    let (outcome, planned) = project.collect(&["--keep", "1"]);
+    still_there("kache cargo-gc collect --keep 1");
+    assert_eq!(outcome, "skipped_in_use");
+    assert!(planned > 0, "nothing was due, so nothing was tested");
+
+    barrier.open();
+    let tested = ok(testing.finish(BOUND));
+    let (stdout, stderr) = (text(&tested.stdout), text(&tested.stderr));
+    let ran: Vec<usize> = ["Running tests/a_hold.rs", "Running tests/b_later.rs", "Doc-tests probe"].iter().map(|harness| stderr.find(harness).unwrap_or_else(|| panic!("{harness:?} did not run: {stderr}"))).collect();
+    assert!(ran.is_sorted(), "the blocking harness did not run first: {stderr}");
+    for passed in ["test hold ... ok", "test later ... ok", "- value (line 1) ... ok"] {
+        assert!(stdout.contains(passed), "{passed:?}: {stdout}");
+    }
 }
 
 #[test]

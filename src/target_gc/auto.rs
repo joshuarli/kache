@@ -11,13 +11,19 @@ use crate::target_gc::cargo_run;
 use crate::target_gc::cargo_run::{Nested, Started};
 use crate::target_gc::collect::{Mode, Settings};
 use crate::target_gc::command;
+use crate::target_gc::command::Lease;
 use crate::target_gc::printer::{Printer, Verbosity};
 use crate::target_gc::signals;
 use crate::target_gc::store::Retention;
 
 pub(crate) const LOCK_TIMEOUT: Duration = Duration::from_secs(1);
 
-pub(crate) fn run_or_hand_back(mut cargo: Command, args: &[OsString]) -> anyhow::Result<Command> {
+pub(crate) struct HandBack {
+    pub cargo: Command,
+    pub lease: Lease,
+}
+
+pub(crate) fn run_or_hand_back(mut cargo: Command, args: &[OsString]) -> anyhow::Result<HandBack> {
     if let Some(nested) = Nested::from_env() {
         if !nested.reaches_outer()
             && let Some(original) = Nested::cargo_log_without_ours(std::env::var_os("CARGO_LOG").as_deref())
@@ -27,23 +33,22 @@ pub(crate) fn run_or_hand_back(mut cargo: Command, args: &[OsString]) -> anyhow:
                 None => cargo.env_remove("CARGO_LOG"),
             };
         }
-        return Ok(cargo);
+        return Ok(HandBack { cargo, lease: Lease::None });
     }
     if !command::builds_units(args) {
-        return Ok(cargo);
-    }
-    let config = CargoGcConfig::load_for(&crate::invocation::InvocationEnv::capture());
-    if !config.auto {
-        return Ok(cargo);
+        return Ok(HandBack { cargo, lease: Lease::None });
     }
     let program = cargo.get_program().to_owned();
-    let protection = command::protect(&program, args, LOCK_TIMEOUT);
+    let lease = command::lease(&program, args, LOCK_TIMEOUT);
+    let config = CargoGcConfig::load_for(&crate::invocation::InvocationEnv::capture());
+    if !config.auto {
+        return Ok(HandBack { cargo, lease });
+    }
     let run = match cargo_run::run_command(cargo, std::env::var_os("CARGO_LOG")).with_context(|| format!("running Cargo program {:?}", program.to_string_lossy()))? {
         Started::Ran(run) => run,
-        Started::Unobserved(cargo, _) if !protection.holds() => return Ok(cargo),
-        Started::Unobserved(mut cargo, _) => exit_like(cargo.spawn().with_context(|| format!("running Cargo program {:?}", program.to_string_lossy()))?.wait().context("waiting for Cargo")?),
+        Started::Unobserved(cargo, _) => return Ok(HandBack { cargo, lease }),
     };
-    let problem = protection.release();
+    let problem = lease.release();
     let mut collected = command::collect_ran(&run, args, settings(&config), &program);
     if let (Some(collected), Some(problem)) = (collected.as_mut(), problem) {
         collected.warnings.push(problem);

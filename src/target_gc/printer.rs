@@ -80,7 +80,7 @@ impl Printer {
             Outcome::NothingDue => {}
             Outcome::Adopting => self.status("Adopted", &format!("{} artifacts in {profile}; nothing is removed until a build through `kache cargo-gc run` starts a generation", report.adopted)),
             Outcome::CargoBusy => self.status("Skipped", &format!("collecting {what} in {profile}: Cargo held its build-directory lock for {}s", self.lock_timeout.as_secs_f64())),
-            Outcome::InUse => self.status("Skipped", &format!("collecting {what} in {profile}: a cargo test, bench or run that kache started is still running there")),
+            Outcome::InUse => self.status("Skipped", &format!("collecting {what} in {profile}: a Cargo command that kache started is still running there")),
             Outcome::CollectorBusy => self.status("Skipped", &format!("{profile}: another kache collection held it for {}s", self.lock_timeout.as_secs_f64())),
             Outcome::NoCargoLock => self.status("Skipped", &format!("collecting {what} in {profile}: it has no Cargo lock file to hold")),
             Outcome::Planned => self.status("Would collect", &format!("{what} in {profile} (keeping {kept}, generation {generation})")),

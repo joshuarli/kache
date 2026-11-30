@@ -22,7 +22,8 @@ pub(crate) fn run_shim(cargo_args: Vec<OsString>) -> Result<()> {
 
 fn run_cargo(command: Command, cargo_args: &[OsString]) -> Result<()> {
     use std::os::unix::process::ExitStatusExt as _;
-    let mut command = crate::target_gc::auto::run_or_hand_back(command, cargo_args)?;
+    let crate::target_gc::auto::HandBack { cargo: mut command, lease: _lease } =
+        crate::target_gc::auto::run_or_hand_back(command, cargo_args)?;
     let mut child = command.spawn().with_context(|| {
         format!(
             "running Cargo program {:?}",
