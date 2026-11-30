@@ -297,6 +297,13 @@ def unit_of_event(target: Path, event: dict) -> str | None:
     return None
 
 
+def diagnostic_identity(message: dict, tree: Path) -> str:
+    diagnostic = message["message"]
+    rendered = (diagnostic.get("rendered") or diagnostic["message"]).replace(str(tree.resolve()), "{checkout}")
+    package = message["package_id"].replace(tree.resolve().as_uri(), "{checkout}")
+    return json.dumps([package, message["target"]["name"], diagnostic["level"], rendered], separators=(",", ":"))
+
+
 def artifact_identity(message: dict, tree: Path) -> str:
     package = message["package_id"].replace(tree.resolve().as_uri(), "{checkout}")
     target = message["target"]
@@ -356,6 +363,7 @@ class Invocation:
         self.argv = [str(arg) for arg in argv]
         self.cwd, self.env, self.log = cwd, env, log_path
         self.artifacts: list[dict] = []
+        self.diagnostics: list[dict] = []
         self.other_lines: list[str] = []
         self.finished_at: float | None = None
         self.first_build_at: float | None = None
@@ -390,6 +398,8 @@ class Invocation:
                 self.artifacts.append(message)
                 if not message["fresh"] and self.first_build_at is None:
                     self.first_build_at = time.monotonic()
+            elif message.get("reason") == "compiler-message":
+                self.diagnostics.append(message)
             elif message.get("reason") == "build-finished":
                 self.finished_at = time.monotonic()
 
@@ -459,6 +469,8 @@ def summarize_invocation(run: Invocation, arm: str) -> dict:
         "artifacts": len(run.artifacts),
         "built": run.built(),
         "kache": dict(collections.Counter(event["result"] for event in compiles)),
+        "compiler_runs": sum(event.get("compiler_runs") or 0 for event in compiles),
+        "diagnostics": len(run.diagnostics),
         "kache_warnings": run.kache_warnings[:5],
         "units": run.units,
         "log": str(run.log),
@@ -493,7 +505,10 @@ class Ledger:
         return found
 
     def record(self, arm: "Arm", run: "Invocation", step: int, label: str) -> None:
-        for unit, event in self.units_of(arm.target, run.events).items():
+        self.record_events(arm, run.events, step, label)
+
+    def record_events(self, arm: "Arm", events: list[dict], step: int, label: str) -> None:
+        for unit, event in self.units_of(arm.target, events).items():
             self.history.setdefault(unit, []).append({"step": step, "arm": arm.name, "command": label, "result": event["result"], "reason": event_reason(event)})
 
 
@@ -537,10 +552,13 @@ def compare(runs: dict[str, Invocation], arms: dict[str, Arm], ledger: Ledger) -
         })
     plain_only = sorted(built["plain"] - built["gc"])
     same_graph = everything["plain"] == everything["gc"]
+    diagnostics = {name: collections.Counter(diagnostic_identity(message, arms[name].tree) for message in runs[name].diagnostics) for name in ARMS}
+    same_diagnostics = diagnostics["plain"] == diagnostics["gc"]
     ok = (
         runs["plain"].exit == 0
         and runs["gc"].exit == 0
         and same_graph
+        and same_diagnostics
         and not plain_only
         and all(item["removed_by_gc"] and item["explanation"] for item in extra)
         and not runs["plain"].units["removed"]
@@ -548,6 +566,11 @@ def compare(runs: dict[str, Invocation], arms: dict[str, Arm], ledger: Ledger) -
     return {
         "ok": ok,
         "same_graph": same_graph,
+        "same_diagnostics": same_diagnostics,
+        "diagnostics_difference": {
+            "plain_only": sorted((diagnostics["plain"] - diagnostics["gc"]).elements())[:10],
+            "gc_only": sorted((diagnostics["gc"] - diagnostics["plain"]).elements())[:10],
+        },
         "graph_difference": {
             "plain_only": sorted((everything["plain"] - everything["gc"]).elements())[:20],
             "gc_only": sorted((everything["gc"] - everything["plain"]).elements())[:20],
@@ -596,9 +619,12 @@ def provenance(kache: Path, env: dict[str, str], tree: Path, kache_rev: str, spa
 
 
 class Workspace:
-    def __init__(self, args: argparse.Namespace, config: dict):
+    def __init__(self, args: argparse.Namespace, config: dict, resume: bool = False):
         self.work = Path(args.work).resolve()
-        if self.work.exists() and any(self.work.iterdir()):
+        self.results = Path(args.results).resolve()
+        if resume and not (self.results.is_file() and (self.work / "store").is_dir()):
+            raise Failure(f"--resume needs the results file {self.results} and the work directory {self.work} of an interrupted run")
+        if not resume and self.work.exists() and any(self.work.iterdir()):
             raise Failure(f"{self.work} is not empty; a run starts from empty target directories and an empty store")
         self.work.mkdir(parents=True, exist_ok=True)
         self.cargo_configs = inherited_cargo_configs(self.work)
@@ -614,7 +640,6 @@ class Workspace:
         self.kache_config.write_text("")
         self.store = self.work / "store"
         self.logs = Path(args.logs).resolve() if args.logs else self.work / "logs"
-        self.results = Path(args.results).resolve()
         self.min_free = config["min_free_gib"] * 2**30
 
     def env(self, config: dict, layout: str) -> dict[str, str]:
@@ -634,19 +659,27 @@ def fetch_all(commits: list[str], tree: Path, env: dict[str, str]) -> None:
         log(f"fetched {commit[:10]}")
 
 
-def replay(args: argparse.Namespace, config: dict) -> int:
-    run_config = config["runs"][args.run]
-    space = Workspace(args, config)
-    commits = first_parent_commits(space.source, config["head"], config["commits"])
-    plan = plan_steps(commits, run_config)
-    env = space.env(config, run_config["layout"])
-    arms = {}
-    for name in ARMS:
-        tree = space.work / f"checkout-{name}"
-        clone_checkout(space.source, tree, plan[0]["commit"])
-        arms[name] = Arm(name, tree, space.work / f"target-{name}", env, space.kache, space.logs)
-    fetch_all(sorted({step["commit"] for step in plan}), arms["plain"].tree, env)
-    results = {
+def resume_state(results: dict, plan: list[dict], arms: dict[str, Arm], events: EventLog, ledger: Ledger) -> int:
+    planned = [{key: step[key] for key in ("step", "kind", "index", "commit", "tests")} for step in plan]
+    if results["plan"] != planned:
+        raise Failure("the results file was written for another plan; start a new run")
+    everything = events.since({"identity": (None, 0), "segments": [], "since": datetime.datetime.min.replace(tzinfo=datetime.UTC)})
+    for arm in arms.values():
+        ledger.learn(arm.target, everything)
+    for arm in arms.values():
+        ledger.record_events(arm, everything, 0, "before resume")
+    seen = set(ledger.units_of(arms["gc"].target, everything))
+    for record in results["steps"]:
+        for command in record["commands"]:
+            seen |= set(command["gc"]["units"]["removed"])
+    arms["gc"].removed = seen - disk_units(arms["gc"].target)
+    results["resumed"] = [*results.get("resumed", []), {"at_step": len(results["steps"]) + 1, "time": now(), "previous_stop": results["stopped"]}]
+    results["stopped"] = None
+    return len(results["steps"])
+
+
+def new_results(args: argparse.Namespace, config: dict, run_config: dict, plan: list[dict], env: dict[str, str], arms: dict[str, Arm], space: Workspace) -> dict:
+    return {
         "schema": SCHEMA,
         "label": args.label,
         "run": args.run,
@@ -659,11 +692,49 @@ def replay(args: argparse.Namespace, config: dict) -> int:
         "stopped": None,
         "finished": None,
     }
+
+
+def resync(config: dict, step: dict, arms: dict[str, Arm], events: EventLog, ledger: Ledger) -> list[dict]:
+    for arm in arms.values():
+        checkout(arm.tree, step["commit"])
+    passes = []
+    for position, cargo_args in enumerate(config["commands"]):
+        label = f"{step['step']:03d}-resync-{position}"
+        runs = {name: arms[name].invoke(cargo_args, label, events) for name in ARMS}
+        for name in ARMS:
+            ledger.record(arms[name], runs[name], step["step"], label)
+        passes.append({"args": cargo_args, **{name: summarize_invocation(runs[name], name) for name in ARMS}})
+    return passes
+
+
+def replay(args: argparse.Namespace, config: dict) -> int:
+    run_config = config["runs"][args.run]
+    space = Workspace(args, config, resume=args.resume)
+    commits = first_parent_commits(space.source, config["head"], config["commits"])
+    plan = plan_steps(commits, run_config)
+    env = space.env(config, run_config["layout"])
+    arms = {}
+    for name in ARMS:
+        tree = space.work / f"checkout-{name}"
+        if not args.resume:
+            clone_checkout(space.source, tree, plan[0]["commit"])
+        arms[name] = Arm(name, tree, space.work / f"target-{name}", env, space.kache, space.logs)
+    if not args.resume:
+        fetch_all(sorted({step["commit"] for step in plan}), arms["plain"].tree, env)
     events = EventLog(space.store)
     ledger = Ledger()
-    previous = None
+    if args.resume:
+        results = json.loads(space.results.read_text())
+        done = resume_state(results, plan, arms, events, ledger)
+        previous = results["steps"][-1]["commit"] if results["steps"] else None
+        log(f"resuming at step {done + 1} of {len(plan)}")
+        if done < len(plan):
+            results["resumed"][-1]["resync"] = resync(config, plan[done], arms, events, ledger)
+    else:
+        results = new_results(args, config, run_config, plan, env, arms, space)
+        done, previous = 0, None
     try:
-        for step in plan:
+        for step in plan[done:]:
             space.require_space()
             for arm in arms.values():
                 checkout(arm.tree, step["commit"])
@@ -917,38 +988,82 @@ def concurrent_verify(config: dict, trees: dict[str, Arm], events: EventLog, sin
     return {"trees": checks, "tests": suites, "ok": trees_ok and all(suite["ok"] for suite in suites)}
 
 
+SIZE = re.compile(r"([0-9.]+)(B|KiB|MiB|GiB|TiB)")
+SIZE_UNITS = {"B": 1, "KiB": 2**10, "MiB": 2**20, "GiB": 2**30, "TiB": 2**40}
+
+
+def collected_bytes(outcome: str) -> int:
+    if not outcome.startswith("Collected "):
+        return 0
+    return int(sum(float(number) * SIZE_UNITS[unit] for number, unit in SIZE.findall(outcome)))
+
+
+def variant_figures(results: dict) -> list[tuple[str, str, str]]:
+    steps = results["steps"]
+    commands = [command for step in steps for command in step["commands"]]
+    both = [step for step in steps if step["arms"]["plain"]["report"] and step["arms"]["gc"]["report"]]
+    last = both[-1]
+    final = steps[-1]
+
+    def private(step: dict, name: str) -> int:
+        return step["arms"][name]["report"]["total"]["private"]
+
+    def total(step: dict) -> int:
+        return step["store_bytes"] + sum(step["arms"][name]["target_bytes"] for name in ARMS)
+
+    def kache(name: str, *results_: str) -> int:
+        return sum(command[name]["kache"].get(result, 0) for command in commands for result in results_)
+
+    def seconds(step: dict, name: str) -> float:
+        return sum(command[name]["seconds"] for command in step["commands"])
+
+    returns = [step for step in steps if step["kind"] == "return"]
+    extra = [item for command in commands for item in command["check"]["built_gc_only"]]
+    test_extra = [item for step in steps if step["tests"] for suite in step["tests"]["suites"] for item in suite["crate_check"]["built_gc_only"]]
+    suites = [suite for step in steps if step["tests"] for suite in step["tests"]["suites"]]
+    diagnosed = [command["check"]["same_diagnostics"] for command in commands if "same_diagnostics" in command["check"]]
+    wall = {name: sum(command[name]["seconds"] for command in commands) for name in ARMS}
+    collect = sum(command["gc"]["collect_seconds"] or 0 for command in commands)
+    rows = [
+        (f"(a) private bytes in the target, step {last['step']} (last step reported in both arms)", gib(private(last, "plain")), gib(private(last, "gc"))),
+        (f"(a) private bytes in the target, step {final['step']}", gib(private(final, "plain")) if final["arms"]["plain"]["report"] else "not reported", gib(private(final, "gc"))),
+        ("(b) private bytes among the eviction candidates the policy selected", "", "not measured"),
+        ("(c) allocated bytes removed, the collector's accounting, summed", "", gib(sum(collected_bytes(outcome) for command in commands for outcome in command["gc"]["gc_outcomes"]))),
+        ("(d) observed filesystem free-space increase", "", "not measured"),
+        (f"(e) kache store plus both targets, du of each, step {final['step']} / peak", f"{gib(total(final))} / {gib(max(total(step) for step in steps))}", ""),
+        (f"(e) kache store plus private bytes of both targets, step {last['step']}", gib(last["store_bytes"] + private(last, "plain") + private(last, "gc")), ""),
+        (f"target allocated bytes (du), step {final['step']} / peak", f"{gib(final['arms']['plain']['target_bytes'])} / {gib(max(step['arms']['plain']['target_bytes'] for step in steps))}", f"{gib(final['arms']['gc']['target_bytes'])} / {gib(max(step['arms']['gc']['target_bytes'] for step in steps))}"),
+        ("(f) cumulative wall time, minutes", f"{wall['plain'] / 60:.1f}", f"{wall['gc'] / 60:.1f}"),
+        ("(f) branch-return latency, seconds (build + test --no-run)", ", ".join(f"{seconds(step, 'plain'):.0f}" for step in returns), ", ".join(f"{seconds(step, 'gc'):.0f}" for step in returns)),
+        ("collection inside the gc arm's wall time, seconds", "", f"{collect:.0f}"),
+        ("Cargo-scheduled units", str(sum(command["plain"]["built"] for command in commands)), str(sum(command["gc"]["built"] for command in commands))),
+        ("kache hits", str(kache("plain", "local_hit")), str(kache("gc", "local_hit"))),
+        ("kache misses, with duplicates", str(kache("plain", "miss", "dup")), str(kache("gc", "miss", "dup"))),
+        ("kache passthroughs", str(kache("plain", "passthrough")), str(kache("gc", "passthrough"))),
+        ("rustc runs (misses, duplicates and passthroughs)", str(kache("plain", "miss", "dup", "passthrough")), str(kache("gc", "miss", "dup", "passthrough"))),
+        ("units only the gc arm scheduled, replay commands: removed by collection / kache hits", "", f"{sum(1 for item in extra if item['removed_by_gc'])} of {len(extra)} / {sum(1 for item in extra if item['kache'] == 'local_hit')}"),
+        ("units only the gc arm scheduled, test runs: removed by collection / kache hits", "", f"{sum(1 for item in test_extra if item['removed_by_gc'])} of {len(test_extra)} / {sum(1 for item in test_extra if item['kache'] == 'local_hit')}"),
+        ("test suites with identical results", f"{sum(1 for suite in suites if not suite['differing'] and suite['exit']['plain'] == suite['exit']['gc'])} of {len(suites)}", ""),
+        ("commands with identical diagnostics", f"{sum(diagnosed)} of {len(diagnosed)} recorded" if diagnosed else "not recorded", ""),
+        ("steps failing the harness's checks", ", ".join(str(step["step"]) for step in steps if not step["ok"]) or "none", ""),
+    ]
+    return rows
+
+
 def summary(args: argparse.Namespace) -> int:
-    print(
-        "| Run | FS | Layout | Steps | Final plain GiB | Final gc GiB | Peak plain GiB | Peak gc GiB | Reclaimed (final) | "
-        "Saved shared / private GiB | Wall plain min | Wall gc min | gc collect min | gc-only rebuilds (hits) | Crate sets | Test checkpoints |"
-    )
-    print("|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|--:|")
     concurrent_runs = []
     for path in args.results:
         results = json.loads(Path(path).read_text())
         if results["run"] == "concurrent":
             concurrent_runs.append(results)
             continue
-        steps = results["steps"]
-        if not steps:
+        if not results["steps"]:
             continue
-        final = steps[-1]["arms"]
-        peak = {name: max(step["arms"][name]["target_bytes"] for step in steps) for name in ARMS}
-        wall = {name: sum(command[name]["seconds"] for step in steps for command in step["commands"]) for name in ARMS}
-        collect = sum(command["gc"]["collect_seconds"] or 0 for step in steps for command in step["commands"])
-        extra = [item for step in steps for command in step["commands"] for item in command["check"]["built_gc_only"]]
-        hits = sum(1 for item in extra if item["kache"] == "local_hit")
-        failed = [step["step"] for step in steps if not step["ok"]]
-        tests = [step["tests"]["ok"] for step in steps if step["tests"]]
-        reclaimed = 1 - final["gc"]["target_bytes"] / final["plain"]["target_bytes"]
-        saved = {kind: final["plain"]["report"]["total"][kind] - final["gc"]["report"]["total"][kind] for kind in ("shared", "private")}
-        print(
-            f"| {results['label']} | {results['provenance']['filesystem']} | {results['layout']} | {len(steps)} | "
-            f"{gib(final['plain']['target_bytes'])} | {gib(final['gc']['target_bytes'])} | {gib(peak['plain'])} | {gib(peak['gc'])} | "
-            f"{reclaimed * 100:.1f}% | {gib(saved['shared'])} / {gib(saved['private'])} | "
-            f"{wall['plain'] / 60:.1f} | {wall['gc'] / 60:.1f} | {collect / 60:.2f} | {len(extra)} ({hits}) | "
-            f"{'identical' if not failed else 'FAILED at ' + ','.join(map(str, failed))} | {sum(tests)}/{len(tests)} |"
-        )
+        print(f"\n{results['label']}: {results['provenance']['filesystem']}, {results['layout']} layout, {len(results['steps'])} of {len(results['plan'])} steps\n")
+        print("| Figure | plain | gc |")
+        print("|---|--:|--:|")
+        for figure, plain, gc in variant_figures(results):
+            print(f"| {figure} | {plain} | {gc} |")
     for results in concurrent_runs:
         print(f"\n{results['label']} ({results['provenance']['filesystem']}): {'ok' if results['ok'] else 'FAILED'}\n")
         print("| Phase | Tree one exit, s | Tree two exit, s | Collect of tree one from tree two: lock timeout, outcome, s |")
@@ -969,11 +1084,78 @@ def summary(args: argparse.Namespace) -> int:
     return 0
 
 
+def unit_outputs(target: Path, unit: str) -> dict[str, Path]:
+    unit_dir = target / unit
+    if "/.fingerprint/" in f"/{unit}":
+        profile = target / unit.split("/", 1)[0]
+        _, unit_hash = unit.rsplit("-", 1)
+        candidates = [path for path in (profile / "deps").glob(f"*-{unit_hash}*") if path.is_file()]
+        return {path.name: path for path in candidates if path.suffix != ".d"}
+    out = unit_dir / "out"
+    if not out.is_dir():
+        return {}
+    return {str(path.relative_to(out)): path for path in out.rglob("*") if path.is_file() and not path.is_symlink() and path.suffix != ".d"}
+
+
+def digest(path: Path) -> str:
+    sha = hashlib.sha256()
+    with open(path, "rb") as file:
+        for block in iter(lambda: file.read(1 << 20), b""):
+            sha.update(block)
+    return sha.hexdigest()
+
+
+def embeds(path: Path, needle: bytes) -> bool:
+    with open(path, "rb") as file:
+        return needle in file.read()
+
+
+def path_packages(tree: Path) -> set[str]:
+    names = set()
+    for manifest in tree.rglob("Cargo.toml"):
+        if ".git" in manifest.parts:
+            continue
+        with open(manifest, "rb") as file:
+            package = tomllib.load(file).get("package")
+        if package and isinstance(package.get("name"), str):
+            names.add(package["name"])
+    return names
+
+
+def outputs(args: argparse.Namespace) -> int:
+    work = Path(args.work).resolve()
+    targets = {name: work / f"target-{name}" for name in ARMS}
+    needles = {name: (f"/checkout-{name}/".encode(), f"/target-{name}/".encode()) for name in ARMS}
+    workspace = path_packages(work / "checkout-plain")
+    common = sorted(disk_units(targets["plain"]) & disk_units(targets["gc"]))
+    report: dict = {"units": len(common), "units_with_other_files": [], "files": 0, "identical": 0, "differing": collections.Counter(), "differing_unexplained": []}
+    for unit in common:
+        files = {name: unit_outputs(targets[name], unit) for name in ARMS}
+        if set(files["plain"]) != set(files["gc"]):
+            report["units_with_other_files"].append({"unit": unit, "plain_only": sorted(set(files["plain"]) - set(files["gc"])), "gc_only": sorted(set(files["gc"]) - set(files["plain"]))})
+        package = unit.split("/")[2] if "/build/" in unit else unit.rsplit("/", 1)[-1].rsplit("-", 1)[0]
+        for name in sorted(set(files["plain"]) & set(files["gc"])):
+            report["files"] += 1
+            if digest(files["plain"][name]) == digest(files["gc"][name]):
+                report["identical"] += 1
+            elif all(any(embeds(files[arm][name], needle) for needle in needles[arm]) for arm in ARMS):
+                report["differing"]["embeds its own arm's path"] += 1
+            elif package in workspace:
+                report["differing"]["workspace package, compiled in each arm"] += 1
+            else:
+                report["differing"]["unexplained"] += 1
+                report["differing_unexplained"].append(f"{unit}/{name}")
+    report["differing"] = dict(report["differing"])
+    save(Path(args.results).resolve(), report)
+    print(json.dumps({key: value if not isinstance(value, list) else len(value) for key, value in report.items()}))
+    return 0 if not report["units_with_other_files"] and not report["differing_unexplained"] else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="replay.py",
         description="Replay a project's history through plain kache and through `kache cargo-gc run`, and compare disk use, wall time, compiled crates and test results.",
-        epilog="Ctrl-C or SIGTERM stops after the current Cargo command, writes the results so far, stops the kache daemon and exits by the signal. A run does not resume: start again with an empty --work.",
+        epilog="Ctrl-C or SIGTERM stops after the current Cargo command, writes the results so far, stops the kache daemon and exits by the signal. `replay --resume` continues after the last recorded step.",
     )
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     helps = {
@@ -993,6 +1175,10 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument("--kache-rev", default="", help="kache commit the binary was built from, recorded in the results")
         if name == "replay":
             sub.add_argument("--run", default="main", help="entry of the config's runs, main or legacy [default: main]")
+            sub.add_argument("--resume", action="store_true", help="continue the interrupted run whose --work and --results these are, after its last recorded step")
+    compared = commands.add_parser("outputs", help="compare the output files of units present in both arms' target directories", description="compare the output files of units present in both arms' target directories: the same file names, and the same bytes unless both files embed their own checkout's path")
+    compared.add_argument("--work", required=True, help="work directory of a finished replay")
+    compared.add_argument("--results", required=True, help="JSON file for the comparison")
     report = commands.add_parser("summary", help="print a markdown table of finished replay results", description="print a markdown table of finished replay results")
     report.add_argument("results", nargs="+", help="results files written by replay")
     return parser
@@ -1002,6 +1188,8 @@ def main() -> int:
     args = build_parser().parse_args()
     if args.command == "summary":
         return summary(args)
+    if args.command == "outputs":
+        return outputs(args)
     signal.signal(signal.SIGTERM, stop_on)
     signal.signal(signal.SIGINT, stop_on)
     try:
