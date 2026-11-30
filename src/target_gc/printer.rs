@@ -6,7 +6,7 @@ use std::io::{IsTerminal, Write};
 use std::path::Path;
 use std::time::Duration;
 
-use crate::target_gc::collect::{LastUsed, Outcome, Removal, Report, Why};
+use crate::target_gc::collect::{LastUsed, Outcome, Report, Why};
 use crate::target_gc::command::Collected;
 use crate::target_gc::layout::ArtifactId;
 
@@ -14,6 +14,7 @@ use crate::target_gc::layout::ArtifactId;
 pub(crate) enum Verbosity {
     Quiet,
     Summary,
+    Verbose,
 }
 
 pub(crate) struct Printer {
@@ -42,40 +43,53 @@ impl Printer {
         }
     }
 
+    pub(crate) fn briefly(&self, collected: &Collected, problems: &[String]) {
+        let (removed, warning) = brief(collected, problems);
+        if let Some(removed) = removed {
+            self.status("Collected", &removed);
+        }
+        if let Some(warning) = warning {
+            self.warn(&warning);
+        }
+    }
+
     fn report(&self, report: &Report) {
         let profile = display(&report.profile);
         for warning in &report.warnings {
             self.warn(&format!("{profile}: {warning}"));
         }
-        let (states, cargo): (Vec<_>, Vec<_>) = report.removals.iter().partition(|removal| matches!(removal.artifact, ArtifactId::KacheAuto(_)));
-        let (units, caches): (Vec<&&Removal>, Vec<&&Removal>) = cargo.iter().partition(|removal| matches!(removal.artifact, ArtifactId::Unit(_)));
-        let objects: usize = report.superseded.iter().map(|set| set.files.len()).sum();
-        let bytes: u64 = cargo.iter().map(|removal| removal.bytes).sum::<u64>() + report.superseded.iter().map(|set| set.bytes).sum::<u64>();
-        let what = summary(describe(units.len(), caches.len(), objects, bytes), units.len() + caches.len() + objects, states.len(), kache_auto_bytes(report));
+        let what = Tally::of(report).describe();
         let planned = matches!(report.outcome, Outcome::Planned | Outcome::CargoBusy | Outcome::NoCargoLock);
-        if planned {
+        let listed = planned || (self.verbosity == Verbosity::Verbose && matches!(report.outcome, Outcome::Removed | Outcome::Interrupted));
+        if listed {
+            let label = if planned { "Would remove" } else { "Removed" };
             for removal in &report.removals {
                 let served = removal.serves.as_ref().map(|unit| format!(" of {unit}")).unwrap_or_default();
-                self.status("Would remove", &format!("{}{served} ({}, {})", removal.artifact, size(removal.bytes), reason(removal.why)));
+                self.status(label, &format!("{}{served} ({}, {})", removal.artifact, size(removal.bytes), reason(removal.why)));
             }
             for set in &report.superseded {
                 let files = set.files.len();
                 let noun = if files == 1 { "object file" } else { "object files" };
-                self.status("Would remove", &format!("{files} superseded {noun} of {} ({})", set.unit, human_bytes(set.bytes)));
+                self.status(label, &format!("{files} superseded {noun} of {} ({})", set.unit, human_bytes(set.bytes)));
             }
         }
         let generation = report.generation.get();
         let kept = report.kept;
         match report.outcome {
-            Outcome::NothingDue if self.verbosity == Verbosity::Summary => self.status("Clean", &format!("{profile}: nothing to collect ({kept} artifacts, generation {generation})")),
+            Outcome::NothingDue if self.verbosity != Verbosity::Quiet => self.status("Clean", &format!("{profile}: nothing to collect ({kept} artifacts, generation {generation})")),
             Outcome::NothingDue => {}
             Outcome::Adopting => self.status("Adopted", &format!("{} artifacts in {profile}; nothing is removed until a build through `kache cargo-gc run` starts a generation", report.adopted)),
             Outcome::CargoBusy => self.status("Skipped", &format!("collecting {what} in {profile}: Cargo held its build-directory lock for {}s", self.lock_timeout.as_secs_f64())),
+            Outcome::CollectorBusy => self.status("Skipped", &format!("{profile}: another kache collection held it for {}s", self.lock_timeout.as_secs_f64())),
             Outcome::NoCargoLock => self.status("Skipped", &format!("collecting {what} in {profile}: it has no Cargo lock file to hold")),
             Outcome::Planned => self.status("Would collect", &format!("{what} in {profile} (keeping {kept}, generation {generation})")),
             Outcome::Removed => self.status("Collected", &format!("{what} in {profile}")),
             Outcome::Interrupted if report.removals.is_empty() && report.superseded.is_empty() => self.status("Interrupted", &format!("nothing removed in {profile}")),
             Outcome::Interrupted => self.status("Interrupted", &format!("collected {what} in {profile}")),
+            Outcome::UnnamedUnits => {
+                let names: Vec<String> = report.unnamed.iter().take(3).map(ToString::to_string).collect();
+                self.warn(&format!("Cargo built {} units in {profile} that its log did not name ({}), so nothing was removed there", report.unnamed.len(), names.join(", ")));
+            }
         }
     }
 
@@ -98,6 +112,76 @@ pub(crate) fn reason(why: Why) -> String {
         Why::Outdated => "built from versions no Cargo.lock has, or by another toolchain".to_owned(),
         Why::ExtraCache => "more caches than its crate's units".to_owned(),
         Why::UnitGone => "the unit it served is gone".to_owned(),
+    }
+}
+
+fn brief(collected: &Collected, problems: &[String]) -> (Option<String>, Option<String>) {
+    let mut removed = Tally::default();
+    let mut profiles = Vec::new();
+    for report in collected.reports.iter().filter(|report| matches!(report.outcome, Outcome::Removed | Outcome::Interrupted)) {
+        let tally = Tally::of(report);
+        if tally.count() > 0 {
+            removed.add(tally);
+            profiles.push(display(&report.profile));
+        }
+    }
+    let removed = match profiles.as_slice() {
+        [] => None,
+        [profile] => Some(format!("{} in {profile}", removed.describe())),
+        many => Some(format!("{} in {} profiles", removed.describe(), many.len())),
+    };
+    let mut warnings: Vec<String> = problems.iter().chain(&collected.warnings).cloned().collect();
+    for report in &collected.reports {
+        warnings.extend(report.warnings.iter().map(|warning| format!("{}: {warning}", display(&report.profile))));
+    }
+    warnings.extend(collected.failures.iter().map(|failure| format!("could not collect {}: {}", display(&failure.profile), failure.error)));
+    let warning = warnings.split_first().map(|(first, rest)| if rest.is_empty() { first.clone() } else { format!("{first} (and {} more)", rest.len()) });
+    (removed, warning)
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Tally {
+    units: usize,
+    caches: usize,
+    objects: usize,
+    bytes: u64,
+    states: usize,
+    state_bytes: u64,
+}
+
+impl Tally {
+    fn of(report: &Report) -> Self {
+        let mut tally = Self { objects: report.superseded.iter().map(|set| set.files.len()).sum(), bytes: report.superseded.iter().map(|set| set.bytes).sum(), ..Self::default() };
+        for removal in &report.removals {
+            match removal.artifact {
+                ArtifactId::Unit(_) => tally.units += 1,
+                ArtifactId::Incremental(_) => tally.caches += 1,
+                ArtifactId::KacheAuto(_) => {
+                    tally.states += 1;
+                    tally.state_bytes += removal.bytes;
+                    continue;
+                }
+            }
+            tally.bytes += removal.bytes;
+        }
+        tally
+    }
+
+    fn add(&mut self, other: Self) {
+        self.units += other.units;
+        self.caches += other.caches;
+        self.objects += other.objects;
+        self.bytes += other.bytes;
+        self.states += other.states;
+        self.state_bytes += other.state_bytes;
+    }
+
+    fn count(&self) -> usize {
+        self.units + self.caches + self.objects + self.states
+    }
+
+    fn describe(&self) -> String {
+        summary(describe(self.units, self.caches, self.objects, self.bytes), self.units + self.caches + self.objects, self.states, self.state_bytes)
     }
 }
 
@@ -225,8 +309,10 @@ pub(crate) fn document(target_dir: &Path, dry_run: bool, collected: &Collected) 
                 Outcome::NothingDue => "nothing_due",
                 Outcome::Adopting => "adopting",
                 Outcome::CargoBusy => "skipped_cargo_lock_held",
+                Outcome::CollectorBusy => "skipped_collector_busy",
                 Outcome::NoCargoLock => "skipped_no_cargo_lock",
                 Outcome::Interrupted => "interrupted",
+                Outcome::UnnamedUnits => "skipped_unnamed_units",
             },
             generation: report.generation.get(),
             kept: report.kept,
@@ -267,6 +353,7 @@ pub(crate) fn document(target_dir: &Path, dry_run: bool, collected: &Collected) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::target_gc::collect::Removal;
 
     #[test]
     fn bytes_read_like_cargo() {
@@ -282,6 +369,32 @@ mod tests {
         assert_eq!(summary(describe(2, 0, 0, 1024), 2, 1, 2048), "2 stale units, 1.0KiB and 1 kache-auto state, 2.0KiB");
         assert_eq!(summary(describe(0, 0, 0, 0), 0, 3, 3 << 20), "3 kache-auto states, 3.0MiB");
         assert_eq!(reason(Why::UnitGone), "the unit it served is gone");
+    }
+
+    fn profile_report(profile: &str, outcome: Outcome, removals: Vec<Removal>, warnings: &[&str]) -> Report {
+        Report { profile: profile.into(), generation: crate::target_gc::store::Generation::new(2), kept: 1, adopted: 0, removals, superseded: Vec::new(), outcome, warnings: warnings.iter().map(ToString::to_string).collect(), unnamed: Vec::new() }
+    }
+
+    fn unit_removal(hash: &str, bytes: u64) -> Removal {
+        let unit = crate::target_gc::layout::UnitId { layout: crate::target_gc::layout::Layout::PerUnit, package: "dep".into(), hash: crate::target_gc::layout::UnitHash::parse(hash).unwrap() };
+        Removal { artifact: ArtifactId::Unit(unit), bytes, why: Why::Outdated, serves: None }
+    }
+
+    #[test]
+    fn a_build_gets_one_line_for_what_was_removed_and_one_for_what_went_wrong() {
+        let quiet = Collected { reports: vec![profile_report("/t/debug", Outcome::NothingDue, Vec::new(), &[]), profile_report("/t/release", Outcome::CargoBusy, vec![unit_removal("79e076832f50e6da", 1)], &[]), profile_report("/t/x", Outcome::UnnamedUnits, Vec::new(), &[])], ..Collected::default() };
+        assert_eq!(brief(&quiet, &[]), (None, None));
+        let one = Collected { reports: vec![profile_report("/t/debug", Outcome::Removed, vec![unit_removal("79e076832f50e6da", 1024), unit_removal("855cbe78cdaa3efc", 1024)], &[])], ..Collected::default() };
+        assert_eq!(brief(&one, &[]), (Some("2 stale units, 2.0KiB in /t/debug".to_owned()), None));
+        let two = Collected {
+            reports: vec![profile_report("/t/debug", Outcome::Removed, vec![unit_removal("79e076832f50e6da", 1024)], &["kept x"]), profile_report("/t/release", Outcome::Interrupted, vec![unit_removal("855cbe78cdaa3efc", 1024)], &[])],
+            failures: vec![crate::target_gc::command::Failure { profile: "/t/other".into(), error: io::Error::other("denied") }],
+            warnings: vec!["first".to_owned()],
+            ..Collected::default()
+        };
+        assert_eq!(brief(&two, &["[cargo_gc] keep must be at least 1".to_owned()]), (Some("2 stale units, 2.0KiB in 2 profiles".to_owned()), Some("[cargo_gc] keep must be at least 1 (and 3 more)".to_owned())));
+        let failed = Collected { failures: vec![crate::target_gc::command::Failure { profile: "/t/other".into(), error: io::Error::other("denied") }], ..Collected::default() };
+        assert_eq!(brief(&failed, &[]), (None, Some("could not collect /t/other: denied".to_owned())));
     }
 
     #[test]

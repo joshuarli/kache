@@ -249,7 +249,11 @@ pub(crate) fn profile_dirs(build_dir: &Path) -> io::Result<Vec<PathBuf>> {
 
 pub(crate) fn parallel_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     const MAX_THREADS: usize = 8;
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(MAX_THREADS);
+    const ITEMS_PER_THREAD: usize = 128;
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(MAX_THREADS).min(items.len() / ITEMS_PER_THREAD).max(1);
+    if threads == 1 {
+        return items.iter().map(f).collect();
+    }
     let chunk_len = items.len().div_ceil(threads).max(1);
     let f = &f;
     std::thread::scope(|scope| {
