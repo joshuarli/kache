@@ -23,8 +23,47 @@ fn launchd_services() -> [(&'static str, PathBuf); 3] {
     [LABEL, LEGACY_LABEL, OLDER_LABEL].map(|label| (label, dir.join(format!("{label}.plist"))))
 }
 
-fn launchd_target(uid: u32, label: &str) -> String {
-    format!("gui/{uid}/{label}")
+/// The launchd domain that runs this user's agents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LaunchdDomain {
+    /// Exists only while the user is logged in at the GUI.
+    Gui(u32),
+    /// Exists without a GUI login, as for SSH sessions.
+    User(u32),
+}
+
+impl LaunchdDomain {
+    fn current() -> Self {
+        Self::choose(crate::platform::current_uid(), |gui| {
+            launchctl_succeeds(&["print", &gui.to_string()])
+        })
+    }
+
+    fn choose(uid: u32, exists: impl FnOnce(Self) -> bool) -> Self {
+        let gui = Self::Gui(uid);
+        if exists(gui) { gui } else { Self::User(uid) }
+    }
+
+    /// A job loaded into the user domain stays there after a GUI login creates the GUI domain.
+    fn with_user_domain(self) -> Vec<Self> {
+        let user = match self {
+            Self::Gui(uid) | Self::User(uid) => Self::User(uid),
+        };
+        if self == user { vec![self] } else { vec![self, user] }
+    }
+}
+
+impl std::fmt::Display for LaunchdDomain {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Gui(uid) => write!(f, "gui/{uid}"),
+            Self::User(uid) => write!(f, "user/{uid}"),
+        }
+    }
+}
+
+fn launchd_target(domain: LaunchdDomain, label: &str) -> String {
+    format!("{domain}/{label}")
 }
 
 fn select_launchd_service(
@@ -34,9 +73,8 @@ fn select_launchd_service(
     services.into_iter().find(|(label, path)| path.is_file() || registered(label))
 }
 
-fn installed_launchd_service() -> Option<(&'static str, PathBuf)> {
-    let uid = crate::platform::current_uid();
-    select_launchd_service(launchd_services(), |label| launchd_service_registered(uid, label))
+fn installed_launchd_service(domain: LaunchdDomain) -> Option<(&'static str, PathBuf)> {
+    select_launchd_service(launchd_services(), |label| launchd_service_registered(domain, label))
 }
 
 fn unit_path() -> PathBuf {
@@ -59,7 +97,7 @@ pub fn service_file_path() -> Option<PathBuf> {
 
 pub(crate) fn installed_service_file_path() -> Option<PathBuf> {
     if cfg!(target_os = "macos") {
-        installed_launchd_service().map(|(_, path)| path)
+        installed_launchd_service(LaunchdDomain::current()).map(|(_, path)| path)
     } else {
         service_file_path().filter(|path| path.is_file())
     }
@@ -75,23 +113,30 @@ fn log_dir() -> PathBuf {
         .join("Library/Logs/kache")
 }
 
-fn stop_launchd_service(uid: u32, label: &str, plist: &std::path::Path) {
-    let bootout = std::process::Command::new("launchctl")
-        .args(["bootout", &launchd_target(uid, label)])
-        .output();
-
-    if !matches!(bootout, Ok(out) if out.status.success()) {
+fn stop_launchd_service(domain: LaunchdDomain, label: &str, plist: &std::path::Path) {
+    let mut stopped = false;
+    for domain in domain.with_user_domain() {
+        stopped |= launchctl_succeeds(&["bootout", &launchd_target(domain, label)]);
+    }
+    if !stopped {
         let _ = std::process::Command::new("launchctl")
             .args(["unload", &plist.display().to_string()])
             .output();
     }
 }
 
-fn launchd_service_registered(uid: u32, label: &str) -> bool {
+fn launchd_service_registered(domain: LaunchdDomain, label: &str) -> bool {
+    launchctl_succeeds(&["print", &launchd_target(domain, label)])
+}
+
+fn launchctl_succeeds(args: &[&str]) -> bool {
     std::process::Command::new("launchctl")
-        .args(["print", &launchd_target(uid, label)])
-        .output()
-        .is_ok_and(|out| out.status.success())
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 fn canonical_or_original(path: &Path) -> PathBuf {
@@ -195,6 +240,49 @@ pub(crate) fn service_exe_problem(path: &Path) -> Option<ServiceExeProblem> {
     recorded_exe_problem(&recorded, &current, current_id, frontend_id, &fs)
 }
 
+/// Why `kache init` rewrites an installed service file that runs the right binary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OutdatedServiceFile {
+    LegacyLabel(&'static str),
+    /// Written by a kache whose launchd settings differ, such as one that
+    /// launchd cannot load without a GUI login.
+    Settings,
+}
+
+impl OutdatedServiceFile {
+    pub(crate) fn detail(self) -> String {
+        match self {
+            Self::LegacyLabel(label) => format!("the service uses the legacy label {label}"),
+            Self::Settings => "the service's launchd settings differ from this kache's".into(),
+        }
+    }
+}
+
+pub(crate) fn service_file_outdated(path: &Path) -> Option<OutdatedServiceFile> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    launchd_plist_outdated(launchd_services(), path, &log_dir())
+}
+
+fn launchd_plist_outdated(
+    services: [(&'static str, PathBuf); 3],
+    path: &Path,
+    log_dir: &Path,
+) -> Option<OutdatedServiceFile> {
+    let (label, _) = services.into_iter().find(|(_, plist)| plist == path)?;
+    if label != LABEL {
+        return Some(OutdatedServiceFile::LegacyLabel(label));
+    }
+    let installed = std::fs::read_to_string(path).ok()?;
+    let current = launchd_plist_content(
+        &parse_exe_from_plist(&installed)?,
+        &log_dir.join("out.log"),
+        &log_dir.join("err.log"),
+    );
+    (installed != current).then_some(OutdatedServiceFile::Settings)
+}
+
 // ── Install ──────────────────────────────────────────────────────
 
 /// Whether [`install`] can register a login service on this machine.
@@ -263,6 +351,10 @@ fn selection_lines(selection: &kache_shims::Selection) -> Vec<String> {
 
 /// Render the launchd plist that runs `exe daemon run` with the given log paths.
 /// Pure (no I/O) so the generated XML is unit-testable without touching launchd.
+///
+/// Without `LimitLoadToSessionType`, launchd loads an agent only into the Aqua
+/// session of a GUI login, and `launchctl bootstrap user/<uid>` refuses it with
+/// "5: Input/output error". `Background` is the session of the user domain.
 fn launchd_plist_content(
     exe: &std::path::Path,
     stdout_log: &std::path::Path,
@@ -285,6 +377,11 @@ fn launchd_plist_content(
     <key>AssociatedBundleIdentifiers</key>
     <array>
         <string>{MACOS_BUNDLE_IDENTIFIER}</string>
+    </array>
+    <key>LimitLoadToSessionType</key>
+    <array>
+        <string>Aqua</string>
+        <string>Background</string>
     </array>
     <key>RunAtLoad</key>
     <true/>
@@ -314,9 +411,9 @@ fn launchd_plist_content(
 
 fn install_launchd(exe: &std::path::Path) -> Result<()> {
     let plist = plist_path();
-    let uid = crate::platform::current_uid();
+    let domain = LaunchdDomain::current();
     for (label, path) in launchd_services() {
-        stop_launchd_service(uid, label, &path);
+        stop_launchd_service(domain, label, &path);
         if label != LABEL && path.exists() {
             std::fs::remove_file(&path).context("removing legacy plist")?;
         }
@@ -340,7 +437,7 @@ fn install_launchd(exe: &std::path::Path) -> Result<()> {
     let bootstrap = std::process::Command::new("launchctl")
         .args([
             "bootstrap",
-            &format!("gui/{uid}"),
+            &domain.to_string(),
             &plist.display().to_string(),
         ])
         .output();
@@ -362,23 +459,31 @@ fn install_launchd(exe: &std::path::Path) -> Result<()> {
                     .unwrap_or_else(|| "launchctl bootstrap failed".to_string());
                 let stderr = String::from_utf8_lossy(&load.stderr);
                 anyhow::bail!(
-                    "launchctl bootstrap failed: {bootstrap_stderr}; launchctl load failed: {stderr}"
+                    "launchctl bootstrap {domain} failed: {bootstrap_stderr}; launchctl load failed: {stderr}"
                 );
             }
         }
     }
 
-    if !launchd_service_registered(uid, LABEL) {
+    if !launchd_service_registered(domain, LABEL) {
         anyhow::bail!(
-            "launchctl did not register {LABEL}; try running `launchctl bootstrap gui/{uid} {}`",
+            "launchctl did not register {LABEL}; try running `launchctl bootstrap {domain} {}`",
             plist.display()
         );
     }
 
     println!("Service installed and started.");
-    println!("  plist: {}", plist.display());
-    println!("  logs:  {}", log_dir.display());
-    println!("\nThe daemon will now start automatically on login and restart on crash.");
+    println!("  plist:  {}", plist.display());
+    println!("  logs:   {}", log_dir.display());
+    println!("  domain: {domain}");
+    match domain {
+        LaunchdDomain::Gui(_) => {
+            println!("\nThe daemon will now start automatically on login and restart on crash.")
+        }
+        LaunchdDomain::User(_) => println!(
+            "\nNo one is logged in at the GUI, so launchd runs the daemon in {domain} and restarts it on crash. Whenever launchd has not loaded it, kache loads it the next time it starts the daemon."
+        ),
+    }
     println!("Use `kache daemon` to verify, `kache daemon log` to stream logs.");
     Ok(())
 }
@@ -569,21 +674,30 @@ fn configured_instance_matches(
 
 // ── Kickstart ────────────────────────────────────────────────────
 
+/// What asking the installed service manager to start the daemon did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ServiceStart {
+    Started,
+    NotInstalled,
+    /// launchd cannot run the installed job in this login session; the
+    /// caller starts the daemon itself.
+    #[cfg(any(test, target_os = "macos"))]
+    Unavailable(String),
+}
+
 /// Start the installed service after the coordinator has drained its old owner.
 /// Never terminate a process the manager may have started in the meantime.
-///
-/// Returns `Ok(false)` if no service is installed on this platform.
-pub fn kickstart(deadline: std::time::Instant) -> Result<bool> {
+pub fn kickstart(deadline: std::time::Instant) -> Result<ServiceStart> {
     #[cfg(target_os = "macos")]
     {
-        let Some((label, plist)) = installed_launchd_service() else {
-            return Ok(false);
+        let domain = LaunchdDomain::current();
+        let Some((label, plist)) = installed_launchd_service(domain) else {
+            return Ok(ServiceStart::NotInstalled);
         };
-        let uid = crate::platform::current_uid();
-        let target = launchd_target(uid, label);
-        let domain = format!("gui/{uid}");
+        let target = launchd_target(domain, label);
         start_launchd_job(
-            &target,
+            domain,
+            label,
             || {
                 command_output_until(
                     std::process::Command::new("launchctl").args(["kickstart", &target]),
@@ -595,7 +709,7 @@ pub fn kickstart(deadline: std::time::Instant) -> Result<bool> {
                 command_output_until(
                     std::process::Command::new("launchctl")
                         .arg("bootstrap")
-                        .arg(&domain)
+                        .arg(domain.to_string())
                         .arg(&plist),
                     deadline,
                 )
@@ -607,7 +721,7 @@ pub fn kickstart(deadline: std::time::Instant) -> Result<bool> {
     {
         let unit = unit_path();
         if !unit.exists() {
-            return Ok(false);
+            return Ok(ServiceStart::NotInstalled);
         }
         let out = command_output_until(
             std::process::Command::new("systemctl").args(["--user", "start", UNIT_NAME]),
@@ -618,7 +732,7 @@ pub fn kickstart(deadline: std::time::Instant) -> Result<bool> {
             let stderr = String::from_utf8_lossy(&out.stderr);
             anyhow::bail!("systemctl --user start {UNIT_NAME} failed: {stderr}");
         }
-        Ok(true)
+        Ok(ServiceStart::Started)
     }
 }
 
@@ -627,6 +741,12 @@ pub fn kickstart(deadline: std::time::Instant) -> Result<bool> {
 #[cfg(any(target_os = "macos", all(test, unix)))]
 const LAUNCHCTL_NO_SUCH_SERVICE: i32 = 113;
 
+/// `launchctl` exits with this when the domain does not exist, such as
+/// `gui/<uid>` while no one is logged in at the GUI: "Domain does not support
+/// specified action".
+#[cfg(any(target_os = "macos", all(test, unix)))]
+const LAUNCHCTL_DOMAIN_UNSUPPORTED: i32 = 125;
+
 /// Start the installed launchd job, loading it first when launchd does not
 /// have it.
 ///
@@ -634,29 +754,50 @@ const LAUNCHCTL_NO_SUCH_SERVICE: i32 = 113;
 /// out since then (`launchctl bootout`, an interrupted reinstall) stays
 /// unknown to launchd until the next login, and `kickstart` refuses it.
 /// Bootstrapping the plist loads it, and `RunAtLoad` starts it.
+///
+/// Without a GUI login, a refusal leaves the start to the caller, so builds
+/// keep their daemon.
 #[cfg(any(target_os = "macos", all(test, unix)))]
 fn start_launchd_job(
-    target: &str,
+    domain: LaunchdDomain,
+    label: &str,
     kickstart: impl FnOnce() -> Result<std::process::Output>,
     bootstrap: impl FnOnce() -> Result<std::process::Output>,
-) -> Result<bool> {
+) -> Result<ServiceStart> {
+    let target = launchd_target(domain, label);
+    let refused = |output: &std::process::Output, failure: String| {
+        let error = launchctl_error(output);
+        anyhow::ensure!(
+            matches!(domain, LaunchdDomain::User(_))
+                || output.status.code() == Some(LAUNCHCTL_DOMAIN_UNSUPPORTED),
+            "{failure}: {error}"
+        );
+        Ok(ServiceStart::Unavailable(format!(
+            "launchd cannot run {label} in {domain}: {error}"
+        )))
+    };
     let started = kickstart()?;
     if started.status.success() {
-        return Ok(true);
+        return Ok(ServiceStart::Started);
     }
     if started.status.code() != Some(LAUNCHCTL_NO_SUCH_SERVICE) {
-        anyhow::bail!(
-            "launchctl kickstart {target} failed: {}",
-            String::from_utf8_lossy(&started.stderr).trim()
-        );
+        return refused(&started, format!("launchctl kickstart {target} failed"));
     }
     let loaded = bootstrap()?;
-    anyhow::ensure!(
-        loaded.status.success(),
-        "{target} is installed but not loaded, and launchctl bootstrap failed: {}",
-        String::from_utf8_lossy(&loaded.stderr).trim()
-    );
-    Ok(true)
+    if loaded.status.success() {
+        return Ok(ServiceStart::Started);
+    }
+    refused(
+        &loaded,
+        format!("{target} is installed but not loaded, and launchctl bootstrap failed"),
+    )
+}
+
+/// The first line of launchctl's error; the rest suggests running it as root.
+#[cfg(any(target_os = "macos", all(test, unix)))]
+fn launchctl_error(output: &std::process::Output) -> String {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    stderr.trim().lines().next().unwrap_or_default().to_string()
 }
 
 fn command_output_until(
@@ -700,11 +841,11 @@ pub fn uninstall() -> Result<()> {
 }
 
 fn uninstall_launchd() -> Result<()> {
-    let uid = crate::platform::current_uid();
+    let domain = LaunchdDomain::current();
     let mut found = false;
     for (label, path) in launchd_services() {
-        found |= path.exists() || launchd_service_registered(uid, label);
-        stop_launchd_service(uid, label, &path);
+        found |= path.exists() || launchd_service_registered(domain, label);
+        stop_launchd_service(domain, label, &path);
         if path.exists() {
             std::fs::remove_file(&path).context("removing plist")?;
             println!("  removed: {}", path.display());
@@ -747,7 +888,7 @@ pub fn status(json: bool) -> Result<()> {
     let config = crate::config::Config::load().ok();
     let service_path = service_file_path();
     let installed_service_path = if cfg!(target_os = "macos") {
-        installed_launchd_service().map(|(_, path)| path)
+        installed_launchd_service(LaunchdDomain::current()).map(|(_, path)| path)
     } else {
         service_path.as_ref().filter(|path| path.exists()).cloned()
     };
@@ -985,11 +1126,7 @@ pub(crate) fn parse_exe_from_service_file(path: &std::path::Path) -> Option<Path
     let content = std::fs::read_to_string(path).ok()?;
 
     if cfg!(target_os = "macos") {
-        // Find first <string> inside <array> after ProgramArguments
-        let after_prog = content.split("ProgramArguments").nth(1)?;
-        let start = after_prog.find("<string>")? + "<string>".len();
-        let end = after_prog[start..].find("</string>")? + start;
-        Some(PathBuf::from(after_prog[start..end].trim()))
+        parse_exe_from_plist(&content)
     } else {
         // ExecStart=<exe> daemon
         for line in content.lines() {
@@ -1000,6 +1137,14 @@ pub(crate) fn parse_exe_from_service_file(path: &std::path::Path) -> Option<Path
         }
         None
     }
+}
+
+fn parse_exe_from_plist(content: &str) -> Option<PathBuf> {
+    // Find first <string> inside <array> after ProgramArguments
+    let after_prog = content.split("ProgramArguments").nth(1)?;
+    let start = after_prog.find("<string>")? + "<string>".len();
+    let end = after_prog[start..].find("</string>")? + start;
+    Some(PathBuf::from(after_prog[start..end].trim()))
 }
 
 // ── Log ──────────────────────────────────────────────────────────
@@ -1492,7 +1637,10 @@ WantedBy=default.target
         let services = launchd_services();
         let (label, path) = &services[1];
         assert_eq!(*label, "ninja.kunobi.kache");
-        assert_eq!(launchd_target(501, label), "gui/501/ninja.kunobi.kache");
+        assert_eq!(
+            launchd_target(LaunchdDomain::Gui(501), label),
+            "gui/501/ninja.kunobi.kache"
+        );
         assert_eq!(path.file_name().unwrap(), "ninja.kunobi.kache.plist");
         let dir = tempfile::tempdir().unwrap();
         let fixtures = [LABEL, LEGACY_LABEL, OLDER_LABEL]
@@ -1500,6 +1648,166 @@ WantedBy=default.target
         let selected = select_launchd_service(fixtures, |label| label == LEGACY_LABEL).unwrap();
         assert_eq!(selected.0, LEGACY_LABEL);
         assert_eq!(selected.1.file_name().unwrap(), path.file_name().unwrap());
+    }
+
+    #[test]
+    fn launchd_jobs_run_in_the_gui_domain_only_while_someone_is_logged_in_there() {
+        let probed = |exists: bool| {
+            move |domain: LaunchdDomain| {
+                assert_eq!(domain.to_string(), "gui/501");
+                exists
+            }
+        };
+        let gui = LaunchdDomain::choose(501, probed(true));
+        let user = LaunchdDomain::choose(501, probed(false));
+        assert_eq!(gui, LaunchdDomain::Gui(501));
+        assert_eq!(user, LaunchdDomain::User(501));
+        assert_eq!(launchd_target(gui, LABEL), "gui/501/com.joshuarli.kache");
+        assert_eq!(launchd_target(user, LABEL), "user/501/com.joshuarli.kache");
+        assert_eq!(gui.with_user_domain(), [gui, user]);
+        assert_eq!(user.with_user_domain(), [user]);
+    }
+
+    #[cfg(unix)]
+    fn launchctl_output(code: i32, stderr: &str) -> std::process::Output {
+        use std::os::unix::process::ExitStatusExt;
+        std::process::Output {
+            status: std::process::ExitStatus::from_raw(code << 8),
+            stdout: Vec::new(),
+            stderr: stderr.as_bytes().to_vec(),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_launchd_domain_that_cannot_run_the_job_leaves_the_start_to_the_caller() {
+        let output = launchctl_output;
+        assert_eq!(LAUNCHCTL_DOMAIN_UNSUPPORTED, 125);
+        let unsupported = "Could not kickstart service \"com.joshuarli.kache\": 125: Domain does not support specified action";
+        for domain in [LaunchdDomain::Gui(501), LaunchdDomain::User(501)] {
+            assert_eq!(
+                start_launchd_job(
+                    domain,
+                    LABEL,
+                    || Ok(output(LAUNCHCTL_DOMAIN_UNSUPPORTED, unsupported)),
+                    || panic!("a domain that does not exist is not bootstrapped"),
+                )
+                .unwrap(),
+                ServiceStart::Unavailable(format!(
+                    "launchd cannot run {LABEL} in {domain}: {unsupported}"
+                ))
+            );
+        }
+        assert_eq!(
+            start_launchd_job(
+                LaunchdDomain::User(501),
+                LABEL,
+                || Ok(output(LAUNCHCTL_NO_SUCH_SERVICE - 1, "refused")),
+                || panic!("only a missing job is bootstrapped"),
+            )
+            .unwrap(),
+            ServiceStart::Unavailable(format!("launchd cannot run {LABEL} in user/501: refused"))
+        );
+        let refused = "Bootstrap failed: 5: Input/output error\nTry re-running the command as root for richer errors.";
+        assert_eq!(
+            start_launchd_job(
+                LaunchdDomain::User(501),
+                LABEL,
+                || Ok(output(LAUNCHCTL_NO_SUCH_SERVICE, "Could not find service")),
+                || Ok(output(5, refused)),
+            )
+            .unwrap(),
+            ServiceStart::Unavailable(format!(
+                "launchd cannot run {LABEL} in user/501: Bootstrap failed: 5: Input/output error"
+            ))
+        );
+        assert!(matches!(
+            start_launchd_job(
+                LaunchdDomain::Gui(501),
+                LABEL,
+                || Ok(output(LAUNCHCTL_NO_SUCH_SERVICE, "Could not find service")),
+                || Ok(output(LAUNCHCTL_DOMAIN_UNSUPPORTED, unsupported)),
+            )
+            .unwrap(),
+            ServiceStart::Unavailable(_)
+        ));
+        let error = start_launchd_job(
+            LaunchdDomain::Gui(501),
+            LABEL,
+            || Ok(output(LAUNCHCTL_NO_SUCH_SERVICE, "Could not find service")),
+            || Ok(output(5, refused)),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("not loaded"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_legacy_plist_on_a_host_without_a_gui_login_is_migrated_and_never_fails_the_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let fixtures = fixtures_in(dir.path());
+        let legacy_plist = fixtures[1].1.clone();
+        let engine = Path::new("/Users/me/.cargo/bin/kache");
+        let (stdout, stderr) = (Path::new("/logs/out.log"), Path::new("/logs/err.log"));
+        let legacy = launchd_plist_content(engine, stdout, stderr)
+            .replace(LABEL, LEGACY_LABEL)
+            .replace(
+                "    <key>LimitLoadToSessionType</key>\n    <array>\n        <string>Aqua</string>\n        <string>Background</string>\n    </array>\n",
+                "",
+            );
+        fs::write(&legacy_plist, &legacy).unwrap();
+        let (label, plist) = select_launchd_service(fixtures, |_| false).unwrap();
+        assert_eq!((label, &plist), (LEGACY_LABEL, &legacy_plist));
+
+        let domain = LaunchdDomain::choose(501, |_| false);
+        let bootstrapped = std::cell::Cell::new(false);
+        let start = start_launchd_job(
+            domain,
+            label,
+            || {
+                Ok(launchctl_output(
+                    LAUNCHCTL_NO_SUCH_SERVICE,
+                    "Could not find service \"ninja.kunobi.kache\" in domain for uid: 501",
+                ))
+            },
+            || {
+                bootstrapped.set(true);
+                Ok(launchctl_output(5, "Bootstrap failed: 5: Input/output error"))
+            },
+        )
+        .unwrap();
+        assert!(bootstrapped.get());
+        assert_eq!(
+            start,
+            ServiceStart::Unavailable(
+                "launchd cannot run ninja.kunobi.kache in user/501: Bootstrap failed: 5: Input/output error"
+                    .into()
+            )
+        );
+
+        let services = || fixtures_in(dir.path());
+        let logs = Path::new("/logs");
+        assert_eq!(
+            launchd_plist_outdated(services(), &plist, logs),
+            Some(OutdatedServiceFile::LegacyLabel(LEGACY_LABEL))
+        );
+        let current_plist = services()[0].1.clone();
+        fs::write(&current_plist, legacy.replace(LEGACY_LABEL, LABEL)).unwrap();
+        assert_eq!(
+            launchd_plist_outdated(services(), &current_plist, logs),
+            Some(OutdatedServiceFile::Settings)
+        );
+        fs::write(&current_plist, launchd_plist_content(engine, stdout, stderr)).unwrap();
+        assert_eq!(launchd_plist_outdated(services(), &current_plist, logs), None);
+        assert_eq!(
+            launchd_plist_outdated(services(), &dir.path().join("other.plist"), logs),
+            None
+        );
+    }
+
+    fn fixtures_in(dir: &Path) -> [(&'static str, PathBuf); 3] {
+        [LABEL, LEGACY_LABEL, OLDER_LABEL].map(|label| (label, dir.join(format!("{label}.plist"))))
     }
 
     #[test]
@@ -1523,6 +1831,9 @@ WantedBy=default.target
         assert!(content.contains("/var/log/kache/out.log"));
         assert!(content.contains("/var/log/kache/err.log"));
         assert!(content.contains("RunAtLoad"));
+        assert!(content.contains(
+            "<key>LimitLoadToSessionType</key>\n    <array>\n        <string>Aqua</string>\n        <string>Background</string>\n    </array>"
+        ));
     }
 
     #[test]
@@ -1620,37 +1931,38 @@ WantedBy=default.target
     #[cfg(unix)]
     #[test]
     fn a_launchd_job_that_is_not_loaded_is_bootstrapped_instead() {
-        use std::os::unix::process::ExitStatusExt;
-        let output = |code: i32, stderr: &str| std::process::Output {
-            status: std::process::ExitStatus::from_raw(code << 8),
-            stdout: Vec::new(),
-            stderr: stderr.as_bytes().to_vec(),
-        };
+        let output = launchctl_output;
         assert_eq!(LAUNCHCTL_NO_SUCH_SERVICE, 113);
-        let target = "gui/501/com.joshuarli.kache";
-        assert!(
-            start_launchd_job(
-                target,
-                || Ok(output(0, "")),
-                || panic!("a loaded job is not bootstrapped")
-            )
-            .unwrap()
-        );
-        let bootstrapped = std::cell::Cell::new(false);
-        assert!(
-            start_launchd_job(
-                target,
-                || Ok(output(LAUNCHCTL_NO_SUCH_SERVICE, "Could not find service")),
-                || {
-                    bootstrapped.set(true);
-                    Ok(output(0, ""))
-                }
-            )
-            .unwrap()
-        );
-        assert!(bootstrapped.get());
+        for domain in [LaunchdDomain::Gui(501), LaunchdDomain::User(501)] {
+            assert_eq!(
+                start_launchd_job(
+                    domain,
+                    LABEL,
+                    || Ok(output(0, "")),
+                    || panic!("a loaded job is not bootstrapped")
+                )
+                .unwrap(),
+                ServiceStart::Started
+            );
+            let bootstrapped = std::cell::Cell::new(false);
+            assert_eq!(
+                start_launchd_job(
+                    domain,
+                    LABEL,
+                    || Ok(output(LAUNCHCTL_NO_SUCH_SERVICE, "Could not find service")),
+                    || {
+                        bootstrapped.set(true);
+                        Ok(output(0, ""))
+                    }
+                )
+                .unwrap(),
+                ServiceStart::Started
+            );
+            assert!(bootstrapped.get());
+        }
         let error = start_launchd_job(
-            target,
+            LaunchdDomain::Gui(501),
+            LABEL,
             || Ok(output(LAUNCHCTL_NO_SUCH_SERVICE - 1, "refused")),
             || panic!("only a missing job is bootstrapped"),
         )
@@ -1661,7 +1973,8 @@ WantedBy=default.target
             "{error}"
         );
         let error = start_launchd_job(
-            target,
+            LaunchdDomain::Gui(501),
+            LABEL,
             || Ok(output(LAUNCHCTL_NO_SUCH_SERVICE, "")),
             || Ok(output(5, "Input/output error")),
         )
