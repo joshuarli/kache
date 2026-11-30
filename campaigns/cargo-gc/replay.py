@@ -1533,7 +1533,7 @@ def path_packages(tree: Path) -> set[str]:
 def compare_outputs(targets: dict[str, Path], roots: dict[str, Path], workspace: set[str]) -> dict:
     needles = {name: f"{roots[name]}/".encode() for name in ARMS}
     common = sorted(disk_units(targets["plain"]) & disk_units(targets["gc"]))
-    report: dict = {"units": len(common), "units_with_other_files": [], "units_with_rustc_metadata_temp": [], "files": 0, "identical": 0, "differing": collections.Counter(), "differing_unexplained": []}
+    report: dict = {"units": len(common), "units_with_other_files": [], "units_with_rustc_metadata_temp": [], "files": 0, "identical": 0, "differing": collections.Counter(), "differing_examples": {}, "differing_unexplained": []}
     for unit in common:
         files = {name: unit_outputs(targets[name], unit) for name in ARMS}
         if set(files["plain"]) != set(files["gc"]):
@@ -1548,15 +1548,20 @@ def compare_outputs(targets: dict[str, Path], roots: dict[str, Path], workspace:
             report["files"] += 1
             if digest(files["plain"][name]) == digest(files["gc"][name]):
                 report["identical"] += 1
-            elif same_but_root({arm: files[arm][name] for arm in ARMS}, needles):
-                report["differing"]["identical once each arm's root is replaced"] += 1
-            elif all(embeds(files[arm][name], needles[arm]) for arm in ARMS):
-                report["differing"]["embeds its own arm's path"] += 1
-            elif package in workspace:
-                report["differing"]["workspace package, compiled in each arm"] += 1
             else:
-                report["differing"]["unexplained"] += 1
-                report["differing_unexplained"].append(f"{unit}/{name}")
+                if same_but_root({arm: files[arm][name] for arm in ARMS}, needles):
+                    why = "identical once each arm's root is replaced"
+                elif all(embeds(files[arm][name], needles[arm]) for arm in ARMS):
+                    why = "embeds its own arm's path"
+                elif package in workspace:
+                    why = "workspace package, compiled in each arm"
+                else:
+                    why = "unexplained"
+                    report["differing_unexplained"].append(f"{unit}/{name}")
+                report["differing"][why] += 1
+                examples = report["differing_examples"].setdefault(why, [])
+                if len(examples) < 20:
+                    examples.append(f"{unit}/{name}")
     report["differing"] = dict(report["differing"])
     return report
 
