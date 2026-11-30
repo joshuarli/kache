@@ -1996,6 +1996,60 @@ fn compiler_upgrades_a_legacy_daemon_without_another_init() {
     );
 }
 
+#[cfg(target_os = "macos")]
+fn write_current_launchd_plist(home: &std::path::Path, exe: &std::path::Path) {
+    let exe = exe.display();
+    let logs = home.join("Library/Logs/kache");
+    let content = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.joshuarli.kache</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>{exe}</string>
+        <string>daemon</string>
+        <string>run</string>
+    </array>
+    <key>AssociatedBundleIdentifiers</key>
+    <array>
+        <string>com.joshuarli.kache</string>
+    </array>
+    <key>LimitLoadToSessionType</key>
+    <array>
+        <string>Aqua</string>
+        <string>Background</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+    <key>StandardOutPath</key>
+    <string>{}</string>
+    <key>StandardErrorPath</key>
+    <string>{}</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>KACHE_LOG</key>
+        <string>kache=info</string>
+    </dict>
+    <key>ThrottleInterval</key>
+    <integer>5</integer>
+</dict>
+</plist>
+"#,
+        logs.join("out.log").display(),
+        logs.join("err.log").display(),
+    );
+    let path = home.join("Library/LaunchAgents/com.joshuarli.kache.plist");
+    std::fs::write(path, content).unwrap();
+}
+
 /// Services installed before the engine split remain valid entry points.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
@@ -2031,15 +2085,10 @@ fn init_recognizes_both_binaries_from_the_current_installation() {
         (other.as_path(), "update"),
         (foreign_frontend.as_path(), "update"),
     ] {
-        let content = if cfg!(target_os = "macos") {
-            format!(
-                "<plist><dict><key>ProgramArguments</key><array><string>{}</string><string>daemon</string><string>run</string></array></dict></plist>",
-                exe.display()
-            )
-        } else {
-            format!("[Service]\nExecStart={} daemon run\n", exe.display())
-        };
-        std::fs::write(&service, content).unwrap();
+        #[cfg(target_os = "macos")]
+        write_current_launchd_plist(&e.home, exe);
+        #[cfg(not(target_os = "macos"))]
+        std::fs::write(&service, format!("[Service]\nExecStart={} daemon run\n", exe.display())).unwrap();
         let output = e
             .cmd()
             .args(["init", "--check", "--no-shell", "--json"])
@@ -2156,6 +2205,9 @@ fn init_upgrade_keeps_the_service_manager_in_charge() {
         )
     };
     std::fs::create_dir_all(service_file.parent().unwrap()).unwrap();
+    #[cfg(target_os = "macos")]
+    write_current_launchd_plist(&e.home, kache_engine_bin());
+    #[cfg(not(target_os = "macos"))]
     std::fs::write(service_file, "installed test service").unwrap();
     // The installed manager owns the user-configured instance. A per-command
     // cache override alone must not redirect that service to another cache.
@@ -2171,7 +2223,7 @@ fn init_upgrade_keeps_the_service_manager_in_charge() {
     let manager = bin.join(tool);
     kache_fs::testutil::write_executable(
         &manager,
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$KACHE_TEST_SERVICE_ARGS\"\n\"$KACHE_TEST_BIN\" daemon run >/dev/null 2>&1 &\necho $! > \"$KACHE_TEST_SERVICE_PID\"\n",
+        "#!/bin/sh\ncase \"$1 $2\" in\n  kickstart*|\"--user start\"*)\n    printf '%s\\n' \"$@\" > \"$KACHE_TEST_SERVICE_ARGS\"\n    \"$KACHE_TEST_BIN\" daemon run >/dev/null 2>&1 &\n    echo $! > \"$KACHE_TEST_SERVICE_PID\"\n    ;;\nesac\n",
     );
     let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
         &std::env::var_os("PATH").unwrap_or_default(),
