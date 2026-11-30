@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 89
+Next: 91
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -237,15 +237,6 @@ Next: 89
 - **Fix with:** none
 - **Effort:** S
 
-### KACH-89 · P3 · A hit served by killing rustc can leave its rmeta temp directory in the unit's out dir
-
-- **Area:** compile
-- **Where:** `capture_rustc_output_with` in `src/compile.rs` (`child.kill()` once the dep-info gives the key); found by CGC-07 (#194)
-- **Problem:** When kache serves a cache hit by killing rustc after reading its dep-info, rustc can already have created its metadata temp directory (`rmeta??????/`) in the unit's `out/`. The kill leaves it behind, sometimes holding a partial `full.rmeta` (65,530 bytes in one case). Seen twice in a nushell replay: `nu-std` unit `a1dadb5d1c6c0468`, a hit with `dep_info_runs` 1 and `compiler_runs` 0, and `nu-color-config`. The same hit in the other arm left nothing, so it is a race. Cargo and rustc ignore the directory, so builds and outputs are unaffected. It is stray disk use that build-directory collection does not count.
-- **Recommendation:** After killing rustc on a hit, remove `rmeta*` temp directories rustc created in the unit's out dir during that invocation (compare against the directory listing before spawn), or stop rustc before it reaches metadata emission. Add a regression test that forces the kill after the temp directory exists.
-- **Fix with:** root-cause
-- **Effort:** S
-
 ### KACH-35 · P4 · No read-only store mode for shared or CI caches
 
 - **Area:** Store
@@ -424,4 +415,13 @@ Next: 89
 - **Problem:** The README links to bug and feature request templates that are absent from the repository.
 - **Recommendation:** Point the links to the supported issue creation flow.
 - **Fix with:** technical-writing
+- **Effort:** S
+
+### KACH-90 · P4 · A hit served by killing rustc can leave its temp directories in a legacy-layout deps/
+
+- **Area:** compile · Cargo build-directory GC
+- **Where:** `UnitTempDirs` in `src/compile.rs` (removes them only in a per-unit out dir); `src/target_gc/collect.rs` (no sweep)
+- **Problem:** When kache stops rustc on a hit, rustc may already have made `rmeta??????/`, `rustc??????/` or `.tmp??????.temp-archive/` beside its outputs. Kache removes those only in Cargo's per-unit out dir (Cargo 1.100 and later), where no other rustc runs while the unit does. In the legacy layout units share `<profile>/deps`, nothing on disk ties a temp directory to the rustc that made it, and one made during the stopped compile can belong to another unit's live rustc, which fails if it is removed while it writes metadata. So kache leaves them, as stray disk use until `cargo clean`.
+- **Recommendation:** Remove rustc temp directories from legacy `deps/` only where no rustc can be live, such as the cargo shim's collection after the build under Cargo's build-directory lock. Regression: stop a fake rustc that made `rmetaXXXXXX/` in a legacy `deps/`, run the collection that follows the build, and assert the directory is gone.
+- **Fix with:** architect
 - **Effort:** S

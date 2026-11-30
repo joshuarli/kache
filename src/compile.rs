@@ -1,5 +1,6 @@
 use crate::invocation::process::{Child, CommandExt as _};
 use anyhow::{Context, Result, bail};
+use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
@@ -153,6 +154,10 @@ pub(crate) fn run_rustc(
     if !may_stop {
         crate::opcounts::record_compiler_run();
     }
+    let unit_temp_dirs = may_stop
+        .then(|| output_path.and_then(Path::parent).or(out_dir))
+        .flatten()
+        .and_then(UnitTempDirs::before_spawn);
     let spawned = std::time::Instant::now();
     let mut cmd = env.command(rustc)?;
     crate::toolchain_dylib::apply_for(&mut cmd, rustc, env);
@@ -257,6 +262,11 @@ pub(crate) fn run_rustc(
             crate::opcounts::record_compiler_run();
         }
     }
+    if captured_stderr.stopped
+        && let Some(unit_temp_dirs) = &unit_temp_dirs
+    {
+        unit_temp_dirs.remove_created_since_spawn();
+    }
 
     let exit_code = status.code().unwrap_or(1);
     let stdout = String::from_utf8_lossy(&stdout).to_string();
@@ -320,6 +330,96 @@ pub(crate) fn run_rustc(
         artifacts,
         keepalive: Vec::new(),
     })
+}
+
+struct UnitTempDirs {
+    out_dir: PathBuf,
+    before_spawn: Vec<OsString>,
+}
+
+impl UnitTempDirs {
+    // Nothing on disk says which rustc made a temporary directory. Cargo
+    // gives each unit its own out dir only in its per-unit layout and holds
+    // that unit while its rustc runs; in the legacy layout units share
+    // `deps/`, where a live compile's directory could look like ours.
+    fn before_spawn(out_dir: &Path) -> Option<Self> {
+        crate::cargo_layout::per_unit_out_dir(out_dir)?;
+        let before_spawn = match rustc_temp_dirs_in(out_dir) {
+            Ok(names) => names,
+            Err(error) => {
+                log::warn!(
+                    "[kache] cannot list {} before rustc starts, so a stopped rustc's temporary directories there will stay: {error}",
+                    out_dir.display()
+                );
+                return None;
+            }
+        };
+        Some(Self {
+            out_dir: out_dir.to_path_buf(),
+            before_spawn,
+        })
+    }
+
+    fn remove_created_since_spawn(&self) {
+        let created = match rustc_temp_dirs_in(&self.out_dir) {
+            Ok(names) => names,
+            Err(error) => {
+                log::warn!(
+                    "[kache] cannot list {} for the temporary directories a stopped rustc left: {error}",
+                    self.out_dir.display()
+                );
+                return;
+            }
+        };
+        for name in created
+            .iter()
+            .filter(|name| !self.before_spawn.contains(name))
+        {
+            let path = self.out_dir.join(name);
+            if let Err(error) = std::fs::remove_dir_all(&path) {
+                log::warn!(
+                    "[kache] cannot remove {}, left by a stopped rustc: {error}",
+                    path.display()
+                );
+            }
+        }
+    }
+}
+
+fn rustc_temp_dirs_in(dir: &Path) -> io::Result<Vec<OsString>> {
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if is_rustc_temp_dir_name(&name) && entry.file_type()?.is_dir() {
+            names.push(name);
+        }
+    }
+    Ok(names)
+}
+
+// rustc creates these with tempfile's `Builder::tempdir_in` beside the output
+// they serve: prefix `rmeta` for metadata (rustc_metadata/src/fs.rs,
+// `encode_and_write_metadata`), prefix `rustc` for linking
+// (rustc_codegen_ssa/src/back/link.rs, `link_binary`), and tempfile's default
+// prefix `.tmp` with suffix `.temp-archive` for an archive
+// (rustc_codegen_ssa/src/back/archive.rs, `ArArchiveBuilder::build_inner`).
+// tempfile puts six random ASCII alphanumerics between prefix and suffix.
+fn is_rustc_temp_dir_name(name: &OsStr) -> bool {
+    const RANDOM_LEN: usize = 6;
+    let Some(name) = name.to_str() else {
+        return false;
+    };
+    [("rmeta", ""), ("rustc", ""), (".tmp", ".temp-archive")]
+        .into_iter()
+        .any(|(prefix, suffix)| {
+            name.strip_prefix(prefix)
+                .and_then(|rest| rest.strip_suffix(suffix))
+                .is_some_and(|random| {
+                    random.len() == RANDOM_LEN
+                        && random.bytes().all(|byte| byte.is_ascii_alphanumeric())
+                })
+        })
 }
 
 #[cfg(all(test, unix))]
@@ -1021,6 +1121,100 @@ fi
             started.elapsed() < std::time::Duration::from_secs(10),
             "the compiler was left running: {:?}",
             started.elapsed()
+        );
+    }
+
+    #[cfg(unix)]
+    fn stop_rustc_that_made_temp_dirs(
+        root: &Path,
+        out_dir: &Path,
+        on_dep_info: &mut dyn FnMut() -> bool,
+    ) -> CompileResult {
+        let compiler = root.join("fake-rustc");
+        kache_fs::testutil::write_executable(
+            &compiler,
+            r##"#!/bin/sh
+set -eu
+cd "$2"
+mkdir rmetaAb12Cd rustcEf34Gh .tmpIj56Kl.temp-archive rmetaAb12Cd7
+printf partial > rmetaAb12Cd/full.rmeta
+printf '%s\n' '{"$message_type":"artifact","artifact":"sample.d","emit":"dep-info"}' >&2
+exec sleep 30
+"##,
+        );
+        let env = crate::invocation::InvocationEnv::from_parts(
+            [("PATH", "/usr/bin:/bin")],
+            Some(root.to_path_buf()),
+            None,
+            root.to_path_buf(),
+        );
+        let args = vec![
+            "--out-dir".to_owned(),
+            out_dir.to_str().unwrap().to_owned(),
+            "lib.rs".to_owned(),
+        ];
+        let normalizer = crate::path_normalizer::PathNormalizer::from_invocation(Some(root), &env);
+        let result = run_rustc(
+            &env,
+            &compiler,
+            None,
+            &args,
+            false,
+            None,
+            Some(out_dir),
+            Some("sample"),
+            None,
+            &[],
+            &[],
+            false,
+            true,
+            &normalizer,
+            IncrementalMode::Strip,
+            None,
+            Some(on_dep_info),
+        )
+        .unwrap();
+        assert!(result.signaled, "the hit must stop rustc: {}", result.stderr);
+        result
+    }
+
+    #[cfg(unix)]
+    fn entry_names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_compile_stopped_on_a_hit_removes_the_temp_dirs_its_rustc_made_in_the_unit_out_dir() {
+        let root = tempfile::tempdir().unwrap();
+        let out = root
+            .path()
+            .join("target/debug/build/sample/0123456789abcdef/out");
+        fs::create_dir_all(out.join("rmetaZz98Yx")).unwrap();
+        stop_rustc_that_made_temp_dirs(root.path(), &out, &mut || false);
+        assert_eq!(entry_names(&out), ["rmetaAb12Cd7", "rmetaZz98Yx"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_compile_stopped_on_a_hit_spares_a_temp_dir_another_compile_made_in_a_shared_out_dir() {
+        let root = tempfile::tempdir().unwrap();
+        let deps = root.path().join("target/debug/deps");
+        fs::create_dir_all(&deps).unwrap();
+        let concurrent = deps.join("rmetaQq77Rr");
+        stop_rustc_that_made_temp_dirs(root.path(), &deps, &mut || {
+            fs::create_dir(&concurrent).unwrap();
+            false
+        });
+        assert!(
+            concurrent.is_dir(),
+            "a live compile's temp dir in {} was removed",
+            deps.display()
         );
     }
 
@@ -1859,9 +2053,11 @@ fi
     }
 
     #[test]
-    fn production_read_dir_only_in_prefix_scan_helper() {
+    fn production_read_dir_only_in_directory_scan_helpers() {
         // `read_dir` is allowed only inside `for_each_prefix_match_in_dir`
-        // (gated by per-CGU emit). Normalize CRLF first — Windows checkouts
+        // (gated by per-CGU emit) and `rustc_temp_dirs_in` (gated by a
+        // stoppable compile in a unit's own out dir, never a shared `deps/`).
+        // Normalize CRLF first — Windows checkouts
         // can rewrite line endings, which would make a bare `\n#[cfg(test)]`
         // split miss and fail-open over the whole file (including this test).
         let src = include_str!("compile.rs").replace("\r\n", "\n");
@@ -1880,24 +2076,25 @@ fi
             code.push_str(line);
             code.push('\n');
         }
-        let helper = "fn for_each_prefix_match_in_dir";
-        let start = code
-            .find(helper)
-            .expect("prefix-scan helper must exist in production code");
-        let after = &code[start + helper.len()..];
-        let end_rel = after
-            .find("\nfn ")
-            .or_else(|| after.find("\npub(crate) fn "))
-            .unwrap_or(after.len());
-        let helper_body = &after[..end_rel];
-        let outside = format!("{}{}", &code[..start], &after[end_rel..]);
-        assert!(
-            helper_body.contains("read_dir"),
-            "prefix-scan helper must call read_dir"
-        );
+        let mut outside = code;
+        for helper in ["fn for_each_prefix_match_in_dir", "fn rustc_temp_dirs_in"] {
+            let start = outside
+                .find(helper)
+                .unwrap_or_else(|| panic!("{helper} must exist in production code"));
+            let after = &outside[start + helper.len()..];
+            let end_rel = after
+                .find("\nfn ")
+                .or_else(|| after.find("\npub(crate) fn "))
+                .unwrap_or(after.len());
+            assert!(
+                after[..end_rel].contains("read_dir"),
+                "{helper} must call read_dir"
+            );
+            outside = format!("{}{}", &outside[..start], &after[end_rel..]);
+        }
         assert!(
             !outside.contains("read_dir"),
-            "read_dir must only appear in for_each_prefix_match_in_dir"
+            "read_dir must only appear in the directory-scan helpers"
         );
     }
 
