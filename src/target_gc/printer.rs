@@ -6,7 +6,7 @@ use std::io::{IsTerminal, Write};
 use std::path::Path;
 use std::time::Duration;
 
-use crate::target_gc::collect::{LastUsed, Outcome, Report, Why};
+use crate::target_gc::collect::{LastUsed, Outcome, Removal, Report, Why};
 use crate::target_gc::command::Collected;
 use crate::target_gc::layout::ArtifactId;
 
@@ -47,14 +47,16 @@ impl Printer {
         for warning in &report.warnings {
             self.warn(&format!("{profile}: {warning}"));
         }
-        let (units, caches): (Vec<_>, Vec<_>) = report.removals.iter().partition(|removal| matches!(removal.artifact, ArtifactId::Unit(_)));
+        let (states, cargo): (Vec<_>, Vec<_>) = report.removals.iter().partition(|removal| matches!(removal.artifact, ArtifactId::KacheAuto(_)));
+        let (units, caches): (Vec<&&Removal>, Vec<&&Removal>) = cargo.iter().partition(|removal| matches!(removal.artifact, ArtifactId::Unit(_)));
         let objects: usize = report.superseded.iter().map(|set| set.files.len()).sum();
-        let bytes: u64 = report.removals.iter().map(|removal| removal.bytes).sum::<u64>() + report.superseded.iter().map(|set| set.bytes).sum::<u64>();
-        let what = describe(units.len(), caches.len(), objects, bytes);
+        let bytes: u64 = cargo.iter().map(|removal| removal.bytes).sum::<u64>() + report.superseded.iter().map(|set| set.bytes).sum::<u64>();
+        let what = summary(describe(units.len(), caches.len(), objects, bytes), units.len() + caches.len() + objects, states.len(), kache_auto_bytes(report));
         let planned = matches!(report.outcome, Outcome::Planned | Outcome::CargoBusy | Outcome::NoCargoLock);
         if planned {
             for removal in &report.removals {
-                self.status("Would remove", &format!("{} ({}, {})", removal.artifact, size(removal.bytes), reason(removal.why)));
+                let served = removal.serves.as_ref().map(|unit| format!(" of {unit}")).unwrap_or_default();
+                self.status("Would remove", &format!("{}{served} ({}, {})", removal.artifact, size(removal.bytes), reason(removal.why)));
             }
             for set in &report.superseded {
                 let files = set.files.len();
@@ -95,6 +97,7 @@ pub(crate) fn reason(why: Why) -> String {
         Why::Aged(LastUsed::Never) => "never used since tracked".to_owned(),
         Why::Outdated => "built from versions no Cargo.lock has, or by another toolchain".to_owned(),
         Why::ExtraCache => "more caches than its crate's units".to_owned(),
+        Why::UnitGone => "the unit it served is gone".to_owned(),
     }
 }
 
@@ -116,6 +119,19 @@ fn describe(units: usize, caches: usize, objects: usize, bytes: u64) -> String {
         None => "nothing".to_owned(),
     };
     format!("{listed}, {}", human_bytes(bytes))
+}
+
+fn summary(described: String, described_count: usize, states: usize, state_bytes: u64) -> String {
+    if states == 0 {
+        return described;
+    }
+    let noun = if states == 1 { "kache-auto state" } else { "kache-auto states" };
+    let states = format!("{states} {noun}, {}", human_bytes(state_bytes));
+    if described_count == 0 { states } else { format!("{described} and {states}") }
+}
+
+fn kache_auto_bytes(report: &Report) -> u64 {
+    report.removals.iter().filter(|removal| matches!(removal.artifact, ArtifactId::KacheAuto(_))).map(|removal| removal.bytes).sum()
 }
 
 pub(crate) fn human_bytes(bytes: u64) -> String {
@@ -166,6 +182,7 @@ struct ProfileDocument {
     generation: u64,
     kept: usize,
     adopted: usize,
+    kache_auto_bytes: u64,
     removals: Vec<RemovalDocument>,
     superseded: Vec<SupersededDocument>,
     warnings: Vec<String>,
@@ -179,6 +196,8 @@ struct RemovalDocument {
     reason: &'static str,
     #[deser(skip_serializing_if = Option::is_none)]
     last_used_generations_ago: Option<u64>,
+    #[deser(skip_serializing_if = Option::is_none)]
+    unit: Option<String>,
 }
 
 #[derive(deser::Serialize)]
@@ -212,6 +231,7 @@ pub(crate) fn document(target_dir: &Path, dry_run: bool, collected: &Collected) 
             generation: report.generation.get(),
             kept: report.kept,
             adopted: report.adopted,
+            kache_auto_bytes: kache_auto_bytes(report),
             removals: report
                 .removals
                 .iter()
@@ -220,17 +240,20 @@ pub(crate) fn document(target_dir: &Path, dry_run: bool, collected: &Collected) 
                     kind: match removal.artifact {
                         ArtifactId::Unit(_) => "unit",
                         ArtifactId::Incremental(_) => "incremental",
+                        ArtifactId::KacheAuto(_) => "kache_auto",
                     },
                     bytes: removal.bytes,
                     reason: match removal.why {
                         Why::Aged(_) => "aged",
                         Why::Outdated => "outdated",
                         Why::ExtraCache => "extra_cache",
+                        Why::UnitGone => "unit_gone",
                     },
                     last_used_generations_ago: match removal.why {
                         Why::Aged(LastUsed::GenerationsAgo(n)) => Some(n),
                         _ => None,
                     },
+                    unit: removal.serves.clone().map(|unit| ArtifactId::Unit(unit).key()),
                 })
                 .collect(),
             superseded: report.superseded.iter().map(|set| SupersededDocument { unit: set.unit.to_string(), files: set.files.iter().map(|path| path.to_string_lossy().into_owned()).collect(), bytes: set.bytes }).collect(),
@@ -251,6 +274,14 @@ mod tests {
         assert_eq!(human_bytes(1536), "1.5KiB");
         assert_eq!(human_bytes(3 << 29), "1.5GiB");
         assert_eq!(size(0), "empty");
+    }
+
+    #[test]
+    fn kache_auto_state_is_counted_with_its_own_bytes() {
+        assert_eq!(summary(describe(2, 0, 0, 1024), 2, 0, 0), "2 stale units, 1.0KiB");
+        assert_eq!(summary(describe(2, 0, 0, 1024), 2, 1, 2048), "2 stale units, 1.0KiB and 1 kache-auto state, 2.0KiB");
+        assert_eq!(summary(describe(0, 0, 0, 0), 0, 3, 3 << 20), "3 kache-auto states, 3.0MiB");
+        assert_eq!(reason(Why::UnitGone), "the unit it served is gone");
     }
 
     #[test]

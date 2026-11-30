@@ -27,9 +27,19 @@ Every unit carries the newest generation that used it. Collection removes what n
 
 ## Incremental caches and object files
 
-rustc names an incremental cache `incremental/<crate>-<id>/` with an id that cannot be traced to a unit. Of a crate's caches, kache keeps as many as the crate has units left, the most recently written. A wrong guess costs one compile without the cache. kache's own `incremental.kache-auto` is never touched.
+rustc names an incremental cache `incremental/<crate>-<id>/` with an id that cannot be traced to a unit. Of a crate's caches, kache keeps as many as the crate has units left, the most recently written. A wrong guess costs one compile without the cache.
 
 With `split-debuginfo=unpacked` and incremental compilation, rustc leaves every invocation's codegen objects in the unit. kache deletes the sets of earlier invocations from units it keeps, once a later set exists. A set is current when one of its objects was written after the unit's `invoked.timestamp`. When that cannot be told, every set stays.
+
+## kache's own incremental state
+
+When kache compiles a unit you are editing incrementally, rustc's state for it lives in `<profile>/incremental.kache-auto/v3/<key>/`, one directory per unit and set of compiler arguments. Whenever kache uses such a directory during a compile, it makes sure the directory holds `cargo-unit.json`, which names the unit's fingerprint directory: `build/<package>/<hash>/fingerprint` or `.fingerprint/<package>-<hash>`. kache names a unit only once Cargo has written that directory's `invoked.timestamp`, which Cargo does before it runs rustc. The file sits beside rustc's directory, not in it, and is not part of any cache key, so it changes no compile.
+
+A directory is kept while the unit it names is kept, and goes with the unit: when kache removes the unit, or when the unit is no longer in the build directory. Every directory that names a kept unit stays, including one an older set of arguments left behind.
+
+A directory whose `cargo-unit.json` is missing or unreadable is aged by generations instead. It counts as used when it was written since the last collection, and on the collection that first sees it, so it stays for `--keep` more generations at least. Directories of other policy versions and anything else in `incremental.kache-auto` stay.
+
+Removing a directory costs at most one compile without incremental state: kache treats the unit as one it has not seen and learns it again.
 
 ## Why removal only costs a rebuild
 
@@ -38,8 +48,9 @@ Cargo checks every unit's fingerprint and rebuilds whatever is missing. kache ke
 - kache removes files only while it holds Cargo's three profile locks, `.cargo-lock`, `.cargo-build-lock` and `.cargo-artifact-lock`, exclusively. If Cargo holds one, kache waits up to `--lock-timeout` seconds, then skips removal and says so.
 - In the per-unit layout, `build/<package>/<hash>/`, one rename moves the whole unit into `<profile>/.kache-gc/trash/<run-id>/`.
 - In the legacy layout, kache moves the unit's `.fingerprint/<package>-<hash>/` first. After that rename Cargo rebuilds the unit, so a stop at any later point leaves only stale files. kache then moves the unit's own files from `deps/`, `examples/` and `build/<package>-<hash>/` one at a time, and never a directory that other units share.
+- A directory of kache's incremental state moves into the trash in one rename while kache also holds the directory's `unit.lock`, which kache holds for the whole of any compile that uses the directory. If another kache process holds it, the directory stays and kache warns.
 - The trash holds only what kache moved there. kache deletes it after releasing Cargo's locks, and on the next collection if a run stopped first.
-- Uplifted binaries, `doc/`, `tmp/`, `incremental.kache-auto` and anything kache does not recognize stay.
+- Uplifted binaries, `doc/`, `tmp/` and anything kache does not recognize stay.
 
 Because kache restores outputs from its cache, a removed unit that a later build needs again is usually a cache hit rather than a compile.
 

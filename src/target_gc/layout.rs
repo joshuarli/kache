@@ -45,6 +45,7 @@ impl fmt::Display for UnitId {
 pub(crate) enum ArtifactId {
     Unit(UnitId),
     Incremental(String),
+    KacheAuto(String),
 }
 
 impl ArtifactId {
@@ -57,6 +58,7 @@ impl ArtifactId {
             ArtifactId::Unit(UnitId { layout: Layout::PerUnit, package, hash }) => format!("build/{package}/{}", hash.as_str()),
             ArtifactId::Unit(unit) => format!(".fingerprint/{unit}"),
             ArtifactId::Incremental(name) => format!("incremental/{name}"),
+            ArtifactId::KacheAuto(name) => format!("{}/{name}", crate::incremental_policy::AUTO_ROOT),
         }
     }
 
@@ -72,6 +74,10 @@ impl ArtifactId {
                 Some(ArtifactId::Unit(UnitId { layout: Layout::Legacy, package: package.to_owned(), hash }))
             }
             ["incremental", name] => Some(ArtifactId::Incremental((*name).to_owned())),
+            [root, version, unit] if *root == crate::incremental_policy::AUTO_ROOT => {
+                let name = format!("{version}/{unit}");
+                crate::incremental_policy::is_managed_name(&name).then_some(ArtifactId::KacheAuto(name))
+            }
             _ => None,
         }
     }
@@ -82,6 +88,7 @@ impl fmt::Display for ArtifactId {
         match self {
             ArtifactId::Unit(unit) => write!(f, "{unit}"),
             ArtifactId::Incremental(name) => write!(f, "incremental/{name}"),
+            ArtifactId::KacheAuto(_) => write!(f, "{}", self.key()),
         }
     }
 }
@@ -327,6 +334,18 @@ mod tests {
         }
         for bad in ["build/app/../../etc", "build/app/79E076832F50E6DA", "build/../79e076832f50e6da", "/build/app/79e076832f50e6da", ".fingerprint/app", "incremental/", "incremental/a/b", "deps/app-79e076832f50e6da", "build//79e076832f50e6da"] {
             assert_eq!(ArtifactId::from_key(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn kache_auto_keys_round_trip_and_reject_other_paths() {
+        let key = format!("incremental.kache-auto/v3/{}", "ab".repeat(32));
+        let artifact = ArtifactId::from_key(&key).unwrap();
+        assert_eq!(artifact, ArtifactId::KacheAuto(format!("v3/{}", "ab".repeat(32))));
+        assert_eq!((artifact.key(), artifact.to_string()), (key.clone(), key));
+        assert!(!artifact.starts_generation());
+        for bad in [format!("incremental.kache-auto/v3/{}", "AB".repeat(32)), format!("incremental.kache-auto/x3/{}", "ab".repeat(32)), format!("incremental.kache-auto/{}", "ab".repeat(32)), format!("incremental.kache-auto/v3/{}/rustc", "ab".repeat(32)), format!("incremental.kache-auto/../{}", "ab".repeat(32)), format!("incremental/v3/{}", "ab".repeat(32))] {
+            assert_ne!(ArtifactId::from_key(&bad).map(|artifact| matches!(artifact, ArtifactId::KacheAuto(_))), Some(true), "{bad}");
         }
     }
 

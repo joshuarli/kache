@@ -114,7 +114,7 @@ fn collect_used(run: &CargoRun, args: &[OsString], settings: Settings, collected
             .iter()
             .filter_map(|artifact| match artifact {
                 ArtifactId::Unit(unit) => Some((unit.clone(), packages.get(unit)?.clone())),
-                ArtifactId::Incremental(_) => None,
+                ArtifactId::Incremental(_) | ArtifactId::KacheAuto(_) => None,
             })
             .collect();
         let evidence = RunEvidence { used, packages: used_packages, lockfiles: lockfiles.clone(), started_at: run.started_at };

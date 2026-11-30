@@ -187,7 +187,7 @@ impl State {
                 let size = self.sizes.get(entry.key);
                 let package = match entry.key {
                     ArtifactId::Unit(unit) => self.packages.get(unit),
-                    ArtifactId::Incremental(_) => None,
+                    ArtifactId::Incremental(_) | ArtifactId::KacheAuto(_) => None,
                 };
                 ArtifactRecord {
                     key: entry.key.key(),
@@ -343,6 +343,24 @@ mod tests {
         assert_eq!(loaded.observed_at, state.observed_at);
         assert_eq!(loaded.packages, state.packages);
         assert_eq!(loaded.workspaces, state.workspaces);
+    }
+
+    #[test]
+    fn kache_auto_state_round_trips_and_a_cgc_02_file_still_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        let managed = ArtifactId::KacheAuto(format!("v3/{}", "ab".repeat(32)));
+        let mut state = State::default();
+        state.store.observe(&Observation { present: [managed.clone(), unit("79e076832f50e6da")].into_iter().collect(), used: [managed.clone()].into_iter().collect() }, ArtifactId::starts_generation);
+        state.sizes.insert(managed.clone(), Measured { bytes: 9, modified_ns: Some(3) });
+        state.save(&path).unwrap();
+        assert!(fs::read_to_string(&path).unwrap().contains(&format!("\"key\":\"incremental.kache-auto/v3/{}\"", "ab".repeat(32))));
+        let (loaded, problem) = State::load(&path);
+        assert_eq!(problem, None);
+        assert_eq!((loaded.store.stamp(&managed), loaded.store.ever_used(&managed)), (Some(Generation::default()), true));
+        assert_eq!(loaded.sizes.get(&managed), Some(&Measured { bytes: 9, modified_ns: Some(3) }));
+        fs::write(&path, r#"{"version":1,"generation":2,"artifacts":[{"key":"build/app/79e076832f50e6da","stamp":2,"ever_used":true},{"key":"incremental/app-3te3wuv2wdylp","stamp":1,"ever_used":false}]}"#).unwrap();
+        assert_eq!(State::load(&path).1, None);
     }
 
     #[test]

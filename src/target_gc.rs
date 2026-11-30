@@ -5,6 +5,7 @@ mod cargo_run;
 pub(crate) mod collect;
 pub(crate) mod command;
 mod fingerprint;
+mod kache_auto;
 mod layout;
 mod lockfile;
 mod objects;
