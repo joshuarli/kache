@@ -2,7 +2,7 @@
 
 This campaign answers one question for roadmap slice CGC-04: is `kache cargo-gc run` safe, and is it worth its cost, against plain kache? It replays a real project's history twice, with one kache store shared by both arms, and compares programs, test results, outputs, disk use and wall time.
 
-Only one variant ran: ext4, Cargo's per-unit layout, 46 of 50 planned steps. The owner stopped the other variants on 2026-11-30, and restarts of the host's shared container daemon stopped the last four steps. [What remains unrun](#unrun) lists the rest.
+Only one variant ran: ext4, Cargo's per-unit layout, 47 of 50 planned steps. The owner stopped the other variants on 2026-11-30, and restarts of the host's shared container daemon stopped the last three steps. [What remains unrun](#unrun) lists the rest.
 
 ## Method
 
@@ -121,27 +121,27 @@ python3 -I campaigns/cargo-gc/replay.py summary ~/cgc/results/apfs-main.json
 
 ### ext4, per-unit layout
 
-46 of 50 steps ran: commits 1 to 24, the switch to commit 9, the return to 24, and commits 25 to 44. Sizes are GiB. "Private" is the report's private bytes: blocks no other file shares.
+47 of 50 steps ran: commits 1 to 24, the switch to commit 9, the return to 24, and commits 25 to 45. Sizes are GiB. "Private" is the report's private bytes: blocks no other file shares.
 
 | Figure | plain | gc |
 |---|--:|--:|
 | (a) private bytes in the target, step 26 (the return) | 18.01 | 3.17 |
-| (a) private bytes in the target, step 46 | not reported | 5.45 |
+| (a) private bytes in the target, step 47 | not reported | 5.28 |
 | (b) private bytes among the eviction candidates the policy selected | | not measured |
 | (c) allocated bytes removed, the collector's accounting, summed over the replay | | 31.06 |
 | (d) observed filesystem free-space increase | | not measured |
-| (e) kache store plus both targets, `du` of each, step 46 / peak | 71.43 / 71.72 | |
+| (e) kache store plus both targets, `du` of each, step 47 / peak | 71.94 / 71.94 | |
 | (e) kache store plus the private bytes of both targets, step 26 | 45.18 | |
-| target allocated bytes (`du`), step 46 / peak | 31.95 / 32.37 | 6.88 / 9.78 |
-| kache store (`du`), step 46 | 32.59 | |
-| (f) cumulative wall time, minutes, all 46 steps | 40.5 | 42.0 |
-| (f) cumulative wall time, minutes, steps 2 to 46 | 38.7 | 41.5 |
+| target allocated bytes (`du`), step 47 / peak | 32.32 / 32.37 | 6.71 / 9.78 |
+| kache store (`du`), step 47 | 32.92 | |
+| (f) cumulative wall time, minutes, all 47 steps | 40.5 | 42.1 |
+| (f) cumulative wall time, minutes, steps 2 to 47 | 38.7 | 41.5 |
 | (f) branch-return latency, seconds (step 26, build and test build) | 57 | 149 |
-| collection inside the gc arm's wall time, seconds (92 runs, longest 3.9) | | 28 |
+| collection inside the gc arm's wall time, seconds (94 runs, longest 3.9) | | 29 |
 
 (b) and (d) were not measured. The harness reports the gc target after each collection, not the removed paths' share of private blocks. The disk was shared with other jobs, so a `statfs` delta across a collection cannot be attributed to it. (e) counts hardlinked blocks once per tree it appears in; the second (e) row counts the store once and only the targets' private blocks. The store holds what both arms compiled, so neither arm can be charged for it alone.
 
-Work, steps 2 to 46 (step 1 is a cold build that the plain arm ran first: 928 misses there, 918 hits in gc):
+Work, steps 2 to 47 (step 1 is a cold build that the plain arm ran first: 928 misses there, 918 hits in gc):
 
 | | plain | gc |
 |---|--:|--:|
@@ -156,23 +156,23 @@ The gc arm scheduled 93 units that the plain arm found fresh: 18 in the replay c
 Correctness:
 
 - Test results: all 6 suite runs (first, switch and return checkpoints) passed, failed and ignored the same tests in both arms. The last checkpoint did not run.
-- Programs and outputs: of 2,735 output files in the 1,023 units both targets hold, 2,633 are byte-identical. 93 belong to workspace packages, which each arm compiles itself, incrementally, so their bytes depend on the arm's history. 9 embed their own arm's target or checkout path, such as `libz-sys`'s `zlib.pc`. None differ otherwise. One unit lacks a file in the gc target: the `nu` test binary, whose build a container daemon restart killed.
-- Diagnostics: recorded only from step 46, where both commands matched.
+- Programs and outputs: of 2,736 output files in the 1,023 units both targets hold, 2,672 are byte-identical. 54 belong to workspace packages, which each arm compiles itself, incrementally, so their bytes depend on the arm's history. 10 embed their own arm's target or checkout path, such as `libz-sys`'s `zlib.pc`. None differ otherwise. One unit's file set differs: the plain arm's `nu-experimental` unit holds rustc's temporary objects from the compile the last daemon restart killed.
+- Diagnostics: recorded only from step 46. All 4 commands matched.
 - No step failed because of the gc arm. Two steps failed the harness's checks because the plain arm compiled more than the gc arm, both after the run was killed and resumed:
   - Step 33: the resumed run's `cargo fetch` phase checked out every commit in the plain checkout, which rewrote the sources of 21 crates there. Plain recompiled 19 build and 10 test units that gc left fresh. `--resume` no longer fetches.
   - Step 46: a daemon restart killed the plain arm mid-build after the gc arm had finished the step's build. After the resync pass, plain compiled 4 more units (`nu`, `nu-cli`, `nu-lsp`, `nu-tui`) and gc compiled none; both then built the test targets with nothing left to compile.
 
 ### Unrun
 
-- The last four steps (commits 45 to 48) and the last test checkpoint: from 06:00 UTC another job's tests restarted the host's shared container daemon every few minutes, and each restart killed the run.
+- The last three steps (commits 46 to 48) and the last test checkpoint: from 06:00 UTC another job's tests restarted the host's shared container daemon every few minutes, and each restart killed the run. Step 47 timed nothing: its resync pass did the work.
 - XFS with reflink, the legacy layout, and the concurrent-builds scenario: stopped by the owner.
 - btrfs, and APFS, including a macOS debug-info case: collection before checking a backtrace, with an older retained executable or a partial build.
 - Figures (b) and (d) on every variant, and diagnostics before step 46.
 
 ## Conclusions
 
-- **Safety.** On ext4 with the per-unit layout, `kache cargo-gc run` broke no build and changed no test result over 44 commits, a lockfile switch and its return. Every unit Cargo rescheduled after a collection was a kache hit. Output files matched except where each arm compiled a workspace unit itself or embedded its own path; the only missing file is a test binary whose build a daemon restart killed.
-- **Disk.** The gc target stayed between 4.3 and 9.8 GiB allocated while the plain target grew to 32.4 GiB. At the return, the gc target held 3.2 GiB of private blocks against 18.0 GiB. On ext4 kache restores mostly by copy, so a restored unit's blocks are private to its target and removing it frees them. The kache store was 32.6 GiB by step 46 and is not touched by target collection, so the store, not the targets, dominates the physical total with collection on.
+- **Safety.** On ext4 with the per-unit layout, `kache cargo-gc run` broke no build and changed no test result over 45 commits, a lockfile switch and its return. Every unit Cargo rescheduled after a collection was a kache hit. Output files matched except where each arm compiled a workspace unit itself or embedded its own path.
+- **Disk.** The gc target stayed between 4.3 and 9.8 GiB allocated while the plain target grew to 32.4 GiB. At the return, the gc target held 3.2 GiB of private blocks against 18.0 GiB. On ext4 kache restores mostly by copy, so a restored unit's blocks are private to its target and removing it frees them. The kache store was 32.9 GiB by step 47 and is not touched by target collection, so the store, not the targets, dominates the physical total with collection on.
 - **Where the bytes are.** At the return, plain's private bytes were 7.2 GiB of linked executables, 6.6 GiB of `incremental.kache-auto` state, 2.5 GiB of rlibs and 0.9 GiB of `deps`. Lockfile changes produce almost all of it: each one leaves a set of units, executables and incremental states that no later build uses.
 - **Cost.** Collection itself took 28 seconds across 92 runs. Cumulative wall time was 3 to 7 percent higher in the gc arm, within the noise of a shared host: a single step varied by up to 280 seconds with nothing collected. The cost that is not noise is the branch return: 149 seconds against 57, because collection removes the other lockfile's units after the first build that moves on, and getting them back means restores and full recompiles of workspace units. Someone who switches between branches with different lockfiles pays that on every switch.
 - **Shared against private on XFS** is not answered: the reflink variant did not run.

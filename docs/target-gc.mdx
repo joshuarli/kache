@@ -60,11 +60,11 @@ kache keeps the generations in `<profile>/.kache-gc/state.json`. If the director
 
 ## Measured on a replayed history
 
-One variant has been measured: 44 consecutive nushell commits with a switch 15 commits back and a return, on ext4 in Cargo's per-unit layout, built through plain kache and through `kache cargo-gc run` with its defaults. The method, the figures and what is still unmeasured are in [campaigns/cargo-gc](https://github.com/joshuarli/kache/tree/main/campaigns/cargo-gc).
+One variant has been measured: 45 consecutive nushell commits with a switch 15 commits back and a return, on ext4 in Cargo's per-unit layout, built through plain kache and through `kache cargo-gc run` with its defaults. The method, the figures and what is still unmeasured are in [campaigns/cargo-gc](https://github.com/joshuarli/kache/tree/main/campaigns/cargo-gc).
 
 - No build failed and no test result differed. Output files matched byte for byte, except those of workspace units each arm compiled incrementally itself and those embedding the arm's own path. Every unit Cargo scheduled again after a collection had been removed by it and was a kache hit.
-- Private bytes in the target, as `report` counts them, were 3.2 GiB with collection against 18.0 GiB without at the return. Collection's own accounting of allocated bytes removed came to 31.1 GiB over the replay. Neither figure is free space: on ext4 kache restores mostly by copy, so removed private blocks are freed, but the free-space change was not measured, and the 32.6 GiB kache store is left as it is.
-- Collection took 28 seconds across 92 runs. Cumulative wall time stayed within the noise of the shared host.
+- Private bytes in the target, as `report` counts them, were 3.2 GiB with collection against 18.0 GiB without at the return. Collection's own accounting of allocated bytes removed came to 31.1 GiB over the replay. Neither figure is free space: on ext4 kache restores mostly by copy, so removed private blocks are freed, but the free-space change was not measured, and the 32.9 GiB kache store is left as it is.
+- Collection took 29 seconds across 94 runs. Cumulative wall time stayed within the noise of the shared host.
 - Returning to a branch with an older lock file is the cost. Collection removes the other lock file's units after the first build that moves on, with their incremental state, so the return restores them from the cache and compiles workspace units in full: 149 seconds against 57.
 
 ## Known limits
