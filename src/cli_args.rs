@@ -355,27 +355,7 @@ fn parse_keep(text: &str) -> Result<std::num::NonZeroU64, String> {
 }
 
 fn parse_size(text: &str) -> Result<u64, String> {
-    let invalid = || format!("--max-size takes a size like 512M or 20G, not {text:?}");
-    let trimmed = text.trim();
-    let digits_end = trimmed.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(trimmed.len());
-    let (number, unit) = trimmed.split_at(digits_end);
-    let number: f64 = number.parse().map_err(|_| invalid())?;
-    let unit = unit.trim().to_ascii_lowercase();
-    let unit = unit.strip_suffix('b').unwrap_or(&unit);
-    let unit = unit.strip_suffix('i').unwrap_or(unit);
-    let multiplier: u64 = match unit {
-        "" => 1,
-        "k" => 1 << 10,
-        "m" => 1 << 20,
-        "g" => 1 << 30,
-        "t" => 1 << 40,
-        _ => return Err(invalid()),
-    };
-    let bytes = number * multiplier as f64;
-    if !bytes.is_finite() || bytes < 0.0 || bytes > u64::MAX as f64 {
-        return Err(invalid());
-    }
-    Ok(bytes as u64)
+    crate::config::parse_cargo_gc_size(text).ok_or_else(|| format!("--max-size takes a size like 512M or 20G, not {text:?}"))
 }
 
 fn parse_seconds(text: &str) -> Result<std::time::Duration, String> {

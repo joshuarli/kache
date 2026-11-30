@@ -204,6 +204,7 @@ pub struct FileConfig {
     pub cache: Option<CacheFileConfig>,
     pub cc: Option<CcFileConfig>,
     pub paths: Option<PathsFileConfig>,
+    pub cargo_gc: Option<CargoGcFileConfig>,
     /// Workspace-scoped declarations are interpreted by the compiler wrapper,
     /// but the config editor must preserve them semantically across a
     /// load/save round trip even though it does not expose form fields for
@@ -222,6 +223,27 @@ pub struct CcFileConfig {
     /// User-declared cc flags to allow into caching.
     /// See [`Config::cc_extra_allowlist_flags`].
     pub extra_allowlist_flags: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize, Serialize, Default, Clone)]
+pub struct CargoGcFileConfig {
+    pub auto: Option<bool>,
+    pub keep: Option<u64>,
+    pub max_size: Option<String>,
+    pub output: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CargoGcConfig {
+    pub auto: bool,
+    pub keep: std::num::NonZeroU64,
+    pub max_size: Option<u64>,
+    pub output: CargoGcOutput,
+    pub problems: Vec<String>,
+    /// Why collection is off although nothing turned it off: a configuration file or
+    /// `[cargo_gc]` section that exists but cannot be read. An unreadable file may hold an
+    /// opt-out, so it never falls back to the enabled default.
+    pub off_because: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, Default, Clone)]
@@ -429,6 +451,7 @@ const IGNORE_ENV_GATED_VARS: &[&str] = &[
 
     "KACHE_KEY_ENV_VARS",
     "KACHE_TRUST_DAEMON_EXECUTION",
+    "KACHE_CARGO_GC",
 ];
 
 /// Every file-backed `KACHE_*` variable and the config key it overrides, as
@@ -450,6 +473,7 @@ const ENV_FILE_KEYS: &[(&str, &str)] = &[
         "KACHE_TRUST_DAEMON_EXECUTION",
         "cache.trust_daemon_execution",
     ),
+    ("KACHE_CARGO_GC", "cargo_gc.auto"),
 ];
 
 /// File-backed environment overrides as `(variable, configuration key)` pairs.
@@ -1189,6 +1213,179 @@ impl Config {
         }
         None
     }
+}
+
+pub const DEFAULT_CARGO_GC_KEEP: u64 = 8;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CargoGcOutput {
+    Silent,
+    Summary,
+    Verbose,
+}
+
+impl CargoGcOutput {
+    const NAMES: [(&'static str, CargoGcOutput); 3] = [
+        ("silent", CargoGcOutput::Silent),
+        ("summary", CargoGcOutput::Summary),
+        ("verbose", CargoGcOutput::Verbose),
+    ];
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::NAMES
+            .iter()
+            .find(|(known, _)| known.eq_ignore_ascii_case(name.trim()))
+            .map(|(_, output)| *output)
+    }
+}
+
+impl Default for CargoGcConfig {
+    fn default() -> Self {
+        Self {
+            auto: true,
+            keep: default_cargo_gc_keep(),
+            max_size: None,
+            output: CargoGcOutput::Summary,
+            problems: Vec::new(),
+            off_because: None,
+        }
+    }
+}
+
+const fn default_cargo_gc_keep() -> std::num::NonZeroU64 {
+    match std::num::NonZeroU64::new(DEFAULT_CARGO_GC_KEEP) {
+        Some(keep) => keep,
+        None => std::num::NonZeroU64::MIN,
+    }
+}
+
+impl CargoGcConfig {
+    pub fn load_for(invocation: &InvocationEnv) -> Self {
+        let chosen = match resolve_config_path_for(invocation) {
+            Ok(path) => ConfigTable::read(&path),
+            Err(error) => ConfigTable::Unusable(format!("cannot locate the kache config file: {error}")),
+        };
+        let host = host_config_path_for(invocation)
+            .and_then(|path| invocation.resolve(&path))
+            .map_or(ConfigTable::Absent, |path| ConfigTable::read(&path));
+        for table in [&chosen, &host] {
+            if let ConfigTable::Unusable(reason) = table {
+                return Self::off(reason.clone());
+            }
+        }
+        Self::resolve_for(invocation, chosen.table(), host.table())
+    }
+
+    fn off(reason: String) -> Self {
+        Self { auto: false, off_because: Some(format!("{reason}; build-directory collection is off")), ..Self::default() }
+    }
+
+    fn resolve_for(
+        invocation: &InvocationEnv,
+        chosen: Option<&deser_value::Value>,
+        host: Option<&deser_value::Value>,
+    ) -> Self {
+        let section = |file: Option<&deser_value::Value>| match file.and_then(|file| file.get("cargo_gc")) {
+            None => Ok(None),
+            Some(section) => section.as_map().cloned().map(Some).ok_or(()),
+        };
+        let (Ok(host_section), Ok(chosen_section)) = (section(host), section(chosen)) else {
+            return Self::off("cargo_gc in the kache config is not a table".to_owned());
+        };
+        let mut table = host_section.unwrap_or_default();
+        if let Some(chosen) = chosen_section {
+            merge_config_tables(&mut table, chosen);
+        }
+        let ignore_env = chosen
+            .and_then(|file| file.get("cache"))
+            .and_then(|cache| cache.get("ignore_env"))
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
+        let mut config = Self::default();
+        let file: CargoGcFileConfig =
+            match deser_value::from_value(&deser_value::Value::from(table)) {
+                Ok(file) => file,
+                Err(error) => return Self::off(format!("cannot read [cargo_gc]: {}", describe_toml_error(&error))),
+            };
+        config.auto = match env_or_ignored_for(invocation, "KACHE_CARGO_GC", ignore_env) {
+            Ok(value) => value == "1" || value.eq_ignore_ascii_case("true"),
+            Err(_) => file.auto.unwrap_or(true),
+        };
+        if let Some(keep) = file.keep {
+            match std::num::NonZeroU64::new(keep) {
+                Some(keep) => config.keep = keep,
+                None => config.problems.push(format!(
+                    "[cargo_gc] keep must be at least 1; keeping {DEFAULT_CARGO_GC_KEEP} generations"
+                )),
+            }
+        }
+        if let Some(size) = &file.max_size {
+            match parse_cargo_gc_size(size) {
+                Some(bytes) => config.max_size = Some(bytes),
+                None => config.problems.push(format!(
+                    "[cargo_gc] max_size {size:?} is not a size like 512M or 20G; no size cap"
+                )),
+            }
+        }
+        if let Some(output) = &file.output {
+            match CargoGcOutput::parse(output) {
+                Some(output) => config.output = output,
+                None => config.problems.push(format!(
+                    "[cargo_gc] output {output:?} is not silent, summary or verbose; using summary"
+                )),
+            }
+        }
+        config
+    }
+}
+
+enum ConfigTable {
+    Absent,
+    Read(deser_value::Value),
+    Unusable(String),
+}
+
+impl ConfigTable {
+    fn read(path: &Path) -> Self {
+        match std::fs::read_to_string(path) {
+            Ok(text) => deser_toml::from_str(&text)
+                .map_or_else(|error| Self::Unusable(format!("cannot parse {}: {}", path.display(), describe_toml_error(&error))), Self::Read),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::Absent,
+            Err(error) => Self::Unusable(format!("cannot read {}: {error}", path.display())),
+        }
+    }
+
+    fn table(&self) -> Option<&deser_value::Value> {
+        match self {
+            Self::Read(table) => Some(table),
+            Self::Absent | Self::Unusable(_) => None,
+        }
+    }
+}
+
+pub fn parse_cargo_gc_size(text: &str) -> Option<u64> {
+    let trimmed = text.trim();
+    let digits_end = trimmed
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(trimmed.len());
+    let (number, unit) = trimmed.split_at(digits_end);
+    let number: f64 = number.parse().ok()?;
+    let unit = unit.trim().to_ascii_lowercase();
+    let unit = unit.strip_suffix('b').unwrap_or(&unit);
+    let unit = unit.strip_suffix('i').unwrap_or(unit);
+    let multiplier: u64 = match unit {
+        "" => 1,
+        "k" => 1 << 10,
+        "m" => 1 << 20,
+        "g" => 1 << 30,
+        "t" => 1 << 40,
+        _ => return None,
+    };
+    let bytes = number * multiplier as f64;
+    if !bytes.is_finite() || bytes < 0.0 || bytes > u64::MAX as f64 {
+        return None;
+    }
+    Some(bytes as u64)
 }
 
 /// The per-project rule lists a wrapper checks before keying anything: glob

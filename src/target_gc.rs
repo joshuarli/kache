@@ -1,5 +1,6 @@
 //! unit scanning adapted from cargo-gc, MIT.
 
+pub(crate) mod auto;
 mod cargo_log;
 mod cargo_run;
 pub(crate) mod collect;

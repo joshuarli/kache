@@ -58,10 +58,10 @@ kache cargo-gc collect --dry-run --keep 1
 | `--keep N` | `run`, `collect` | 8 | Remove what no build in the last N generations used |
 | `--max-size SIZE` | `run`, `collect` | none | Past SIZE per profile (`512M`, `20G`, powers of 1024), also remove whole generations, oldest first, never the newest |
 | `--dry-run` | `run`, `collect` | off | List what would be removed and change nothing |
-| `--lock-timeout SECONDS` | `run`, `collect` | 10 | Wait this long for Cargo's build-directory lock, then skip removal |
+| `--lock-timeout SECONDS` | `run`, `collect` | 10 | Wait this long for Cargo's build-directory lock, and for another kache collection of the profile, then skip removal |
 | `--target-dir PATH` | `report`, `collect` | `CARGO_TARGET_DIR`, then `./target` | Build directory |
 
-`collect --json` reports each profile's `outcome` (`removed`, `planned`, `nothing_due`, `adopting`, `skipped_cargo_lock_held`, `skipped_no_cargo_lock` or `interrupted`), its generation, the bytes of kache's own incremental state it removed or would remove (`kache_auto_bytes`), and every removal with its `kind` (`unit`, `incremental` or `kache_auto`) and `reason` (`aged`, `outdated`, `extra_cache` or `unit_gone`). A `kache_auto` removal names the unit it served in `unit` when its directory said which. A held lock is a skip, not a failure: the command exits 0. A profile that could not be collected makes `success` false and the exit status 1. Ctrl-C stops collecting after the current unit, and kache exits by the signal. How units are chosen and removed is in [Cargo build-directory GC](/docs/target-gc).
+`collect --json` reports each profile's `outcome` (`removed`, `planned`, `nothing_due`, `adopting`, `skipped_cargo_lock_held`, `skipped_collector_busy`, `skipped_no_cargo_lock` or `interrupted`), its generation, the bytes of kache's own incremental state it removed or would remove (`kache_auto_bytes`), and every removal with its `kind` (`unit`, `incremental` or `kache_auto`) and `reason` (`aged`, `outdated`, `extra_cache` or `unit_gone`). A `kache_auto` removal names the unit it served in `unit` when its directory said which. A held lock is a skip, not a failure: the command exits 0. `skipped_collector_busy` means another kache collection held the profile's `.kache-gc/lock` for `--lock-timeout` seconds. A profile that could not be collected makes `success` false and the exit status 1. Ctrl-C stops collecting after the current unit, and kache exits by the signal. How units are chosen and removed is in [Cargo build-directory GC](/docs/target-gc).
 
 ## `kache cargo`
 
@@ -70,7 +70,7 @@ kache cargo -- build
 kache cargo -- check --workspace
 ```
 
-Pass Cargo arguments after `--`. Kache sets `RUSTC_WRAPPER` to its frontend and forwards the arguments to Cargo.
+Pass Cargo arguments after `--`. Kache sets `RUSTC_WRAPPER` to its frontend and forwards the arguments to Cargo. Unless [`cargo_gc.auto`](/docs/getting-started/configuration#cargo-build-directories) is off, `kache cargo` and the `cargo` shim also collect the build directory after the commands that build, as `kache cargo-gc run` does; see [After every build](/docs/target-gc#after-every-build).
 
 ## `kache list`
 

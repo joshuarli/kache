@@ -6,22 +6,23 @@ use std::process::Command;
 pub(crate) fn run(cargo_args: Vec<OsString>) -> Result<()> {
     let cargo = real_cargo_program(false)?;
     let mut command = Command::new(cargo);
-    command.args(cargo_args).env(
+    command.args(&cargo_args).env(
         "RUSTC_WRAPPER",
         crate::platform::frontend_executable().context("locating the kache frontend")?,
     );
-    run_cargo(command)
+    run_cargo(command, &cargo_args)
 }
 
 pub(crate) fn run_shim(cargo_args: Vec<OsString>) -> Result<()> {
     let cargo = real_cargo_program(true)?;
     let mut command = Command::new(cargo);
-    command.args(cargo_args);
-    run_cargo(command)
+    command.args(&cargo_args);
+    run_cargo(command, &cargo_args)
 }
 
-fn run_cargo(mut command: Command) -> Result<()> {
+fn run_cargo(command: Command, cargo_args: &[OsString]) -> Result<()> {
     use std::os::unix::process::ExitStatusExt as _;
+    let mut command = crate::target_gc::auto::run_or_hand_back(command, cargo_args)?;
     let mut child = command.spawn().with_context(|| {
         format!(
             "running Cargo program {:?}",

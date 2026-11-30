@@ -51,10 +51,18 @@ impl GcDir {
         self.root.join("trash")
     }
 
-    pub(crate) fn lock(&self) -> io::Result<File> {
+    pub(crate) fn lock(&self, timeout: Duration, interrupted: fn() -> bool) -> io::Result<Option<File>> {
+        const RETRY: Duration = Duration::from_millis(20);
         let file = OpenOptions::new().create(true).truncate(false).write(true).open(self.root.join("lock"))?;
-        file.lock()?;
-        Ok(file)
+        let deadline = Instant::now() + timeout;
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(Some(file)),
+                Err(TryLockError::WouldBlock) if Instant::now() < deadline && !interrupted() => std::thread::sleep(RETRY.min(deadline.saturating_duration_since(Instant::now()))),
+                Err(TryLockError::WouldBlock) => return Ok(None),
+                Err(TryLockError::Error(err)) => return Err(err),
+            }
+        }
     }
 }
 
@@ -79,6 +87,7 @@ pub(crate) struct State {
     pub sizes: BTreeMap<ArtifactId, Measured>,
     pub packages: BTreeMap<UnitId, PackageVersion>,
     pub workspaces: BTreeMap<PathBuf, BTreeSet<u64>>,
+    pub outdated_checked: Option<u64>,
 }
 
 #[derive(deser::Deserialize)]
@@ -96,6 +105,8 @@ struct StateFile {
     artifacts: Vec<ArtifactRecord>,
     #[deser(default)]
     workspaces: Vec<WorkspaceRecord>,
+    #[deser(default, skip_serializing_if = Option::is_none)]
+    outdated_checked: Option<u64>,
 }
 
 #[derive(deser::Serialize, deser::Deserialize)]
@@ -176,6 +187,7 @@ impl State {
         state.store = Store::from_parts(Generation::new(file.generation), entries);
         state.observed_at = file.observed_at_ns.map(|ns| UNIX_EPOCH + Duration::from_nanos(ns));
         state.workspaces = file.workspaces.into_iter().map(|record| (PathBuf::from(record.lock), record.rustc.into_iter().collect())).collect();
+        state.outdated_checked = file.outdated_checked;
         Ok(state)
     }
 
@@ -201,9 +213,9 @@ impl State {
             })
             .collect();
         let workspaces = self.workspaces.iter().filter_map(|(lock, rustc)| Some(WorkspaceRecord { lock: lock.to_str()?.to_owned(), rustc: rustc.iter().copied().collect() })).collect();
-        let file = StateFile { version: FORMAT_VERSION, generation: self.store.generation().get(), observed_at_ns: self.observed_at.and_then(unix_nanos), artifacts, workspaces };
+        let file = StateFile { version: FORMAT_VERSION, generation: self.store.generation().get(), observed_at_ns: self.observed_at.and_then(unix_nanos), artifacts, workspaces, outdated_checked: self.outdated_checked };
         let json = deser_json::to_string(&file).map_err(|err| io::Error::other(err.to_string()))?;
-        crate::atomic::atomic_replace(path, json.as_bytes()).map_err(io::Error::other)
+        crate::atomic::atomic_replace_deferrable(path, json.as_bytes(), false).map_err(io::Error::other)
     }
 }
 
@@ -335,6 +347,7 @@ mod tests {
         let ArtifactId::Unit(unit_a) = &a else { unreachable!() };
         state.packages.insert(unit_a.clone(), PackageVersion { name: "app".into(), version: "0.1.0".into() });
         state.workspaces.insert(PathBuf::from("/w/Cargo.lock"), BTreeSet::from([15541884597229483439]));
+        state.outdated_checked = Some(u64::MAX - 1);
         state.save(&path).unwrap();
         let (loaded, problem) = State::load(&path);
         assert_eq!(problem, None);
@@ -343,6 +356,11 @@ mod tests {
         assert_eq!(loaded.observed_at, state.observed_at);
         assert_eq!(loaded.packages, state.packages);
         assert_eq!(loaded.workspaces, state.workspaces);
+        assert_eq!(loaded.outdated_checked, Some(u64::MAX - 1));
+        state.outdated_checked = None;
+        state.save(&path).unwrap();
+        assert!(!fs::read_to_string(&path).unwrap().contains("outdated_checked"));
+        assert_eq!(State::load(&path).0.outdated_checked, None);
     }
 
     #[test]
@@ -413,6 +431,22 @@ mod tests {
         assert!(matches!(cargo.try_lock_shared(), Err(TryLockError::WouldBlock)));
         drop(held);
         cargo.try_lock().unwrap();
+    }
+
+    #[test]
+    fn the_state_lock_is_waited_for_only_as_long_as_cargo_locks_are() {
+        let dir = tempfile::tempdir().unwrap();
+        let gc_dir = GcDir::of(dir.path());
+        gc_dir.create().unwrap();
+        let held = gc_dir.lock(Duration::ZERO, || false).unwrap().expect("nothing holds the state lock");
+        let started = Instant::now();
+        assert!(gc_dir.lock(Duration::from_millis(120), || false).unwrap().is_none());
+        assert!(started.elapsed() >= Duration::from_millis(120));
+        let started = Instant::now();
+        assert!(gc_dir.lock(Duration::from_secs(60), || true).unwrap().is_none());
+        assert!(started.elapsed() < Duration::from_secs(30));
+        drop(held);
+        assert!(gc_dir.lock(Duration::ZERO, || false).unwrap().is_some());
     }
 
     #[test]

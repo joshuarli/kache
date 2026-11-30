@@ -28,7 +28,7 @@ impl Generation {
     }
 }
 
-pub(crate) const DEFAULT_KEEP: u64 = 8;
+pub(crate) const DEFAULT_KEEP: u64 = crate::config::DEFAULT_CARGO_GC_KEEP;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Retention {

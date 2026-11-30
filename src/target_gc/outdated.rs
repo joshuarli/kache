@@ -18,7 +18,7 @@ pub(crate) struct UnitFacts {
     pub deps: Vec<u64>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub(crate) struct Current {
     pub packages: Option<BTreeSet<PackageVersion>>,
     pub rustc: Option<BTreeSet<u64>>,
