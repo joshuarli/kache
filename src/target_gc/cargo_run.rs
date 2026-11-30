@@ -34,9 +34,10 @@ pub(crate) fn run(args: &[OsString]) -> io::Result<CargoRun> {
     let mut command = Command::new(cargo_program(args, std::env::var_os("CARGO")));
     command.args(args).env("CARGO_LOG", cargo_log);
     let signals = Signals::forwarding_to_child()?;
-    let (mut child, stderr) = spawn_capturing_stderr(command)?;
+    let (mut child, stderr, held_secondary) = spawn_capturing_stderr(command)?;
     signals.pass_on_to(&child);
     let forwarded = forward_stderr(&mut child, stderr, echo);
+    drop(held_secondary);
     let status = child.wait();
     let interrupted_by = signals::received();
     drop(signals);
@@ -63,19 +64,24 @@ fn cargo_program(args: &[OsString], cargo: Option<OsString>) -> OsString {
     }
 }
 
-fn spawn_capturing_stderr(mut command: Command) -> io::Result<(Child, File)> {
+/// The third value keeps the pseudo-terminal's secondary open in kache until
+/// the primary is drained: macOS discards unread output when the last
+/// secondary descriptor closes, which would lose what cargo wrote just
+/// before exiting.
+fn spawn_capturing_stderr(mut command: Command) -> io::Result<(Child, File, Option<OwnedFd>)> {
     let stderr = io::stderr();
     if stderr.is_terminal() {
         let pty = open_pty_like(stderr.as_fd())?;
+        let held = pty.secondary.try_clone()?;
         command.stderr(Stdio::from(pty.secondary));
         let child = command.spawn()?;
         drop(command);
-        return Ok((child, File::from(pty.primary)));
+        return Ok((child, File::from(pty.primary), Some(held)));
     }
     command.stderr(Stdio::piped());
     let mut child = command.spawn()?;
     let pipe = child.stderr.take().expect("stderr was configured as a pipe");
-    Ok((child, File::from(OwnedFd::from(pipe))))
+    Ok((child, File::from(OwnedFd::from(pipe)), None))
 }
 
 fn forward_stderr(child: &mut Child, mut stderr: File, echo: Echo) -> io::Result<Vec<LoggedUnit>> {
@@ -204,15 +210,20 @@ mod tests {
     #[test]
     fn a_pseudo_terminal_passes_bytes_unchanged() {
         let pty = open_pty_like(io::stdin().as_fd()).unwrap();
+        let held = pty.secondary.try_clone().unwrap();
         let mut secondary = File::from(pty.secondary);
         secondary.write_all(b"a\nb\n").unwrap();
         drop(secondary);
         let mut primary = File::from(pty.primary);
         let mut read = Vec::new();
         let mut buffer = [0u8; 64];
-        while let Ok(n @ 1..) = primary.read(&mut buffer) {
-            read.extend_from_slice(&buffer[..n]);
+        while readable(primary.as_fd(), Duration::from_millis(200)).unwrap() {
+            match primary.read(&mut buffer) {
+                Ok(n @ 1..) => read.extend_from_slice(&buffer[..n]),
+                _ => break,
+            }
         }
+        drop(held);
         assert_eq!(read, b"a\nb\n");
     }
 }
