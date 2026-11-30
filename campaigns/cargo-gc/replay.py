@@ -24,6 +24,7 @@ FRONTENDS = ("run", "shim")
 STORES = ("shared", "per-arm")
 TREES = ("a", "b")
 UNIT_HASH = re.compile(r"^[0-9a-f]{16}$")
+RUSTC_METADATA_TEMP = re.compile(r"^rmeta[A-Za-z0-9]{6}/")
 HASHED_FILE = re.compile(r"-([0-9a-f]{16})(?:\.[A-Za-z0-9_]+)*$")
 TEST_LINE = re.compile(r"^test (.+?)(?: - should panic)? \.\.\. (ok|FAILED|ignored|timed out|other)(?:, .*)?$")
 GC_LINE = re.compile(r"^\s*(Collected|Skipped|Adopted|Interrupted|Clean|Would collect)\s+(.*)$")
@@ -44,6 +45,8 @@ PROBLEMS = (
     "found invalid metadata files",
 )
 BLOCKED = "Blocking waiting for file lock"
+UNNAMED = "that its log did not name"
+START_TIMEOUT = 1800
 BUILD_SCRIPT_RUN = "build_script_run"
 LINKED_KINDS = frozenset({"proc-macro", "custom-build", "dylib", "cdylib"})
 LEASED = ("test", "t", "bench", "run", "r")
@@ -506,7 +509,7 @@ class Invocation:
         return sum(1 for message in self.artifacts if not message["fresh"])
 
     def skips(self) -> list[str]:
-        return [kind for kind in map(skip_kind, self.outcomes) if kind]
+        return [kind for kind in map(skip_kind, self.outcomes) if kind] + ["skipped_unnamed_units" for warning in self.warnings if UNNAMED in warning]
 
 
 def shim_argv(shim: Path, args: list[str]) -> list:
@@ -1102,18 +1105,34 @@ def concurrent_phase(phase: dict, shas: dict[str, str], pair: Pair, space: Works
     mark = pair.events.mark()
     origin = time.monotonic()
     runs: dict[str, list[tuple[Invocation, dict]]] = {key: [] for key in TREES}
+    current: dict[str, Invocation] = {}
+
+    def wait_for_build(key: str) -> None:
+        start = phase.get("start", {}).get(key)
+        if start is None:
+            return
+        deadline = time.monotonic() + START_TIMEOUT
+        while not (start["after_build_of"] in current and current[start["after_build_of"]].finished_at is not None):
+            if CANCELLED.is_set():
+                return
+            if time.monotonic() > deadline:
+                raise Failure(f"phase {phase['name']}: worktree {start['after_build_of']} did not finish building within {START_TIMEOUT}s, so worktree {key} never started")
+            time.sleep(0.5)
+        time.sleep(start["seconds"])
 
     def work(key: str) -> None:
         env = dict(pair.env)
         target_key = pair.target_of(key, shared)
         if shared:
             env["CARGO_TARGET_DIR"] = str(pair.targets["shared"])
+        wait_for_build(key)
         for position, cargo_args in enumerate(phase["commands"][key]):
             if CANCELLED.is_set():
                 return
             label = f"{phase['name']}-{key}{position}-{cargo_args[0]}"
             units_before = None if shared else disk_units(pair.targets[target_key])
             run = Invocation(shim_argv(pair.shim, cargo_args), pair.trees[key], env, pair.logs / f"{label}-{pair.name}.log").start()
+            current[key] = run
             pair.active.append(run)
             run.wait()
             pair.active.remove(run)
@@ -1229,6 +1248,7 @@ def account_skip(kind: str, command: dict, others: list[dict]) -> dict | None:
             "skipped_in_use": lease_holder(other) and overlaps(other["start"], other["end"]),
             "skipped_cargo_lock_held": overlaps(other["start"], building_until),
             "skipped_collector_busy": overlaps(other["last_stdout"] or other["start"], other["end"]),
+            "skipped_unnamed_units": bool(other["built"]) and other["start"] <= command["end"] and other["end"] >= command["start"],
         }
         if holds.get(kind):
             return {"by": other["args"], "other_start": other["start"], "other_end": other["end"], "other_build_finished": other["build_finished"]}
@@ -1393,7 +1413,7 @@ def outputs_row(figure: str, outputs: dict) -> Row:
     rooted = differing.get("identical once each arm's root is replaced", 0)
     unexplained = differing.get("unexplained", 0)
     explained = sum(differing.values()) - rooted - unexplained
-    return (f"{figure}: identical / identical but for the arm's root / differing, explained / unexplained / units with other files", f"{outputs['identical']} of {outputs['files']} / {rooted} / {explained} / {unexplained} / {len(outputs['units_with_other_files'])}", "")
+    return (f"{figure}: identical / identical but for the arm's root / differing, explained / unexplained / units with other files / units with a killed rustc's metadata temp dir", f"{outputs['identical']} of {outputs['files']} / {rooted} / {explained} / {unexplained} / {len(outputs['units_with_other_files'])} / {len(outputs.get('units_with_rustc_metadata_temp', []))}", "")
 
 
 def concurrent_figures(results: dict) -> list[Row]:
@@ -1513,11 +1533,16 @@ def path_packages(tree: Path) -> set[str]:
 def compare_outputs(targets: dict[str, Path], roots: dict[str, Path], workspace: set[str]) -> dict:
     needles = {name: f"{roots[name]}/".encode() for name in ARMS}
     common = sorted(disk_units(targets["plain"]) & disk_units(targets["gc"]))
-    report: dict = {"units": len(common), "units_with_other_files": [], "files": 0, "identical": 0, "differing": collections.Counter(), "differing_unexplained": []}
+    report: dict = {"units": len(common), "units_with_other_files": [], "units_with_rustc_metadata_temp": [], "files": 0, "identical": 0, "differing": collections.Counter(), "differing_unexplained": []}
     for unit in common:
         files = {name: unit_outputs(targets[name], unit) for name in ARMS}
         if set(files["plain"]) != set(files["gc"]):
-            report["units_with_other_files"].append({"unit": unit, "plain_only": sorted(set(files["plain"]) - set(files["gc"])), "gc_only": sorted(set(files["gc"]) - set(files["plain"]))})
+            other = sorted(set(files["plain"]) ^ set(files["gc"]))
+            entry = {"unit": unit, "plain_only": sorted(set(files["plain"]) - set(files["gc"])), "gc_only": sorted(set(files["gc"]) - set(files["plain"]))}
+            if all(RUSTC_METADATA_TEMP.match(name) for name in other):
+                report["units_with_rustc_metadata_temp"].append(entry)
+            else:
+                report["units_with_other_files"].append(entry)
         package = unit.split("/")[2] if "/build/" in unit else unit.rsplit("/", 1)[-1].rsplit("-", 1)[0]
         for name in sorted(set(files["plain"]) & set(files["gc"])):
             report["files"] += 1
