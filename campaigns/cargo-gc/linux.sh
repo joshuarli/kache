@@ -67,6 +67,7 @@ mkdir -p "$scratch/src" "$scratch/runs" "$scratch/results" "$scratch/cargo-home"
 [ -d "$source/.git" ] || git clone --quiet "$repo" "$source"
 git -C "$source" cat-file -e "$head^{commit}" 2>/dev/null || git -C "$source" fetch --quiet origin
 rev=$(git -C "$root" rev-parse HEAD)
+owner="$(id -u):$(id -g)"
 
 if [ "$fs" = xfs ]; then
 	work=/x/$name
@@ -78,34 +79,6 @@ fi
 
 docker run --rm --init $privileged --name "cgc-$name" \
 	-v "$root:/k:ro" -v "$scratch:/w" \
-	-e CGC_FS="$fs" -e CGC_NAME="$name" -e CGC_XFS_SIZE="$xfs_size" -e CGC_OWNER="$(id -u):$(id -g)" \
-	"$image" sh -c '
-set -u
-command=$1
-shift
-status=0
-image=/w/$CGC_NAME.xfs.img
-cleanup() {
-	if [ "$CGC_FS" = xfs ]; then
-		df -k /x >"/w/results/$CGC_NAME.df" 2>&1
-		umount /x || umount -l /x
-		rm -f "$image"
-	fi
-	chown -R "$CGC_OWNER" "/w/results" "/w/cargo-home" "/w/runs"
-}
-trap cleanup EXIT
-if [ "$CGC_FS" = xfs ]; then
-	apk add --no-cache --quiet xfsprogs || exit 1
-	truncate -s "$CGC_XFS_SIZE" "$image" && mkfs.xfs -m reflink=1 "$image" >"/w/results/$CGC_NAME.mkfs" && mkdir -p /x && mount -o loop "$image" /x || exit 1
-fi
-python3 -I /k/campaigns/cargo-gc/replay.py "$command" \
-	--config /k/campaigns/cargo-gc/nushell.json --kache /k/target/release/kache \
-	--source /w/src/'"$project"' --work "'"$work"'" --cargo-home /w/cargo-home \
-	--results "/w/results/$CGC_NAME.json" --logs "/w/results/$CGC_NAME-logs" \
-	--label "$CGC_NAME" --kache-rev '"$rev"' "$@" &
-pid=$!
-trap "kill -TERM $pid 2>/dev/null" INT TERM
-wait "$pid" || status=$?
-while kill -0 "$pid" 2>/dev/null; do wait "$pid" || status=$?; done
-exit "$status"
-' cgc "$@"
+	-e CGC_FS="$fs" -e CGC_NAME="$name" -e CGC_XFS_SIZE="$xfs_size" -e CGC_OWNER="$owner" \
+	-e CGC_PROJECT="$project" -e CGC_WORK="$work" -e CGC_REV="$rev" \
+	"$image" sh /k/campaigns/cargo-gc/container.sh "$@"
