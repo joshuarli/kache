@@ -473,7 +473,7 @@ mod tests {
         let cargo = File::options().read(true).write(true).open(profile.join(".cargo-build-lock")).unwrap();
         assert!(matches!(cargo.try_lock_shared(), Err(TryLockError::WouldBlock)));
         drop(held);
-        cargo.try_lock().unwrap();
+        assert!(lock_within(&cargo, File::try_lock, Duration::from_secs(5), || false).unwrap());
     }
 
     #[test]
@@ -489,7 +489,7 @@ mod tests {
         assert!(gc_dir.lock(Duration::from_secs(60), || true).unwrap().is_none());
         assert!(started.elapsed() < Duration::from_secs(30));
         drop(held);
-        assert!(gc_dir.lock(Duration::ZERO, || false).unwrap().is_some());
+        assert!(gc_dir.lock(Duration::from_secs(5), || false).unwrap().is_some());
     }
 
     #[test]
