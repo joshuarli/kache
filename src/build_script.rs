@@ -1977,10 +1977,10 @@ impl Run {
             rewritten,
             mut embedded,
         } = self.environment.classify_outputs(files, staging.path())?;
-        let normalized_stdout = without_keyed_env_values(&self.environment.normalize(stdout), &env);
-        let normalized_stderr = without_keyed_env_values(&self.environment.normalize(stderr), &env);
-        if (has_unmapped_absolute_path(&normalized_stdout)
-            || has_unmapped_absolute_path(&normalized_stderr))
+        let normalized_stdout = self.environment.normalize(stdout);
+        let normalized_stderr = self.environment.normalize(stderr);
+        if (has_unmapped_absolute_path(&without_keyed_env_values(&normalized_stdout, &env))
+            || has_unmapped_absolute_path(&without_keyed_env_values(&normalized_stderr, &env)))
             && !embedded.iter().any(|root| root == MANIFEST_DIR_PLACEHOLDER)
         {
             embedded.push(MANIFEST_DIR_PLACEHOLDER.to_string());
@@ -4745,6 +4745,71 @@ mod tests {
             b"CC = Some(/opt/bin/clang)",
             b"/opt/bin/clang"
         )));
+    }
+
+    #[test]
+    fn a_keyed_env_value_reaches_the_stored_stdout() {
+        let mut lock = crate::test_support::process_state_test_lock();
+        let dir = lock.enter();
+        let config = crate::test_support::test_config(dir.as_path().join("cache"));
+        let target_path = dir.as_path().join("target");
+        let out_dir = target_path.join("debug/build/x-1/out");
+        let manifest_dir = dir.as_path().join("pkg");
+        let cargo_home = dir.as_path().join("cargo");
+        std::fs::create_dir_all(&out_dir).unwrap();
+        std::fs::create_dir_all(&manifest_dir).unwrap();
+        std::fs::write(manifest_dir.join("build.rs"), "fn main() {}").unwrap();
+        let mut mappings = vec![
+            (out_dir.clone(), "${KACHE_OUT_DIR}"),
+            (manifest_dir.clone(), "${KACHE_MANIFEST_DIR}"),
+            (target_path.clone(), "${KACHE_TARGET_DIR}"),
+            (cargo_home.clone(), "${KACHE_CARGO_HOME}"),
+        ];
+        mappings.sort_by_key(|(root, _)| std::cmp::Reverse(root.as_os_str().len()));
+        let spellings = mappings.clone();
+        let environment = Environment {
+            out_dir,
+            manifest_dir,
+            target: None,
+            mappings,
+            spellings,
+            base_dirs: Vec::new(),
+            dependency_roots: Vec::new(),
+            ownership_roots: Vec::new(),
+        };
+        let run = Run {
+            store: Store::open(&config).unwrap(),
+            config: config.clone(),
+            binary_hash: "aaaa".to_string(),
+            environment,
+            start: std::time::Instant::now(),
+        };
+        let lib = dir.as_path().join("lib");
+        unsafe { std::env::set_var("KACHE_TEST_LIB_DIR", &lib) };
+        let stdout = format!(
+            "cargo:rerun-if-env-changed=KACHE_TEST_LIB_DIR\ncargo:rustc-link-search={}\n",
+            lib.display()
+        );
+        let after_the_run = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        run.record(stdout.as_bytes(), b"", 100, after_the_run).unwrap();
+        let prediction = run.prediction().unwrap().expect("recorded prediction");
+        let meta = run
+            .store
+            .get(&run.action_key(&prediction).unwrap())
+            .unwrap()
+            .unwrap();
+        let manifest = stored_manifest(&run, &meta);
+        assert!(
+            manifest.stdout.contains(lib.to_str().unwrap()),
+            "the replayed link search keeps the env value: {}",
+            manifest.stdout
+        );
+        assert!(
+            !manifest.stdout.contains("${KACHE_ENV}"),
+            "{}",
+            manifest.stdout
+        );
+        unsafe { std::env::remove_var("KACHE_TEST_LIB_DIR") };
     }
 
     #[test]
