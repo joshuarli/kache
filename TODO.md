@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 93
+Next: 94
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -443,7 +443,7 @@ Next: 93
 - **Fix with:** architect
 - **Effort:** S
 
-### KACH-91 · P2 · A declared build-script input directory hashes every file in it
+### KACH-93 · P2 · A declared build-script input directory hashes every file in it
 
 - **Area:** Keying · build-script inputs
 - **Where:** src/build_script/inputs.rs (`hash_directory` → `FileHasher::hash`), src/cache_key.rs (`GUARD_CONTENT_MAX_BYTES`, the tree guard's cap)
