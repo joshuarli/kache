@@ -12475,3 +12475,18 @@ fn header_probe_scanner_trigraph_contexts() {
         assert_eq!(cc_header_probes(&cc_splice_lines(text.as_bytes())), probe, "{text}");
     }
 }
+
+#[test]
+fn header_probe_variadic_paste_with_a_fixed_prefix_keeps_header_invalidation() {
+    let temp = tempfile::tempdir().unwrap();
+    let (parsed, source, include) = probing_unit(temp.path(), "#define CAT_IMPL(a,...) a ## __VA_ARGS__\n#define CAT(a,...) CAT_IMPL(a,__VA_ARGS__)\n#define ID(x) CAT(FEATURE_ID_,x)\n#define FEATURE_IS(x) ID(CURRENT) == ID(x)\n#if FEATURE_IS(arm64) && __has_include(<optional.h>)\n#endif\n");
+    assert!(probed_header_moves_the_key(&parsed, &[source], &include.join("optional.h")));
+    for text in [
+        "#define CAT_IMPL(a,...) a##__VA_ARGS__\n#define CAT(a,...) CAT_IMPL(a,__VA_ARGS__)\n#if CAT(__has_,include)(<optional.h>)\n#endif\n",
+        "#define CAT_IMPL(a,...) a##__VA_ARGS__\n#define CAT(a,...) CAT_IMPL(a,__VA_ARGS__)\n#define HAS(x) __has_include(x)\n#if CAT(H,A,S)(<optional.h>)\n#endif\n",
+        "#define CAT_IMPL(a,...) a##__VA_ARGS__\n#define CAT(a,...) CAT_IMPL(a,__VA_ARGS__)\n#define PREFIX __has_\n#define CHECK(x) CAT(PREFIX,x)\n#if CHECK(include)(<optional.h>)\n#endif\n",
+        "#define CAT_IMPL(a,...) a##__VA_ARGS__\n#define CAT(a,...) CAT_IMPL(a,__VA_ARGS__)\n#define CAT(a,...) OTHER(a,__VA_ARGS__)\n#define HAS(x) __has_include(x)\n#if CAT(H,AS)(<optional.h>)\n#endif\n",
+    ] {
+        assert_eq!(cc_header_probes(text.as_bytes()), None, "{text}");
+    }
+}

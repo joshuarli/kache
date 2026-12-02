@@ -7534,7 +7534,7 @@ fn cc_shadowing_names(
 }
 
 /// Version of the header scans [`cc_resolve_read_set_probes`] reads.
-const CC_HEADER_SCAN_VERSION: i64 = 9;
+const CC_HEADER_SCAN_VERSION: i64 = 10;
 
 /// The probes a read set's headers make once every header's aliases are
 /// known. A function of the headers' bytes and the command-line
@@ -8493,16 +8493,18 @@ fn cc_scan_header_probe_line(
             }
             _ => None,
         };
+        let variadic = parameters.ends_with(&[b".", b".", b"."])
+            && (parameters.len() == 3 || parameters[parameters.len() - 4] == b",");
         let mut parameter_names = parameters
             .iter()
-            .filter(|word| **word != b",")
+            .filter(|word| **word != b"," && **word != b".")
             .map(|word| String::from_utf8_lossy(word).into_owned())
             .collect::<Vec<_>>();
-        if parameters.contains(&b".".as_slice()) {
+        if variadic {
             parameter_names.push("__VA_ARGS__".into());
         }
         if function
-            && !parameters.contains(&b".".as_slice())
+            && (!parameters.contains(&b".".as_slice()) || variadic)
             && let Some(call) = cc_header_call_forwarder(&name, &parameter_names, body)
         {
             scan.call_forwarders.push(call);
@@ -8512,7 +8514,7 @@ fn cc_scan_header_probe_line(
             scan.aliases.push((name, target));
             return Some(());
         }
-        cc_header_macro_pastes(&name, body, parameters, function, scan);
+        cc_header_macro_pastes(&name, body, parameters, function, variadic, scan);
     }
     // Operators are valid in preprocessor expressions and macro bodies.
     // Retain symbolic identifiers there so cross-header aliases are resolved
@@ -8549,6 +8551,7 @@ fn cc_header_macro_pastes(
     body: &[&[u8]],
     parameters: &[&[u8]],
     function: bool,
+    variadic: bool,
     scan: &mut CcHeaderProbeScan,
 ) {
     let operand = |word: &[u8]| {
@@ -8586,15 +8589,16 @@ fn cc_header_macro_pastes(
                 && end == body.len()
                 && parameters
                     .iter()
-                    .all(|word| *word == b"," || cc_header_dollar_identifier(word))
+                    .all(|word| *word == b"," || (variadic && *word == b".") || cc_header_dollar_identifier(word))
             {
                 scan.paste_forwarders.push(CcHeaderPasteForwarder {
                     name: name.to_owned(),
                     parameters: function.then(|| {
                         parameters
                             .iter()
-                            .filter(|word| **word != b",")
+                            .filter(|word| **word != b"," && **word != b".")
                             .map(|word| String::from_utf8_lossy(word).into_owned())
+                            .chain(variadic.then(|| "__VA_ARGS__".into()))
                             .collect()
                     }),
                     parts,

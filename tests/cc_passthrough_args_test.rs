@@ -733,6 +733,25 @@ fn cc_forwarded_header_probes_cache_and_follow_optional_header_changes() {
 }
 
 #[test]
+fn cc_variadic_paste_with_fixed_prefix_keeps_header_probe_invalidation() {
+    let dir = FixtureDir::new();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("kache.toml"), "").unwrap();
+    fs::create_dir(root.join("home")).unwrap();
+    fs::create_dir(root.join("inc")).unwrap();
+    fs::write(
+        root.join("unit.c"),
+        "#define CAT_IMPL(a,...) a##__VA_ARGS__\n#define CAT(a,...) CAT_IMPL(a,__VA_ARGS__)\n\
+         #define ID(x) CAT(FEATURE_ID_,x)\n#define FEATURE_IS(x) (ID(CURRENT)==ID(x))\n\
+         #define CURRENT arm64\n#define FEATURE_ID_arm64 1\n\
+         #if FEATURE_IS(arm64) && __has_include(<optional.h>)\n#include <optional.h>\n\
+         #else\n#define VALUE 11\n#endif\nint main(void) { return VALUE; }\n",
+    )
+    .unwrap();
+    assert_probe_follows_optional_header(&root, &["-Iinc"], 11);
+}
+
+#[test]
 fn cc_forwarded_header_probes_with_cpp_standard_headers() {
     let dir = FixtureDir::new();
     let root = dir.path().canonicalize().unwrap();
