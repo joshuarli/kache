@@ -5,12 +5,11 @@ Next: 93
 
 - **Area:** Compiler compatibility, correctness, tests
 - **Where:** docs/roadmap.md (status), campaigns/cpp/cases.toml (inventory), campaigns/cpp/oracle/ (cases)
-- **Problem:** Kache does not yet match pinned ccache's local C/C++ compatibility: inventory rows remain planned or open, and some lanes are unexecuted. Pinned ccache is the compatibility and reuse oracle and raw compilers are the correctness ground truth, across response files and flags, invalidation, equivalent-preprocessing reuse, complete output sets, conditional PCH/module support, host integration and local reliability. Remote storage stays on the later roadmap.
+- **Problem:** Kache does not yet match pinned ccache's local C/C++ compatibility: inventory rows remain planned or open, and some lanes are unexecuted. Pinned ccache is the compatibility and reuse oracle and raw compilers are the correctness ground truth, across response files and flags, invalidation, equivalent-preprocessing reuse, complete output sets, conditional PCH/module support, host integration and local reliability. Remote storage stays on the later roadmap. Evidence: `kache 1.0.0` rejects `kache cargo-wrapper-cxx` with "unrecognized subcommand", while `~/.cargo/config.toml` sets `HOST_CXX = "cargo-wrapper-cxx"`. Building img 0.14.0 then fails inside cc-rs on macOS ARM64; `CXX=clang++ HOST_CXX=clang++` completes the build. Reproduced 2026-11-29.
 - **Recommendation:** Execute the campaign until every final acceptance criterion in the plan passes on one integrated revision; safe passthrough, missing tools and unexecuted lanes do not count as cached parity. KACH-22 (mutants in no gate) stays open alongside.
 - **Fix with:** reference-parity
 - **Effort:** L
 - **Design:** [C/C++ parity](docs/roadmap.md#campaign-cc-parity)
-- **Evidence:** `kache 1.0.0` rejects `kache cargo-wrapper-cxx` with "unrecognized subcommand", while `~/.cargo/config.toml` sets `HOST_CXX = "cargo-wrapper-cxx"`. Building img 0.14.0 then fails inside cc-rs on macOS ARM64; `CXX=clang++ HOST_CXX=clang++` completes the build. Reproduced 2026-11-29.
 
 ### KACH-92 · P1 · Every -mcpu= compile passes through as an unsupported flag
 
