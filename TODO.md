@@ -1,16 +1,24 @@
 Prefix: KACH
-Next: 92
+Next: 94
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
 - **Area:** Compiler compatibility, correctness, tests
 - **Where:** docs/roadmap.md (status), campaigns/cpp/cases.toml (inventory), campaigns/cpp/oracle/ (cases)
-- **Problem:** Kache does not yet match pinned ccache's local C/C++ compatibility: inventory rows remain planned or open, and some lanes are unexecuted. Pinned ccache is the compatibility and reuse oracle and raw compilers are the correctness ground truth, across response files and flags, invalidation, equivalent-preprocessing reuse, complete output sets, conditional PCH/module support, host integration and local reliability. Remote storage stays on the later roadmap.
+- **Problem:** Kache does not yet match pinned ccache's local C/C++ compatibility: inventory rows remain planned or open, and some lanes are unexecuted. Pinned ccache is the compatibility and reuse oracle and raw compilers are the correctness ground truth, across response files and flags, invalidation, equivalent-preprocessing reuse, complete output sets, conditional PCH/module support, host integration and local reliability. Remote storage stays on the later roadmap. Evidence: `kache 1.0.0` rejects `kache cargo-wrapper-cxx` with "unrecognized subcommand", while `~/.cargo/config.toml` sets `HOST_CXX = "cargo-wrapper-cxx"`. Building img 0.14.0 then fails inside cc-rs on macOS ARM64; `CXX=clang++ HOST_CXX=clang++` completes the build. Reproduced 2026-11-29.
 - **Recommendation:** Execute the campaign until every final acceptance criterion in the plan passes on one integrated revision; safe passthrough, missing tools and unexecuted lanes do not count as cached parity. KACH-22 (mutants in no gate) stays open alongside.
 - **Fix with:** reference-parity
 - **Effort:** L
 - **Design:** [C/C++ parity](docs/roadmap.md#campaign-cc-parity)
-- **Evidence:** `kache 1.0.0` rejects `kache cargo-wrapper-cxx` with "unrecognized subcommand", while `~/.cargo/config.toml` sets `HOST_CXX = "cargo-wrapper-cxx"`. Building img 0.14.0 then fails inside cc-rs on macOS ARM64; `CXX=clang++ HOST_CXX=clang++` completes the build. Reproduced 2026-11-29.
+
+### KACH-92 · P1 · Every -mcpu= compile passes through as an unsupported flag
+
+- **Area:** C/C++ keying · flag classification
+- **Where:** src/compiler/cc.rs (CC_FLAGS)
+- **Problem:** kache 2.0.0-rc.2 refuses `-mcpu=` as an unsupported flag, so a build that passes it to every compile caches nothing. node-build's aarch64-apple-darwin recipe passes `-mcpu=apple-m1`: building node's libuv, openssl, cares, brotli and zlib through the shims reported 1,315 compiles and 1,315 passthroughs (`unsupported flag(s): -mcpu=apple-m1`), 0 hits.
+- **Recommendation:** Classify `-mcpu=` as CapturedByProbe like `-march=`: `cc -###` resolves it into `-target-cpu` plus features on clang (Apple clang 21: apple-m1 → apple-a14, apple-m2 → apple-a15, native → the host core) and gcc's driver expands `native` into cc1's `-mcpu=`. Acceptance: `cc -c foo.c -o foo.o -mcpu=apple-m1` does not refuse; resolved tokens differ between no `-mcpu`, apple-m1 and apple-m2; a node-build dependency rebuild in a second worktree hits.
+- **Fix with:** root-cause
+- **Effort:** S
 
 ### KACH-85 · P2 · The cached cc driver probe ignores clang config file contents
 
@@ -435,12 +443,11 @@ Next: 92
 - **Fix with:** architect
 - **Effort:** S
 
-### KACH-91 · P2 · A declared build-script input directory hashes every file in it
+### KACH-93 · P2 · A declared build-script input directory hashes every file in it
 
 - **Area:** Keying · build-script inputs
 - **Where:** src/build_script/inputs.rs (`hash_directory` → `FileHasher::hash`), src/cache_key.rs (`GUARD_CONTENT_MAX_BYTES`, the tree guard's cap)
-- **Problem:** The workspace tree guard now keys a file past 64 MiB by its identity instead of reading it, but a `cargo:rerun-if-changed=<dir>` declaration is still digested file by file by content, so a package whose build script declares a directory holding a disk image or another huge generated file stalls every compile of that package the way the guard did before CTRS-14.
+- **Problem:** The workspace tree guard now keys a file past 64 MiB by its identity instead of reading it, but a `cargo:rerun-if-changed=<dir>` declaration is still digested file by file by content, so a package whose build script declares a directory holding a disk image or another huge generated file stalls every compile of that package the way the guard did before CTRS-14. Evidence: ../ctrs CTRS-14, 2026-11-30: with the guard capped, `cargo build -p ctrs-proto` takes 1.8 s and opens nothing under `guest/out`; before it read 1 TiB of `guest/out/data.img`.
 - **Recommendation:** Give the declared-input walk the same size cap, or a byte budget per walk, and a regression test that a declared directory holding a large sparse file is not read while a write to it still moves the digest.
 - **Fix with:** root-cause
 - **Effort:** S
-- **Evidence:** ../ctrs CTRS-14, 2026-11-30: with the guard capped, `cargo build -p ctrs-proto` takes 1.8 s and opens nothing under `guest/out`; before it read 1 TiB of `guest/out/data.img`.
