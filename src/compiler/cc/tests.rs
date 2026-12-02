@@ -441,6 +441,15 @@ fn debug_detail_and_charset_flags_are_cached() {
 }
 
 #[test]
+fn cpu_selection_is_probe_captured_and_does_not_refuse() {
+    for flag in ["-mcpu=apple-m1", "-mcpu=cortex-a72", "-mcpu=native"] {
+        assert_eq!(classify_cc_flag(flag, Dialect::Gnu), Some(FlagClass::CapturedByProbe), "{flag}");
+        let descs = refuse_descriptions(&["cc", "-c", "foo.c", "-o", "foo.o", "-O2", flag]);
+        assert!(!descs.iter().any(|d| d.contains("unsupported flag")), "{flag} refused: {descs:?}");
+    }
+}
+
+#[test]
 fn distribution_hardening_flags_are_probe_captured() {
     for flag in [
         "-fno-plt", "-fplt", "-fcf-protection", "-fcf-protection=full", "-fcf-protection=none",
@@ -1975,6 +1984,14 @@ fn parse_debug_levels() {
 fn parse_std_strips_prefix() {
     let parsed = CcArgs::parse(&s(&["cc", "-c", "foo.c", "-std=c++17"])).unwrap();
     assert_eq!(parsed.std, Some("c++17".to_string()));
+}
+
+#[test]
+fn node_language_standard_is_keyed() {
+    let args = ["cc", "-c", "foo.c", "-o", "foo.o", "--std=gnu11"];
+    let parsed = CcArgs::parse(&s(&args)).unwrap();
+    assert_eq!(parsed.std.as_deref(), Some("gnu11"));
+    assert!(refuse_descriptions(&args).is_empty());
 }
 
 #[test]
@@ -4366,19 +4383,9 @@ fn cc_rs_armv7_injected_flags_are_cacheable_issue_823() {
     assert!(cc_flags_need_resolved_invocation(&parsed));
 }
 
-/// The #823 rows must not widen into the host-relative `-m` knobs.
-/// `-mtune=`/`-mcpu=` accept `native` and `-mfpu=` accepts `auto` —
-/// values whose meaning depends on the host or the toolchain's
-/// configured defaults rather than on the flag text — so they stay
-/// refused until modeled deliberately.
 #[test]
 fn host_relative_m_knobs_still_refuse_issue_823() {
-    for flag in &[
-        "-mtune=native",
-        "-mtune=skylake",
-        "-mcpu=native",
-        "-mfpu=auto",
-    ] {
+    for flag in &["-mtune=native", "-mtune=skylake", "-mfpu=auto"] {
         assert_eq!(
             classify_cc_flag(flag, Dialect::Gnu),
             None,
