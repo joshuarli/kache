@@ -4407,6 +4407,18 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         source: "Issue #115 — architecture selection. `Prefix` is safe because the probe resolves the value into target-cpu/target-feature tokens.",
         dialect: None,
     },
+    FlagSpec {
+        // `-mcpu=` family: `apple-m1`, `cortex-a72`, `native`. Like
+        // `-march=`, the probe resolves the value: clang lowers it into
+        // `-target-cpu` plus the `-target-feature` list (Apple clang 21:
+        // `apple-m1` → `apple-a14`, `apple-m2` → `apple-a15`, `native` →
+        // the host core), and the gcc driver expands `native` into the
+        // concrete `-mcpu=` it passes to cc1.
+        matcher: Matcher::Prefix("-mcpu="),
+        class: FlagClass::CapturedByProbe,
+        source: "CPU selection. `Prefix` is safe because the probe resolves the value into target-cpu/target-feature tokens (clang) or the expanded cc1 `-mcpu=` (gcc).",
+        dialect: None,
+    },
     // ── Cross-target ABI / ISA-state selectors (issue #823) ──
     //
     // The Rust `cc` crate injects these on its own for cross targets:
@@ -4540,9 +4552,9 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         // The nightly Firefox bench passed media/codec TUs through on
         // `-mavx -mbmi2 -mf16c`; the set below covers the x86 codec ISA family
         // (libvpx/dav1d/aom). Enumerated explicitly (with optional `no-`)
-        // rather than opening `-m*`, so the remaining value-taking knobs
-        // (`-mtune=`, `-mcpu=`, `-mcmodel=`) and unmodeled `-m` flags still
-        // refuse. `-mabi=` is modeled separately above.
+        // rather than opening `-m*`, so the remaining value-taking knob
+        // `-mtune=` and unmodeled `-m` flags still refuse. `-mabi=`,
+        // `-mcmodel=` and `-mcpu=` are modeled separately above.
         matcher: Matcher::Regex(
             r"^-m(?:no-)?(?:32|64|mmx|sse|sse2|sse3|ssse3|sse4|sse4\.1|sse4\.2|sse4a|amx-int8|amx-tile|avx|avx2|avxvnni|avxvnniint8|avx512[a-z0-9]+|fma|fma4|f16c|bmi|bmi2|abm|popcnt|lzcnt|aes|vaes|pclmul|vpclmulqdq|gfni|sha|movbe|rdrnd|rdseed|adx|fsgsbase|xsave|xsaveopt|xsavec|xsaves|prfchw|clflushopt|clwb|cldemote|fxsr)$",
         ),

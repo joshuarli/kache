@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 92
+Next: 93
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -11,6 +11,15 @@ Next: 92
 - **Effort:** L
 - **Design:** [C/C++ parity](docs/roadmap.md#campaign-cc-parity)
 - **Evidence:** `kache 1.0.0` rejects `kache cargo-wrapper-cxx` with "unrecognized subcommand", while `~/.cargo/config.toml` sets `HOST_CXX = "cargo-wrapper-cxx"`. Building img 0.14.0 then fails inside cc-rs on macOS ARM64; `CXX=clang++ HOST_CXX=clang++` completes the build. Reproduced 2026-11-29.
+
+### KACH-92 · P1 · Every -mcpu= compile passes through as an unsupported flag
+
+- **Area:** C/C++ keying · flag classification
+- **Where:** src/compiler/cc.rs (CC_FLAGS)
+- **Problem:** kache 2.0.0-rc.2 refuses `-mcpu=` as an unsupported flag, so a build that passes it to every compile caches nothing. node-build's aarch64-apple-darwin recipe passes `-mcpu=apple-m1`: building node's libuv, openssl, cares, brotli and zlib through the shims reported 1,315 compiles and 1,315 passthroughs (`unsupported flag(s): -mcpu=apple-m1`), 0 hits.
+- **Recommendation:** Classify `-mcpu=` as CapturedByProbe like `-march=`: `cc -###` resolves it into `-target-cpu` plus features on clang (Apple clang 21: apple-m1 → apple-a14, apple-m2 → apple-a15, native → the host core) and gcc's driver expands `native` into cc1's `-mcpu=`. Acceptance: `cc -c foo.c -o foo.o -mcpu=apple-m1` does not refuse; resolved tokens differ between no `-mcpu`, apple-m1 and apple-m2; a node-build dependency rebuild in a second worktree hits.
+- **Fix with:** root-cause
+- **Effort:** S
 
 ### KACH-85 · P2 · The cached cc driver probe ignores clang config file contents
 

@@ -532,6 +532,10 @@ mod tests {
     // with no live compiler at test time.
     const O2: &str = include_str!("testdata/clang_o2.txt");
     const O2_NATIVE: &str = include_str!("testdata/clang_o2_march_native.txt");
+    // Real `cc -### -O2 -mcpu=apple-m{1,2} -c …` output captured from Apple
+    // clang 21.0.0 (clang-2100.4.1.1) on arm64 macOS.
+    const O2_MCPU_M1: &str = include_str!("testdata/clang_o2_mcpu_apple_m1.txt");
+    const O2_MCPU_M2: &str = include_str!("testdata/clang_o2_mcpu_apple_m2.txt");
     // Real `cc -### -O2 -gdwarf-{2,4} -c …` output captured from Apple
     // clang 21 — the cc-rs Apple debug shape of #838 and the Firefox
     // baseline of #117.
@@ -768,6 +772,17 @@ mod tests {
             plain, native,
             "-march=native must change the resolved invocation"
         );
+    }
+
+    #[test]
+    fn mcpu_resolves_each_cpu_to_its_own_key() {
+        let plain = resolved_semantic_tokens(O2, true, &[]).unwrap();
+        let m1 = resolved_semantic_tokens(O2_MCPU_M1, true, &[]).unwrap();
+        let m2 = resolved_semantic_tokens(O2_MCPU_M2, true, &[]).unwrap();
+        assert_ne!(plain, m1, "-mcpu=apple-m1 must change the resolved invocation");
+        assert_ne!(m1, m2, "-mcpu=apple-m1 and -mcpu=apple-m2 must key differently");
+        assert!(m1.windows(2).any(|pair| pair[0] == "-target-cpu" && pair[1] == "apple-a14"), "{m1:?}");
+        assert!(m2.windows(2).any(|pair| pair[0] == "-target-cpu" && pair[1] == "apple-a15"), "{m2:?}");
     }
 
     /// `-gdwarf-2` (#838) and `-gdwarf-4` (#117) are keyed via the

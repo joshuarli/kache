@@ -441,6 +441,15 @@ fn debug_detail_and_charset_flags_are_cached() {
 }
 
 #[test]
+fn cpu_selection_is_probe_captured_and_does_not_refuse() {
+    for flag in ["-mcpu=apple-m1", "-mcpu=cortex-a72", "-mcpu=native"] {
+        assert_eq!(classify_cc_flag(flag, Dialect::Gnu), Some(FlagClass::CapturedByProbe), "{flag}");
+        let descs = refuse_descriptions(&["cc", "-c", "foo.c", "-o", "foo.o", "-O2", flag]);
+        assert!(!descs.iter().any(|d| d.contains("unsupported flag")), "{flag} refused: {descs:?}");
+    }
+}
+
+#[test]
 fn distribution_hardening_flags_are_probe_captured() {
     for flag in [
         "-fno-plt", "-fplt", "-fcf-protection", "-fcf-protection=full", "-fcf-protection=none",
