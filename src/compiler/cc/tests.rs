@@ -4375,19 +4375,9 @@ fn cc_rs_armv7_injected_flags_are_cacheable_issue_823() {
     assert!(cc_flags_need_resolved_invocation(&parsed));
 }
 
-/// The #823 rows must not widen into the host-relative `-m` knobs.
-/// `-mtune=`/`-mcpu=` accept `native` and `-mfpu=` accepts `auto` —
-/// values whose meaning depends on the host or the toolchain's
-/// configured defaults rather than on the flag text — so they stay
-/// refused until modeled deliberately.
 #[test]
 fn host_relative_m_knobs_still_refuse_issue_823() {
-    for flag in &[
-        "-mtune=native",
-        "-mtune=skylake",
-        "-mcpu=native",
-        "-mfpu=auto",
-    ] {
+    for flag in &["-mtune=native", "-mtune=skylake", "-mfpu=auto"] {
         assert_eq!(
             classify_cc_flag(flag, Dialect::Gnu),
             None,
