@@ -1987,6 +1987,14 @@ fn parse_std_strips_prefix() {
 }
 
 #[test]
+fn node_language_standard_is_keyed() {
+    let args = ["cc", "-c", "foo.c", "-o", "foo.o", "--std=gnu11"];
+    let parsed = CcArgs::parse(&s(&args)).unwrap();
+    assert_eq!(parsed.std.as_deref(), Some("gnu11"));
+    assert!(refuse_descriptions(&args).is_empty());
+}
+
+#[test]
 fn parse_pic_flags() {
     let parsed = CcArgs::parse(&s(&["cc", "-c", "foo.c", "-fPIC"])).unwrap();
     assert!(parsed.pic);

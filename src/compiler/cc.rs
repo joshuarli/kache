@@ -769,6 +769,14 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         source: "language standard",
         dialect: None,
     },
+    CcArgSpec {
+        matcher: Matcher::Prefix("--std="),
+        value_form: CcArgValueForm::Concatenated { prefix: "--std=" },
+        action: CcArgAction::SetStd,
+        bucket: CcArgBucket::ModeledInKey,
+        source: "language standard",
+        dialect: Some(Dialect::Gnu),
+    },
     // ── clang-cl output and standard rows (#285) ─────────────────
     // clang-cl uses `-Fo<obj>` / `/Fo<obj>` (concatenated, no space)
     // for the object output path, analogous to gnu `-o <obj>`.
@@ -3900,6 +3908,12 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         class: FlagClass::ModeledInKey,
         source: "PR #94",
         dialect: None,
+    },
+    FlagSpec {
+        matcher: Matcher::Prefix("--std="),
+        class: FlagClass::ModeledInKey,
+        source: "GNU language standard option",
+        dialect: Some(Dialect::Gnu),
     },
     FlagSpec {
         // Single `-arch <value>`. The parser sets `cache_target_arch`
