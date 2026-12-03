@@ -29,14 +29,14 @@ Next: 94
 - **Fix with:** root-cause
 - **Effort:** M
 
-### KACH-91 · P3 · Share a remote store across fleet repositories through stuff
+### KACH-93 · P2 · A declared build-script input directory hashes every file in it
 
-- **Area:** Remote storage, fleet CI
-- **Where:** docs/roadmap.md ("Remote storage" follow-on); laputa-systems/stuff `docs/roadmap.md` CI6 (fleet kache setup action)
-- **Problem:** Each repository's CI can at best reuse its own earlier runs through a per-repository Actions cache, while the fleet compiles the same crates (smolith, rustls, graviola, h12tiny and their dependencies) in dozens of repositories. 62 Rust repositories have CI workflows; 38 persisted no compile cache on 2026-11-30, and only 3 mentioned kache.
-- **Recommendation:** After local C/C++ parity (KACH-26), decide the remote-storage design the roadmap defers (versioned artifacts, verified transfers, authentication, retention) with a stuff-hosted backend as the first target, so a crate compiled in one fleet repository hits in another. Requested by the owner on 2026-11-30 as the follow-on to the fleet kache setup action.
-- **Fix with:** architect
-- **Effort:** L
+- **Area:** Keying · build-script inputs
+- **Where:** src/build_script/inputs.rs (`hash_directory` → `FileHasher::hash`), src/cache_key.rs (`GUARD_CONTENT_MAX_BYTES`, the tree guard's cap)
+- **Problem:** The workspace tree guard now keys a file past 64 MiB by its identity instead of reading it, but a `cargo:rerun-if-changed=<dir>` declaration is still digested file by file by content, so a package whose build script declares a directory holding a disk image or another huge generated file stalls every compile of that package the way the guard did before CTRS-14. Evidence: ../ctrs CTRS-14, 2026-11-30: with the guard capped, `cargo build -p ctrs-proto` takes 1.8 s and opens nothing under `guest/out`; before it read 1 TiB of `guest/out/data.img`.
+- **Recommendation:** Give the declared-input walk the same size cap, or a byte budget per walk, and a regression test that a declared directory holding a large sparse file is not read while a write to it still moves the digest.
+- **Fix with:** root-cause
+- **Effort:** S
 
 ### KACH-22 · P3 · Changed-line mutation testing runs in no gate
 
@@ -254,6 +254,15 @@ Next: 94
 - **Fix with:** none
 - **Effort:** S
 
+### KACH-91 · P3 · Share a remote store across fleet repositories through stuff
+
+- **Area:** Remote storage, fleet CI
+- **Where:** docs/roadmap.md ("Remote storage" follow-on); laputa-systems/stuff `docs/roadmap.md` CI6 (fleet kache setup action)
+- **Problem:** Each repository's CI can at best reuse its own earlier runs through a per-repository Actions cache, while the fleet compiles the same crates (smolith, rustls, graviola, h12tiny and their dependencies) in dozens of repositories. 62 Rust repositories have CI workflows; 38 persisted no compile cache on 2026-11-30, and only 3 mentioned kache.
+- **Recommendation:** After local C/C++ parity (KACH-26), decide the remote-storage design the roadmap defers (versioned artifacts, verified transfers, authentication, retention) with a stuff-hosted backend as the first target, so a crate compiled in one fleet repository hits in another. Requested by the owner on 2026-11-30 as the follow-on to the fleet kache setup action.
+- **Fix with:** architect
+- **Effort:** L
+
 ### KACH-35 · P4 · No read-only store mode for shared or CI caches
 
 - **Area:** Store
@@ -441,13 +450,4 @@ Next: 94
 - **Problem:** When kache stops rustc on a hit, rustc may already have made `rmeta??????/`, `rustc??????/` or `.tmp??????.temp-archive/` beside its outputs. Kache removes those only in Cargo's per-unit out dir (Cargo 1.100 and later), where no other rustc runs while the unit does. In the legacy layout units share `<profile>/deps`, nothing on disk ties a temp directory to the rustc that made it, and one made during the stopped compile can belong to another unit's live rustc, which fails if it is removed while it writes metadata. So kache leaves them, as stray disk use until `cargo clean`.
 - **Recommendation:** Remove rustc temp directories from legacy `deps/` only where no rustc can be live, such as the cargo shim's collection after the build under Cargo's build-directory lock. Regression: stop a fake rustc that made `rmetaXXXXXX/` in a legacy `deps/`, run the collection that follows the build, and assert the directory is gone.
 - **Fix with:** architect
-- **Effort:** S
-
-### KACH-93 · P2 · A declared build-script input directory hashes every file in it
-
-- **Area:** Keying · build-script inputs
-- **Where:** src/build_script/inputs.rs (`hash_directory` → `FileHasher::hash`), src/cache_key.rs (`GUARD_CONTENT_MAX_BYTES`, the tree guard's cap)
-- **Problem:** The workspace tree guard now keys a file past 64 MiB by its identity instead of reading it, but a `cargo:rerun-if-changed=<dir>` declaration is still digested file by file by content, so a package whose build script declares a directory holding a disk image or another huge generated file stalls every compile of that package the way the guard did before CTRS-14. Evidence: ../ctrs CTRS-14, 2026-11-30: with the guard capped, `cargo build -p ctrs-proto` takes 1.8 s and opens nothing under `guest/out`; before it read 1 TiB of `guest/out/data.img`.
-- **Recommendation:** Give the declared-input walk the same size cap, or a byte budget per walk, and a regression test that a declared directory holding a large sparse file is not read while a write to it still moves the digest.
-- **Fix with:** root-cause
 - **Effort:** S
