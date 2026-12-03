@@ -268,7 +268,6 @@ pub(crate) fn run_rustc(
         unit_temp_dirs.remove_created_since_spawn();
     }
 
-    let exit_code = status.code().unwrap_or(1);
     let signaled = status.code().is_none();
     #[cfg(unix)]
     let signal = {
@@ -277,6 +276,10 @@ pub(crate) fn run_rustc(
     };
     #[cfg(not(unix))]
     let signal: Option<i32> = None;
+    let exit_code = status
+        .code()
+        .or_else(|| signal.map(|signal| 128 + signal))
+        .unwrap_or(1);
     let stdout = String::from_utf8_lossy(&stdout).to_string();
     let stderr = String::from_utf8_lossy(&captured_stderr.verbatim);
     let mut pending_stderr = forwarding_metadata
@@ -1448,7 +1451,7 @@ kill -TERM "$$"
         )
         .unwrap();
 
-        assert_eq!(result.exit_code, 1);
+        assert_eq!(result.exit_code, 143);
         assert!(result.signaled);
         assert_eq!(result.stdout, "compiler stdout\n");
         assert_eq!(result.stderr, "compiler stderr\n");
