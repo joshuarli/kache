@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 94
+Next: 95
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -263,6 +263,15 @@ Next: 94
 - **Fix with:** architect
 - **Effort:** L
 
+### KACH-94 · P3 · Repeated daemon identity mismatches bypass the compiler cache on Linux
+
+- **Area:** Daemon startup and compiler handoff
+- **Where:** crates/kache-daemon/src/client.rs and crates/kache-daemon/src/peer.rs; Threadripper x86-64 musl compiler wrappers
+- **Problem:** A single-job Stuff release-profile build with the November 9 Rust nightly logged at least 59 daemon handoff warnings and compiled locally. The control socket repeatedly reported peer PID 6541 while startup expected 12363 or 1856. Both 6541 and 12363 were live processes running the same installed kache-engine. The kache 2.0.0-rc.2 frontend SHA-256 was 2b4fe8aaf7f0a1428efdb39d49d8906e156f0eb634960613c000858624ebeb55 and the engine SHA-256 was dcb2a722aceaf5c3ab862a1a4cbf0aad2295b3b1dbe40b0b9ad66eaf5854211e. The cause of the disagreement is unknown.
+- **Recommendation:** Trace which process owns each runtime endpoint and publishes its state during concurrent normal starts in an isolated cache. Preserve peer identity validation. Verify successive ordinary compiler invocations use the same authenticated live daemon and return a cache hit on a repeated compile.
+- **Fix with:** root-cause
+- **Effort:** M
+
 ### KACH-35 · P4 · No read-only store mode for shared or CI caches
 
 - **Area:** Store
@@ -451,3 +460,4 @@ Next: 94
 - **Recommendation:** Remove rustc temp directories from legacy `deps/` only where no rustc can be live, such as the cargo shim's collection after the build under Cargo's build-directory lock. Regression: stop a fake rustc that made `rmetaXXXXXX/` in a legacy `deps/`, run the collection that follows the build, and assert the directory is gone.
 - **Fix with:** architect
 - **Effort:** S
+
