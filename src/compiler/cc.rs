@@ -873,6 +873,15 @@ impl CcArgs {
         let mut idx = 0;
         let mut explicit_language = false;
         while idx < rest.len() {
+            if family.dialect() == Dialect::Gnu
+                && let Some((input, value)) = xclang_forwarded_input_at(rest, idx)
+            {
+                if input == XclangInput::Pch {
+                    parsed.include_pch = Some(PathBuf::from(value));
+                }
+                idx += 4;
+                continue;
+            }
             if let Some(arg) = parse_cc_arg_at(rest, idx, family.dialect()) {
                 apply_cc_arg(&mut parsed, &mut depinfo, &arg);
                 if matches!(arg.spec.action, CcArgAction::LanguageOverride) {
@@ -1780,6 +1789,33 @@ fn regular_output_is_independent(_path: &Path, meta: &std::fs::Metadata) -> bool
     use std::os::unix::fs::MetadataExt;
 
     meta.nlink() == 1
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum XclangInput {
+    Pch,
+    Include,
+}
+
+/// clang's cc1 spellings of a PCH consumer and its forced include:
+/// `-Xclang -include-pch -Xclang PATH` and `-Xclang -include -Xclang PATH`.
+/// Builds use them to keep the driver from rewriting `-include X` into
+/// `-include-pch X.pch`. cc1 reads both exactly as the driver forms do, so
+/// they key the same way: the PCH by [`cc_pch_key`] and the forced header
+/// through the preprocessor expansion.
+fn xclang_forwarded_input_at(args: &[String], idx: usize) -> Option<(XclangInput, &str)> {
+    let [marker, flag, value_marker, value] = args.get(idx..idx + 4)? else {
+        return None;
+    };
+    if marker != "-Xclang" || value_marker != "-Xclang" {
+        return None;
+    }
+    let input = match flag.as_str() {
+        "-include-pch" => XclangInput::Pch,
+        "-include" => XclangInput::Include,
+        _ => return None,
+    };
+    Some((input, value.as_str()))
 }
 
 fn parse_cc_arg_at(args: &[String], idx: usize, dialect: Dialect) -> Option<ParsedCcArg> {
@@ -5509,6 +5545,18 @@ fn classify_and_trace_cc_flags<'a>(
     let dialect = parsed.family.dialect();
     let mut args = parsed.rest.iter().enumerate();
     while let Some((idx, arg)) = args.next() {
+        if dialect == Dialect::Gnu
+            && let Some((input, _)) = xclang_forwarded_input_at(&parsed.rest, idx)
+        {
+            let class = match input {
+                XclangInput::Pch => FlagClass::ParserHandled,
+                XclangInput::Include => FlagClass::PreprocessorCaptured,
+            };
+            summary.record(Some(class));
+            log::trace!("[cc:{subject}] flag -Xclang {input:?} -> {class:?} [forwarded cc1]");
+            args.nth(2);
+            continue;
+        }
         // `-Xclang <tok>` forwards `<tok>` straight to the cc1 front end,
         // so the driver-level table can't classify it — `<tok>` means
         // whatever cc1 makes of it (cc1 `-MP` is dep-info phony targets,

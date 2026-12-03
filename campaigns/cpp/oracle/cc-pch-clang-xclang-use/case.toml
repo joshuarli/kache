@@ -1,0 +1,38 @@
+summary = "a consumer naming its PCH and forced header through clang's cc1 spellings (-Xclang -include-pch, -Xclang -include, as Bun's build does) is reused; a rebuilt PCH, an edited header and a touched header all recompile (CCP-06)"
+cohort = "blocking"
+families = ["clang"]
+profiles = ["transparent", "reproducible"]
+outputs = ["pch.h.pch", "u.o"]
+ccache_config = { sloppiness = "pch_defines,time_macros" }
+
+[[compile]]
+argv = ["{cc}", "-x", "c-header", "pch.h", "-o", "pch.h.pch"]
+source = "pch.h"
+
+[[compile]]
+argv = ["{cc}", "-Xclang", "-include-pch", "-Xclang", "pch.h.pch", "-Xclang", "-include", "-Xclang", "pch.h", "-c", "u.c", "-o", "u.o"]
+source = "u.c"
+
+[[step]]
+name = "populate"
+reuse = "miss"
+
+[[step]]
+name = "restore"
+reuse = "hit"
+action = [{ op = "delete-outputs" }]
+
+[[step]]
+name = "edit-header"
+reuse = "miss"
+action = [{ op = "write", path = "pch.h", content = "#pragma once\n#define PCH_VALUE 2\n" }, { op = "delete-outputs" }]
+
+[[step]]
+name = "restore-edited"
+reuse = "hit"
+action = [{ op = "delete-outputs" }]
+
+[[step]]
+name = "touch-header"
+reuse = "miss"
+action = [{ op = "touch", path = "pch.h" }, { op = "delete-outputs" }]
