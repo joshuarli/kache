@@ -1255,6 +1255,15 @@ ccache.suite = "pch.bash"
 status = "oracle"
 
 [[case]]
+id = "cc-pch-clang-xclang-use"
+package = "CCP-06"
+summary = "a consumer naming its PCH and forced header through -Xclang cc1 spellings is reused; edited and touched PCH inputs invalidate"
+profiles = ["both"]
+compilers = "clang"
+ccache.suite = "pch.bash"
+status = "oracle"
+
+[[case]]
 id = "cc-pch-clang-define-variants"
 package = "CCP-06"
 summary = "PCH consumers that read the same files keep apart by the PCH bytes"

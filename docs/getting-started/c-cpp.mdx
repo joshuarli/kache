@@ -161,7 +161,7 @@ A compile with several `-arch` flags, which writes one object holding a slice pe
 
 ## Precompiled headers
 
-Kache caches a precompiled header built with `-x c-header` (or `c++-header`, `objective-c-header`, `objective-c++-header`) and `-o`, and a `-c` compile that uses one through clang's `-include-pch`. No ccache-style sloppiness setting is needed.
+Kache caches a precompiled header built with `-x c-header` (or `c++-header`, `objective-c-header`, `objective-c++-header`) and `-o`, and a `-c` compile that uses one through clang's `-include-pch`, including the cc1 spellings `-Xclang -include-pch -Xclang <pch>` and `-Xclang -include -Xclang <header>`. No ccache-style sloppiness setting is needed.
 
 A precompiled header records the modification time and size of every file it was built from, and clang refuses to use it once either changes, even when the contents are the same. Kache keys both kinds of compile on those times and sizes as well as on contents, so a hit happens only where a fresh compile would succeed: touching a header recompiles the precompiled header and its users. A user is also keyed on the precompiled header's bytes. Precompiled header entries are reused only in the checkout that built them, because a precompiled header records absolute paths.
 

@@ -2843,6 +2843,23 @@ fn header_languages_build_a_pch_and_include_pch_consumers_compile() {
 }
 
 #[test]
+fn cc1_spelled_pch_consumers_compile_like_the_driver_spelling() {
+    let consumer = [
+        "clang", "-Xclang", "-include-pch", "-Xclang", "p.pch", "-Xclang", "-include", "-Xclang", "p.hxx",
+        "-c", "u.cpp", "-o", "u.o",
+    ];
+    let parsed = CcArgs::parse(&s(&consumer)).unwrap();
+    assert_eq!(parsed.include_pch, Some(PathBuf::from("p.pch")));
+    assert_eq!(parsed.sources, vec![PathBuf::from("u.cpp")]);
+    assert!(parsed.refuse_reasons(&[]).is_empty(), "{:?}", parsed.refuse_reasons(&[]));
+
+    let assembly = ["clang", "-Xclang", "-include-pch", "-Xclang", "p.pch", "-S", "u.c", "-o", "u.s"];
+    assert!(refuse_descriptions(&assembly).iter().any(|d| d.contains("precompiled")));
+    let unpaired = ["clang", "-Xclang", "-include-pch", "p.pch", "-c", "u.c", "-o", "u.o"];
+    assert!(!refuse_descriptions(&unpaired).is_empty());
+}
+
+#[test]
 fn refuses_precompiled_headers() {
     // The `-include foo.pch` form
     let descs = refuse_descriptions(&["cc", "-c", "foo.c", "-include", "stdafx.pch"]);
