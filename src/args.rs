@@ -1061,20 +1061,23 @@ impl RustcArgs {
     }
 
     /// Whether an explicit `--emit=KIND=PATH` destination is one kache cannot
-    /// place. Only the shape GN's Rust rules use is supported: `dep-info` and
-    /// `metadata` destinations beside the `-o` output (same lexical parent),
-    /// each named once and under its own file name. Restore puts every
-    /// non-primary output back in the `-o` directory under its stored name,
-    /// so any other placement would restore to the wrong path.
+    /// place. `dep-info` and `metadata` destinations must sit in the output
+    /// directory, whether that directory comes from `-o` or `--out-dir`, each
+    /// named once and under its own file name. Restore puts every non-primary
+    /// output back in that directory under its stored name, so any other
+    /// placement would restore to the wrong path.
     pub fn has_unplaceable_emit_destination(&self) -> bool {
         if self.emit_destinations.is_empty() {
             return false;
         }
-        let Some(output) = self.output.as_deref() else {
-            return true;
+        let directory = match self.output.as_deref() {
+            Some(output) => output.parent().unwrap_or(Path::new("")),
+            None => match self.out_dir.as_deref() {
+                Some(out_dir) => out_dir,
+                None => return true,
+            },
         };
-        let directory = output.parent().unwrap_or(Path::new(""));
-        let mut names = vec![output.file_name()];
+        let mut names = vec![self.output.as_deref().and_then(Path::file_name)];
         self.emit_destinations.iter().any(|(kind, path)| {
             let name = path.file_name();
             let unplaceable = !matches!(kind.as_str(), "dep-info" | "metadata")
@@ -2665,6 +2668,26 @@ mod tests {
         assert!(!unplaceable(&["--emit=dep-info=out/obj/app.d,link", "-o", "out/obj/app"]));
         assert!(!unplaceable(&["--emit=dep-info=app.d,link", "-o", "app"]));
         assert!(!unplaceable(&["--emit=dep-info,link", "-o", "out/obj/libfoo.rlib"]));
+
+        let out_dir_shape = |emit: &str| {
+            RustcArgs::parse(&[
+                "rustc".to_string(),
+                "src/lib.rs".to_string(),
+                "--crate-name".to_string(),
+                "foo".to_string(),
+                "--crate-type".to_string(),
+                "lib".to_string(),
+                format!("--emit={emit}"),
+                "--out-dir".to_string(),
+                "out/deps".to_string(),
+            ])
+            .unwrap()
+            .has_unplaceable_emit_destination()
+        };
+        assert!(!out_dir_shape("dep-info=out/deps/foo.d,metadata,link"));
+        assert!(!out_dir_shape("dep-info=out/deps/custom.d,metadata,link"));
+        assert!(out_dir_shape("dep-info=out/other/foo.d,metadata,link"));
+        assert!(out_dir_shape("obj=out/deps/foo.o,metadata,link"));
         for refused in [
             &[gn][..],
             &[gn, "-o", "out/other/libfoo.rlib"],

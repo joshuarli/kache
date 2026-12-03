@@ -3256,6 +3256,19 @@ fn compute_key_into(
         hasher.update(b"\n");
         log::trace!("[key:{}] emit:{}", crate_name, kind);
     }
+    // A hit restores explicit `--emit=KIND=PATH` outputs under the names the
+    // entry stored, so invocations that name them differently must not share it.
+    let mut destinations: Vec<(&str, &std::ffi::OsStr)> = args
+        .emit_destinations
+        .iter()
+        .map(|(kind, path)| (kind.as_str(), path.file_name().unwrap_or_default()))
+        .collect();
+    destinations.sort();
+    for (kind, name) in destinations {
+        fold_field(&mut hasher, b"emit_destination.kind:", kind.as_bytes());
+        fold_field(&mut hasher, b"emit_destination.name:", name.as_encoded_bytes());
+        log::trace!("[key:{}] emit_destination:{}={:?}", crate_name, kind, name);
+    }
 
     // Codegen options grouped by name for determinism. This is a stable sort,
     // so repeated last-wins options retain argv order. Rustc's `-O` and `-g`

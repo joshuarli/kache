@@ -400,6 +400,63 @@ fn test_gn_style_explicit_emit_destinations_miss_then_hit() {
     assert_eq!(results("foo"), ["miss", "local_hit", "miss"]);
 }
 
+/// Bun's Rust runner names the dep-info destination inside `--out-dir`:
+/// `--emit=dep-info=D/foo-HASH.d,metadata,link --out-dir D`.
+#[test]
+fn test_out_dir_explicit_dep_info_miss_then_hit() {
+    use std::fs;
+
+    let project = TempDir::new_in(common::scratch_dir()).unwrap();
+    let cache = TempDir::new_in(common::scratch_dir()).unwrap();
+    let _cache_daemon = common::DaemonGuard::new(kache_binary(), cache.path());
+    let root = project.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(root.join("out/deps")).unwrap();
+    fs::write(root.join("src/lib.rs"), "pub fn three() -> u32 { 3 }\n").unwrap();
+    let config = isolated_config_path(cache.path());
+    let lib = |dep_info: &str| {
+        let output = hermetic_command(kache_binary(), cache.path(), Some(&config))
+            .current_dir(root)
+            .args(["rustc", "--edition", "2021", "--crate-name", "foo", "--crate-type", "lib"])
+            .arg("src/lib.rs")
+            .arg(format!("--emit=dep-info=out/deps/{dep_info},metadata,link"))
+            .args(["-C", "extra-filename=-abc", "--out-dir", "out/deps"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    };
+    let outputs = ["libfoo-abc.rlib", "libfoo-abc.rmeta", "foo-abc.d"];
+    let read_outputs = || -> Vec<Vec<u8>> {
+        outputs.iter().map(|name| fs::read(root.join("out/deps").join(name)).unwrap()).collect()
+    };
+    let results = || -> Vec<String> {
+        kache_report(cache.path())["all_events"]
+            .as_seq()
+            .unwrap()
+            .iter()
+            .map(|event| event["result"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let clear = || {
+        for entry in fs::read_dir(root.join("out/deps")).unwrap() {
+            fs::remove_file(entry.unwrap().path()).unwrap();
+        }
+    };
+
+    lib("foo-abc.d");
+    let cold = read_outputs();
+    clear();
+    lib("foo-abc.d");
+    assert_eq!(results(), ["miss", "local_hit"]);
+    assert_eq!(read_outputs(), cold, "restored outputs differ from the compiled ones");
+
+    clear();
+    lib("renamed.d");
+    assert_eq!(results(), ["miss", "local_hit", "miss"]);
+    assert!(root.join("out/deps/renamed.d").is_file());
+    assert!(!root.join("out/deps/foo-abc.d").exists());
+}
+
 fn kache_report(cache_dir: &Path) -> deser_value::Value {
     let output = hermetic_command(
         kache_binary(),
