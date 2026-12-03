@@ -18769,3 +18769,27 @@ fn thin_archive_portability_and_ambiguous_members() {
     std::fs::write(&archive, &bytes).unwrap();
     assert!(hash(first.path()).is_err());
 }
+
+#[test]
+fn explicit_emit_destination_names_key_the_entry() {
+    let key = |emit: &str, out_dir: &str| {
+        key_of_flags(
+            &[
+                "rustc", "src/lib.rs", "--crate-name", "foo", "--crate-type", "lib",
+                emit, "--out-dir", out_dir,
+            ]
+            .map(str::to_string),
+        )
+    };
+    let first = key("--emit=dep-info=out/deps/first.d,metadata,link", "out/deps");
+    assert_ne!(
+        key("--emit=dep-info=out/deps/second.d,metadata,link", "out/deps"),
+        first,
+        "a hit restores the stored dep-info name, so another name must miss"
+    );
+    assert_eq!(
+        key("--emit=dep-info=elsewhere/deps/first.d,metadata,link", "elsewhere/deps"),
+        first,
+        "only the destination name keys the entry, not its directory"
+    );
+}

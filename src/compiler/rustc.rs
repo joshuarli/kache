@@ -1016,6 +1016,21 @@ mod tests {
             ]))
             .unwrap();
         assert!(compiler.refuse_reasons(&parsed).is_empty());
+
+        let out_dir_dep_info = compiler
+            .parse(&s(&[
+                "rustc",
+                "src/lib.rs",
+                "--crate-name",
+                "foo",
+                "--crate-type",
+                "lib",
+                "--emit=dep-info=out/deps/foo.d,metadata,link",
+                "--out-dir",
+                "out/deps",
+            ]))
+            .unwrap();
+        assert!(compiler.refuse_reasons(&out_dir_dep_info).is_empty());
     }
 
     #[test]
