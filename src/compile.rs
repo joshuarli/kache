@@ -269,8 +269,27 @@ pub(crate) fn run_rustc(
     }
 
     let exit_code = status.code().unwrap_or(1);
+    let signaled = status.code().is_none();
+    #[cfg(unix)]
+    let signal = {
+        use std::os::unix::process::ExitStatusExt as _;
+        status.signal()
+    };
+    #[cfg(not(unix))]
+    let signal: Option<i32> = None;
     let stdout = String::from_utf8_lossy(&stdout).to_string();
     let stderr = String::from_utf8_lossy(&captured_stderr.verbatim);
+    let mut pending_stderr = forwarding_metadata
+        .then(|| String::from_utf8_lossy(&captured_stderr.undelivered).into_owned());
+    if let Some(signal) = signal {
+        let diagnostics = pending_stderr.get_or_insert_with(|| stderr.to_string());
+        if !diagnostics.is_empty() && !diagnostics.ends_with('\n') {
+            diagnostics.push('\n');
+        }
+        diagnostics.push_str(&format!(
+            "kache: compiler process terminated by signal {signal}\n"
+        ));
+    }
 
     // Detect incremental-related failures and log diagnostics
     if exit_code != 0
@@ -322,11 +341,10 @@ pub(crate) fn run_rustc(
 
     Ok(CompileResult {
         exit_code,
-        signaled: status.code().is_none(),
+        signaled,
         stdout,
         stderr: stderr.into_owned(),
-        pending_stderr: forwarding_metadata
-            .then(|| String::from_utf8_lossy(&captured_stderr.undelivered).into_owned()),
+        pending_stderr,
         artifacts,
         keepalive: Vec::new(),
     })
@@ -1384,6 +1402,109 @@ exec sleep 30
             assert_eq!(captured.undelivered, diagnostics);
             assert_eq!(input.position(), bytes.len() as u64);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_signaled_compiler_preserves_output_and_reports_the_signal() {
+        use crate::invocation::InvocationEnv;
+
+        let root = tempfile::tempdir().unwrap();
+        let compiler = root.path().join("fake-rustc");
+        kache_fs::testutil::write_executable(
+            &compiler,
+            r#"#!/bin/sh
+printf 'compiler stdout\n'
+printf 'compiler stderr\n' >&2
+kill -TERM "$$"
+"#,
+        );
+        let env = InvocationEnv::from_parts(
+            [("PATH", "/usr/bin:/bin")],
+            Some(root.path().to_path_buf()),
+            None,
+            root.path().to_path_buf(),
+        );
+        let normalizer =
+            crate::path_normalizer::PathNormalizer::from_invocation(Some(root.path()), &env);
+        let result = run_rustc(
+            &env,
+            &compiler,
+            None,
+            &[],
+            false,
+            None,
+            None,
+            None,
+            None,
+            &[],
+            &[],
+            false,
+            true,
+            &normalizer,
+            IncrementalMode::Strip,
+            None,
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(result.exit_code, 1);
+        assert!(result.signaled);
+        assert_eq!(result.stdout, "compiler stdout\n");
+        assert_eq!(result.stderr, "compiler stderr\n");
+        assert!(result.pending_stderr().contains("compiler stderr\n"));
+        assert!(result.pending_stderr().contains("terminated by signal 15"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_ordinary_compiler_failure_preserves_its_exit_code_and_output() {
+        use crate::invocation::InvocationEnv;
+
+        let root = tempfile::tempdir().unwrap();
+        let compiler = root.path().join("fake-rustc");
+        kache_fs::testutil::write_executable(
+            &compiler,
+            r#"#!/bin/sh
+printf 'compiler stdout\n'
+printf 'compiler stderr\n' >&2
+exit 7
+"#,
+        );
+        let env = InvocationEnv::from_parts(
+            [("PATH", "/usr/bin:/bin")],
+            Some(root.path().to_path_buf()),
+            None,
+            root.path().to_path_buf(),
+        );
+        let normalizer =
+            crate::path_normalizer::PathNormalizer::from_invocation(Some(root.path()), &env);
+        let result = run_rustc(
+            &env,
+            &compiler,
+            None,
+            &[],
+            false,
+            None,
+            None,
+            None,
+            None,
+            &[],
+            &[],
+            false,
+            true,
+            &normalizer,
+            IncrementalMode::Strip,
+            None,
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(result.exit_code, 7);
+        assert!(!result.signaled);
+        assert_eq!(result.stdout, "compiler stdout\n");
+        assert_eq!(result.stderr, "compiler stderr\n");
+        assert_eq!(result.pending_stderr(), "compiler stderr\n");
     }
 
     #[test]
