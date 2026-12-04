@@ -61,7 +61,7 @@ jobs:
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: macos-26-e2e
-      - uses: laputa-systems/buildlib/setup@e17359d523dcc5eaa2639e675b98c40b3a17294d # v0.5.0
+      - uses: laputa-systems/buildlib/setup@232ff3c587ba7561129c22dbec21348ec315a534 # v0.9.0
         with:
           tools: cmake gluon
           lock: .github/tools.lock.json
@@ -363,7 +363,7 @@ jobs:
             build-essential \
             gcc-riscv64-linux-gnu \
             gcc-arm-linux-gnueabihf
-      - uses: laputa-systems/buildlib/setup@e17359d523dcc5eaa2639e675b98c40b3a17294d # v0.5.0
+      - uses: laputa-systems/buildlib/setup@232ff3c587ba7561129c22dbec21348ec315a534 # v0.9.0
         with:
           tools: cmake gluon
           lock: .github/tools.lock.json
