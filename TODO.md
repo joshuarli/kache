@@ -1,5 +1,15 @@
 Prefix: KACH
-Next: 96
+Next: 97
+
+### KACH-96 · P1 · Beat mr-boxington 2.0 across compiler-cache workloads
+
+- **Area:** Performance, incremental compilation, correctness, CI
+- **Where:** docs/roadmap.md (MBX-00–05), campaigns/mbx/README.md, scripts/bench-mbx-ci.py, existing bench scripts
+- **Problem:** Released mbx v2.0.0 (2026-12-04) restores compatible rustc incremental state for changed CI units and claims substantial fresh-runner wins over upstream kache 2.5.0. This heavily modified fork has not been measured against it. The release also identifies fresh registry mtimes/build-script misses and action target restores as confounders.
+- **Recommendation:** Immediate priority: qualify pinned binaries and the smoke, then run the paired real-project/local/CI matrix, isolate causes and optimize measured gaps. No stale hits, hangs, missing arms or unreported storage/cold-cost regressions. See [campaign](campaigns/mbx/README.md) for explicit goals and acceptance; KACH-95 gates reliable loaded/macOS trials. Preserve existing C/C++ correctness.
+- **Fix with:** reference-parity
+- **Effort:** L
+- **Design:** [MBX campaign](docs/roadmap.md#campaign-mr-boxington-20-shootout)
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
