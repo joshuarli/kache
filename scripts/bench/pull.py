@@ -32,6 +32,7 @@ from pathlib import Path
 
 from .design import ordered, plan
 from .engine import run_measurement, tool_path
+from .stats import summarize
 
 PASS_TIMEOUT = 5400
 
@@ -180,7 +181,15 @@ def main():
         return 1
     finally:
         shutil.rmtree(root / "scratch", ignore_errors=True)
-    return 0
+    try:
+        summary = summarize(records, design, phases=("cold", "pull"))
+    except ValueError as error:
+        payload["summary_error"] = str(error)
+        save()
+        return 1
+    (root / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    save()
+    return int(bool(summary["failures"]))
 
 
 if __name__ == "__main__":
