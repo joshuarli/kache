@@ -28,6 +28,7 @@ import shutil
 import subprocess
 import sys
 import time
+import tomllib
 from pathlib import Path
 
 from .design import ordered, plan
@@ -39,6 +40,7 @@ PASS_TIMEOUT = 5400
 SCENARIOS = {
     "kache": "bench-{project}-pull-perf",
     "mbx": "bench-{project}-pull-mbx",
+    "cargo": "bench-{project}-pull-cargo",
 }
 
 
@@ -49,11 +51,90 @@ def arm_definitions(args):
     ]
     if args.mbx_stateoff:
         arms.append(("mbx-stateoff", "mbx", args.mbx, {"MBX_SHARED_INCREMENTAL": "0"}))
+    if args.cargo_control:
+        arms.append(("cargo", "cargo", "cargo", {}))
     return [
-        (name, backend, tool_path(binary), extra_env)
+        (name, backend, tool_path(binary) if binary != "cargo" else "cargo", extra_env)
         for name, backend, binary, extra_env in arms
         if binary
     ]
+
+
+def run_cargo_pass(scenario_path, scratch, env, logs):
+    """The plain-Cargo control: the scenario's trees and build, no cache tooling.
+
+    Nothing here is a cache measurement; it is the reference wall for the same
+    seed-then-child workload the cached arms run, with the same portability
+    knobs, so the overhead ratios have a denominator. The store questions do
+    not apply, so the result carries the phase walls and the identity fields
+    the pairing machinery needs, no more.
+    """
+    scenario = tomllib.loads(scenario_path.read_text())
+    source = scenario["source"]
+    scratch.mkdir(parents=True, exist_ok=True)
+    mirror = scratch.parent / "cargo-clone-ref"
+    if not mirror.exists():
+        subprocess.run(
+            ["git", "clone", "--mirror", source["repo"], str(mirror)],
+            check=True,
+            capture_output=True,
+        )
+    checkout = scratch / "clone"
+    subprocess.run(
+        ["git", "clone", str(mirror), str(checkout)], check=True, capture_output=True
+    )
+    subprocess.run(
+        ["git", "-C", str(checkout), "checkout", "--detach", source["ref"]],
+        check=True,
+        capture_output=True,
+    )
+    for entry in scenario.get("file", []):
+        target = checkout / entry["path"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(entry["content"])
+    build_env = dict(env, CARGO_INCREMENTAL="0")
+    prepare = scenario.get("prepare")
+    if prepare:
+        with (logs / "prepare.log").open("w") as stream:
+            subprocess.run(
+                ["sh", "-c", prepare], cwd=checkout, env=build_env,
+                check=True, stdout=stream, stderr=subprocess.STDOUT,
+            )
+
+    def build(phase):
+        began = time.monotonic()
+        with (logs / f"build-{phase}.log").open("w") as stream:
+            subprocess.run(
+                ["sh", "-c", scenario["build"]], cwd=checkout, env=build_env,
+                check=True, stdout=stream, stderr=subprocess.STDOUT,
+            )
+        return round((time.monotonic() - began) * 1000)
+
+    cold_ms = build("cold")
+    subprocess.run(
+        ["git", "-C", str(checkout), "checkout", "--detach", source["ref_next"]],
+        check=True,
+        capture_output=True,
+    )
+    for entry in scenario.get("file", []):
+        (checkout / entry["path"]).write_text(entry["content"])
+    shutil.rmtree(checkout / source.get("objdir", "target"), ignore_errors=True)
+    pull_ms = build("pull")
+    version = subprocess.run(
+        ["cargo", "--version"], capture_output=True, text=True, check=True, env=build_env
+    ).stdout.strip()
+    result = {
+        "project": scenario["name"],
+        "git_ref": source["ref"],
+        "ref_next": source["ref_next"],
+        "cache_backend": "cargo",
+        "cache_tool_version": version,
+        "cold": {"wall_ms": cold_ms, "wall_s": cold_ms // 1000},
+        "pull": {"wall_ms": pull_ms, "wall_s": pull_ms // 1000},
+        "verdict": {"ok": True},
+    }
+    (scratch / f"{scenario['name']}.json").write_text(json.dumps(result, indent=2) + "\n")
+    return result
 
 
 def measurement_env(extra):
@@ -78,6 +159,7 @@ def main():
     parser.add_argument("--kache", default="kache")
     parser.add_argument("--mbx")
     parser.add_argument("--mbx-stateoff", action="store_true")
+    parser.add_argument("--cargo-control", action="store_true")
     parser.add_argument("--scenarios", type=Path, default=Path("scenarios"))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--timeout", type=int, default=PASS_TIMEOUT)
@@ -120,6 +202,34 @@ def main():
                 scratch = root / "scratch" / arm
                 shutil.rmtree(scratch, ignore_errors=True)
                 scenario = SCENARIOS[backend].format(project=args.project)
+                if backend == "cargo":
+                    logs = root / "logs" / f"{sample:02d}-{arm}"
+                    logs.mkdir(parents=True, exist_ok=True)
+                    print(
+                        f"{args.project}: sample {sample + 1}/{args.samples}, {arm}",
+                        flush=True,
+                    )
+                    began = time.monotonic()
+                    result = run_cargo_pass(
+                        args.scenarios.resolve() / scenario / "scenario.toml",
+                        scratch,
+                        measurement_env(extra_env),
+                        logs,
+                    )
+                    records.append(
+                        {
+                            "sample": sample,
+                            "position": position,
+                            "arm": arm,
+                            "backend": backend,
+                            "started_monotonic_s": began,
+                            "ended_monotonic_s": time.monotonic(),
+                            "cold_reused": False,
+                            "result": result,
+                        }
+                    )
+                    save()
+                    continue
                 command = [
                     str(args.engine.resolve()),
                     "--cache-backend",

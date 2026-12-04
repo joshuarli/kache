@@ -27,6 +27,20 @@ if [ ! -f "$syslib/libz.a" ]; then
         && tar xzf zlib-static-*.apk && cp usr/lib/libz.a "$syslib/libz.a")
 fi
 
+ssl=/var/tmp/mbx-lanes/openssl
+if [ ! -f "$ssl/lib/libssl.a" ]; then
+    mkdir -p "$ssl/lib" "$ssl/include"
+    curl -fsSL --max-time 30 -o /var/tmp/mbx-lanes/apkindex.tar.gz \
+        https://dl-cdn.alpinelinux.org/alpine/edge/main/x86_64/APKINDEX.tar.gz
+    version=$(tar -xzOf /var/tmp/mbx-lanes/apkindex.tar.gz APKINDEX \
+        | awk '/^P:openssl-libs-static$/{found=1} found&&/^V:/{print substr($0,3); exit}')
+    curl -fsSL --max-time 30 -o /var/tmp/mbx-lanes/ssl.apk \
+        "https://dl-cdn.alpinelinux.org/alpine/edge/main/x86_64/openssl-libs-static-$version.apk"
+    (cd "$ssl" && tar xzf /var/tmp/mbx-lanes/ssl.apk usr/lib/libssl.a usr/lib/libcrypto.a \
+        && cp usr/lib/libssl.a usr/lib/libcrypto.a lib/ \
+        && cp -r /usr/include/openssl include/ && cp "$syslib/libz.a" lib/)
+fi
+
 mkdir -p /var/tmp/mbx-lanes
 : > /var/tmp/mbx-lanes/kache-empty.toml
 
@@ -35,6 +49,8 @@ CI=1 \
 MBX_GC_MIN_FREE_SIZE=1GiB \
 MBX_REMOTE_URL= \
 LIBRARY_PATH="$syslib${LIBRARY_PATH:+:$LIBRARY_PATH}" \
+OPENSSL_DIR="$ssl" \
+OPENSSL_STATIC=1 \
 CARGO_HOME="$repo/.work/mbx/cargo-home" \
 KACHE_CONFIG=/var/tmp/mbx-lanes/kache-empty.toml \
 KACHE_HOST_CONFIG="" \
