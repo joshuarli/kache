@@ -12272,7 +12272,8 @@ fn bun_darwin_flags_preserve_the_source_and_key_codegen() {
         assert_eq!(cc_raw_flags_for_key(&parsed, &[]), expected);
     }
     for flag in ["-fno-pic", "-fno-pie"] {
-        let parsed = parse(&[flag]);
+        let argv = s(&["clang", flag, "-c", "unit.c", "-o", "unit.o"]);
+        let parsed = CcArgs::parse_for(&argv, &env).unwrap();
         let refusals = parsed.refuse_reasons(&[]);
         assert!(refusals.is_empty(), "{flag}: {refusals:?}");
         assert!(cc_flags_need_resolved_invocation(&parsed));
