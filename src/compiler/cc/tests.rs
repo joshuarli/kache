@@ -3171,13 +3171,13 @@ fn refuses_flags_unclassified_in_cc_flags_table() {
         // / -mrecip= are now CapturedByProbe — modeled from the Firefox bench — so
         // they are deliberately NOT here; these remain genuinely unmodeled.)
         "-fsanitize-coverage=trace-loads",
-        "-fno-pic",
+        "-fno-PIC",
         "-mtune=skylake",
         // unmodeled optimization / debug variants
         "-Ofast",
         "-gdwarf-5",
         "-ggdb",
-        "-gz=zlib",
+        "-gz=zstd",
         // profiling instrumentation
         "-pg",
     ] {
@@ -3857,7 +3857,7 @@ fn classifier_does_not_overreach_117_additions() {
         "-gdwarf-5",
         "-gdwarf",
         // Other -g* options (already documented as out-of-set)
-        "-gz=zlib",
+        "-gz=zstd",
         // -mllvm wildcards must stay refused. The exact-string row
         // for `-mllvm=-dwarf-linkage-names=Abstract` does NOT open
         // `-mllvm=*` as a prefix; that's deliberate (per the issue's
@@ -12238,6 +12238,52 @@ fn chromium_codegen_flags_are_keyed_and_unknown_mllvm_is_refused() {
     let argv = s(&["clang", "-mllvm", "-vp-counters-per-site=1", "-c", "unit.c", "-o", "unit.o"]);
     let parsed = CcArgs::parse_for(&argv, &env).unwrap();
     assert!(!parsed.refuse_reasons(&[]).is_empty());
+}
+
+#[test]
+fn bun_darwin_flags_preserve_the_source_and_key_codegen() {
+    let env = InvocationEnv::from_parts([("PATH", "/absent")], Some("/".into()), None, "/".into());
+    let parse = |flags: &[&str]| {
+        let argv = [
+            &["clang", "-x", "c++", "-isysroot", "/SDK/MacOSX.sdk"][..],
+            flags,
+            &["-c", "unit.c", "-o", "unit.o"],
+        ]
+        .concat();
+        CcArgs::parse_for(&s(&argv), &env).unwrap()
+    };
+    let baseline = parse(&[]);
+    assert_eq!(baseline.sources, [PathBuf::from("unit.c")]);
+    for flags in [
+        &["-glldb"][..],
+        &["-gz=zlib"],
+        &["-fno-standalone-debug"],
+        &["-fno-c++-static-destructors"],
+        &["-fno-builtin-malloc"],
+        &["-ftls-model=initial-exec"],
+        &["-ferror-limit=100"],
+        &["-Qunused-arguments"],
+        &["-mllvm", "-dwarf-linkage-names=Abstract"],
+    ] {
+        let parsed = parse(flags);
+        let refusals = parsed.refuse_reasons(&[]);
+        assert!(refusals.is_empty(), "{flags:?}: {refusals:?}");
+        let expected: Vec<Vec<u8>> = flags.iter().map(|flag| flag.as_bytes().to_vec()).collect();
+        assert_eq!(cc_raw_flags_for_key(&parsed, &[]), expected);
+    }
+    for flag in ["-fno-pic", "-fno-pie"] {
+        let parsed = parse(&[flag]);
+        let refusals = parsed.refuse_reasons(&[]);
+        assert!(refusals.is_empty(), "{flag}: {refusals:?}");
+        assert!(cc_flags_need_resolved_invocation(&parsed));
+    }
+    for flags in [
+        &["-mllvm", "-dwarf-linkage-names=All"][..],
+        &["-fno-builtin-unknown"],
+        &["-ftls-model=unsupported"],
+    ] {
+        assert!(!parse(flags).refuse_reasons(&[]).is_empty(), "{flags:?}");
+    }
 }
 
 #[test]

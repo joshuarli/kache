@@ -346,6 +346,7 @@ enum CcArgAction {
     /// key through the preprocessor expansion like `-isystem`'s; the
     /// parser only has to consume the value.
     SystemInclude,
+    Sysroot,
     /// Clang `-ivfsoverlay`: the overlay's bytes are keyed with the other
     /// driver files; the parser only consumes the value.
     VfsOverlay,
@@ -504,6 +505,14 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         bucket: CcArgBucket::Artifact,
         source: "primary output path",
         dialect: None,
+    },
+    CcArgSpec {
+        matcher: Matcher::Exact("-isysroot"),
+        value_form: CcArgValueForm::Separated,
+        action: CcArgAction::Sysroot,
+        bucket: CcArgBucket::Preprocessor,
+        source: "system header and framework search root",
+        dialect: Some(Dialect::Gnu),
     },
     CcArgSpec {
         matcher: Matcher::Exact("-fPIC"),
@@ -1954,7 +1963,7 @@ fn apply_cc_arg(parsed: &mut CcArgs, depinfo: &mut Option<DepInfoSpec>, arg: &Pa
                 parsed.defines.push(parse_define(value));
             }
         }
-        CcArgAction::SystemInclude | CcArgAction::AuxInfo | CcArgAction::VfsOverlay => {}
+        CcArgAction::SystemInclude | CcArgAction::Sysroot | CcArgAction::AuxInfo | CcArgAction::VfsOverlay => {}
     }
 }
 
@@ -3884,6 +3893,10 @@ pub static CC_FLAGS: &[FlagSpec] = &[
     FlagSpec { matcher: Matcher::Prefix("-fcrash-diagnostics-dir="), class: FlagClass::NoObjectEffect, source: "clang compile flag", dialect: Some(Dialect::Gnu) },
     FlagSpec { matcher: Matcher::Regex(r"-f(?:no-)?unique-section-names"), class: FlagClass::RawKeyed, source: "clang compile flag", dialect: Some(Dialect::Gnu) },
     FlagSpec { matcher: Matcher::Regex(r"-f(?:PIE|pie)"), class: FlagClass::RawKeyed, source: "position-independent executable code", dialect: Some(Dialect::Gnu) },
+    FlagSpec { matcher: Matcher::Regex(r"-fno-(?:pic|pie)"), class: FlagClass::CapturedByProbe, source: "Bun Darwin relocation mode; the resolved invocation captures precedence relative to -fPIC and -fPIE", dialect: Some(Dialect::Gnu) },
+    FlagSpec { matcher: Matcher::Regex(r"-glldb|-gz=zlib|-fno-standalone-debug"), class: FlagClass::RawKeyed, source: "Bun Darwin debug-information format and compression", dialect: Some(Dialect::Gnu) },
+    FlagSpec { matcher: Matcher::Regex(r"-fno-c\+\+-static-destructors|-fno-builtin-malloc|-ftls-model=initial-exec"), class: FlagClass::RawKeyed, source: "Bun Darwin runtime code generation", dialect: Some(Dialect::Gnu) },
+    FlagSpec { matcher: Matcher::Regex(r"-ferror-limit=100|-Qunused-arguments"), class: FlagClass::RawKeyed, source: "Bun Darwin diagnostic limit and unused-argument warning suppression", dialect: Some(Dialect::Gnu) },
     FlagSpec { matcher: Matcher::Prefix("-ffile-compilation-dir="), class: FlagClass::RawKeyed, source: "compilation directory embedded in debug and coverage data; keyed by value", dialect: Some(Dialect::Gnu) },
     FlagSpec { matcher: Matcher::Regex(r"-Wa,(?:--crel|--allow-experimental-crel)(?:,(?:--crel|--allow-experimental-crel))*"), class: FlagClass::RawKeyed, source: "assembler: compact relocations (CREL); exact options only so other assembler flags still refuse", dialect: Some(Dialect::Gnu) },
     FlagSpec { matcher: Matcher::Prefix("-Xarch_"), class: FlagClass::RawKeyed, source: "CCP-07 — clang per-slice operand; keyed with its operand, and each slice is preprocessed with its own operands", dialect: Some(Dialect::Gnu) },
@@ -4267,7 +4280,7 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         // wildcard would silently accept unmodeled codegen flags. List
         // specific values that workloads need; `-Mllvm=…` etc. still
         // refuse.
-        matcher: Matcher::Exact("-mllvm=-dwarf-linkage-names=Abstract"),
+        matcher: Matcher::Exact(DWARF_LINKAGE_NAMES_ABSTRACT_FLAG),
         class: FlagClass::CapturedByProbe,
         source: "Issue #117 — LLVM debug-info abstraction (Firefox baseline). Listed by exact value rather than `-mllvm=*` wildcard so unmodeled LLVM flags still refuse.",
         dialect: None,
@@ -5696,6 +5709,22 @@ fn cc_extra_flags_for_key<'a>(
 }
 
 const WA_DEBUG_PREFIX_MAP_PREFIX: &str = "-Wa,--debug-prefix-map=";
+const DWARF_LINKAGE_NAMES_ABSTRACT_FLAG: &str = "-mllvm=-dwarf-linkage-names=Abstract";
+
+fn cc_supported_mllvm_value(value: &str) -> bool {
+    const INTEGER_OPTIONS: &[&str] = &[
+        "-instcombine-lower-dbg-declare=",
+        "-split-threshold-for-reg-with-hint=",
+        "-inlinehint-threshold=",
+        "-enable-ext-tsp-block-placement=",
+    ];
+    DWARF_LINKAGE_NAMES_ABSTRACT_FLAG.strip_prefix("-mllvm=") == Some(value)
+        || INTEGER_OPTIONS.iter().any(|prefix| {
+            value.strip_prefix(prefix).is_some_and(|operand| {
+                !operand.is_empty() && operand.bytes().all(|byte| byte.is_ascii_digit())
+            })
+        })
+}
 
 /// Built-in flags whose object effect is not present in the resolved `cc1`
 /// stream and therefore must be folded directly into the cache key.
@@ -5703,11 +5732,6 @@ const WA_DEBUG_PREFIX_MAP_PREFIX: &str = "-Wa,--debug-prefix-map=";
 /// Preserve argv order and duplicates: assembler option precedence may be
 /// order-sensitive. For GNU as's `--debug-prefix-map=OLD=NEW`, normalize only
 /// the location-dependent `OLD`; `NEW` is object material and stays verbatim.
-fn cc_supported_mllvm_value(value: &str) -> bool {
-    ["-instcombine-lower-dbg-declare=", "-split-threshold-for-reg-with-hint=", "-inlinehint-threshold=", "-enable-ext-tsp-block-placement="]
-        .iter().any(|prefix| value.strip_prefix(prefix).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
-}
-
 fn cc_raw_flags_for_key(parsed: &CcArgs, prefix_maps: &[CcPrefixMap]) -> Vec<Vec<u8>> {
     let dialect = parsed.family.dialect();
     let mut flags = Vec::new();
