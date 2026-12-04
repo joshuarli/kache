@@ -9,8 +9,7 @@ repository = "https://github.com/joshuarli/kache"
 readme = "README.md"
 keywords = ["daemon", "ipc", "lifecycle", "protobuf"]
 categories = ["os", "asynchronous"]
-# Benchmarks are a separate package in benches/ (see docs/benchmarks.md), so
-# their tooling never reaches this crate's dependency graph or MSRV.
+# This crate has no bench targets; the IPC benchmark is the `ipc_bench` example.
 autobenches = false
 
 [package.metadata.docs.rs]

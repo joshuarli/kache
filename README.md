@@ -116,8 +116,8 @@ provider supports it.
 
 ## Help improve Kache
 
-[Report a bug](https://github.com/joshuarli/kache/issues/new?template=bug_report.md),
-[request a feature](https://github.com/joshuarli/kache/issues/new?template=feature_request.md),
+[Report a bug](https://github.com/joshuarli/kache/issues/new),
+[request a feature](https://github.com/joshuarli/kache/issues/new),
 or read [AGENTS.md](AGENTS.md) for the checks a pull request must pass.
 
 Licensed under [Apache 2.0](LICENSE).

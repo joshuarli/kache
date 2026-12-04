@@ -443,15 +443,6 @@ Next: 95
 - **Fix with:** dead-code-archaeology
 - **Effort:** S
 
-### KACH-74 · P4 · Fix README links to missing issue templates (was DSLP-101)
-
-- **Area:** Documentation
-- **Where:** README.md:132, .github/ISSUE_TEMPLATE
-- **Problem:** The README links to bug and feature request templates that are absent from the repository.
-- **Recommendation:** Point the links to the supported issue creation flow.
-- **Fix with:** technical-writing
-- **Effort:** S
-
 ### KACH-90 · P4 · A hit served by killing rustc can leave its temp directories in a legacy-layout deps/
 
 - **Area:** compile · Cargo build-directory GC

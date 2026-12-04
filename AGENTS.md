@@ -2,6 +2,8 @@
 
 `make check` is the pre-PR verification gate.
 
+User docs are the `docs/*.mdx` pages that README.md indexes; `scripts/check-docs.sh` validates them.
+
 ## Verification
 
 `make clean` removes this checkout’s build output in `./target`. It refuses symlinks and ordinary files at those paths.

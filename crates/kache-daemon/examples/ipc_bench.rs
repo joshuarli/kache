@@ -1,4 +1,4 @@
-//! Wall-clock IPC benchmark. Run with --release; see docs/benchmarks.md.
+//! Wall-clock IPC benchmark. Run with --release.
 #[cfg(unix)]
 mod unix {
     use kache_daemon::{
