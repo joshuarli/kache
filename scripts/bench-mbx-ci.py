@@ -114,12 +114,26 @@ def environment(args, root, arm):
                    KACHE_RUNTIME_DIR=str(root / "runtime"),
                    KACHE_LOCAL_ONLY="1", MBX_DISABLE="1")
     elif arm.startswith("mbx"):
-        env.update(MBX_CACHE_DIR=str(root / "store"), MBX_REMOTE_URL="")
+        env.update(MBX_CACHE_DIR=str(root / "store"), MBX_REMOTE_URL="",
+                   MBX_GC_MIN_FREE_SIZE="1GiB")
         if arm == "mbx-state-off":
             env["MBX_SHARED_INCREMENTAL"] = "0"
     else:
         env["MBX_DISABLE"] = "1"
     return env
+
+
+def wipe_live_sessions(store):
+    incremental = store / "incremental"
+    if not incremental.exists():
+        return
+    sessions = sorted((p for p in incremental.rglob("s-*") if p.is_dir()),
+                      key=lambda p: len(p.parts), reverse=True)
+    for session in sessions:
+        if session.exists():
+            shutil.rmtree(session)
+    for lock in incremental.rglob("*.lock"):
+        lock.unlink()
 
 
 def run_logged(command, env, work, log, timeout):
@@ -175,6 +189,8 @@ def sample(args, root, arm):
                 clear_target(target)
                 if target.exists():
                     raise RuntimeError("fresh target still exists")
+                if arm.startswith("mbx"):
+                    wipe_live_sessions(store)
             if previous != (app_edit, lib_edit):
                 source(work, app_edit, lib_edit)
             previous = (app_edit, lib_edit)
