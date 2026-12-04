@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 95
+Next: 96
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -37,6 +37,15 @@ Next: 95
 - **Recommendation:** Give the declared-input walk the same size cap, or a byte budget per walk, and a regression test that a declared directory holding a large sparse file is not read while a write to it still moves the digest.
 - **Fix with:** root-cause
 - **Effort:** S
+
+### KACH-95 · P2 · macOS daemon stops serving wrappers, so every rustc wrapper hangs
+
+- **Area:** Daemon / wrapper protocol (macOS)
+- **Where:** kache-engine daemon run; wrapper connection handling over ~/Library/Caches/kache/daemon.sock
+- **Problem:** On 2026-12-04 on the shared macOS host (kache 2.0.0-rc.2, LaunchAgent com.joshuarli.kache), three `kache-engine daemon run` processes were alive and ~/Library/Logs/kache/kache.log held 46,222 lines of `WARN connection handler error: Invalid argument (os error 22)`. Twelve `kache rustc` wrapper processes from several cargo builds (crate gitcore from git-build's libgitcore, plus stuff, voxl and xtask crates) sat 8+ minutes at 0.01 s CPU with no child rustc; the builds never progressed. `kache daemon status` still reported the daemon as running.
+- **Recommendation:** Reproduce with concurrent cargo builds against one daemon (and with a second daemon started while one is serving), find the EINVAL source in the connection handler, and make the wrapper time out and fall back to running rustc directly when the daemon cannot serve it, with a test that a stalled or erroring daemon does not block a compile. Also refuse to run a second daemon on the same socket.
+- **Fix with:** root-cause
+- **Effort:** M
 
 ### KACH-22 · P3 · Changed-line mutation testing runs in no gate
 
