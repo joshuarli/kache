@@ -64,5 +64,6 @@ python3 "$repo/scripts/bench-pull.py" \
     --kache "$repo/.work/mbx/bin/kache" \
     --mbx "$repo/.work/mbx/bin/mbx" \
     --mbx-stateoff \
+    --cargo-control \
     --scenarios "$repo/scenarios" \
     --output "$output"

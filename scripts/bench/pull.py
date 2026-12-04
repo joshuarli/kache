@@ -137,6 +137,52 @@ def run_cargo_pass(scenario_path, scratch, env, logs):
     return result
 
 
+
+
+def writable_rmtree(path):
+    """Remove a tree that may hold read-only cache objects: mbx stores its
+    CAS read-only, and shutil.rmtree cannot unlink inside an unwritable
+    directory, so walk once making directories writable first."""
+    if not path.exists():
+        return
+    for root, dirs, _files in os.walk(path):
+        try:
+            os.chmod(root, 0o755)
+        except OSError:
+            pass
+        for d in dirs:
+            try:
+                os.chmod(os.path.join(root, d), 0o755)
+            except OSError:
+                pass
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def tree_bytes(path):
+    """Sum the apparent size of every file under path, counting hardlinked
+    files once per link within the tree: the store's disk footprint is what
+    the CI archive would carry, and within one tree each link is a member."""
+    total = 0
+    if not path.exists():
+        return total
+    stack = [path]
+    while stack:
+        current = stack.pop()
+        try:
+            entries = list(os.scandir(current))
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append(Path(entry.path))
+                elif entry.is_file(follow_symlinks=False):
+                    total += entry.stat(follow_symlinks=False).st_size
+            except OSError:
+                continue
+    return total
+
+
 def measurement_env(extra):
     env = dict(
         os.environ,
@@ -200,7 +246,7 @@ def main():
                 ordered(sample, arms, design)
             ):
                 scratch = root / "scratch" / arm
-                shutil.rmtree(scratch, ignore_errors=True)
+                writable_rmtree(scratch)
                 scenario = SCENARIOS[backend].format(project=args.project)
                 if backend == "cargo":
                     logs = root / "logs" / f"{sample:02d}-{arm}"
@@ -272,6 +318,10 @@ def main():
                 result = json.loads((scratch / f"{scenario}.json").read_text())
                 if not result.get("verdict", {}).get("ok"):
                     raise ValueError(f"sample {sample} {arm}: engine verdict not ok")
+                cache_bytes = tree_bytes(scratch / "cache")
+                result["cache_bytes_after_pull"] = cache_bytes
+                with open(logs / "cache-bytes.txt", "w") as stream:
+                    stream.write(f"{cache_bytes}\n")
                 records.append(
                     {
                         "sample": sample,
@@ -290,7 +340,7 @@ def main():
         save()
         return 1
     finally:
-        shutil.rmtree(root / "scratch", ignore_errors=True)
+        writable_rmtree(root / "scratch")
     try:
         summary = summarize(records, design, phases=("cold", "pull"))
     except ValueError as error:

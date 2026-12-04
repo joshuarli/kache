@@ -1,0 +1,109 @@
+{
+  "statistics": [
+    {
+      "arm": "head",
+      "phase": "cold",
+      "n": 5,
+      "mean_ms": 59098,
+      "median_ms": 60323,
+      "min_ms": 47128,
+      "max_ms": 65920
+    },
+    {
+      "arm": "head",
+      "phase": "pull",
+      "n": 5,
+      "mean_ms": 10311,
+      "median_ms": 9083,
+      "min_ms": 7506,
+      "max_ms": 16885
+    },
+    {
+      "arm": "base",
+      "phase": "cold",
+      "n": 5,
+      "mean_ms": 204009.2,
+      "median_ms": 200790,
+      "min_ms": 182936,
+      "max_ms": 227720
+    },
+    {
+      "arm": "base",
+      "phase": "pull",
+      "n": 5,
+      "mean_ms": 18891.4,
+      "median_ms": 16876,
+      "min_ms": 14417,
+      "max_ms": 28976
+    },
+    {
+      "arm": "mbx-stateoff",
+      "phase": "cold",
+      "n": 5,
+      "mean_ms": 53052.4,
+      "median_ms": 53296,
+      "min_ms": 45802,
+      "max_ms": 61186
+    },
+    {
+      "arm": "mbx-stateoff",
+      "phase": "pull",
+      "n": 5,
+      "mean_ms": 18828.8,
+      "median_ms": 18994,
+      "min_ms": 13863,
+      "max_ms": 26694
+    }
+  ],
+  "comparisons": [
+    {
+      "phase": "cold",
+      "n": 5,
+      "median_pct": -68.82979327041289,
+      "geometric_pct": -71.14116449633491,
+      "median_delta_ms": -140467,
+      "interval_95_pct": null,
+      "interval_pct": [
+        null,
+        null
+      ],
+      "p_value": 0.0625,
+      "p_adjusted": 0.1875,
+      "blocks": 5,
+      "method": "exact_order_randomization",
+      "outcome": "inconclusive",
+      "reason": "test against zero change; inconclusive does not establish parity",
+      "randomization_kind": "independent",
+      "assignments": 32,
+      "family_size": 3,
+      "confidence": 0.9833333333333333,
+      "p_slowdown": 1.0,
+      "scope": "conditional on this run; constant effect model for interval"
+    },
+    {
+      "phase": "pull",
+      "n": 5,
+      "median_pct": -52.42356008532827,
+      "geometric_pct": -45.96180009618001,
+      "median_delta_ms": -8847,
+      "interval_95_pct": null,
+      "interval_pct": [
+        null,
+        null
+      ],
+      "p_value": 0.125,
+      "p_adjusted": 0.375,
+      "blocks": 5,
+      "method": "exact_order_randomization",
+      "outcome": "inconclusive",
+      "reason": "test against zero change; inconclusive does not establish parity",
+      "randomization_kind": "independent",
+      "assignments": 32,
+      "family_size": 3,
+      "confidence": 0.9833333333333333,
+      "p_slowdown": 0.96875,
+      "scope": "conditional on this run; constant effect model for interval"
+    }
+  ],
+  "failures": []
+}

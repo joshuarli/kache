@@ -19,7 +19,7 @@ for passdir in "$run/logs"/*; do
     mkdir -p "$dest/logs/$name"
     for f in "$passdir"/*; do
         case $(basename "$f") in
-            *.json|engine.log) cp "$f" "$dest/logs/$name/" ;;
+            engine.log) cp "$f" "$dest/logs/$name/" ;;
         esac
     done
 done
