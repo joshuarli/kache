@@ -38,7 +38,9 @@ Upstream PR #1086 pins, resolved:
 - seed `c95323dfd3082a242faf51b20ac5cf028f137538` (2026-11-29)
 - top-crate edit tree: c95323df with `e040ee1f2baf21ddf1e27dc0e3046a16d0d3e384` undone; that commit is `perf(install)` touching `crates/aube/src/commands/install/mod.rs`.
 - middle-crate edit tree: c95323df with `478121b5d9475b9ef710022009d6cebf6bd573a3` undone; that commit is `perf(resolver)` touching `crates/aube-resolver/src/peer_context.rs`.
-- Construction: a plain `git revert --no-commit` of either commit on c95323df conflicts (later commits touched the same code). Upstream says only that the tree "differs from the saved one by one commit's change". Lane construction: revert the commit with conflicts resolved toward the seed tree outside the commit's own hunks, or check out the parent revision of exactly the files the commit touched when the commit is single-file; record the exact construction and the resulting tree diff in the lane evidence.
+- Construction: both commits are single-file and both reverts apply cleanly on c95323df. `build-aube-mirror.sh` constructs them as deterministic synthetic commits (fixed authorship and dates, so the SHAs reproduce on any host) in a local bare mirror at `/var/tmp/mbx-lanes/mirrors/aube.git`, and the construction is verified exact: the top-edit tree differs from the seed only in `crates/aube/src/commands/install/mod.rs`, the mid-edit tree only in `crates/aube-resolver/src/peer_context.rs`, each diff the exact inverse of the original commit.
+- top-crate edit tree: `14e5fd38fd2209a1e675a98f2b9889f4ffb20f32` (child of the seed)
+- aube-resolver edit tree: `cb71429c23379da80694443890a1a2af9e808d1d` (child of the seed)
 
 ### fork (joshuarli/kache itself) and one C-heavy consumer
 
@@ -60,4 +62,7 @@ Deferred to the second MBX-01 pass; `scenarios/bench-llvm` exists for the C-heav
 - mbx state ablation: `MBX_SHARED_INCREMENTAL=0` for the state-off arm, default (on under CI) otherwise. The engine passes the driver environment through to builds.
 - `MBX_REMOTE_URL` empty: local store only; remote transport is a separately scoped decision.
 - kache arms: empty `KACHE_CONFIG`, `KACHE_HOST_CONFIG=""`, `KACHE_LOCAL_ONLY=1`, as in the smoke.
-- Fresh-runner shape for changed-unit phases: live incremental sessions (`<cache>/incremental/**/s-*`) wiped between the seed and the edit build, exact-hit phases unaffected because hits need no state.
+- Fresh-runner shape for changed-unit phases: the engine runs `mbx clean` on the checkout between the seed and the edit build (`drop_live_incremental_state` in bench_runner.rs), dropping live sessions while leaving shared store objects — probe-verified that the next build then fetches packed state. Upstream's own qualification used the same shape.
+- Lane scratch lives outside `/home/josh` (`/var/tmp/mbx-lanes`): the host's `~/.cargo/config.toml` injects `rustc-wrapper = ".cargo/bin/kache"` and the fleet registry mirror into every build under the home tree, the wrapper corrupting non-kache arms; the mirror also lacks some current crates (`clx`), so lanes use crates-io directly through a controlled `CARGO_HOME` with an empty config.
+- Alpine splits static zlib into `zlib-static`, which nothing roots-install here: the runner fetches it unprivileged (`apk fetch`, extract) and puts it on `LIBRARY_PATH` for every arm, because musl self-contained linking wants `libz.a` and hk's libgit2 needs `-lz`.
+- mbx state-off ablation arm: `MBX_SHARED_INCREMENTAL=0` passed through the measurement environment; everything else identical to the state-on mbx arm.
