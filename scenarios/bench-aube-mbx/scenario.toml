@@ -37,7 +37,7 @@ objdir = "target"
 path = "rust-toolchain.toml"
 content = """
 [toolchain]
-channel = "1.97.1"
+channel = "1.100.1"
 profile = "minimal"
 """
 
