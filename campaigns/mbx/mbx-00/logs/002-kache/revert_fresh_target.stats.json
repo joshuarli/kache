@@ -1,0 +1,110 @@
+{
+  "schema_version": 1,
+  "command": "stats",
+  "success": true,
+  "disk": {
+    "store_bytes": 14685504,
+    "store_limit_bytes": 97710505984,
+    "disk_private_bytes": 14594520,
+    "cloned_into_targets_bytes": 90984,
+    "snapshot_retained_bytes": 0,
+    "cloned_coverage": "partial"
+  },
+  "volume": {
+    "total_bytes": 1963089952768,
+    "free_bytes": 56114524160,
+    "recovery_floor_bytes": 0,
+    "below_floor": false
+  },
+  "stores": [
+    {
+      "path": "/var/tmp/mbx-ci-smoke/002-kache/store",
+      "bytes": 14695605,
+      "max_size": 97710505984,
+      "entries": 5,
+      "blob_stats": {
+        "total_blobs": 9,
+        "total_blob_size": 14685504,
+        "total_logical_size": 14695605,
+        "savings": 10101
+      },
+      "error": null
+    }
+  ],
+  "index_bytes": 1170088,
+  "index_wal_bytes": 1165992,
+  "index_rowid_high_water": {
+    "input_predictions": 24,
+    "entry_blobs": 12,
+    "cc_preprocess_memos": 0,
+    "blobs": 9,
+    "eviction_tombstones": 0,
+    "entries": 5
+  },
+  "gc": {
+    "last_run": "2026-12-04T19:09:52.003873720+00:00",
+    "entries_evicted": 0,
+    "bytes_freed": 0,
+    "disk_bytes_reclaimed": 0,
+    "blobs_removed": 0,
+    "duration_ms": 106,
+    "source": "daemon",
+    "entries_pinned": 0,
+    "entries_unreclaimable": 0,
+    "bytes_held": 0,
+    "entries_failed": 0,
+    "entries_locked": 0,
+    "entries_busy_snapshot": 0,
+    "entries_recent_prefiltered": 0,
+    "entries_import_pinned": 0,
+    "evict_write_ms": 0,
+    "key_locks_removed": 0,
+    "key_locks_remaining": 0,
+    "predictions_pruned": 0,
+    "file_hashes_pruned": 0
+  },
+  "lifetime": {
+    "since": "2026-12-04T19:09:51.952153884Z",
+    "hits": 5,
+    "hit_compile_time_ms": 289,
+    "zero_copy_bytes": 272952,
+    "copied_bytes": 9736775,
+    "pruned_automatic_bytes": 0,
+    "pruned_requested_bytes": 0
+  },
+  "entries": 5,
+  "hit_rate_pct": 50.0,
+  "weighted_hit_rate_pct": 40.87694483734088,
+  "time_saved_ms": 289,
+  "hit_elapsed_ms": 95,
+  "miss_elapsed_ms": 555,
+  "total_elapsed_ms": 650,
+  "local_hits": 5,
+  "dups": 0,
+  "misses": 5,
+  "passthroughs": 15,
+  "skipped": 0,
+  "errors": 0,
+  "eligible": 25,
+  "store_failures": 0,
+  "store_retries": 0,
+  "daemon_connected": true,
+  "daemon_version": "2.0.0-rc.2",
+  "daemon_epoch": 1796408670,
+  "hours": 24,
+  "since_secs": 86400,
+  "since": "24h",
+  "next": [
+    {
+      "argv": [
+        "kache",
+        "clean",
+        "--tracked",
+        "--stale",
+        "14d",
+        "--dry-run"
+      ],
+      "why": "tracked build outputs still hold blocks; cleaning stale target directories is what frees disk"
+    }
+  ]
+}

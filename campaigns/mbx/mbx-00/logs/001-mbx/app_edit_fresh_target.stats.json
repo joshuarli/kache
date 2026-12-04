@@ -1,0 +1,83 @@
+{
+  "version": 6,
+  "session_duration_ns": 324448650,
+  "wrapper_phases_ns": {
+    "blob_transfer": 559926,
+    "compiler": 120111375,
+    "key": 6536571,
+    "lookup": 347580,
+    "permit_wait": 10073624,
+    "predict": 402416,
+    "restore": 1070548,
+    "startup": 278711,
+    "store": 5435377,
+    "unattributed": 4540475
+  },
+  "lookups": 2,
+  "hits": 1,
+  "misses": 1,
+  "unconsulted": 0,
+  "incremental_compilations": 0,
+  "compiler_invocations_avoided": 1,
+  "estimated_compiler_duration_avoided_ns": 130561036,
+  "compiler": {
+    "miss": {
+      "invocations": 1,
+      "duration_ns": 120357393
+    }
+  },
+  "slow_compilations": [
+    {
+      "crate_name": "shootout",
+      "duration_ns": 120357393
+    }
+  ],
+  "verifications": 0,
+  "divergences": 0,
+  "prefetched_actions": 0,
+  "predictions_loaded": 2,
+  "prefetch_runs": 0,
+  "bypasses": {
+    "compiler-query": 2,
+    "standard-input": 1
+  },
+  "downloaded_bytes": 0,
+  "uploaded_bytes": 0,
+  "background_uploads": 0,
+  "background_upload_failures": 0,
+  "remote_blob_pack_uploads": 0,
+  "remote_blob_pack_upload_blobs": 0,
+  "upload_drain_duration_ns": 0,
+  "stored_bytes": 4919840,
+  "restored_output_files": 3,
+  "restored_output_bytes": 444734,
+  "reflinked_output_files": 0,
+  "reflinked_output_bytes": 0,
+  "hardlinked_output_files": 2,
+  "hardlinked_output_bytes": 435013,
+  "copied_output_files": 1,
+  "copied_output_bytes": 9817,
+  "reused_output_files": 0,
+  "reused_output_bytes": 0,
+  "remote_failures": 0,
+  "remote_skipped": 0,
+  "remote_manifest_lookups": 0,
+  "remote_action_lookups": 0,
+  "remote_blob_requests": 0,
+  "remote_blob_pack_requests": 0,
+  "remote_blob_pack_blobs": 0,
+  "remote_manifest_lookup_duration_ns": 0,
+  "remote_action_lookup_duration_ns": 0,
+  "remote_blob_transfer_duration_ns": 0,
+  "local_cas_write_duration_ns": 2159692,
+  "prefetch_duration_ns": 0,
+  "materialization_duration_ns": 810532,
+  "shared_state_restored_compilations": 1,
+  "shared_state_fetched_bytes": 62942,
+  "shared_state_fetch_duration_ns": 67569,
+  "shared_state_unpacked_bytes": 147948,
+  "shared_state_unpack_duration_ns": 747973,
+  "shared_state_packed_units": 1,
+  "shared_state_packed_bytes": 75470,
+  "shared_state_pack_duration_ns": 1604003
+}
