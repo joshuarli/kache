@@ -1,0 +1,48 @@
+# mise next-commit rebuild at the upstream mr-boxington PR #1086 pins: cold at
+# 809489d6, then its direct child 603ddb87 in the same worktree. The child
+# changes one file in mise's binary crate. SOURCE_DATE_EPOCH is deliberately
+# absent: mise's build script records the build time, so its own crate
+# recompiles in every job regardless of cache — the confounder upstream's
+# rows include, reproduced rather than hidden (campaigns/mbx/pins.md).
+name = "bench-mise-pull-perf"
+tags = ["suite:bench", "project:mise", "backend:kache", "lang:rust", "lang:cc", "scenario:pull"]
+requires = ["cargo", "rustc", "cc"]
+
+prepare = "cargo fetch --locked"
+
+build = """
+export KACHE_INPUT_PREDICTIONS=1
+export KACHE_VERIFY_INPUT_PREDICTIONS=0
+
+repo="$(pwd -P)"
+prefix_map="-ffile-prefix-map=$repo=. -fdebug-prefix-map=$repo=. -fmacro-prefix-map=$repo=."
+export CFLAGS="${CFLAGS:-} $prefix_map"
+export CXXFLAGS="${CXXFLAGS:-} $prefix_map"
+export ZERO_AR_DATE=1
+export KACHE_BASE_DIR="$repo"
+
+cargo build --locked
+"""
+
+[env]
+HOST_CC = "{kache} cc"
+HOST_CXX = "{kache} c++"
+CC_KNOWN_WRAPPER_CUSTOM = "kache"
+
+[source]
+kind     = "clone"
+repo     = "https://github.com/jdx/mise.git"
+ref      = "809489d68c0f7a0c2eca0dd55d3757f6072b072b"
+ref_next = "603ddb87b8d49e82e0284da29f2daadc251fd9dd"
+objdir   = "target"
+
+[[file]]
+path = "rust-toolchain.toml"
+content = """
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+"""
+
+[checks.assert.pull]
+max_errors = 0
