@@ -14,18 +14,20 @@ import shutil
 import signal
 import statistics
 import subprocess
+import sys
 import time
 from pathlib import Path
 
 ARMS = ("cargo", "kache", "mbx", "mbx-state-off")
 
 
-def checked(command, env=None, cwd=None):
-    return subprocess.check_output(command, env=env, cwd=cwd, text=True).strip()
+def checked(command, env=None, cwd=None, timeout=30):
+    return subprocess.check_output(command, env=env, cwd=cwd, text=True, timeout=timeout).strip()
 
 
 def identity(path):
-    return {"path": str(path), "sha256": hashlib.file_digest(path.open("rb"), "sha256").hexdigest()}
+    with path.open("rb") as stream:
+        return {"path": str(path), "sha256": hashlib.file_digest(stream, "sha256").hexdigest()}
 
 
 def clear_target(target):
@@ -67,13 +69,17 @@ def fixture(work, modules):
     )
 
 
+def write_if_changed(path, text):
+    if not path.exists() or path.read_text() != text:
+        path.write_text(text)
+
+
 def source(work, app_edit, lib_edit):
-    (work / "src" / "main.rs").write_text(
-        'fn main() { println!("{}", middle::sum() + ' + str(app_edit) + "); }\n"
-    )
-    (work / "middle" / "src" / "m0.rs").write_text(
-        f"#[inline(never)] pub fn value() -> u64 {{ {lib_edit} }}\n"
-    )
+    # An application-only edit must not touch the library's mtime (or vice versa).
+    write_if_changed(work / "src" / "main.rs",
+                     'fn main() { println!("{}", middle::sum() + ' + str(app_edit) + "); }\n")
+    write_if_changed(work / "middle" / "src" / "m0.rs",
+                     f"#[inline(never)] pub fn value() -> u64 {{ {lib_edit} }}\n")
 
 
 def environment(args, root, arm):
@@ -197,8 +203,14 @@ def sample(args, root, arm):
             (root / "phases.json").write_text(json.dumps(rows, indent=2) + "\n")
     finally:
         if arm == "kache":
-            run_logged([str(args.kache), "daemon", "stop"], env, work,
-                       root / "daemon-stop.log", min(args.timeout, 30))
+            failed = sys.exc_info()[0] is not None
+            try:
+                run_logged([str(args.kache), "daemon", "stop"], env, work,
+                           root / "daemon-stop.log", min(args.timeout, 30))
+            except (OSError, RuntimeError) as error:
+                if not failed:
+                    raise
+                print(f"cleanup also failed: {error}", file=sys.stderr)
     return rows
 
 
@@ -225,6 +237,12 @@ def main():
     mbx_version = checked([str(args.mbx), "--version"])
     if not re.search(r"\b2\.0\.0\b(?![-.])", mbx_version):
         parser.error(f"expected released mbx 2.0.0, got {mbx_version}")
+    # Cargo searches ancestors for config, even with a clean CARGO_HOME.
+    # Never let a parent repository silently inject flags or a wrapper.
+    for parent in (args.output, *args.output.parents):
+        for name in ("config", "config.toml"):
+            if (parent / ".cargo" / name).exists():
+                parser.error(f"output is below a Cargo config: {parent}; use a fresh directory outside the repository")
     args.output.mkdir(parents=True, exist_ok=False)
     results = {
         "qualification": "preliminary smoke; inspect stats for cache/state reuse",
@@ -238,6 +256,7 @@ def main():
         "binaries": {p.name: identity(p) for p in (args.kache, engine, args.mbx, args.cargo, args.rustc)},
         "samples": [],
     }
+    (args.output / "results.json").write_text(json.dumps(results, indent=2) + "\n")
     for i in range(args.samples):
         order = ARMS[i % len(ARMS):] + ARMS[:i % len(ARMS)]
         for arm in order:
