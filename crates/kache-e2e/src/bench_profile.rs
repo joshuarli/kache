@@ -282,17 +282,10 @@ impl BenchProfile {
     }
 
     /// Substitute `{cache}` / `{kache}` / `{objdir}` placeholders.
-    ///
-    /// The `{kache}` path is substituted into files that are later parsed by a
-    /// POSIX shell — most notably Firefox's `mozconfig`, which mach *sources*
-    /// under msys `sh`. A native Windows path (`C:\...\kache.exe`) would have
-    /// its backslashes swallowed as shell escapes there (`C:actions-runner…`),
-    /// so emit forward slashes. This is valid for cargo/rustc, cc, and mach on
-    /// Windows alike, and is a no-op on Unix (paths have no backslashes).
     pub fn interpolate(&self, s: &str, kache: &Path) -> String {
-        let kache_fwd = kache.display().to_string().replace('\\', "/");
-        s.replace("{cache}", &kache_fwd)
-            .replace("{kache}", &kache_fwd)
+        let kache = kache.display().to_string();
+        s.replace("{cache}", &kache)
+            .replace("{kache}", &kache)
             .replace("{objdir}", &self.objdir)
     }
 
@@ -369,11 +362,10 @@ impl BenchProfile {
                         .with_context(|| format!("appending to {}", target.display()))?;
                 }
                 FileMode::Patch => {
-                    // A Windows checkout of the kache repo itself can CRLF-ify
-                    // the patch payload (Git for Windows defaults to
-                    // core.autocrlf=true; `.gitattributes` pins `* -text` for
-                    // fresh checkouts, but a persistent runner's existing
-                    // working copy may predate it), while the patch targets a
+                    // A kache checkout made with core.autocrlf=true can CRLF-ify
+                    // the patch payload (`.gitattributes` pins `* -text` for
+                    // fresh checkouts, but an existing working copy may
+                    // predate it), while the patch targets a
                     // byte-exact LF upstream tree — `git apply` then rejects
                     // context lines that differ only by `\r`. Try the payload
                     // verbatim first (a patch aimed at genuinely-CRLF content
@@ -501,7 +493,6 @@ pub(crate) fn which_on_path(tool: &str) -> Option<PathBuf> {
 }
 
 /// Find a program that can be launched directly with `std::process::Command`.
-/// Unlike [`which_on_path`], this does not accept Windows shell scripts.
 pub(crate) fn native_executable_on_path(tool: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path).find_map(|dir| native_executable_in_dir(&dir, tool))
@@ -893,9 +884,7 @@ build = "b"
 setup = ["echo hi"]
 setup_marker = "{}"
 "#,
-                // Forward slashes: backslashes are escape sequences in TOML
-                // strings, so a raw Windows path would fail to parse.
-                marker.display().to_string().replace('\\', "/")
+                marker.display()
             ),
         );
         let p = BenchProfile::load(&path).unwrap();
@@ -1009,8 +998,8 @@ diff --git a/hello.txt b/hello.txt
 
     /// A hermetic checkout dir for the patch tests: a real git repo with
     /// line-ending conversion pinned off. In a bare (non-repo) tempdir,
-    /// `git apply` falls back to the GLOBAL git config, and Windows CI sets
-    /// core.autocrlf=true there — git then rewrites the patched result as
+    /// `git apply` falls back to the GLOBAL git config, and with
+    /// core.autocrlf=true there git rewrites the patched result as
     /// CRLF and byte-exact assertions fail. Real bench checkouts get the
     /// same guarantee from the upstream repo's own attributes (Firefox pins
     /// `* -text`), so pinning here mirrors production, not just CI hygiene.
@@ -1030,7 +1019,7 @@ diff --git a/hello.txt b/hello.txt
         dir
     }
 
-    /// The Windows-runner regression: kache's own checkout CRLF-ifies the
+    /// The autocrlf regression: kache's own checkout CRLF-ifies the
     /// patch payload (core.autocrlf=true, pre-`.gitattributes` working copy)
     /// while the pinned upstream target stays LF. `apply_files` must fall
     /// back to the LF-normalized payload instead of failing the bench at
@@ -1393,34 +1382,5 @@ objdir = "obj"
         let p = BenchProfile::load(&toml_path).unwrap();
         assert_eq!(p.ref_next, None);
         assert!(!p.is_pull());
-    }
-
-    #[test]
-    fn interpolate_forward_slashes_kache_path_for_shell_sourced_files() {
-        let dir = tempfile::tempdir().unwrap();
-        let scen_dir = dir.path().join("bench-z");
-        std::fs::create_dir_all(&scen_dir).unwrap();
-        let toml_path = scen_dir.join("scenario.toml");
-        std::fs::write(
-            &toml_path,
-            r#"
-name = "bench-z"
-build = "{kache} build"
-[source]
-kind = "clone"
-repo = "https://example.invalid/z.git"
-ref = "v1"
-objdir = "obj"
-"#,
-        )
-        .unwrap();
-        let p = BenchProfile::load(&toml_path).unwrap();
-        // A native Windows path (one component on Unix; `display()` keeps the
-        // backslashes) must be emitted forward-slashed so it survives being
-        // sourced by mach's msys `sh` in the mozconfig.
-        let win = Path::new(r"C:\actions-runner\x\target\release\kache.exe");
-        let out = p.interpolate("wrapper={kache}", win);
-        assert_eq!(out, "wrapper=C:/actions-runner/x/target/release/kache.exe");
-        assert!(!out.contains('\\'), "no backslashes may survive: {out}");
     }
 }

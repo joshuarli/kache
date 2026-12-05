@@ -61,7 +61,7 @@ pub struct Fixture {
     #[deser(default)]
     pub assertions: PhaseAssertions,
 
-    /// Declarative selection tags, e.g. `lang:rust`, `os:windows`,
+    /// Declarative selection tags, e.g. `lang:rust`, `os:macos`,
     /// `tier:slow`. The source kind (`source:fixture`) is implicit, and
     /// `tier:gate` is added unless the fixture declares another tier.
     #[deser(default)]
@@ -135,15 +135,14 @@ pub struct Fixture {
     pub compiler_shims: bool,
 
     /// Operating systems this fixture supports. Accepts the
-    /// `std::env::consts::OS` values (`"linux"`, `"macos"`, `"windows"`) and,
+    /// `std::env::consts::OS` values (`"linux"`, `"macos"`) and,
     /// on Linux, the libc tokens `"glibc"` / `"musl"` (matched against the
     /// libc the harness binary was built for, not the host it runs on).
     /// Empty (default) = all.
     /// When non-empty and none match, the harness SKIPS the fixture
     /// (like a missing `requires` tool) instead of running it — for
     /// fixtures that only make sense on some platforms, e.g. the cc out-of-tree
-    /// convergence scenario which exercises the gnu/clang prefix-map path and
-    /// not MSVC `cl`.
+    /// convergence scenario, which needs the gnu/clang prefix-map flags.
     #[deser(default)]
     pub os: Vec<String>,
 
@@ -386,27 +385,10 @@ pub struct NoopAssertions {
 ///
 /// Two tokens are recognized (no `${VAR}`, no `~`, no `$OTHER` — intentional,
 /// see module docs): `$KACHE` → the kache binary under test, and `$FALLBACK` →
-/// the cross-platform `e2e-fallback` wrapper (used as `KACHE_FALLBACK`). Neither
+/// the `e2e-fallback` wrapper (used as `KACHE_FALLBACK`). Neither
 /// token is a substring of the other, so replace order is irrelevant.
 fn expand_tokens(value: &str, kache_path: &Path, fallback_path: &Path) -> String {
-    // The `kache-cc` / `kache-cxx` shims are built into the same dir as the
-    // real `kache` (cargo puts all bins under `target/<profile>/`), so derive
-    // their paths from `kache_path`'s parent. `$KACHE_CC` / `$KACHE_CXX` MUST
-    // be replaced before `$KACHE`, else the longer token's `$KACHE` prefix
-    // would be substituted first and leave a dangling `_CC`.
-    let sibling = |stem: &str| -> String {
-        kache_path
-            .parent()
-            .map(|dir| {
-                crate::portable_path(&dir.join(format!("{stem}{}", std::env::consts::EXE_SUFFIX)))
-                    .display()
-                    .to_string()
-            })
-            .unwrap_or_default()
-    };
     value
-        .replace("$KACHE_CXX", &sibling("kache-cxx"))
-        .replace("$KACHE_CC", &sibling("kache-cc"))
         .replace("$KACHE", &kache_path.display().to_string())
         .replace("$FALLBACK", &fallback_path.display().to_string())
 }
@@ -436,7 +418,7 @@ impl Fixture {
             ));
         }
         for os in &fixture.os {
-            if !matches!(os.as_str(), "linux" | "macos" | "windows" | "glibc" | "musl") {
+            if !matches!(os.as_str(), "linux" | "macos" | "glibc" | "musl") {
                 return Err(anyhow!(
                     "fixture `{}` declares unsupported operating system `{os}`",
                     fixture.name
@@ -457,21 +439,16 @@ impl Fixture {
             None => dir.to_path_buf(),
         };
 
-        // Expand $KACHE / $FALLBACK / $KACHE_CC / $KACHE_CXX in env values;
+        // Expand $KACHE / $FALLBACK in env values;
         // runners receive a pre-resolved env map and don't need to know about
         // the binary paths.
         for value in fixture.env.values_mut() {
             *value = expand_tokens(value, kache_path, fallback_path);
         }
 
-        // Normalize so the dir is safe as a `cp -R <dir>/.` source (MSYS
-        // coreutils) and as a working directory on Windows — see
-        // `crate::portable_path`.
-        fixture.dir = crate::portable_path(
-            &source_dir
-                .canonicalize()
-                .with_context(|| format!("canonicalize {}", source_dir.display()))?,
-        );
+        fixture.dir = source_dir
+            .canonicalize()
+            .with_context(|| format!("canonicalize {}", source_dir.display()))?;
         Ok(fixture)
     }
 }
@@ -593,25 +570,6 @@ clean = "unused"
         );
         assert_eq!(expand_tokens("$KACHE", kache, fb), "/usr/local/bin/kache");
         assert_eq!(expand_tokens("$FALLBACK", kache, fb), "/tmp/e2e-fallback");
-    }
-
-    #[test]
-    fn expand_tokens_substitutes_compiler_shims_before_kache() {
-        // $KACHE_CC / $KACHE_CXX resolve to siblings of $KACHE and MUST be
-        // replaced before $KACHE — otherwise "$KACHE_CC" would become
-        // "<kache>_CC". Suffix-aware so it holds on Windows too.
-        let kache = Path::new("/opt/k/kache");
-        let fb = Path::new("/tmp/e2e-fallback");
-        let sfx = std::env::consts::EXE_SUFFIX;
-        assert_eq!(
-            expand_tokens("$KACHE_CC", kache, fb),
-            format!("/opt/k/kache-cc{sfx}")
-        );
-        assert_eq!(
-            expand_tokens("$KACHE_CXX", kache, fb),
-            format!("/opt/k/kache-cxx{sfx}")
-        );
-        assert_eq!(expand_tokens("$KACHE", kache, fb), "/opt/k/kache");
     }
 
     #[test]

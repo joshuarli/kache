@@ -19,8 +19,8 @@ pub fn stop(kache_path: &Path, cache_dir: &Path) {
 }
 
 /// Stop the daemon and wait for its lifetime lock to be released, after
-/// accepted publications have drained. Named pipes have no socket file on
-/// Windows, so socket existence cannot establish that shutdown finished.
+/// accepted publications have drained. Socket existence cannot establish
+/// that shutdown finished.
 pub fn stop_and_wait(kache_path: &Path, cache_dir: &Path, timeout: std::time::Duration) -> bool {
     stop(kache_path, cache_dir);
     wait_for_run_lock(cache_dir, timeout)
