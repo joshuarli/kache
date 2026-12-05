@@ -229,6 +229,8 @@ struct CaseFile {
     ccache_config: std::collections::BTreeMap<String, String>,
     #[deser(default)]
     kache_env: std::collections::BTreeMap<String, String>,
+    #[deser(default)]
+    setup: Vec<Action>,
     compile: Vec<Compile>,
     step: Vec<Step>,
 }
@@ -262,6 +264,9 @@ pub struct Case {
     /// `KACHE_VERIFY_RESTORES`. The kache arm alone gets them; profile
     /// variables stay the harness's.
     pub kache_env: std::collections::BTreeMap<String, String>,
+    /// File actions applied to every arm's fixture copy before the first
+    /// step, for fixture state git cannot hold portably, such as symlinks.
+    pub setup: Vec<Action>,
     pub compiles: Vec<Compile>,
     pub steps: Vec<Step>,
     pub source_dir: PathBuf,
@@ -325,6 +330,12 @@ pub fn parse(id: &str, text: &str, source_dir: PathBuf) -> Result<Case> {
             compile.source
         );
     }
+    for action in &file.setup {
+        ensure!(
+            matches!(action, Action::Symlink { .. }),
+            "case {id}: setup supports only symlink actions"
+        );
+    }
     for step in &file.step {
         for action in &step.action {
             if matches!(action, Action::DeleteOutputs {}) {
@@ -346,6 +357,7 @@ pub fn parse(id: &str, text: &str, source_dir: PathBuf) -> Result<Case> {
         env: file.env,
         ccache_config: file.ccache_config,
         kache_env: file.kache_env,
+        setup: file.setup,
         compiles: file.compile,
         steps: file.step,
         source_dir,
@@ -551,6 +563,15 @@ action = [{ op = "delete-outputs" }, { op = "write", path = "a.h", content = "x"
         assert!(matches!(&case.steps[1].action[1], Action::Symlink { target, .. } if target == "a.h"));
         assert!(matches!(&case.steps[1].action[2], Action::Touch { path } if path == "a.h"));
         assert!(case.steps[1].action.iter().all(Action::edits_files));
+    }
+
+    #[test]
+    fn setup_creates_symlinks_before_the_first_step() {
+        let with = |action: &str| MINIMAL.replace("outputs = [\"a.o\"]\n", &format!("outputs = [\"a.o\"]\nsetup = [{action}]\n"));
+        let case = parse("c", &with(r#"{ op = "symlink", path = "cfg.h", target = "a.h" }"#), PathBuf::from("s")).unwrap();
+        assert!(matches!(&case.setup[0], Action::Symlink { path, target } if path == "cfg.h" && target == "a.h"));
+        assert!(parse("c", MINIMAL, PathBuf::from("s")).unwrap().setup.is_empty());
+        assert!(parse("c", &with(r#"{ op = "touch", path = "a.h" }"#), PathBuf::from("s")).is_err());
     }
 
     #[test]
