@@ -895,11 +895,6 @@ fn guard_file_memo_eligible(size: i64, inode: i64) -> bool {
     {
         size < MIN_PERSISTED_HASH_BYTES && inode != 0
     }
-    #[cfg(not(unix))]
-    {
-        let _ = (size, inode);
-        false
-    }
 }
 
 /// One stat walk per root, each of them and all of them together within
@@ -3938,10 +3933,9 @@ fn compute_key_into(
                 invocation,
             )
         },
-        |driver, rustc_version| {
+        |driver| {
             let memo_dir = crate::config::probe_memo_dir_for(invocation)?;
-            let linker =
-                native_linker_for(args, rustc_version, driver, Some(&memo_dir), invocation)?;
+            let linker = native_linker_for(args, driver, Some(&memo_dir), invocation)?;
             file_hasher.hash(&linker)
         },
         |sdkroot| match sdk_identity_for_invocation(sdkroot, invocation)? {
@@ -4504,7 +4498,7 @@ fn default_library_dirs(
 }
 
 /// A Debian-style multiarch dir name: the triple without its vendor
-/// (`x86_64-unknown-linux-gnu` is `x86_64-linux-gnu`).
+/// (`x86_64-unknown-linux-musl` is `x86_64-linux-musl`).
 fn multiarch_name(target: &str) -> String {
     match target.split('-').collect::<Vec<_>>()[..] {
         [arch, _vendor, os, env] => format!("{arch}-{os}-{env}"),
@@ -5333,36 +5327,11 @@ fn native_linker_side_files_are_unmodeled(args: &RustcArgs) -> bool {
 }
 
 fn is_builtin_apple_target(target: &str) -> bool {
-    // Rust 1.95's built-in Apple targets. Unknown names can resolve arbitrary
-    // JSON through RUST_TARGET_PATH, so additions must fail closed until
-    // reviewed rather than inheriting ld64 token semantics from their spelling.
-    matches!(
-        target,
-        "aarch64-apple-darwin"
-            | "aarch64-apple-ios"
-            | "aarch64-apple-ios-macabi"
-            | "aarch64-apple-ios-sim"
-            | "aarch64-apple-tvos"
-            | "aarch64-apple-tvos-sim"
-            | "aarch64-apple-visionos"
-            | "aarch64-apple-visionos-sim"
-            | "aarch64-apple-watchos"
-            | "aarch64-apple-watchos-sim"
-            | "arm64_32-apple-watchos"
-            | "arm64e-apple-darwin"
-            | "arm64e-apple-ios"
-            | "arm64e-apple-tvos"
-            | "armv7k-apple-watchos"
-            | "armv7s-apple-ios"
-            | "i386-apple-ios"
-            | "i686-apple-darwin"
-            | "x86_64-apple-darwin"
-            | "x86_64-apple-ios"
-            | "x86_64-apple-ios-macabi"
-            | "x86_64-apple-tvos"
-            | "x86_64-apple-watchos-sim"
-            | "x86_64h-apple-darwin"
-    )
+    // Rust 1.95's built-in Apple silicon macOS targets, the only Apple targets
+    // the fleet supports. Every other name, including a custom spec resolved
+    // through RUST_TARGET_PATH, fails closed rather than inheriting ld64 token
+    // semantics from its spelling.
+    matches!(target, "aarch64-apple-darwin" | "arm64e-apple-darwin")
 }
 
 fn linker_value_has_unmodeled_file(value: &str, apple_target: bool) -> bool {
@@ -8481,11 +8450,6 @@ impl<'db> FileHasher<'db> {
             };
             self.guard_file_hash_observed(path, observed, memoised)
         }
-        #[cfg(not(unix))]
-        {
-            let _ = (metadata, observed_ns, memoised);
-            self.hash_unkeyed(path)
-        }
     }
 
     #[cfg(test)]
@@ -9500,7 +9464,7 @@ mod invocation_core_tests {
             std::fs::write(cwd.join("generated/value"), contents).unwrap();
             kache_fs::testutil::write_executable(
                 &cwd.join("bin/rustc"),
-                "#!/bin/sh\nif [ \"$1\" = --version ]; then printf 'rustc fixture\\ncommit-hash: fixture\\nhost: x86_64-unknown-linux-gnu\\n'; exit 0; fi\ncase \"$1\" in @*) response=${1#@}; set --; while IFS= read -r arg; do set -- \"$@\" \"$arg\"; done < \"$response\" ;; esac\nprevious=\noutput=\nfor arg do if [ \"$previous\" = -o ]; then output=$arg; break; fi; previous=$arg; done\n[ -n \"$output\" ] || exit 1\nprintf 'artifact: ./src/lib.rs\\n# env-dep:SNAPSHOT_TOKEN=%s\\n' \"$SNAPSHOT_TOKEN\" > \"$output\"\nprintf '%s\\n%s\\n' \"$PWD\" \"$output\" >> probe.log\n",
+                "#!/bin/sh\nif [ \"$1\" = --version ]; then printf 'rustc fixture\\ncommit-hash: fixture\\nhost: x86_64-unknown-linux-musl\\n'; exit 0; fi\ncase \"$1\" in @*) response=${1#@}; set --; while IFS= read -r arg; do set -- \"$@\" \"$arg\"; done < \"$response\" ;; esac\nprevious=\noutput=\nfor arg do if [ \"$previous\" = -o ]; then output=$arg; break; fi; previous=$arg; done\n[ -n \"$output\" ] || exit 1\nprintf 'artifact: ./src/lib.rs\\n# env-dep:SNAPSHOT_TOKEN=%s\\n' \"$SNAPSHOT_TOKEN\" > \"$output\"\nprintf '%s\\n%s\\n' \"$PWD\" \"$output\" >> probe.log\n",
             );
             let env = InvocationEnv::from_parts(
                 [
@@ -10415,8 +10379,6 @@ fn directory_stamp(directory: &Path) -> Option<String> {
         use std::os::unix::fs::MetadataExt;
         Some(format!("{stamp}:{}", metadata.mode()))
     }
-    #[cfg(not(unix))]
-    Some(stamp)
 }
 
 fn crt_placement_memo_for(
@@ -10599,11 +10561,6 @@ pub(crate) struct LinkerSelection {
     fuse_ld: Option<String>,
     /// The last `--ld-path=` value. Clang lets it override `-fuse-ld`.
     ld_path: Option<String>,
-    /// rustc's own `gcc-ld` directory when rustc links through its bundled
-    /// `rust-lld`. rustc then passes `-B<dir>` and `-fuse-ld=lld` ahead of the
-    /// link arguments, so the directory is searched first and `lld` is what a
-    /// link without its own `-fuse-ld` uses.
-    bundled_lld: Option<PathBuf>,
 }
 
 /// What to ask the driver for: a linker it names, or one given by path.
@@ -10651,18 +10608,9 @@ impl LinkerSelection {
         Ok(selection)
     }
 
-    /// The selection when rustc links through the `rust-lld` in `gcc_ld`.
-    pub(crate) fn with_bundled_lld(mut self, gcc_ld: PathBuf) -> Self {
-        self.bundled_lld = Some(gcc_ld);
-        self
-    }
-
     /// `-B` directories in the order the driver searches them.
     fn driver_search_dirs(&self) -> impl Iterator<Item = &str> {
-        self.bundled_lld
-            .iter()
-            .filter_map(|dir| dir.to_str())
-            .chain(self.search_dirs.iter().map(String::as_str))
+        self.search_dirs.iter().map(String::as_str)
     }
 
     /// Clang's rules, which GCC's `-fuse-ld=<name>` follows: a value with a
@@ -10685,7 +10633,6 @@ impl LinkerSelection {
                 Ok(LinkerQuery::Path(PathBuf::from(value)))
             }
             Some(name) => Ok(LinkerQuery::Named(format!("ld.{name}"))),
-            None if self.bundled_lld.is_some() => Ok(LinkerQuery::Named("ld.lld".to_string())),
             None => Ok(LinkerQuery::Named("ld".to_string())),
         }
     }
@@ -11209,7 +11156,7 @@ fn fold_native_link_runtime_identity<H, Crt, Linker, Sdk>(
 where
     H: KeyFold,
     Crt: FnOnce(&Path) -> Result<FxHashMap<String, String>>,
-    Linker: FnOnce(&Path, &str) -> Result<String>,
+    Linker: FnOnce(&Path) -> Result<String>,
     Sdk: FnOnce(Option<String>) -> Result<String>,
 {
     fold_native_link_runtime_identity_for(
@@ -11241,7 +11188,7 @@ fn fold_native_link_runtime_identity_for<H, Crt, Linker, Sdk>(
 where
     H: KeyFold,
     Crt: FnOnce(&Path) -> Result<FxHashMap<String, String>>,
-    Linker: FnOnce(&Path, &str) -> Result<String>,
+    Linker: FnOnce(&Path) -> Result<String>,
     Sdk: FnOnce(Option<String>) -> Result<String>,
 {
     let emits_link = args.emit.is_empty() || args.emit.iter().any(|kind| kind == "link");
@@ -11274,7 +11221,7 @@ where
         );
         // `cc --version` names the driver, not the linker it runs, so a mold
         // or binutils upgrade behind an unchanged driver kept the key (#1663).
-        let linker = linker_probe(&driver, &rustc_version)
+        let linker = linker_probe(&driver)
             .context("identifying the linker the native Linux link runs")?;
         fold_field(hasher, b"host_linker.v1:", linker.as_bytes());
         log::trace!(
@@ -11435,71 +11382,19 @@ fn probe_linux_libc_signature_for(
 
 /// The linker a native Linux link runs, placed through its driver (#1663).
 ///
-/// The link's own `-fuse-ld`, `--ld-path` and `-B` arguments select it. When
-/// rustc links through its bundled `rust-lld` ([`rustc_defaults_to_bundled_lld`]),
-/// rustc's `gcc-ld` directory and `lld` come first, as rustc passes them
-/// ahead of the link arguments. `memo_dir` remembers the placement.
+/// The link's own `-fuse-ld`, `--ld-path` and `-B` arguments select it.
+/// `memo_dir` remembers the placement.
 pub(crate) fn native_linker_for(
     args: &RustcArgs,
-    rustc_version: &str,
     driver: &Path,
     memo_dir: Option<&Path>,
     env: &InvocationEnv,
 ) -> Result<PathBuf> {
-    let mut selection = LinkerSelection::of(args)?;
-    if rustc_defaults_to_bundled_lld(args, rustc_version)
-        && let Some(gcc_ld) = bundled_gcc_ld_dir(args, rustc_version, env)
-    {
-        selection = selection.with_bundled_lld(gcc_ld);
-    }
+    let selection = LinkerSelection::of(args)?;
     match memo_dir {
         Some(memo_dir) => place_linker_memoized_for(memo_dir, driver, &selection, env),
         None => place_linker(driver, &selection, env),
     }
-}
-
-/// Whether rustc links through its bundled `rust-lld`: the default on
-/// x86_64-unknown-linux-gnu since Rust 1.90, unless the invocation sets the
-/// linker features, flavor or self-contained mode itself. A wrong guess keys
-/// a linker the link does not run: an unused system linker (extra misses),
-/// or rustc's bundled one, which the rustc version already pins, in place of
-/// the system one, leaving a system linker upgrade unkeyed as before #1663.
-fn rustc_defaults_to_bundled_lld(args: &RustcArgs, rustc_version: &str) -> bool {
-    args.target
-        .as_deref()
-        .or_else(|| rustc_host_triple(rustc_version))
-        == Some("x86_64-unknown-linux-gnu")
-        && rustc_release_at_least(rustc_version, (1, 90))
-        && ["linker-features", "linker-flavor", "link-self-contained"]
-            .iter()
-            .all(|option| args.get_codegen_opt(option).is_none())
-}
-
-fn rustc_release_at_least(rustc_version: &str, at_least: (u64, u64)) -> bool {
-    rustc_version
-        .lines()
-        .find_map(|line| line.strip_prefix("release: "))
-        .and_then(|release| {
-            let mut parts = release.split(['.', '-']);
-            Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
-        })
-        .is_some_and(|release: (u64, u64)| release >= at_least)
-}
-
-/// rustc's `gcc-ld` directory, when it holds the `ld.lld` rustc links with.
-fn bundled_gcc_ld_dir(
-    args: &RustcArgs,
-    rustc_version: &str,
-    env: &InvocationEnv,
-) -> Option<PathBuf> {
-    let host = rustc_host_triple(rustc_version)?;
-    let dir = get_rustc_sysroot_for(args, env)?
-        .join("lib")
-        .join("rustlib")
-        .join(host)
-        .join("bin")
-        .join("gcc-ld");
-    dir.join("ld.lld").is_file().then_some(dir)
 }
 
 /// Get linker identity string for cache key, with file-based caching.
@@ -11549,10 +11444,6 @@ fn runnable_file(path: &Path) -> bool {
         use std::os::unix::fs::PermissionsExt;
         metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
     }
-    #[cfg(not(unix))]
-    {
-        metadata.is_file()
-    }
 }
 
 /// The file a spawn of `binary` runs: on Unix a bare name is searched on
@@ -11578,11 +11469,6 @@ fn bare_program_path(name: &OsStr, path_var: Option<&OsStr>) -> Option<std::path
     #[cfg(unix)]
     {
         resolve_in(name.to_str()?, path_var?)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (name, path_var);
-        None
     }
 }
 

@@ -4429,7 +4429,7 @@ pub static CC_FLAGS: &[FlagSpec] = &[
     // adjacent / unmodeled cases.
     FlagSpec {
         // Sticky `--target=arm64-apple-macosx` / `--target=wasm32-wasi`
-        // / `--target=aarch64-linux-gnu`. The probe resolves the
+        // / `--target=aarch64-linux-musl`. The probe resolves the
         // triple into a `-cc1 -triple <value>` token, so different
         // targets produce different keys.
         matcher: Matcher::Prefix("--target="),
@@ -4482,7 +4482,7 @@ pub static CC_FLAGS: &[FlagSpec] = &[
     // `-mtune=`/`-mcpu=` have one), so the flag text alone determines the
     // object — the exact property a verbatim fold keys. Clang does lower
     // them into the resolved cc1 line (verified: `-### --target=
-    // riscv64-unknown-linux-gnu -mabi=lp64d` yields `"-target-abi" "lp64d"`
+    // <riscv64 triple> -mabi=lp64d` yields `"-target-abi" "lp64d"`
     // against `"lp64"` for `-mabi=lp64`), so the probe would key them on
     // clang — but probe-captured soundness would rest on every supported
     // driver spelling the effect into that line, and a driver that omitted

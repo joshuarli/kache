@@ -381,11 +381,6 @@ pub(crate) fn sample_load_averages(loads: &mut [f64; 3]) -> i32 {
         // SAFETY: `loads` holds the three samples getloadavg may write.
         unsafe { libc::getloadavg(loads.as_mut_ptr(), 3) }
     }
-    #[cfg(not(unix))]
-    {
-        let _ = loads;
-        i32::default()
-    }
 }
 
 /// The one-minute load from a [`sample_load_averages`] result, kept only when

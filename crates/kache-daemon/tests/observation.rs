@@ -144,9 +144,7 @@ fn event_backpressure_does_not_block_io_and_eof_is_reported_once() {
 #[tokio::test(start_paused = true)]
 async fn drain_observations_survive_a_long_operation_and_timeout() {
     let observations = Arc::new(Observations::default());
-    let lifecycle = Arc::new(kache_daemon::Lifecycle::observed(Arc::clone(
-        &observations,
-    )));
+    let lifecycle = Arc::new(kache_daemon::Lifecycle::observed(Arc::clone(&observations)));
     let work = lifecycle.begin().unwrap();
     assert_eq!(lifecycle.snapshot().active, 1);
     assert_eq!(

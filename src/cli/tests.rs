@@ -2147,7 +2147,7 @@ fn put_entry(config: &Config, key: &str, crate_name: &str, dir: &std::path::Path
             crate_name,
             &["lib".to_string()],
             &[],
-            "x86_64-unknown-linux-gnu",
+            "x86_64-unknown-linux-musl",
             "debug",
             &[(src, format!("{key}.rlib"))],
             "",
@@ -3326,7 +3326,7 @@ fn verify_accepts_build_script_out_dir_artifact_names() {
             "build_script_run",
             &["build-script".to_string()],
             &[],
-            "x86_64-unknown-linux-gnu",
+            "x86_64-unknown-linux-musl",
             "debug",
             &[(output, "out/asm.s".to_string())],
             "",
@@ -3355,12 +3355,6 @@ fn verify_detects_checksum_mismatch_with_checksums_enabled() {
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&blob, std::fs::Permissions::from_mode(0o644)).unwrap();
-    }
-    #[cfg(not(unix))]
-    {
-        let mut p = std::fs::metadata(&blob).unwrap().permissions();
-        p.set_readonly(false);
-        std::fs::set_permissions(&blob, p).unwrap();
     }
     std::fs::write(&blob, vec![b'X'; meta.files[0].size as usize]).unwrap();
 
@@ -3432,8 +3426,6 @@ fn verify_scrubs_each_unique_blob_once_and_marks_every_referencing_entry() {
         use std::os::unix::fs::PermissionsExt;
         perms.set_mode(0o644);
     }
-    #[cfg(not(unix))]
-    perms.set_readonly(false);
     std::fs::set_permissions(&blob, perms).unwrap();
     std::fs::write(&blob, vec![b'X'; meta.files[0].size as usize]).unwrap();
 
@@ -3491,12 +3483,6 @@ fn verify_detects_blob_size_mismatch() {
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&blob, std::fs::Permissions::from_mode(0o644)).unwrap();
-    }
-    #[cfg(not(unix))]
-    {
-        let mut p = std::fs::metadata(&blob).unwrap().permissions();
-        p.set_readonly(false);
-        std::fs::set_permissions(&blob, p).unwrap();
     }
     std::fs::write(&blob, vec![b'Y'; meta.files[0].size as usize + 1]).unwrap();
 

@@ -4,19 +4,8 @@
 use std::io;
 use std::time::{Duration, Instant};
 
-/// What names a local endpoint on this platform.
-///
-/// A Unix socket is a filesystem path; a named pipe is a name in its own
-/// namespace, with its own length limit and no directory. The crate does not
-/// derive one from the other: the endpoint name is where processes agree to
-/// meet, so a scheme imposed here would move the rendezvous of every consumer
-/// that already has one. A new Windows service can take its pipe name from
-/// `local::pipe_name::for_current_user`, which scopes it by user and service.
-#[cfg(unix)]
+/// What names a local endpoint: a Unix socket's filesystem path.
 pub type Endpoint = std::path::Path;
-/// What names a local endpoint on this platform.
-#[cfg(windows)]
-pub type Endpoint = str;
 
 /// How long to keep retrying a refused connection before giving up.
 ///
@@ -30,11 +19,6 @@ pub const RETRY_INTERVAL: Duration = Duration::from_millis(50);
 
 /// A local connection: how to open one, who is on the far end, and how to take
 /// its halves apart.
-///
-/// Every method here has to exist on both platforms, which is the point. While
-/// connection setup lived in inherent methods the two adapters drifted: Windows
-/// never grew `connect_once_until`, and it carried its own copies of the budget
-/// and retry interval above. The compiler now compares them.
 pub trait Duplex: Sized + peer::PeerCredentials {
     /// Receive half owned by the downstream pump.
     type Reader: io::Read + Send + 'static;
@@ -94,7 +78,7 @@ pub trait Duplex: Sized + peer::PeerCredentials {
 ///
 /// Shared across platforms because the outcome has the same shape everywhere.
 /// `BindError` deliberately is not: a Unix socket can fail to prepare its parent
-/// directory or to unlink a proven stale inode, and a named pipe has neither.
+/// directory or to unlink a proven stale inode.
 #[derive(Debug)]
 pub enum Bound<L> {
     /// The caller owns this listener.
@@ -104,28 +88,13 @@ pub enum Bound<L> {
 }
 
 /// This platform's [`Duplex`].
-///
-/// Safe to name without a `cfg` because the trait fixes what both adapters
-/// offer; they cannot drift apart behind this alias.
-#[cfg(unix)]
 pub use unix::UnixDuplex as PlatformDuplex;
-/// This platform's [`Duplex`].
-#[cfg(windows)]
-pub use windows::WindowsDuplex as PlatformDuplex;
 
 pub(crate) use process::wait_child;
 pub use process::{ProcessHandle, process_has_exited, process_state};
-// Same name, same signature on both platforms. Everything else in `unix` and
-// `windows` differs (uid and child-reaping helpers on one side, a session-end
-// handler and an inherit guard on the other) and stays behind its module.
-#[cfg(all(unix, feature = "async"))]
+#[cfg(feature = "async")]
 pub use unix::shutdown_signal;
-#[cfg(unix)]
 pub use unix::terminate_legacy_peer;
-#[cfg(all(windows, feature = "async"))]
-pub use windows::shutdown_signal;
-#[cfg(windows)]
-pub use windows::terminate_legacy_peer;
 
 /// What the OS can establish about a PID.
 ///
@@ -137,7 +106,7 @@ pub use windows::terminate_legacy_peer;
 /// second owner next to one that is not.
 ///
 /// `Alive` is about a PID, not a program: a PID is reused once its process is
-/// gone, on Unix and on Windows alike, so a PID that reads as alive may belong
+/// gone, so a PID that reads as alive may belong
 /// to an unrelated process by now. Before treating it as the daemon you
 /// started, confirm through its endpoint (connect and check the peer). To
 /// follow one process rather than a PID, keep a [`ProcessHandle`].
@@ -154,18 +123,8 @@ pub enum ProcessState {
     Unknown,
 }
 
-/// Listener ownership for this platform.
-///
-/// Both sides now offer `acquire` under `local`, returning a blocking listener.
-/// Only Windows also offers `acquire_tokio`: a named pipe needs the Tokio
-/// wrapper chosen at creation, while a Unix descriptor converts to one
-/// afterwards, so asking this crate to do it would pull `interprocess` into
-/// every Unix build to save the caller two lines.
-#[cfg(unix)]
+/// Listener ownership: `acquire` under `local` returns a blocking listener.
 pub use unix_socket as socket;
-/// Listener ownership for this platform.
-#[cfg(windows)]
-pub use windows_socket as socket;
 
 /// Connection establishment failure, before application traffic is sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -231,19 +190,10 @@ pub fn is_transient(error: &io::Error) -> bool {
             | TimedOut
             | WouldBlock
             | Interrupted
-    ) || busy_pipe(error)
+    )
 }
 
-#[cfg(windows)]
-use windows::busy_pipe;
-/// Only a named pipe can be busy; Unix reports nothing outside the portable
-/// kinds above.
-#[cfg(unix)]
-fn busy_pipe(_: &io::Error) -> bool {
-    false
-}
-
-/// Classify a failed connection attempt, the same way on every platform.
+/// Classify a failed connection attempt.
 pub(crate) fn connect_error(error: &io::Error) -> ConnectError {
     if error.kind() == io::ErrorKind::PermissionDenied {
         ConnectError::PermissionDenied
@@ -256,13 +206,8 @@ pub(crate) fn connect_error(error: &io::Error) -> ConnectError {
 
 pub mod peer;
 mod process;
-pub mod security;
-#[cfg(unix)]
 pub mod unix;
-#[cfg(unix)]
 pub mod unix_socket;
-#[cfg(windows)]
-pub mod windows;
 
 #[cfg(test)]
 fn test_handshake(write: &mut impl io::Write, read: &mut impl io::Read, _: &str) -> io::Result<()> {
@@ -275,21 +220,6 @@ fn test_handshake(write: &mut impl io::Write, read: &mut impl io::Read, _: &str)
     }
     Ok(())
 }
-
-#[cfg(windows)]
-pub mod windows_socket;
-
-#[cfg(windows)]
-pub mod pipe_name;
-// Composing a name needs no Windows call, so the other platforms test it too,
-// including the Linux mutation runs.
-#[cfg(all(test, not(windows)))]
-mod pipe_name;
-
-#[cfg(any(all(windows, feature = "launch"), test))]
-pub(crate) mod command_line;
-#[cfg(all(windows, feature = "launch"))]
-pub(crate) mod windows_spawn;
 
 #[cfg(test)]
 mod connect_error_tests {
@@ -339,20 +269,6 @@ mod connect_error_tests {
     }
 
     #[test]
-    fn a_busy_pipe_is_retried_only_on_windows() {
-        let busy = connect_error(&io::Error::from_raw_os_error(231));
-        if cfg!(windows) {
-            assert_eq!(busy, ConnectError::ConnectTimeout);
-        } else {
-            assert_ne!(busy, ConnectError::ConnectTimeout);
-        }
-        assert_eq!(
-            super::is_transient(&io::Error::from_raw_os_error(231)),
-            cfg!(windows)
-        );
-    }
-
-    #[test]
     fn a_temporary_connection_failure_is_retried_until_the_endpoint_accepts() {
         use super::{Duplex, Endpoint, PlatformDuplex, peer::PeerCredentials};
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -383,10 +299,7 @@ mod connect_error_tests {
                 unreachable!()
             }
         }
-        #[cfg(unix)]
         let endpoint = std::path::Path::new("unused");
-        #[cfg(windows)]
-        let endpoint = "unused";
         assert!(
             StartsAfterOneAttempt::connect_until(
                 endpoint,

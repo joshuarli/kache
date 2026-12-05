@@ -51,8 +51,6 @@ pub(crate) const MAX_ENTRIES: usize = crate::cache_key::CRATE_TREE_MAX_ENTRIES;
 /// The search path Cargo sets on rustc for proc macros' dynamic libraries.
 const DYLIB_PATH: &str = if cfg!(target_os = "macos") {
     "DYLD_FALLBACK_LIBRARY_PATH"
-} else if cfg!(target_os = "aix") {
-    "LIBPATH"
 } else {
     "LD_LIBRARY_PATH"
 };

@@ -130,12 +130,6 @@ fn terminal_columns() -> Option<u16> {
     (size.ws_col != 0).then_some(size.ws_col)
 }
 
-#[cfg(not(test))]
-#[cfg(not(unix))]
-fn terminal_columns() -> Option<u16> {
-    None
-}
-
 /// The width to wrap at: the terminal's, then `$COLUMNS`, each only when it
 /// is at least [`MIN_COLUMNS`]. `None` means no wrapping.
 fn usable_columns(reported: Option<u16>, env_columns: Option<&str>) -> Option<usize> {

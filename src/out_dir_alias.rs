@@ -525,10 +525,6 @@ pub(crate) fn effective_uid() -> u32 {
         // SAFETY: geteuid has no arguments, pointers, or preconditions.
         unsafe { libc::geteuid() }
     }
-    #[cfg(not(unix))]
-    {
-        0
-    }
 }
 
 /// A directory builder that creates with `mode` on Unix.
@@ -537,8 +533,6 @@ fn dir_builder(mode: u32, recursive: bool) -> std::fs::DirBuilder {
     builder.recursive(recursive);
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, mode);
-    #[cfg(not(unix))]
-    let _ = mode;
     builder
 }
 
@@ -556,11 +550,6 @@ fn is_private_dir(path: &Path, euid: u32) -> bool {
     {
         use std::os::unix::fs::MetadataExt;
         meta.is_dir() && meta.uid() == euid && meta.mode() & 0o022 == 0
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (meta, euid);
-        false
     }
 }
 
@@ -621,11 +610,6 @@ pub(crate) fn alias_state(dir: &Path, euid: u32) -> AliasState {
     let usable = {
         use std::os::unix::fs::MetadataExt;
         meta.is_dir() && meta.uid() == euid && meta.mode() & 0o222 == 0 && dir_has_no_entries(dir)
-    };
-    #[cfg(not(unix))]
-    let usable = {
-        let _ = (meta, euid);
-        false
     };
     if usable {
         AliasState::Usable

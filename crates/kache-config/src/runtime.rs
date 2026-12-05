@@ -27,11 +27,6 @@ pub fn resolve_runtime(
         kache_fs::validate_socket_path(&runtime.join("daemon.sock"))?;
         Ok(runtime)
     }
-    #[cfg(not(unix))]
-    {
-        let _ = (cache, explicit, socket);
-        Ok(runtime)
-    }
 }
 
 #[cfg(unix)]

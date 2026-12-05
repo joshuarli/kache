@@ -221,7 +221,7 @@ pub(crate) fn prefault_all(paths: impl IntoIterator<Item = impl AsRef<Path>>) {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

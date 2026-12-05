@@ -2107,8 +2107,8 @@ fn prestage_target_dir_is_the_target_root_for_every_unit() {
         ("debug/build/app/0123456789abcdef/out", None),
         ("debug/deps", None),
         (
-            "x86_64-unknown-linux-gnu/debug/deps",
-            Some("x86_64-unknown-linux-gnu"),
+            "x86_64-unknown-linux-musl/debug/deps",
+            Some("x86_64-unknown-linux-musl"),
         ),
     ] {
         assert_eq!(
@@ -5651,7 +5651,7 @@ fn seed_cc_object_entry(store: &Store, cache_key: &str, dir: &Path) {
             "foo.c",
             &[],
             &[],
-            "x86_64-unknown-linux-gnu",
+            "x86_64-unknown-linux-musl",
             "",
             &[(object, "foo.o".to_string())],
             "",
@@ -8500,7 +8500,7 @@ fn seed_store_entry(dir: &std::path::Path, key: &str) -> (Config, Store, EntryMe
             "seed",
             &["lib".to_string()],
             &[],
-            "x86_64-unknown-linux-gnu",
+            "x86_64-unknown-linux-musl",
             "dev",
             &[(artifact, "libseed.rlib".to_string())],
             "stdout-diag",
@@ -8545,7 +8545,7 @@ fn a_pending_entry_waits_for_the_daemon_or_is_flushed_here() {
                 "pending_crate",
                 &["lib".to_string()],
                 &[],
-                "x86_64-unknown-linux-gnu",
+                "x86_64-unknown-linux-musl",
                 "dev",
                 &[(output, "libout.rlib".to_string())],
                 "",
@@ -10002,9 +10002,9 @@ fn successful_metadata_or_rlib_compiles_keep_existing_executable_predictions() {
 
 #[cfg(unix)]
 #[test]
-fn executable_retirement_covers_windows_output_names_and_implicit_bin_outputs() {
+fn executable_retirement_covers_cross_target_output_names_and_implicit_bin_outputs() {
     let _lock = crate::test_support::process_state_test_lock();
-    for (target_triple, suffix) in [(Some("x86_64-pc-windows-msvc"), ".exe"), (None, "")] {
+    for (target_triple, suffix) in [(Some("aarch64-apple-darwin"), ""), (None, "")] {
         for exit in [7, 0] {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path();
@@ -10076,11 +10076,6 @@ fn executable_retirement_covers_windows_output_names_and_implicit_bin_outputs() 
                 assert_eq!(
                     compiler.classify_output(&args, output_name),
                     ArtifactKind::Executable
-                );
-                assert_ne!(
-                    args.output_stem().as_deref(),
-                    Some(output_name),
-                    "the .exe filename is selected by its artifact kind"
                 );
             } else {
                 assert!(args.crate_types.is_empty(), "rustc defaults to a bin");

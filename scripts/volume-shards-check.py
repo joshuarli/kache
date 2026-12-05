@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise real compiler routing and shard inspection on bind mounts/drive letters."""
+"""Exercise real compiler routing and shard inspection on bind mounts."""
 
 import argparse
 import contextlib
@@ -32,11 +32,6 @@ def volumes(root, plain):
             backing.mkdir()
             if plain:
                 paths.append(backing)
-            elif os.name == "nt":
-                letter = next(c for c in "ZYXWVUTSRQPONMLKJIHGFED" if not Path(f"{c}:/").exists())
-                run(["subst", f"{letter}:", backing])
-                paths.append(Path(f"{letter}:/"))
-                cleanup.append(["subst", f"{letter}:", "/D"])
             elif sys.platform == "linux":
                 mount = root / f"mount-{index}"
                 mount.mkdir()
@@ -44,7 +39,7 @@ def volumes(root, plain):
                 paths.append(mount)
                 cleanup.append(["sudo", "-n", "umount", mount])
             else:
-                raise RuntimeError("use --plain outside Linux and Windows")
+                raise RuntimeError("use --plain outside Linux")
         if sys.platform == "linux" and not plain:
             source, destination = paths[0] / "link-source", paths[1] / "link-target"
             source.write_bytes(b"bind mount probe")
@@ -106,8 +101,6 @@ def check(binary, rustc, root, mounts):
                     "--emit=metadata,dep-info", source, "--out-dir", output]
             kache(*args, cwd=build)
             for artifact in output.iterdir():
-                if os.name == "nt":
-                    artifact.chmod(0o600)
                 artifact.unlink()
             kache(*args, cwd=build)
             assert list(output.glob("*.rmeta")), "warm restore produced no metadata"

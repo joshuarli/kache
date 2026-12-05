@@ -1,5 +1,4 @@
 //! A Unix control endpoint with ownership, authentication and independent admission.
-#[cfg(unix)]
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     use kache_daemon::{
@@ -73,8 +72,4 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     eprintln!("{served:?}");
     lifecycle.drain().await;
     Ok(())
-}
-#[cfg(not(unix))]
-fn main() {
-    eprintln!("This example uses Unix sockets; local::windows provides named-pipe clients.");
 }

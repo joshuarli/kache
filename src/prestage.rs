@@ -309,10 +309,6 @@ fn changed_at(metadata: &std::fs::Metadata) -> Option<SystemTime> {
         let nanos = u32::try_from(metadata.ctime_nsec()).unwrap_or(0);
         Some(SystemTime::UNIX_EPOCH + Duration::new(secs, nanos))
     }
-    #[cfg(not(unix))]
-    {
-        metadata.modified().ok()
-    }
 }
 
 fn older_than(metadata: &std::fs::Metadata, age: Duration, now: SystemTime) -> bool {

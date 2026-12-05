@@ -2859,13 +2859,6 @@ fn spawn_detached_daemon(
         let _admission = kache_ipc::descriptors::spawn_guard();
         daemon.spawn().context("spawning daemon process")?
     };
-    if child.in_callers_job() {
-        log::debug!(
-            "the daemon (PID {}) shares the build's job object and stops if the build is \
-             interrupted; `kache daemon install` starts it outside any build",
-            child.id()
-        );
-    }
     Ok(child)
 }
 

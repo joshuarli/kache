@@ -7,63 +7,16 @@ use std::time::Instant;
 use super::ProcessState;
 use crate::ProcessId;
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(target_os = "linux")]
 mod pidfd;
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(target_os = "linux")]
 use self::pidfd as sys;
 
-#[cfg(any(
-    target_vendor = "apple",
-    target_os = "freebsd",
-    target_os = "dragonfly",
-    target_os = "openbsd",
-    target_os = "netbsd"
-))]
+#[cfg(target_vendor = "apple")]
 mod kqueue;
-#[cfg(any(
-    target_vendor = "apple",
-    target_os = "freebsd",
-    target_os = "dragonfly",
-    target_os = "openbsd",
-    target_os = "netbsd"
-))]
+#[cfg(target_vendor = "apple")]
 use self::kqueue as sys;
 
-#[cfg(all(
-    unix,
-    not(any(
-        target_os = "linux",
-        target_os = "android",
-        target_vendor = "apple",
-        target_os = "freebsd",
-        target_os = "dragonfly",
-        target_os = "openbsd",
-        target_os = "netbsd"
-    ))
-))]
-mod unsupported;
-#[cfg(all(
-    unix,
-    not(any(
-        target_os = "linux",
-        target_os = "android",
-        target_vendor = "apple",
-        target_os = "freebsd",
-        target_os = "dragonfly",
-        target_os = "openbsd",
-        target_os = "netbsd"
-    ))
-))]
-use self::unsupported as sys;
-
-#[cfg(windows)]
-mod windows;
-#[cfg(windows)]
-use self::windows as sys;
-
-#[cfg(windows)]
-use self::windows::unknown_state as fallback_state;
-#[cfg(unix)]
 use super::unix::signal_state as fallback_state;
 
 /// What opening a process found.
@@ -73,7 +26,6 @@ enum Opened {
     /// No process has this PID: it exited, or never existed.
     Gone,
     /// This system cannot report the exit as an event.
-    #[cfg(unix)]
     Unsupported,
 }
 
@@ -82,7 +34,6 @@ enum Source {
     Event(sys::Event),
     Exited,
     /// No exit event: check whether the PID still names a running process.
-    #[cfg(unix)]
     Pid,
 }
 
@@ -94,9 +45,8 @@ enum Source {
 ///
 /// | Platform | Exit event |
 /// | --- | --- |
-/// | Linux, Android | a pidfd (`pidfd_open`, Linux 5.3 and later), readable once the process exits |
-/// | macOS, FreeBSD, NetBSD, OpenBSD, DragonFly | a kqueue watching `EVFILT_PROC` for `NOTE_EXIT` |
-/// | Windows | a process handle, signaled once the process exits |
+/// | Linux | a pidfd (`pidfd_open`), readable once the process exits |
+/// | macOS | a kqueue watching `EVFILT_PROC` for `NOTE_EXIT` |
 ///
 /// Open it with [`ProcessHandle::open`] while the PID is known to name the
 /// process you mean, for example from the peer credentials of a connection
@@ -134,10 +84,6 @@ impl ProcessHandle {
     ///
     /// The process need not be a child. Linux takes the PID in this
     /// process's PID namespace, and macOS lets any process be watched.
-    /// FreeBSD watches only a process this user may debug and falls back to
-    /// the PID for others. Windows needs the right to wait on the process,
-    /// which an elevated or protected process may refuse with
-    /// `PermissionDenied`.
     ///
     /// A PID read from a discovery record may already name another process.
     /// Take it from the peer credentials of a live connection instead
@@ -147,7 +93,6 @@ impl ProcessHandle {
         let source = match sys::open(pid.get())? {
             Opened::Watching(event) => Source::Event(event),
             Opened::Gone => Source::Exited,
-            #[cfg(unix)]
             Opened::Unsupported => Source::Pid,
         };
         Ok(Self { pid, source })
@@ -155,8 +100,7 @@ impl ProcessHandle {
 
     /// Watch a child of this process.
     ///
-    /// On Windows the child's own handle keeps its PID from being reused. On
-    /// Unix the PID stays the child's until it is waited for, so open the
+    /// The PID stays the child's until it is waited for, so open the
     /// handle before anything waits for it. A process that ignores SIGCHLD has
     /// its children reaped by the kernel as they exit, and there a child can
     /// be gone, and its PID reused, before this runs.
@@ -172,14 +116,7 @@ impl ProcessHandle {
     /// True when this handle checks the PID because no exit event was
     /// available. See the fallback section above.
     pub fn is_pid_only(&self) -> bool {
-        #[cfg(unix)]
-        {
-            matches!(self.source, Source::Pid)
-        }
-        #[cfg(windows)]
-        {
-            false
-        }
+        matches!(self.source, Source::Pid)
     }
 
     /// Whether the process has exited, without blocking.
@@ -201,7 +138,6 @@ impl ProcessHandle {
         let exited = match &mut self.source {
             Source::Event(event) => event.wait(deadline)?,
             Source::Exited => true,
-            #[cfg(unix)]
             Source::Pid => pid_wait(self.pid.get(), deadline)?,
         };
         if exited {
@@ -214,16 +150,14 @@ impl ProcessHandle {
 
     /// Complete when the process exits.
     ///
-    /// On Unix this registers the descriptor with the Tokio reactor, so it
-    /// needs a runtime with I/O enabled (`enable_io` or `enable_all`). On
-    /// Windows a thread-pool wait wakes it. Cancelling the future stops only
-    /// this wait.
+    /// This registers the descriptor with the Tokio reactor, so it needs a
+    /// runtime with I/O enabled (`enable_io` or `enable_all`). Cancelling the
+    /// future stops only this wait.
     #[cfg(feature = "async")]
     pub async fn exited(&mut self) -> io::Result<()> {
         match &mut self.source {
             Source::Event(event) => event.exited().await?,
             Source::Exited => {}
-            #[cfg(unix)]
             Source::Pid => {
                 let mut pause = crate::backoff::FIRST;
                 while !pid_exited(self.pid.get())? {
@@ -255,9 +189,9 @@ impl ProcessHandle {
 /// This opens a [`ProcessHandle`] and checks it once. With only a PID the
 /// answer is about whichever process holds that PID now; to follow one
 /// process, keep a handle opened while the PID was known to be it. Where the
-/// handle cannot be opened, for example because access was denied, Unix
+/// handle cannot be opened, for example because access was denied, it
 /// falls back to `kill(pid, 0)`, which reports a process this user may not
-/// signal as alive, and Windows reports `Unknown`.
+/// signal as alive.
 ///
 /// PID 1 is answered like any other: on Unix it is init or launchd, or a
 /// container's entrypoint, which may be the daemon itself, so it reads as
@@ -281,10 +215,7 @@ pub fn process_has_exited(pid: ProcessId) -> bool {
 /// Whole milliseconds from `now` to `deadline`, rounded up so that a wait for
 /// that long never ends before the deadline. Zero once it has passed.
 // A kqueue takes its timeout in nanoseconds.
-#[cfg_attr(
-    not(any(target_os = "linux", target_os = "android", windows)),
-    allow(dead_code)
-)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn millis_until(deadline: Instant, now: Instant) -> u128 {
     deadline
         .saturating_duration_since(now)
@@ -292,7 +223,6 @@ fn millis_until(deadline: Instant, now: Instant) -> u128 {
         .div_ceil(1_000_000)
 }
 
-#[cfg(unix)]
 fn pid_exited(pid: u32) -> io::Result<bool> {
     match fallback_state(pid) {
         ProcessState::Exited => Ok(true),
@@ -304,7 +234,6 @@ fn pid_exited(pid: u32) -> io::Result<bool> {
 }
 
 /// The PID fallback's blocking wait.
-#[cfg(unix)]
 fn pid_wait(pid: u32, deadline: Option<Instant>) -> io::Result<bool> {
     crate::backoff::poll(|| pid_exited(pid), deadline)
 }
@@ -476,7 +405,6 @@ mod tests {
         assert_eq!(millis_until(now + Duration::from_secs(5), now), 5000);
     }
 
-    #[cfg(unix)]
     fn pid_only(child: &Child) -> ProcessHandle {
         ProcessHandle {
             pid: ProcessId::of(child),
@@ -484,7 +412,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn the_pid_fallback_waits_for_the_process_to_go() {
         let mut child = blocked_child();
@@ -536,7 +463,6 @@ mod tests {
 
     /// Outside Linux a PID check reads an exited, unreaped child as running,
     /// so the wait asks the child and must end promptly everywhere.
-    #[cfg(unix)]
     #[test]
     fn an_owned_child_whose_handle_follows_only_its_pid_is_asked_directly() {
         let mut child = blocked_child();
@@ -587,7 +513,7 @@ mod tests {
         assert_eq!(child.wait().unwrap().code(), Some(3));
     }
 
-    #[cfg(all(unix, feature = "async"))]
+    #[cfg(feature = "async")]
     #[tokio::test]
     async fn the_async_pid_fallback_waits_for_the_process_to_go() {
         let mut child = blocked_child();

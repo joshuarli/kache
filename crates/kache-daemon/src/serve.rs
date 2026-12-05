@@ -21,10 +21,8 @@
 //! Shut down by starting the drain and awaiting [`serve`]. Dropping the
 //! [`serve`] future instead aborts the handlers without waiting for them.
 //!
-//! On Unix the listener is Tokio's `UnixListener`, which
-//! `local::unix_socket::acquire` produces through `from_std`; on Windows it is
-//! `interprocess`'s Tokio listener, which `local::windows_socket::acquire_tokio`
-//! produces.
+//! The listener is Tokio's `UnixListener`, which
+//! `local::unix_socket::acquire` produces through `from_std`.
 
 use crate::{
     Lifecycle,
@@ -49,7 +47,6 @@ pub trait Listener {
     fn accept(&self) -> impl Future<Output = io::Result<Self::Connection>> + Send;
 }
 
-#[cfg(unix)]
 impl Listener for tokio::net::UnixListener {
     type Connection = tokio::net::UnixStream;
     async fn accept(&self) -> io::Result<tokio::net::UnixStream> {
@@ -58,9 +55,6 @@ impl Listener for tokio::net::UnixListener {
             .map(|(stream, _)| stream)
     }
 }
-
-#[cfg(windows)]
-mod windows;
 
 /// What [`serve`] did with the connections it accepted.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -242,7 +236,7 @@ async fn finish(handlers: &mut JoinSet<()>, budget: Duration) -> u64 {
     aborted
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::{

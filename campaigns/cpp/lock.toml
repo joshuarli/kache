@@ -101,10 +101,6 @@ image = "Dockerfile, FROM alpine:3.24.2@sha256:294b683cb724975bec92580e1e685676b
 workloads = "same contract as L3"
 status = "ASSIGNED — linux-musl CI job now runs make e2e + make e2e-negative-control in image; local docker daemon (OrbStack) not running, Linux lanes verified via CI only"
 
-[matrix.intel_macos]
-lane = "not required"
-status = "OUT OF SCOPE — intel macOS is not a kache release target; add only with an x86_64-apple-darwin release and a native runner"
-
 [llvm_prebuilt_musl]
 # The in-image musl LLVM for lanes L3/L4. Pinned to the GitHub
 # prereleases of laputa-systems/llvm-prebuilt-musl (musl-static

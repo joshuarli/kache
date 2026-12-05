@@ -496,7 +496,7 @@ mod tests {
     fn a_command_that_holds_its_build_directory_keeps_collectors_out_of_every_profile_in_it() {
         let dir = tempfile::tempdir().unwrap();
         let build_dir = dir.path().join("target");
-        let (host, cross) = (build_dir.join("debug"), build_dir.join("x86_64-unknown-linux-gnu/debug"));
+        let (host, cross) = (build_dir.join("debug"), build_dir.join("x86_64-unknown-linux-musl/debug"));
         fs::create_dir_all(&host).unwrap();
         fs::create_dir_all(&cross).unwrap();
         assert!(!in_use(&host).unwrap() && !in_use(&cross).unwrap());

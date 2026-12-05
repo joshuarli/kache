@@ -178,11 +178,7 @@ mod tests {
 
     #[test]
     fn the_limit_matches_this_platform_socket_address() {
-        let expected = if cfg!(any(target_os = "linux", target_os = "android")) {
-            107
-        } else {
-            103
-        };
+        let expected = if cfg!(target_os = "linux") { 107 } else { 103 };
         assert_eq!(MAX_PATH_BYTES, expected);
     }
 

@@ -1,7 +1,6 @@
 //! Prefault and bounded spawn do not take daemon locks.
 use kache_daemon::{warm_executable, warm_spawn};
 use std::io;
-#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 #[test]
@@ -22,7 +21,6 @@ fn an_empty_file_is_already_warm() {
     warm_executable(&file).unwrap();
 }
 
-#[cfg(unix)]
 #[test]
 fn a_directory_is_not_an_executable() {
     let dir = tempfile::tempdir().unwrap();
@@ -32,16 +30,9 @@ fn a_directory_is_not_an_executable() {
 
 #[test]
 fn spawn_requires_a_successful_exit() {
-    #[cfg(unix)]
     {
         warm_spawn(std::path::Path::new("/bin/sh"), &["-c", "exit 0"]).unwrap();
         let error = warm_spawn(std::path::Path::new("/bin/sh"), &["-c", "exit 1"]).unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::Other);
-    }
-    #[cfg(windows)]
-    {
-        warm_spawn(std::path::Path::new("cmd.exe"), &["/c", "exit", "0"]).unwrap();
-        let error = warm_spawn(std::path::Path::new("cmd.exe"), &["/c", "exit", "1"]).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::Other);
     }
     let missing = warm_spawn(
@@ -52,7 +43,6 @@ fn spawn_requires_a_successful_exit() {
     assert_eq!(missing.kind(), io::ErrorKind::NotFound);
 }
 
-#[cfg(unix)]
 #[test]
 fn warm_spawn_uses_the_warmup_argv_and_does_not_run_discovery() {
     // The shim records which path it took. Timing cannot tell: macOS checks a
@@ -81,7 +71,6 @@ fn warm_spawn_uses_the_warmup_argv_and_does_not_run_discovery() {
     assert!(!discovery.exists(), "warmup ran the shim's long path");
 }
 
-#[cfg(unix)]
 #[test]
 fn a_child_still_running_at_the_deadline_is_left_to_finish() {
     // The child stands in for macOS's first-run check of a new executable,

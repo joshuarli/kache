@@ -1,5 +1,5 @@
 //! Successor-safe cleanup on real Unix sockets.
-#![cfg(all(unix, feature = "local"))]
+#![cfg(feature = "local")]
 use kache_daemon::local::unix_socket::{self, Bound, SocketGuard};
 use std::os::unix::{fs::MetadataExt, net::UnixStream};
 

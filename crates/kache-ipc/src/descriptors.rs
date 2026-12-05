@@ -25,7 +25,7 @@ static ADMISSION: Mutex<()> = Mutex::new(());
 /// Hold only through process creation, never while waiting for a child.
 /// Linux's atomic receive flag makes this guard unnecessary there.
 pub fn spawn_guard() -> Option<MutexGuard<'static, ()>> {
-    if cfg!(any(target_os = "linux", target_os = "android")) {
+    if cfg!(target_os = "linux") {
         None
     } else {
         Some(
@@ -145,9 +145,9 @@ fn receive_with(
     message.msg_iovlen = 1;
     message.msg_control = storage.as_mut_ptr().cast();
     message.msg_controllen = size_of_val(&storage) as _;
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[cfg(target_os = "linux")]
     let flags = libc::MSG_CMSG_CLOEXEC;
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    #[cfg(not(target_os = "linux"))]
     let flags = 0;
     let received = loop {
         message.msg_controllen = size_of_val(&storage) as _;
@@ -170,7 +170,7 @@ fn receive_with(
         .collect::<Vec<_>>();
     // The guard also covers test-induced pauses in the non-atomic interval.
     admitted();
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    #[cfg(not(target_os = "linux"))]
     for file in &files {
         set_close_on_exec(file)?;
     }
@@ -189,7 +189,7 @@ fn receive_with(
     Ok(files)
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
+#[cfg(not(target_os = "linux"))]
 fn set_close_on_exec(file: &OwnedFd) -> io::Result<()> {
     let current = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFD) };
     if current == -1
@@ -679,7 +679,7 @@ mod tests {
         assert!(bytes.is_empty());
     }
 
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    #[cfg(not(target_os = "linux"))]
     #[test]
     fn process_creation_waits_until_received_descriptors_are_close_on_exec() {
         let (sender, receiver) = datagram_pair();

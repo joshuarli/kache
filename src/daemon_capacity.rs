@@ -62,10 +62,6 @@ fn open_file_limit() -> Option<usize> {
         let status = unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) };
         usable_open_file_limit(status, limit.rlim_cur)
     }
-    #[cfg(not(unix))]
-    {
-        None
-    }
 }
 
 #[cfg(unix)]
@@ -212,11 +208,6 @@ mod tests {
         assert_eq!(open_file_limit(), expected);
     }
 
-    #[cfg(not(unix))]
-    #[test]
-    fn no_posix_descriptor_limit_is_applied() {
-        assert_eq!(open_file_limit(), None);
-    }
 
     #[test]
     fn discovery_uses_the_process_cpu_and_file_limits() {

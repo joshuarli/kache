@@ -2382,8 +2382,6 @@ fn finalize_cc_restore(
             std::fs::set_permissions(&output, permissions)
                 .with_context(|| format!("cc restore: chmod +x {}", output.display()))?;
         }
-        #[cfg(not(unix))]
-        let _ = parsed;
         Ok(())
     };
     finish().context(PartialCcRestore)
@@ -4411,8 +4409,6 @@ fn set_depinfo_staging_mode(path: &Path) -> Result<()> {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644))
             .with_context(|| format!("setting dep-info staging mode on {}", path.display()))?;
     }
-    #[cfg(not(unix))]
-    let _ = path;
     Ok(())
 }
 

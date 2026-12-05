@@ -78,14 +78,13 @@ impl Credentials {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum UserEvidence {
-    /// The user the OS recorded for the connection itself: the Unix kernel's
-    /// peer credentials, or a named-pipe client's own security context.
+    /// The user the OS recorded for the connection itself: the kernel's peer
+    /// credentials.
     Connection,
     /// The user of the process that has the connection's peer PID. If the peer
     /// has exited while another process holds its end, a process that reused
-    /// the PID is checked instead. A Windows client checking its server gets
-    /// this, and so does a server that has not yet read from a client under
-    /// dynamic context tracking.
+    /// the PID is checked instead. A custom credentials adapter that can read
+    /// only a PID reports this.
     PidLookup,
 }
 

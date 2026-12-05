@@ -1,5 +1,4 @@
 //! A blocking control client: health or drain, with the OS peer and reply checked.
-#[cfg(unix)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use kache_daemon::{
         ServiceIdentity, client,
@@ -35,8 +34,4 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         health.process_id, health.ready, health.draining, health.active
     );
     Ok(())
-}
-#[cfg(not(unix))]
-fn main() {
-    eprintln!("This example uses Unix sockets; local::windows provides named-pipe clients.");
 }

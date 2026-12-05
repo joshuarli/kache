@@ -2326,7 +2326,7 @@ mod tests {
             "rustc",
             "--crate-name=mylib",
             "--crate-type=rlib",
-            "--target=x86_64-unknown-linux-gnu",
+            "--target=x86_64-unknown-linux-musl",
             "--edition=2021",
             "--cfg=unix",
             "--extern=serde=/path/lib.rlib",
@@ -2338,7 +2338,7 @@ mod tests {
         let parsed = RustcArgs::parse(&args).unwrap();
         assert_eq!(parsed.crate_name.as_deref(), Some("mylib"));
         assert_eq!(parsed.crate_types, vec!["rlib"]);
-        assert_eq!(parsed.target.as_deref(), Some("x86_64-unknown-linux-gnu"));
+        assert_eq!(parsed.target.as_deref(), Some("x86_64-unknown-linux-musl"));
         assert_eq!(parsed.edition.as_deref(), Some("2021"));
         assert!(parsed.cfgs.contains(&"unix".to_string()));
         assert_eq!(parsed.externs[0].name, "serde");
@@ -2840,9 +2840,9 @@ mod tests {
     #[test]
     fn test_target_dir_cross_compiling() {
         let args = RustcArgs {
-            target: Some("aarch64-unknown-linux-gnu".to_string()),
+            target: Some("aarch64-unknown-linux-musl".to_string()),
             out_dir: Some(layout_path(
-                "/work/proj/target/aarch64-unknown-linux-gnu/debug/deps",
+                "/work/proj/target/aarch64-unknown-linux-musl/debug/deps",
             )),
             ..Default::default()
         };
@@ -2865,9 +2865,9 @@ mod tests {
     #[test]
     fn test_target_dir_from_new_build_dir_layout_cross_compiling() {
         let args = RustcArgs {
-            target: Some("x86_64-unknown-linux-gnu".to_string()),
+            target: Some("x86_64-unknown-linux-musl".to_string()),
             out_dir: Some(layout_path(
-                "/work/proj/target/x86_64-unknown-linux-gnu/debug/build/aws-lc-rs/955404036238599c/out",
+                "/work/proj/target/x86_64-unknown-linux-musl/debug/build/aws-lc-rs/955404036238599c/out",
             )),
             ..Default::default()
         };
@@ -2902,9 +2902,9 @@ mod tests {
     #[test]
     fn test_workspace_root_cross_compiling() {
         let args = RustcArgs {
-            target: Some("aarch64-unknown-linux-gnu".to_string()),
+            target: Some("aarch64-unknown-linux-musl".to_string()),
             out_dir: Some(layout_path(
-                "/work/proj/target/aarch64-unknown-linux-gnu/debug/deps",
+                "/work/proj/target/aarch64-unknown-linux-musl/debug/deps",
             )),
             ..Default::default()
         };

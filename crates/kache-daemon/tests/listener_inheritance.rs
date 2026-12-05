@@ -4,7 +4,7 @@
 //! spawns children that sleep through the probe. A child that inherited a
 //! listener keeps it accepting after its owner dropped it, and stale-endpoint
 //! recovery then reports `AlreadyRunning` for as long as that child lives.
-#![cfg(all(unix, feature = "local"))]
+#![cfg(feature = "local")]
 
 use kache_daemon::local::unix_socket::{self, Bound};
 use std::collections::VecDeque;

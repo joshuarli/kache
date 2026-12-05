@@ -1,6 +1,5 @@
 //! An explicit manager command, using the example server's identity and run lock.
 //! Invoke only with a manager configured to own the supplied directory.
-#[cfg(unix)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use kache_daemon::{
         Candidate, ProcessLock, ServiceIdentity, client,
@@ -121,8 +120,4 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     println!("{outcome:?}");
     Ok(())
-}
-#[cfg(not(unix))]
-fn main() {
-    eprintln!("This example uses the Unix lifecycle_server endpoint.");
 }
