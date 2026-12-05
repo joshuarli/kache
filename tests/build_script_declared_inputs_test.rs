@@ -499,7 +499,7 @@ fn a_unit_with_declared_inputs_compiles_directly() {
         r#"
 for arg in "$@"; do
   if [ "$arg" = "-vV" ]; then
-    printf 'rustc 1.98.0\nbinary: rustc\ncommit-hash: fake\ncommit-date: 2026-09-01\nhost: x86_64-unknown-linux-gnu\nrelease: 1.98.0\nLLVM version: 22.1.0\n'
+    printf 'rustc 1.98.0\nbinary: rustc\ncommit-hash: fake\ncommit-date: 2026-09-01\nhost: x86_64-unknown-linux-musl\nrelease: 1.98.0\nLLVM version: 22.1.0\n'
     exit 0
   fi
 done

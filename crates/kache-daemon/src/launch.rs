@@ -9,10 +9,8 @@
 //!
 //! # Roles
 //!
-//! The kernel bind is the election: `local::unix_socket::acquire` on Unix or
-//! `local::windows_socket::acquire` on Windows returns `Won` or
-//! `AlreadyRunning`. Each module exists only on its own platform, so these are
-//! not links. Clients never unlink the endpoint.
+//! The kernel bind is the election: `local::unix_socket::acquire` returns `Won`
+//! or `AlreadyRunning`. Clients never unlink the endpoint.
 //!
 //! An advisory [`crate::ProcessLock`] on a sibling path is layer two. It
 //! reduces a thundering herd of client forks. If the lock and the kernel
@@ -24,16 +22,13 @@
 //!
 //! [`spawn`] does not change stdio: the caller sets it. [`spawn_detached`]
 //! nulls stdin, stdout and stderr for shims whose protocol owns those streams.
-//! Both leave the child in the caller's session and, on Windows, let it
-//! inherit every inheritable handle other than the caller's standard ones.
+//! Both leave the child in the caller's session.
 //!
 //! # Starting a daemon
 //!
 //! A process meant to outlive its caller needs more: Ctrl-C in the caller's
 //! terminal must not stop it, and it must not hold the caller's pipes open.
-//! [`DaemonCommand`] starts it in a new session on Unix, and on Windows with a
-//! hidden console of its own and an explicit list of the only handles it may
-//! inherit. Use it for a long-lived peer; keep [`spawn`] for short-lived
+//! [`DaemonCommand`] starts it in a new session. Use it for a long-lived peer; keep [`spawn`] for short-lived
 //! children whose lifetime the caller controls.
 //!
 //! [`DaemonChild::wait_until_live`] probes it until it serves, and stops early
@@ -79,21 +74,10 @@ pub struct SpawnWait {
 
 /// Spawn `command` with OS spawn hygiene. Stdio, argv and env stay as set.
 ///
-/// On Unix this restores SIGCHLD around `Command::spawn` so a failed exec
-/// still returns an error instead of panicking, then reap-ignores again.
-/// On Windows this suppresses inherit on the caller's standard handles for
-/// the spawn, then restores them.
+/// This restores SIGCHLD around `Command::spawn` so a failed exec still returns
+/// an error instead of panicking, then reap-ignores again.
 pub fn spawn(command: &mut Command) -> io::Result<Child> {
-    #[cfg(unix)]
-    {
-        crate::local::unix::spawn_with_child_waiting(command)
-    }
-    #[cfg(windows)]
-    {
-        let _spawn = crate::spawn_lock::spawning();
-        let _guard = crate::local::windows::StdioInheritGuard::suppress()?;
-        command.spawn()
-    }
+    crate::local::unix::spawn_with_child_waiting(command)
 }
 
 /// Spawn a peer with stdin, stdout and stderr detached.
@@ -127,31 +111,14 @@ enum EnvChange {
 /// A daemon to start detached from the calling process.
 ///
 /// The child inherits the caller's environment with the changes made here, in
-/// order. Pass an absolute program path: on Windows the search for a bare name
-/// differs from `Command`'s, and batch files are refused.
+/// order.
 ///
-/// On Unix the child is a new session leader (`setsid`): Ctrl-C and the hangup
+/// The child is a new session leader (`setsid`): Ctrl-C and the hangup
 /// of the caller's terminal do not reach it. Every descriptor above stderr is
 /// closed across the exec, so it starts with only its standard streams.
 ///
-/// On Windows it gets its own hidden console and a new process group, and
-/// inherits only its three standard handles, so no pipe the caller holds stays
-/// open because of it. It is also taken out of the caller's job object when
-/// that job allows it.
-///
 /// A [readiness channel](DaemonCommand::readiness_channel) is the one
-/// exception on Unix: its descriptor also survives the exec. On Windows the
-/// daemon opens that channel by name and inherits nothing for it.
-///
-/// # Job objects on Windows
-///
-/// A job can forbid its processes' children from leaving it, and cargo's does:
-/// cargo puts itself and every child in a job that kills them all when cargo
-/// is interrupted, without allowing breakaway. A daemon started under such a
-/// job stays in it and dies with the caller on Ctrl-C, whatever this builder
-/// does. [`DaemonChild::in_callers_job`] reports that case so the caller can
-/// say so. The only way out is to start the daemon from outside the job, for
-/// example through a scheduled task or a service.
+/// exception: its descriptor also survives the exec.
 #[derive(Debug)]
 pub struct DaemonCommand {
     program: PathBuf,
@@ -194,9 +161,6 @@ impl DaemonCommand {
     }
 
     /// Set a variable in the child's environment.
-    ///
-    /// On Windows, where names are case-insensitive, a later change to `path`
-    /// replaces `Path`. That match folds ASCII letters only.
     pub fn env(&mut self, name: impl Into<OsString>, value: impl Into<OsString>) -> &mut Self {
         self.env.push(EnvChange::Set(name.into(), value.into()));
         self
@@ -235,14 +199,12 @@ impl DaemonCommand {
     /// daemon gets no channel, and [`ENV`] is removed from its environment in
     /// case the caller's own has it.
     ///
-    /// On Unix the channel is a pipe. On macOS the standard library creates a
+    /// The channel is a pipe. On macOS the standard library creates a
     /// pipe and then marks it close-on-exec, so a child that another thread
     /// spawns in between, other than through this crate, can inherit it and
     /// hide the daemon's exit. The crate's own spawns wait while the pipe is
     /// created, as they do for a listener; see `local::unix_socket::acquire`
-    /// for what other spawns need. On Windows it is a named pipe the
-    /// daemon opens by name, and the launcher also watches the daemon's
-    /// process, so a daemon that exits before it connects is reported at once.
+    /// for what other spawns need.
     ///
     /// ```no_run
     /// use kache_daemon::launch::DaemonCommand;
@@ -272,112 +234,39 @@ impl DaemonCommand {
     /// Returns once the OS has created the process. Whether it goes on to
     /// serve is the caller's liveness probe, as with [`spawn_and_wait`].
     pub fn spawn(&self) -> io::Result<DaemonChild> {
-        #[cfg(unix)]
-        {
-            use std::os::fd::AsRawFd;
-            let mut command = Command::new(&self.program);
-            command.args(&self.args).stdin(Stdio::null());
-            for change in &self.env {
-                match change {
-                    EnvChange::Set(name, value) => command.env(name, value),
-                    EnvChange::Remove(name) => command.env_remove(name),
-                };
-            }
-            if let Some(dir) = &self.current_dir {
-                command.current_dir(dir);
-            }
-            command.stdout(unix_stdio(&self.stdout)?);
-            command.stderr(unix_stdio(&self.stderr)?);
-            let readiness = if self.readiness {
-                let (reader, child_end) = crate::local::unix::ready_pipe()?;
-                command.env(ENV, child_end.as_raw_fd().to_string());
-                Some((Channel::start(reader)?, child_end))
-            } else {
-                command.env_remove(ENV);
-                None
+        use std::os::fd::AsRawFd;
+        let mut command = Command::new(&self.program);
+        command.args(&self.args).stdin(Stdio::null());
+        for change in &self.env {
+            match change {
+                EnvChange::Set(name, value) => command.env(name, value),
+                EnvChange::Remove(name) => command.env_remove(name),
             };
-            let keep = readiness
-                .as_ref()
-                .map(|(_, child_end)| child_end.as_raw_fd());
-            let (inner, exit) =
-                crate::local::unix::spawn_in_new_session_watched(&mut command, keep)?;
-            // Dropping this copy of the daemon's end leaves the daemon the
-            // only writer, so its exit ends the channel.
-            Ok(DaemonChild {
-                inner: crate::candidate::Reaped::new(inner),
-                exit,
-                readiness: readiness.map(|(channel, _child_end)| channel),
-            })
         }
-        #[cfg(windows)]
-        {
-            use crate::local::command_line::EnvChange as WideChange;
-            use crate::local::windows::ready;
-            use crate::local::windows_spawn::{Spawn, Target, spawn};
-            use std::os::windows::ffi::OsStrExt;
-            let wide = |text: &OsString| text.encode_wide().collect::<Vec<u16>>();
-            let mut env: Vec<WideChange> = self
-                .env
-                .iter()
-                .map(|change| match change {
-                    EnvChange::Set(name, value) => WideChange::Set(wide(name), wide(value)),
-                    EnvChange::Remove(name) => WideChange::Remove(wide(name)),
-                })
-                .collect();
-            let name: Vec<u16> = ENV.encode_utf16().collect();
-            // The daemon opens the channel by name, so it inherits no handle
-            // for it and neither can any other child of this process.
-            let readiness = if self.readiness {
-                let (pipe_name, pipe) = ready::create()?;
-                env.push(WideChange::Set(name, pipe_name.encode_utf16().collect()));
-                let (started, process) = std::sync::mpsc::channel();
-                let channel = Channel::start(ready::Reader::new(pipe, process))?;
-                Some((channel, started))
-            } else {
-                env.push(WideChange::Remove(name));
-                None
-            };
-            fn target(output: &DaemonOutput) -> Target<'_> {
-                match output {
-                    DaemonOutput::Null => Target::Null,
-                    DaemonOutput::File(file) => Target::File(file),
-                }
-            }
-            let mut inner = spawn(&Spawn {
-                program: &self.program,
-                args: &self.args,
-                env: &env,
-                current_dir: self.current_dir.as_deref(),
-                stdout: target(&self.stdout),
-                stderr: target(&self.stderr),
-            })?;
-            let handles = (|| {
-                let exit = ProcessHandle::open(
-                    crate::ProcessId::new(inner.id()).expect("spawned daemon has a nonzero PID"),
-                )?;
-                // Before the daemon connects, its exit is the only event
-                // that can end the channel. Clone its owned process handle.
-                let readiness = match readiness {
-                    Some((channel, started)) => {
-                        let _ = started.send(inner.watch()?);
-                        Some(channel)
-                    }
-                    None => None,
-                };
-                Ok((exit, readiness))
-            })();
-            match handles {
-                Ok((exit, readiness)) => Ok(DaemonChild {
-                    inner,
-                    exit,
-                    readiness,
-                }),
-                Err(error) => {
-                    let _ = inner.kill();
-                    Err(error)
-                }
-            }
+        if let Some(dir) = &self.current_dir {
+            command.current_dir(dir);
         }
+        command.stdout(unix_stdio(&self.stdout)?);
+        command.stderr(unix_stdio(&self.stderr)?);
+        let readiness = if self.readiness {
+            let (reader, child_end) = crate::local::unix::ready_pipe()?;
+            command.env(ENV, child_end.as_raw_fd().to_string());
+            Some((Channel::start(reader)?, child_end))
+        } else {
+            command.env_remove(ENV);
+            None
+        };
+        let keep = readiness
+            .as_ref()
+            .map(|(_, child_end)| child_end.as_raw_fd());
+        let (inner, exit) = crate::local::unix::spawn_in_new_session_watched(&mut command, keep)?;
+        // Dropping this copy of the daemon's end leaves the daemon the
+        // only writer, so its exit ends the channel.
+        Ok(DaemonChild {
+            inner: crate::candidate::Reaped::new(inner),
+            exit,
+            readiness: readiness.map(|(channel, _child_end)| channel),
+        })
     }
 }
 
@@ -404,7 +293,6 @@ impl From<&Command> for DaemonCommand {
     }
 }
 
-#[cfg(unix)]
 fn unix_stdio(target: &DaemonOutput) -> io::Result<Stdio> {
     Ok(match target {
         DaemonOutput::Null => Stdio::null(),
@@ -426,10 +314,7 @@ fn unix_stdio(target: &DaemonOutput) -> io::Result<Stdio> {
 /// daemon, so it follows the daemon even in a process that ignores SIGCHLD.
 #[derive(Debug)]
 pub struct DaemonChild {
-    #[cfg(unix)]
     inner: crate::candidate::Reaped,
-    #[cfg(windows)]
-    inner: crate::local::windows_spawn::WindowsChild,
     exit: ProcessHandle,
     readiness: Option<Channel>,
 }
@@ -460,26 +345,6 @@ impl DaemonChild {
     /// asked for. `None` without [`DaemonCommand::readiness_channel`].
     pub fn take_readiness(&mut self) -> Option<Channel> {
         self.readiness.take()
-    }
-
-    /// True when the daemon was left in the caller's job object because that
-    /// job forbids breakaway, so it will die with the caller's job (see the
-    /// job objects section of [`DaemonCommand`]). Always false on Unix, which
-    /// has no job objects.
-    ///
-    /// False does not prove the daemon is in no job. With nested jobs, a job
-    /// that allows breakaway lets the daemon leave it even when an enclosing
-    /// job does not; the daemon then stays in that outer job without the
-    /// breakaway being refused.
-    pub fn in_callers_job(&self) -> bool {
-        #[cfg(unix)]
-        {
-            false
-        }
-        #[cfg(windows)]
-        {
-            self.inner.in_callers_job()
-        }
     }
 
     /// The exit status if the daemon has exited, without blocking.
@@ -550,8 +415,8 @@ impl DaemonChild {
         }
     }
 
-    /// Stop the daemon forcibly: SIGKILL on Unix, `TerminateProcess` on
-    /// Windows. A daemon that already exited is not an error.
+    /// Stop the daemon forcibly with SIGKILL. A daemon that already exited is
+    /// not an error.
     pub fn kill(&mut self) -> io::Result<()> {
         self.inner.kill()
     }
@@ -622,7 +487,6 @@ mod tests {
         assert!(outcome.spawn_error.is_some());
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_stale_socket_file_is_not_live() {
         let dir = tempfile::tempdir().unwrap();
@@ -650,7 +514,6 @@ mod tests {
         ));
     }
 
-    #[cfg(unix)]
     #[test]
     fn spawn_and_wait_still_sees_a_peer_another_client_started() {
         let dir = tempfile::tempdir().unwrap();
@@ -665,7 +528,6 @@ mod tests {
         drop(listener);
     }
 
-    #[cfg(unix)]
     #[test]
     fn spawn_and_wait_waits_for_a_peer_that_binds_later() {
         let dir = tempfile::tempdir().unwrap();
@@ -691,7 +553,6 @@ mod tests {
         assert!(outcome.live);
     }
 
-    #[cfg(unix)]
     fn sleeper() -> DaemonChild {
         let mut command = DaemonCommand::new("/bin/sleep");
         command.arg("30");
@@ -700,7 +561,6 @@ mod tests {
 
     /// Run by [`a_daemon_survives_sigint_to_its_callers_process_group`] as the
     /// caller whose group receives SIGINT. Does nothing in a normal test run.
-    #[cfg(unix)]
     #[test]
     #[ignore = "helper process for the SIGINT test"]
     fn detach_sigint_helper() {
@@ -717,7 +577,6 @@ mod tests {
         std::thread::sleep(Duration::from_secs(30));
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_daemon_survives_sigint_to_its_callers_process_group() {
         use std::os::unix::process::CommandExt;
@@ -769,7 +628,6 @@ mod tests {
     }
 
     /// True if every write end is gone within `timeout`: a read then ends.
-    #[cfg(unix)]
     fn reaches_eof_within(read: File, timeout: Duration) -> bool {
         use std::io::Read;
         let (done, finished) = std::sync::mpsc::channel();
@@ -782,7 +640,6 @@ mod tests {
         finished.recv_timeout(timeout).is_ok()
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_daemon_does_not_keep_the_callers_pipe_open() {
         let (read, write) = crate::local::unix::inheritable_pipe();
@@ -796,7 +653,6 @@ mod tests {
 
     /// The control for the test above: a plain spawn does keep the pipe open,
     /// so a pass there is the descriptor sweep working.
-    #[cfg(unix)]
     #[test]
     fn a_plain_spawn_would_keep_the_callers_pipe_open() {
         let (read, write) = crate::local::unix::inheritable_pipe();
@@ -814,7 +670,6 @@ mod tests {
         assert!(!eof, "a plain spawn is expected to inherit the write end");
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_daemon_gets_its_output_file_env_and_directory() {
         let dir = tempfile::tempdir().unwrap();
@@ -877,13 +732,11 @@ mod tests {
     }
 
     /// A FIFO that holds a daemon from [`held_daemon`] until released.
-    #[cfg(unix)]
     struct Held {
         fifo: PathBuf,
         _dir: tempfile::TempDir,
     }
 
-    #[cfg(unix)]
     impl Held {
         /// Let the daemon exit. Blocks until it has opened the FIFO.
         fn release(&self) {
@@ -891,7 +744,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     impl Drop for Held {
         /// Release a daemon a failed test left waiting, without blocking.
         fn drop(&mut self) {
@@ -910,7 +762,6 @@ mod tests {
     /// A daemon that runs until [`Held::release`], then exits with code 3.
     /// Opening a FIFO to read blocks until a writer opens it, so nothing but
     /// the release lets it finish.
-    #[cfg(unix)]
     fn held_daemon() -> (DaemonChild, Held) {
         let dir = tempfile::tempdir().unwrap();
         let fifo = dir.path().join("release");
@@ -928,7 +779,6 @@ mod tests {
         (command.spawn().unwrap(), Held { fifo, _dir: dir })
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_daemon_that_exits_before_it_is_live_ends_the_wait() {
         let (mut child, held) = held_daemon();
@@ -942,7 +792,6 @@ mod tests {
         assert_eq!(child.wait().unwrap().code(), Some(3));
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_live_daemon_is_reported_as_soon_as_a_probe_succeeds() {
         let (mut child, held) = held_daemon();
@@ -967,7 +816,6 @@ mod tests {
         assert_eq!(status.code(), Some(3));
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_daemon_that_never_becomes_live_times_out_without_busy_probing() {
         let (mut child, held) = held_daemon();
@@ -987,7 +835,6 @@ mod tests {
         child.wait().unwrap();
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_daemon_that_exits_while_another_serves_is_live() {
         // A daemon that lost the bind election exits, and the probe made
@@ -1008,7 +855,6 @@ mod tests {
     }
 
     /// True once no process, not even a zombie, has `pid`.
-    #[cfg(unix)]
     #[allow(unsafe_code)]
     fn reaped(pid: crate::ProcessId) -> bool {
         let pid = libc::pid_t::try_from(pid.get()).unwrap();
@@ -1019,13 +865,11 @@ mod tests {
     }
 
     /// Whether `pid` is reaped within ten seconds.
-    #[cfg(unix)]
     fn reaped_soon(pid: crate::ProcessId) -> bool {
         let deadline = Instant::now() + Duration::from_secs(10);
         crate::backoff::poll(|| Ok(reaped(pid)), Some(deadline)).unwrap()
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_dropped_daemon_keeps_running_and_is_reaped_once_it_exits() {
         let (child, held) = held_daemon();
@@ -1060,7 +904,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_selected_daemon_candidate_keeps_running_and_is_reaped_once_it_exits() {
         let (child, held) = held_daemon();
@@ -1080,7 +923,6 @@ mod tests {
         assert!(reaped_soon(pid), "the exited daemon was left a zombie");
     }
 
-    #[cfg(unix)]
     #[test]
     fn spawn_detached_execs() {
         let bin = ["/usr/bin/true", "/bin/true"]
@@ -1161,18 +1003,9 @@ mod tests {
 
     /// A daemon that runs for 30 seconds unless it is killed, and says nothing.
     fn silent_daemon() -> DaemonCommand {
-        #[cfg(unix)]
         {
             let mut command = DaemonCommand::new("/bin/sleep");
             command.arg("30");
-            command
-        }
-        #[cfg(windows)]
-        {
-            let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-            let mut command =
-                DaemonCommand::new(PathBuf::from(root).join("System32").join("PING.EXE"));
-            command.args(["-n", "30", "127.0.0.1"]);
             command
         }
     }
@@ -1250,7 +1083,6 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&out).unwrap(), "no channel");
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_daemon_with_a_readiness_channel_still_does_not_keep_the_callers_pipe_open() {
         let (read, write) = crate::local::unix::inheritable_pipe();

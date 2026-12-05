@@ -1,7 +1,7 @@
 # Process handoff tests
 
-Run `cargo test --test process_handoff`. These tests run on Linux, macOS and
-Windows in CI. Each daemon and relay is a child process; the controller retains
+Run `cargo test --test process_handoff`. These tests run on Linux and macOS
+in CI. Each daemon and relay is a child process; the controller retains
 the same client connection across replacement.
 
 The scenarios cover daemon and relay lifecycle contracts:
@@ -18,8 +18,8 @@ The scenarios cover daemon and relay lifecycle contracts:
 `Lifecycle`, `ProcessLock`, `ensure_current`, `publish_record`, `WriterSlot` and the response pump
 come from the library. The fixture supplies a small request protocol, health and
 discovery adapters, and a supervisor callback that starts the child process.
-It uses loopback TCP so the process contracts can run on every platform. It does
-not test Unix-socket permissions, named-pipe ACLs, launchd/systemd, MCP bootstrap,
+It uses loopback TCP so the process contracts need no socket path. It does
+not test Unix-socket permissions, launchd/systemd, MCP bootstrap,
 or runtime-manifest rollback; those remain consumer integration tests.
 
 The shared transport regressions cover pause boundaries, writer replacement,

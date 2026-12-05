@@ -2149,8 +2149,6 @@ fn existing_socket_target_is_usable(path: &Path) -> bool {
             use std::os::unix::fs::FileTypeExt;
             metadata.file_type().is_socket()
         }
-        #[cfg(not(unix))]
-        Ok(_) => false,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
         Err(_) => false,
     }

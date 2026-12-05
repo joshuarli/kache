@@ -2230,7 +2230,6 @@ pub(crate) mod shim {
     /// [`farm::SHIM_NAMES`], found in the directories of `path`: the
     /// versioned drivers, or with `from_path` every compiler name. Only
     /// `from_path` may run a program, to probe a name it does not know.
-    #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) fn names_on_path(path: &std::ffi::OsStr, from_path: bool) -> Vec<String> {
         let dirs: Vec<PathBuf> = std::env::split_paths(path).collect();
         let self_exe = crate::platform::frontend_executable().ok();

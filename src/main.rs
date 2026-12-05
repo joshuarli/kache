@@ -709,8 +709,6 @@ fn run_cli(cli: Cli, readiness: Option<kache_daemon::readiness::channel::Notifie
             force,
             ..
         }) => install_shims(dir, force, from_path, canonical_only),
-        #[cfg(not(unix))]
-        Some(Commands::Init { shims: Some(_), .. }) => Err(anyhow::anyhow!(UNIX_ONLY_SHIMS)),
         Some(Commands::Init {
             yes,
             no_service,
@@ -875,8 +873,6 @@ fn run_cli(cli: Cli, readiness: Option<kache_daemon::readiness::channel::Notifie
             from_path,
             canonical_only,
         }) => install_shims(dir, force, from_path, canonical_only),
-        #[cfg(not(unix))]
-        Some(Commands::InstallShims { .. }) => Err(anyhow::anyhow!(UNIX_ONLY_SHIMS)),
         Some(Commands::Cargo { .. } | Commands::CargoGc { .. }) => unreachable!(),
         Some(Commands::Config { .. }) => unreachable!(),
         None => {
@@ -1155,8 +1151,6 @@ fn run_wrapper_mode(args: &[String]) -> Result<()> {
     } else {
         None
     };
-    #[cfg(not(unix))]
-    let config = None;
     let exit = run_compiler_invocation_with_config(args, context, config)?;
     platform::exit_process(exit);
 }
@@ -1380,12 +1374,6 @@ fn install_shims(
     };
     cli::install_shims_named(&dir, force, &extra)
 }
-
-/// Shims are Unix-only (symlinks); the Windows `.exe` shim story differs
-/// (#310).
-#[cfg(not(unix))]
-const UNIX_ONLY_SHIMS: &str = "shim installation is Unix-only for now: it relies on symlinks, and \
-     the Windows `.exe` shim story differs. Use `CC`/`CXX` there.";
 
 /// Entries in each top list of the full report by default.
 const DEFAULT_REPORT_TOP: usize = 10;

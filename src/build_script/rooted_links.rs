@@ -182,11 +182,6 @@ pub(super) fn restore(environment: &Environment, link: &RootedSymlink) -> Result
         std::os::unix::fs::symlink(target, path)?;
         Ok(())
     }
-    #[cfg(not(unix))]
-    anyhow::bail!(
-        "build-script symlinks are only restored on Unix: {}",
-        path.display()
-    )
 }
 
 #[cfg(all(test, unix))]

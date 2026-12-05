@@ -2405,8 +2405,6 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
                     Ok((meta.dev(), meta.ino()))
                 }).collect::<std::io::Result<Vec<_>>>()?
         };
-        #[cfg(not(unix))]
-        anyhow::bail!("store reuse is unavailable on this platform");
         #[cfg(unix)]
         {
             let schema = self.db.prepare_cached(

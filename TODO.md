@@ -165,15 +165,6 @@ Next: 97
 - **Fix with:** none
 - **Effort:** S
 
-### KACH-60 · P3 · kache-fs builds a Windows branch no repository build can reach (was DSLP-106)
-
-- **Area:** Needs owner · kache-fs
-- **Where:** crates/kache-fs/src/home.rs (#[cfg(windows)] mod imp, 130 lines, five unsafe blocks)
-- **Problem:** home.rs carries a 130-line #[cfg(windows)] module with five unsafe blocks, but the crate takes std::os::unix unconditionally, CI has no Windows job, and no other cfg(windows) exists in the crate, so no build the repository runs can reach it.
-- **Recommendation:** Owner decision on platform support: delete the Windows branch, or restore Windows support across the crate and add a Windows job.
-- **Fix with:** dead-code-archaeology
-- **Effort:** S
-
 ### KACH-61 · P3 · Nine scripts/ entry points have no caller in the repository (was DSLP-108)
 
 - **Area:** Needs owner · scripts

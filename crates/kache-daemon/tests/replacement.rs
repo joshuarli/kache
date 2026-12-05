@@ -420,7 +420,7 @@ async fn async_warming_occurs_once_after_commit_and_never_for_unchanged_selectio
     }
 }
 
-#[cfg(all(feature = "async", feature = "local", unix))]
+#[cfg(all(feature = "async", feature = "local"))]
 #[tokio::test(flavor = "current_thread")]
 async fn warming_opens_its_paths_without_blocking_the_async_worker() {
     use std::os::unix::fs::OpenOptionsExt;

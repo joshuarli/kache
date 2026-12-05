@@ -35,31 +35,20 @@ work. The crate has no MCP, cache database or telemetry exporter dependency.
 The default `async` feature adds Tokio-based lifecycle and generation support.
 Blocking clients use `default-features = false`; `wire` and `local` do not create
 a runtime. `wire-async` adds the async protocol and control handler.
-`local-async` adds the shared accept loop and the Tokio Windows listener
-with an explicit local-owner ACL.
+`local-async` adds the shared accept loop.
 With `local` and `async` together, `local::ProcessHandle` can also wait for an
-exit on a Tokio runtime; on Unix that runtime needs I/O enabled.
+exit on a Tokio runtime; that runtime needs I/O enabled.
 `launch` is the client-side start recipe on top of `local`. A daemon that only
 binds does not enable it.
 
 A daemon a client starts should outlive that client and not tie it up.
-`launch::DaemonCommand` starts one in a new session on Unix, so Ctrl-C in the
-caller's terminal and the terminal's hangup do not reach it. On Windows it gets
-its own hidden console and inherits only its three standard handles, so a pipe
-the caller holds, such as a build tool's output pipe, is not kept open by the
-daemon. On Unix every descriptor above stderr is closed across the exec for
-the same reason.
-
-On Windows the daemon also leaves the caller's job object when the job allows
-it. A job that forbids breakaway keeps it, and cargo's job does: a daemon
-started under cargo on Windows still dies with cargo on Ctrl-C.
-`DaemonChild::in_callers_job` reports that case. With nested jobs the daemon
-leaves the ones that allow breakaway and stays in any enclosing job that does
-not, without that being reported. Starting the daemon from outside the job,
-through a scheduled task or a service, is the only way around it.
+`launch::DaemonCommand` starts one in a new session, so Ctrl-C in the
+caller's terminal and the terminal's hangup do not reach it. Every descriptor
+above stderr is closed across the exec, so a pipe the caller holds, such as a
+build tool's output pipe, is not kept open by the daemon.
 
 `local::ProcessHandle` waits for a process to exit without polling: a pidfd on
-Linux, a kqueue on macOS and the BSDs, a process handle on Windows. It follows
+Linux and a kqueue on macOS. It follows
 the process it was opened on, not its PID, and offers blocking and async waits
 with deadlines. `launch::DaemonChild::wait_until_live` uses it to end a startup
 wait as soon as the daemon dies. On Linux before 5.3 the handle falls back to
@@ -75,7 +64,7 @@ daemon that never runs as one can treat a record naming PID 1 as corrupt.
 worth repeating: a missing or refusing endpoint, a peer that left (reset, end
 of stream or broken pipe) or a passed deadline. `ConnectError::is_transient`
 uses the same list. With `async`, `local::shutdown_signal` completes on SIGTERM
-or SIGINT, and on Windows on Ctrl+C, console close, logoff or shutdown.
+or SIGINT.
 
 ## Knowing when a started daemon is ready
 
@@ -114,11 +103,8 @@ fails the wait. `selection::Evidence` users wrap their evidence in
 of a poll interval and keeps the selection rules: only a fresh probe reports a
 candidate current.
 
-On Unix the channel is a pipe whose write end is the only descriptor above
-stderr that survives the exec. On Windows it is a named pipe with a random
-name that only the current user can open; the daemon opens it by name, so no
-handle is inherited, and the launcher also watches the daemon's process to
-notice an exit before it connects. The protocol is one ASCII line per
+The channel is a pipe whose write end is the only descriptor above
+stderr that survives the exec. The protocol is one ASCII line per
 message: `ready`, `progress` or `progress <detail>`.
 
 ## Request draining
@@ -180,8 +166,7 @@ the version policy and reports unfinished work.
 ## Development
 
 Rust 1.89 or newer. Run `cargo fmt --check`, `cargo clippy --all-targets -- -D
-warnings`, and `cargo test`. CI checks Linux, macOS, native Windows, a
-`cargo xwin` MSVC link from Linux, and the minimum Rust version. Tests cover
+warnings`, and `cargo test`. CI checks Linux, macOS, and the minimum Rust version. Tests cover
 concurrent upgraders, stale replies, cancellation, multiple drain observers,
 and file ownership across real child processes.
 
@@ -227,12 +212,6 @@ The optional `local` adapters provide OS peer checks and absolute setup deadline
 for both reads and writes. Call authentication before sending protocol bytes. Clear setup deadlines before ordinary application traffic. Long jobs
 and slow readers are application policy; observations never impose a job timeout
 or cancel work.
-
-With `local`, `local::security` provides evidence for applications that delegate
-work. On Windows, `compare_with_current_process` compares primary tokens through
-a retained process handle. It reports matching contexts, a known process-identity
-difference, or an incompatible context. Applications own the trust decision and
-fallback. `SameUser` authentication keeps its existing meaning.
 
 `warm_executable` faults a client shim into the OS page cache without running
 it. Call it when the daemon starts and after a replacement commit (drivers can

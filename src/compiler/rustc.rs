@@ -466,7 +466,6 @@ const COMPILER_BUNDLED_WASM_TARGETS: &[&str] = &[
     "wasm32-wasip1-threads",
     "wasm32-wasip2",
     "wasm32v1-none",
-    "wasm64-unknown-unknown",
 ];
 
 fn is_compiler_bundled_wasm_target(target: &str) -> bool {
@@ -747,7 +746,7 @@ mod tests {
             None,
             "the caller's own install name stays"
         );
-        let linux = proc_macro_args(&["--target", "x86_64-unknown-linux-gnu"]);
+        let linux = proc_macro_args(&["--target", "x86_64-unknown-linux-musl"]);
         assert_eq!(
             macos_install_name_flag_inner(&linux, &linux.all_args, LinkLane::Cache),
             None
@@ -1350,7 +1349,7 @@ mod tests {
                 "--emit",
                 "link",
                 "--target",
-                "x86_64-unknown-linux-gnu",
+                "x86_64-unknown-linux-musl",
                 "src/main.rs",
             ]))
             .unwrap();

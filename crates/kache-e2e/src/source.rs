@@ -352,9 +352,6 @@ fn make_writable(path: &Path) -> std::io::Result<()> {
         use std::os::unix::fs::PermissionsExt as _;
         permissions.set_mode(permissions.mode() | 0o200);
     }
-    #[cfg(not(unix))]
-    #[allow(clippy::permissions_set_readonly_false)]
-    permissions.set_readonly(false);
     std::fs::set_permissions(path, permissions)?;
     if meta.is_dir() {
         for entry in std::fs::read_dir(path)? {

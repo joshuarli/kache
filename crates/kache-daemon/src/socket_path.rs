@@ -17,9 +17,6 @@
 //! let control = dir.path(CONTROL)?;
 //! # Ok::<(), std::io::Error>(())
 //! ```
-//!
-//! Windows names a pipe after the path, which has no such limit, so every check
-//! passes there.
 use std::{
     io,
     path::{Path, PathBuf},
@@ -29,11 +26,7 @@ use std::{
 /// less the NUL that terminates it. `None` where local endpoints are not Unix
 /// sockets.
 pub const MAX_SOCKET_PATH_BYTES: Option<usize> = if cfg!(unix) {
-    Some(if cfg!(any(target_os = "linux", target_os = "android")) {
-        107
-    } else {
-        103
-    })
+    Some(if cfg!(target_os = "linux") { 107 } else { 103 })
 } else {
     None
 };
@@ -46,9 +39,7 @@ pub const MAX_NAME_BYTES: usize = 48;
 ///
 /// [`SocketName::new`] is a `const fn` that panics on an empty name, `.` or
 /// `..`, a path separator, `:` or NUL, or a name longer than
-/// [`MAX_NAME_BYTES`]. Windows reads a leading `c:` as a drive, so joining such
-/// a name to a directory would replace the directory, and a later `:` names an
-/// alternate data stream.
+/// [`MAX_NAME_BYTES`]. Such a name could not be joined to a directory safely.
 ///
 /// Declared as a `const`, a bad name fails the build:
 ///
@@ -169,15 +160,9 @@ impl SocketDir {
     }
 }
 
-#[cfg(unix)]
 fn path_bytes(path: &Path) -> usize {
     use std::os::unix::ffi::OsStrExt;
     path.as_os_str().as_bytes().len()
-}
-
-#[cfg(not(unix))]
-fn path_bytes(path: &Path) -> usize {
-    path.as_os_str().len()
 }
 
 #[cfg(test)]
@@ -186,7 +171,6 @@ mod tests {
 
     const DAEMON: SocketName = SocketName::new("daemon.sock");
     // Only the Unix tests reach the limit it overflows.
-    #[cfg(unix)]
     const CONTROL: SocketName = SocketName::new("daemon.control.v2.sock");
 
     #[test]
@@ -205,7 +189,6 @@ mod tests {
         assert_eq!(SocketName::new(limit).as_str().len(), MAX_NAME_BYTES);
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_directory_is_checked_against_its_longest_socket() {
         // The kache runner that failed: daemon.sock fit, the control socket did not.
@@ -220,7 +203,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_directory_at_the_budget_fits_and_one_byte_more_does_not() {
         let limit = MAX_SOCKET_PATH_BYTES.unwrap();
@@ -232,7 +214,6 @@ mod tests {
         assert!(SocketDir::new(format!("{dir}d"), &[DAEMON, CONTROL]).is_err());
     }
 
-    #[cfg(unix)]
     #[test]
     fn an_undeclared_name_is_still_checked() {
         let budget = max_dir_bytes(&[DAEMON]).unwrap();
@@ -323,7 +304,6 @@ mod properties {
         }
     }
 
-    #[cfg(unix)]
     proptest! {
         #![proptest_config(config())]
 

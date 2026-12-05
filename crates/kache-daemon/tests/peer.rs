@@ -83,13 +83,8 @@ fn peer_fixture_process() {
     let _ = stream.read(&mut [0u8; 1]);
 }
 
-/// Where a client's check of its server's user comes from. A named pipe gives
-/// a client no call that reads the server's context.
-const CLIENT_USER_EVIDENCE: UserEvidence = if cfg!(windows) {
-    UserEvidence::PidLookup
-} else {
-    UserEvidence::Connection
-};
+/// Where a client's check of its server's user comes from.
+const CLIENT_USER_EVIDENCE: UserEvidence = UserEvidence::Connection;
 
 /// The parent's checks on the connection it accepted from `child`, which
 /// wrote before they ran.
@@ -140,7 +135,6 @@ fn accept_within_budget<S: Send + 'static>(
         .unwrap()
 }
 
-#[cfg(unix)]
 mod platform {
     use super::*;
     use std::os::unix::net::{UnixListener, UnixStream};
@@ -164,45 +158,6 @@ mod platform {
 
         let mut stream = accept_within_budget(move || listener.accept().map(|(s, _)| s));
         stream.set_read_timeout(Some(BUDGET)).unwrap();
-        let mut announced = [0u8; 4];
-        stream.read_exact(&mut announced).unwrap();
-        check_accepted(stream.credentials().unwrap(), child.pid(), announced);
-
-        drop(stream);
-        child.assert_succeeds();
-    }
-}
-
-#[cfg(windows)]
-mod platform {
-    use super::*;
-    use interprocess::local_socket::traits::{Listener as _, Stream as _};
-    use interprocess::local_socket::{GenericNamespaced, Stream, ToNsName};
-    use kache_daemon::local::{Bound, socket::acquire};
-    use std::path::Path;
-
-    pub(super) fn connect(endpoint: &str) -> Stream {
-        Stream::connect(endpoint.to_ns_name::<GenericNamespaced>().unwrap()).unwrap()
-    }
-
-    pub(super) fn client_evidence(stream: &Stream) -> Credentials {
-        stream.credentials().unwrap()
-    }
-
-    #[test]
-    fn both_ends_of_a_named_pipe_see_the_other_process() {
-        let unique = tempfile::tempdir().unwrap();
-        let name = format!(
-            "daemon-peer-{}-{}",
-            std::process::id(),
-            unique.path().file_name().unwrap().to_string_lossy()
-        );
-        let Bound::Won(listener) = acquire(Path::new(&name)).unwrap() else {
-            panic!("first owner")
-        };
-        let mut child = Reaped::spawn(&name);
-
-        let mut stream = accept_within_budget(move || listener.accept());
         let mut announced = [0u8; 4];
         stream.read_exact(&mut announced).unwrap();
         check_accepted(stream.credentials().unwrap(), child.pid(), announced);

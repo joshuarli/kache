@@ -1709,21 +1709,21 @@ fn probe_compiler_prefers_target_specific_cc_var() {
     // actually read — not whichever the environment lists first.
     let vars = env(&[
         ("HOST_CC", "kache gcc"),
-        ("CC_aarch64_pc_windows_msvc", "kache clang-cl.exe"),
+        ("CC_aarch64_apple_darwin", "kache clang"),
     ]);
     assert_eq!(
-        resolve_probe_compiler("kache", Some("aarch64-pc-windows-msvc"), vars),
-        Some("clang-cl.exe".to_string())
+        resolve_probe_compiler("kache", Some("aarch64-apple-darwin"), vars),
+        Some("clang".to_string())
     );
 }
 
 #[test]
 fn probe_compiler_matches_dashed_target_cc_var() {
     // The cc crate also reads the un-underscored `CC_<triple>` form.
-    let vars = env(&[("CC_aarch64-pc-windows-msvc", "kache clang-cl.exe")]);
+    let vars = env(&[("CC_aarch64-apple-darwin", "kache clang")]);
     assert_eq!(
-        resolve_probe_compiler("kache", Some("aarch64-pc-windows-msvc"), vars),
-        Some("clang-cl.exe".to_string())
+        resolve_probe_compiler("kache", Some("aarch64-apple-darwin"), vars),
+        Some("clang".to_string())
     );
 }
 
@@ -1731,10 +1731,10 @@ fn probe_compiler_matches_dashed_target_cc_var() {
 fn probe_compiler_target_specific_beats_bare_cc() {
     let vars = env(&[
         ("CC", "kache gcc"),
-        ("CC_x86_64_unknown_linux_gnu", "kache clang"),
+        ("CC_x86_64_unknown_linux_musl", "kache clang"),
     ]);
     assert_eq!(
-        resolve_probe_compiler("kache", Some("x86_64-unknown-linux-gnu"), vars),
+        resolve_probe_compiler("kache", Some("x86_64-unknown-linux-musl"), vars),
         Some("clang".to_string())
     );
 }
@@ -4370,7 +4370,7 @@ fn ring_cross_compile_invocation_is_cacheable_issue_823() {
 }
 
 /// The flags the `cc` crate injects on its own for
-/// `armv7-unknown-linux-gnueabihf` (cc-rs `lib.rs`: `-march=armv7-a
+/// a hard-float 32-bit Arm Linux target (cc-rs `lib.rs`: `-march=armv7-a
 /// -mfpu=vfpv3-d16 -mfloat-abi=hard`), plus `-mthumb` for the thumbv7
 /// variants. No hand-written build file mentions these — refusing any
 /// one of them silently uncaches every arm cross build.
@@ -4676,7 +4676,7 @@ fn classifier_accepts_target_arch_objc_flags() {
         // Sticky --target= for several real triples Firefox uses
         "--target=arm64-apple-macosx",
         "--target=wasm32-wasi",
-        "--target=aarch64-linux-gnu",
+        "--target=aarch64-linux-musl",
         // Separate-arg form
         "-target",
         // -march= family — native + specific microarchs
@@ -10662,15 +10662,15 @@ fn dependency_out_dir_maps_drop_the_metadata_hash() {
     );
     // A target triple between the target directory and the profile.
     let cross = maps_for(
-        "/work/check/target/aarch64-unknown-linux-gnu",
+        "/work/check/target/aarch64-unknown-linux-musl",
         &[
-            "/work/check/target/aarch64-unknown-linux-gnu/debug/build/libz-sys-0123456789abcdef/out/include",
+            "/work/check/target/aarch64-unknown-linux-musl/debug/build/libz-sys-0123456789abcdef/out/include",
         ],
     );
     assert_eq!(
         mapped(
             &cross,
-            "-I/work/check/target/aarch64-unknown-linux-gnu/debug/build/libz-sys-0123456789abcdef/out/include"
+            "-I/work/check/target/aarch64-unknown-linux-musl/debug/build/libz-sys-0123456789abcdef/out/include"
         ),
         shared
     );

@@ -553,73 +553,7 @@ mod imp {
     }
 }
 
-#[cfg(windows)]
-mod imp {
-    use std::ffi::c_void;
 
-    #[repr(C)]
-    struct SystemTime {
-        year: u16,
-        month: u16,
-        weekday: u16,
-        day: u16,
-        hour: u16,
-        minute: u16,
-        second: u16,
-        milliseconds: u16,
-    }
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn SystemTimeToTzSpecificLocalTime(
-            zone: *const c_void,
-            utc: *const SystemTime,
-            local: *mut SystemTime,
-        ) -> i32;
-    }
-
-    pub fn local_offset_seconds(moment: super::UtcTime) -> i32 {
-        let parts = moment.parts();
-        let utc = SystemTime {
-            year: parts.year as u16,
-            month: parts.month as u16,
-            weekday: 0,
-            day: parts.day as u16,
-            hour: parts.hour as u16,
-            minute: parts.minute as u16,
-            second: parts.second as u16,
-            milliseconds: 0,
-        };
-        // Safety: both pointers name live stack slots; a null zone
-        // selects the machine's current zone with its DST rules for
-        // the given instant. Zero return keeps UTC.
-        unsafe {
-            let mut local: SystemTime = std::mem::zeroed();
-            if SystemTimeToTzSpecificLocalTime(
-                std::ptr::null(),
-                &utc,
-                &mut local,
-            ) == 0
-            {
-                return 0;
-            }
-            let days = super::days_from_civil(local.year as i64, local.month as i64, local.day as i64);
-            let local_secs = days * 86_400
-                + local.hour as i64 * 3600
-                + local.minute as i64 * 60
-                + local.second as i64;
-            (local_secs - moment.timestamp())
-                .clamp(i32::MIN as i64, i32::MAX as i64) as i32
-        }
-    }
-}
-
-#[cfg(not(any(unix, windows)))]
-mod imp {
-    pub fn local_offset_seconds(_moment: super::UtcTime) -> i32 {
-        0
-    }
-}
 
 #[cfg(test)]
 mod tests {
