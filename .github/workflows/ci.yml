@@ -148,16 +148,7 @@ jobs:
           cache-from: type=gha,scope=kache-${{ matrix.target }}
           cache-to: type=gha,mode=max,scope=kache-${{ matrix.target }}
       - name: test in image
-        run: |
-          docker run --rm --init \
-            --platform "${{ matrix.platform }}" \
-            -e CI \
-            -v "$GITHUB_WORKSPACE:/kache" \
-            -w /kache \
-            kache-builder:${{ matrix.target }} \
-            sh -ec '
-              make test TARGET=${{ matrix.target }}
-            '
+        run: make test-ci TARGET="${{ matrix.target }}" PLATFORM="${{ matrix.platform }}"
       - name: e2e in image
         run: |
           docker run --rm --init \

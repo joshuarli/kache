@@ -105,7 +105,7 @@ jobs:
         run: make release TARGET="${{ matrix.target }}"
       - name: Run macOS tests
         if: matrix.docker_platform == ''
-        run: make test-ci TARGET="${{ matrix.target }}"
+        run: make test-release TARGET="${{ matrix.target }}"
       - name: Save macOS release
         if: matrix.docker_platform == ''
         run: |
@@ -123,7 +123,7 @@ jobs:
             sh -ec '
               make release TARGET=${{ matrix.target }}
               make verify-release TARGET=${{ matrix.target }}
-              make test-ci TARGET=${{ matrix.target }}
+              make test-release TARGET=${{ matrix.target }}
               cp target/${{ matrix.target }}/dist/kache kache-${{ matrix.target }}-static
               cp target/${{ matrix.target }}/dist/kache-engine kache-engine-${{ matrix.target }}-static
             '
