@@ -52,7 +52,7 @@ and build settings. Unsupported compiler invocations run normally.
 ## Why use Kache?
 
 - Reuse eligible Rust libraries, executables, and build scripts across worktrees.
-  It also caches GCC, Clang, and clang-cl.
+  It also caches GCC and Clang.
 - Keep identical output bytes once in a cache with a disk budget. On filesystems
   with copy-on-write cloning, restored outputs share disk blocks with the cache.
 - Run builds together. Compiles with the same cache key share one in-flight

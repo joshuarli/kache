@@ -40,12 +40,12 @@ campaign may extend the harness where the original phases are insufficient.
 | Bypass rules (`[cache].bypass_env` / `_argv` / `_crates`, #222) | `e2e-bypass-rules` |
 | C / C++ object + depfile caching, header invalidation | `e2e-c-hello`, `e2e-cpp-hello`, `e2e-c-depinfo` |
 | C compiler-name shims on PATH (no `CC=`) | `e2e-c-shims` |
-| Flag modeling (gcc / clang / clang-cl) | `e2e-cc-bench-flags`, `e2e-cc-bench-flags-gnu`, `e2e-cc-cl-debug`, `e2e-cc-cl-xclang-deps` |
+| Flag modeling (gcc / clang) | `e2e-cc-bench-flags`, `e2e-cc-bench-flags-gnu` |
 | Realistic flag-soup canaries | `e2e-cc-flag-soup`, `e2e-rust-flag-soup`, `e2e-cmake-ninja-flagset` |
 | `__FILE__` / out-of-tree base-dir handling (#410) | `e2e-cc-file-macro-oot`, `e2e-cmake-file-macro-oot` |
 | Checkout paths in string literals stay checkout-bound (#1004) | `e2e-cc-literal-path` |
 | Files read by the assembler (`.incbin`, `.include`, macro-built) are never cached (#1015) | `e2e-cc-asm-incbin` |
-| Byte-identical sources at different paths keep their own entries | `e2e-cc-same-content-sources`, `e2e-cc-same-content-sources-parallel`, `e2e-cc-cl-same-content-sources` |
+| Byte-identical sources at different paths keep their own entries | `e2e-cc-same-content-sources`, `e2e-cc-same-content-sources-parallel` |
 | A compile-first miss records its memo when the entry already exists (#1390) | `e2e-cc-memo-after-entry`, `e2e-cc-same-content-sources-parallel` |
 | CMake launcher + Ninja generator | `e2e-cmake-out-of-tree`, `e2e-cmake-file-macro-oot`, `e2e-cmake-ninja-flagset` |
 | Unsupported-flag passthrough | `e2e-c-passthrough` |

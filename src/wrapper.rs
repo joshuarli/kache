@@ -880,8 +880,7 @@ fn cc_output_path_requires_passthrough(path: &Path) -> bool {
 /// same `CC`/`CXX` environment variable the cc crate read — it still
 /// holds `kache <compiler>` — via
 /// [`resolve_probe_compiler`](crate::compiler::cc::resolve_probe_compiler).
-/// That gives the genuine family on every platform, including the
-/// Windows `clang-cl` case where no `cc` exists on PATH. Only when no
+/// That gives the genuine family on every platform. Only when no
 /// kache-wrapped compiler variable is present do we fall back to the
 /// system `cc` (the original unix behaviour).
 ///

@@ -23,7 +23,7 @@
 # profiles: transparent = KACHE_CC_PATH_NORMALIZE=0 + KACHE_CC_SOURCE_DATE_EPOCH=passthrough;
 #           reproducible = documented kache default maps/epoch (raw and ccache
 #           given identical effective flags); both = run in both profiles.
-# compilers: all | gcc | clang | apple-clang | clang-cl
+# compilers: all | gcc | clang | apple-clang
 
 schema_version = 1
 created = "2026-11-17"
@@ -1833,16 +1833,6 @@ profiles = ["both"]
 compilers = ["clang"]
 ccache.suite = "base.bash"
 status = "oracle"
-
-[[case]]
-id = "cc-out-of-scope-native-windows"
-package = "CCP-03"
-summary = "native Windows/MSVC (cl) is out of scope; clang-cl compiler-only behavior is in scope where available"
-profiles = ["transparent"]
-compilers = ["clang-cl"]
-ccache.suite = "unittest/test_compiler_msvc.cpp"
-status = "conditional"
-prerequisites = "clang-cl with Windows SDK; a missing SDK must not disable GCC/Clang coverage"
 
 [[case]]
 id = "cc-out-of-scope-ccache-defects"

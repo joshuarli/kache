@@ -63,4 +63,3 @@ docs/**/*.md
 
 # e2e fixture build outputs; each fixture's clean step removes them.
 /scenarios/e2e-cc-memo-after-entry/source/build/
-/scenarios/e2e-cc-cl-same-content-sources/source/build/

@@ -31,13 +31,6 @@
 //!    literal here, including separate-token values. The compiler key
 //!    normalizes only OLD through its checkout prefix maps; NEW is an
 //!    observable output path and must remain literal.
-//!
-//!    `windows_aware` is **dialect-gated by the caller**: it is off for
-//!    clang-cl, whose objects keep raw native paths (it ignores
-//!    `-ffile-prefix-map`), so its key must stay path-literal /
-//!    machine-local (#299/#312). gnu/clang remap the object's paths via
-//!    `-ffile-prefix-map`, so blanking them in the key is portable and
-//!    correct.
 
 /// Replaces every host-local path in the resolved invocation. Two
 /// builds that differ only in where their toolchain / SDK / sources
@@ -89,35 +82,6 @@ fn tokenize(line: &str) -> Vec<String> {
     out
 }
 
-/// Whether `s` begins with an absolute path.
-///
-/// POSIX `/…` is always recognised. When `windows_aware`, also recognise
-/// the absolute Windows forms a driver emits on Windows: a drive path
-/// (`C:\…` / `C:/…`) and a UNC / extended path (`\\server\share`,
-/// `\\?\C:\…`). The whole matched path is replaced with a sentinel, so
-/// internal case / separator never matters — only the *start* is tested.
-///
-/// `windows_aware` is gated by dialect at the call site: it is **off for
-/// clang-cl**, whose objects keep raw native paths (no `-ffile-prefix-map`
-/// remap), so its key must stay path-literal — see the sentinel pass docs
-/// and #299/#312. For gnu/clang the object's paths *are* remapped, so
-/// blanking them in the key is portable and correct.
-fn is_abs_path_start(s: &str, windows_aware: bool) -> bool {
-    if s.starts_with('/') {
-        return true;
-    }
-    if !windows_aware {
-        return false;
-    }
-    let b = s.as_bytes();
-    // UNC / extended-length (`\\server\share`, `\\?\C:\…`).
-    if s.starts_with("\\\\") {
-        return true;
-    }
-    // Drive path: ASCII letter, `:`, then a separator.
-    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')
-}
-
 /// Replace any host-local path inside one token with [`PATH_SENTINEL`].
 ///
 /// A path is recognised only where one can legally begin:
@@ -125,25 +89,23 @@ fn is_abs_path_start(s: &str, windows_aware: bool) -> bool {
 /// - an absolute path follows `=` (`-fdebug-compilation-dir=/Users/…`);
 /// - an absolute path follows the `-I` include prefix (`-I/usr/local/include`).
 ///
-/// "Absolute path" includes Windows drive / UNC forms when `windows_aware`
-/// (see [`is_abs_path_start`]). Anything else is returned verbatim — a `/`
-/// or `\` elsewhere is not treated as a path, so codegen-semantic tokens
-/// are never altered.
-fn sentinel_token(tok: &str, windows_aware: bool) -> String {
+/// Anything else is returned verbatim — a `/` elsewhere is not treated as
+/// a path, so codegen-semantic tokens are never altered.
+fn sentinel_token(tok: &str) -> String {
     if is_prefix_map_flag(tok.split('=').next().unwrap_or(tok)) {
         return tok.to_string();
     }
-    if is_abs_path_start(tok, windows_aware) {
+    if tok.starts_with('/') {
         return PATH_SENTINEL.to_string();
     }
     if let Some(eq) = tok.find('=') {
         let (head, val) = tok.split_at(eq + 1);
-        if is_abs_path_start(val, windows_aware) {
+        if val.starts_with('/') {
             return format!("{head}{PATH_SENTINEL}");
         }
     }
     if let Some(rest) = tok.strip_prefix("-I")
-        && is_abs_path_start(rest, windows_aware)
+        && rest.starts_with('/')
     {
         return format!("-I{PATH_SENTINEL}");
     }
@@ -171,7 +133,6 @@ pub(crate) fn is_prefix_map_flag(flag: &str) -> bool {
 /// `CcCompiler::cache_key` for the full rationale.
 pub fn semantic_tokens(
     cc1_line: &str,
-    windows_aware: bool,
     per_tu_paths: &[String],
 ) -> Vec<String> {
     let toks = tokenize(cc1_line);
@@ -207,7 +168,7 @@ pub fn semantic_tokens(
             // corrupts other TUs' keys (#keyrace).
             out.push(format!("{head}{PATH_SENTINEL}"));
         } else {
-            out.push(sentinel_token(tok, windows_aware));
+            out.push(sentinel_token(tok));
         }
         i += 1;
     }
@@ -389,7 +350,6 @@ fn dependency_flag_skip(tok: &str, gnu_cc1: bool) -> Option<usize> {
 /// resolved feature set — is codegen and kept verbatim, order preserved.
 fn gnu_semantic_tokens(
     cc1_line: &str,
-    windows_aware: bool,
     per_tu_paths: &[String],
 ) -> Vec<String> {
     let toks = tokenize_gnu(cc1_line);
@@ -423,7 +383,7 @@ fn gnu_semantic_tokens(
         } else if let Some(head) = per_tu_path_head(tok, per_tu_paths) {
             out.push(format!("{head}{PATH_SENTINEL}"));
         } else {
-            out.push(sentinel_token(tok, windows_aware));
+            out.push(sentinel_token(tok));
         }
         i += 1;
     }
@@ -434,16 +394,13 @@ fn gnu_semantic_tokens(
 /// and reduce it to its semantic token list, or `None` if there is no
 /// resolvable compile line. Tries the clang `-cc1` shape first, then the
 /// gnu `cc1`/`cc1plus` shape, so a single entry point serves both drivers.
-/// `windows_aware` is threaded to the path sentinel — see
-/// [`is_abs_path_start`] (off for clang-cl).
 pub fn resolved_semantic_tokens(
     stderr: &str,
-    windows_aware: bool,
     per_tu_paths: &[String],
 ) -> Option<Vec<String>> {
     let mut tokens = match extract_cc1_line(stderr) {
-        Some(line) => semantic_tokens(line, windows_aware, per_tu_paths),
-        None => gnu_semantic_tokens(extract_gnu_cc1_line(stderr)?, windows_aware, per_tu_paths),
+        Some(line) => semantic_tokens(line, per_tu_paths),
+        None => gnu_semantic_tokens(extract_gnu_cc1_line(stderr)?, per_tu_paths),
     };
     tokens.extend(driver_diagnostics(stderr).map(|line| format!("driver-diagnostic={line}")));
     Some(tokens)
@@ -470,8 +427,8 @@ mod tests {
         let cc1 = r#" "/usr/bin/clang" "-cc1" "-triple" "arm64-apple-macosx13.0.0" "-emit-obj""#;
         let quiet = format!("clang version 23\nTarget: arm64-apple-macos13\n{cc1}\n");
         let warned = format!("clang version 23\nclang: warning: argument unused during compilation: '-fno-plt' [-Wunused-command-line-argument]\n{cc1}\n");
-        let plain = resolved_semantic_tokens(&quiet, true, &[]).unwrap();
-        let flagged = resolved_semantic_tokens(&warned, true, &[]).unwrap();
+        let plain = resolved_semantic_tokens(&quiet, &[]).unwrap();
+        let flagged = resolved_semantic_tokens(&warned, &[]).unwrap();
         assert_ne!(plain, flagged);
         assert_eq!(&flagged[..plain.len()], &plain[..]);
         assert_eq!(flagged.last().unwrap(), "driver-diagnostic=clang: warning: argument unused during compilation: '-fno-plt' [-Wunused-command-line-argument]");
@@ -488,30 +445,26 @@ mod tests {
     #[test]
     fn prefix_map_paths_remain_semantic_in_both_driver_forms() {
         for flag in ["-ffile-prefix-map", "-fdebug-prefix-map", "-fmacro-prefix-map", "-fcoverage-prefix-map", "-fprofile-prefix-map"] {
-            for windows_aware in [false, true] {
-                for mapping in ["/old=/new", "relative=/new", "C:\\old=D:\\new", "/old=", "=/new", "/old=/new=extra"] {
-                    let attached = format!("{flag}={mapping}");
-                    assert_eq!(sentinel_token(&attached, windows_aware), attached);
-                    for args in [format!("\"{attached}\""), format!("\"{flag}\" \"{mapping}\"")] {
-                        let clang = semantic_tokens(
-                            &format!("\"clang\" \"-cc1\" {args} \"unit.c\""),
-                            windows_aware,
-                            &[mapping.to_string()],
-                        );
-                        let gcc = gnu_semantic_tokens(
-                            &format!("\"/usr/lib/gcc/cc1\" {args} \"unit.c\""),
-                            windows_aware,
-                            &[mapping.to_string()],
-                        );
-                        for tokens in [clang, gcc] {
-                            assert!(tokens.contains(&attached) || tokens.windows(2).any(|pair| pair == [flag, mapping]), "{tokens:?}");
-                        }
+            for mapping in ["/old=/new", "relative=/new", "/old=", "=/new", "/old=/new=extra"] {
+                let attached = format!("{flag}={mapping}");
+                assert_eq!(sentinel_token(&attached), attached);
+                for args in [format!("\"{attached}\""), format!("\"{flag}\" \"{mapping}\"")] {
+                    let clang = semantic_tokens(
+                        &format!("\"clang\" \"-cc1\" {args} \"unit.c\""),
+                        &[mapping.to_string()],
+                    );
+                    let gcc = gnu_semantic_tokens(
+                        &format!("\"/usr/lib/gcc/cc1\" {args} \"unit.c\""),
+                        &[mapping.to_string()],
+                    );
+                    for tokens in [clang, gcc] {
+                        assert!(tokens.contains(&attached) || tokens.windows(2).any(|pair| pair == [flag, mapping]), "{tokens:?}");
                     }
                 }
             }
         }
         assert!(!is_prefix_map_flag("-ffile-prefix-map-extra"));
-        assert_eq!(sentinel_token("-other=/old=/new", true), "-other=<path>");
+        assert_eq!(sentinel_token("-other=/old=/new"), "-other=<path>");
     }
 
     // Real `cc -### -O2 -c …` output captured from Apple clang. Frozen
@@ -528,10 +481,6 @@ mod tests {
     // baseline of #117.
     const O2_GDWARF2: &str = include_str!("testdata/clang_o2_gdwarf2.txt");
     const O2_GDWARF4: &str = include_str!("testdata/clang_o2_gdwarf4.txt");
-    // Real `clang-cl -### /Z7 -c …` output captured on Windows — its
-    // `-cc1` line is full of `C:\…` drive paths (toolchain, SDK,
-    // `-fdebug-compilation-dir`, `-object-file-name`).
-    const CL_WIN: &str = include_str!("testdata/clang_cl_windows.txt");
     // Real `g++ -### -O2 -c …` output captured on Debian gcc 12. Unlike
     // clang it has no `"-cc1"` token; the compile is the ` …/cc1plus …`
     // line, mostly unquoted, ending in a random `-o /tmp/ccXXXX.s` temp.
@@ -574,84 +523,35 @@ mod tests {
     #[test]
     fn sentinel_token_blanks_posix_paths_where_one_can_begin() {
         // Whole-token absolute path, `=`-attached, and `-I`-attached.
-        // POSIX `/…` is blanked regardless of `windows_aware`.
-        for wa in [false, true] {
-            assert_eq!(
-                sentinel_token("/Applications/Xcode/clang", wa),
-                PATH_SENTINEL
-            );
-            assert_eq!(
-                sentinel_token("-fdebug-compilation-dir=/Users/x/proj", wa),
-                format!("-fdebug-compilation-dir={PATH_SENTINEL}")
-            );
-            assert_eq!(
-                sentinel_token("-I/usr/local/include", wa),
-                format!("-I{PATH_SENTINEL}")
-            );
-        }
-    }
-
-    #[test]
-    fn sentinel_token_blanks_windows_paths_only_when_windows_aware() {
-        // gnu/clang (windows_aware = true): drive + UNC paths blanked at
-        // each legal position. clang-cl (windows_aware = false): kept raw
-        // — its key is path-literal (#299/#312).
-        let cases = [
-            (
-                "C:\\Program Files\\LLVM\\bin\\clang-cl.exe",
-                PATH_SENTINEL.to_string(),
-            ),
-            ("c:/users/x/proj/a.c", PATH_SENTINEL.to_string()),
-            ("\\\\server\\share\\inc", PATH_SENTINEL.to_string()),
-            ("\\\\?\\C:\\Windows Kits\\10", PATH_SENTINEL.to_string()),
-            (
-                "-fdebug-compilation-dir=C:\\t\\proj",
-                format!("-fdebug-compilation-dir={PATH_SENTINEL}"),
-            ),
-            ("-IC:\\sdk\\include", format!("-I{PATH_SENTINEL}")),
-        ];
-        for (tok, blanked) in cases {
-            assert_eq!(
-                sentinel_token(tok, true),
-                blanked,
-                "windows_aware must blank {tok}"
-            );
-            assert_eq!(
-                sentinel_token(tok, false),
-                tok,
-                "clang-cl (not windows_aware) must keep {tok} raw"
-            );
-        }
+        assert_eq!(sentinel_token("/Applications/Xcode/clang"), PATH_SENTINEL);
+        assert_eq!(
+            sentinel_token("-fdebug-compilation-dir=/Users/x/proj"),
+            format!("-fdebug-compilation-dir={PATH_SENTINEL}")
+        );
+        assert_eq!(
+            sentinel_token("-I/usr/local/include"),
+            format!("-I{PATH_SENTINEL}")
+        );
     }
 
     #[test]
     fn sentinel_token_leaves_codegen_tokens_untouched() {
-        // Includes tokens that superficially resemble Windows paths but
-        // are not absolute (`x86-64`, a bare drive `C:` with no
-        // separator, an `=value` whose value isn't a path). None must be
-        // altered, even under `windows_aware`.
-        for wa in [false, true] {
-            for tok in [
-                "-cc1",
-                "-O2",
-                "-target-cpu",
-                "apple-m1",
-                "x86-64",
-                "+neon",
-                "-ffp-contract=on",
-                "-fms-compatibility-version=19.44.35221",
-                "-mrelocation-model",
-                "pic",
-                "C:",    // drive letter, no separator → not a path
-                "C:rel", // drive-relative, no separator → not handled
-                "-DNAME=1",
-            ] {
-                assert_eq!(
-                    sentinel_token(tok, wa),
-                    tok,
-                    "must not alter {tok} (wa={wa})"
-                );
-            }
+        // Includes tokens that contain separators but are not absolute
+        // paths (`x86-64`, an `=value` whose value isn't a path). None
+        // must be altered.
+        for tok in [
+            "-cc1",
+            "-O2",
+            "-target-cpu",
+            "apple-m1",
+            "x86-64",
+            "+neon",
+            "-ffp-contract=on",
+            "-mrelocation-model",
+            "pic",
+            "-DNAME=1",
+        ] {
+            assert_eq!(sentinel_token(tok), tok, "must not alter {tok}");
         }
     }
 
@@ -663,9 +563,9 @@ mod tests {
         let disabled =
             r#" "clang" "-cc1" "-std=c++17" "-fno-aligned-allocation" "-o" "foo.o" "foo.cpp""#;
 
-        let base = semantic_tokens(base, false, &[]);
-        let enabled = semantic_tokens(enabled, false, &[]);
-        let disabled = semantic_tokens(disabled, false, &[]);
+        let base = semantic_tokens(base, &[]);
+        let enabled = semantic_tokens(enabled, &[]);
+        let disabled = semantic_tokens(disabled, &[]);
         assert_ne!(base, enabled);
         assert_ne!(base, disabled);
         assert_ne!(enabled, disabled);
@@ -675,7 +575,7 @@ mod tests {
 
     #[test]
     fn semantic_tokens_strips_every_host_local_path() {
-        let toks = resolved_semantic_tokens(O2, true, &[]).expect("fixture resolves");
+        let toks = resolved_semantic_tokens(O2, &[]).expect("fixture resolves");
         // No token may be a bare absolute path after sentinelling.
         for tok in &toks {
             assert!(
@@ -691,59 +591,11 @@ mod tests {
         assert!(toks.iter().any(|t| t == "apple-m1"));
     }
 
-    /// True if a token still carries an absolute Windows path (drive or
-    /// UNC) anywhere — used to assert leaks against the real fixture.
-    fn has_windows_path(tok: &str) -> bool {
-        let drive = |s: &str| {
-            let b = s.as_bytes();
-            b.len() >= 3
-                && b[0].is_ascii_alphabetic()
-                && b[1] == b':'
-                && (b[2] == b'\\' || b[2] == b'/')
-        };
-        tok.contains("\\\\")
-            || tok.split('=').any(drive)
-            || drive(tok)
-            || drive(tok.trim_start_matches("-I"))
-    }
-
-    #[test]
-    fn semantic_tokens_strips_windows_paths_for_gnu_clang() {
-        // Real clang-cl `-###` output, treated as a gnu/clang compile
-        // (windows_aware = true): every `C:\…` drive path must be gone.
-        let toks = resolved_semantic_tokens(CL_WIN, true, &[]).expect("cl fixture resolves");
-        for tok in &toks {
-            assert!(
-                !has_windows_path(tok),
-                "Windows path leaked into the key: {tok}"
-            );
-        }
-        // Codegen-semantic tokens survive the pass.
-        assert!(toks.iter().any(|t| t == "-gcodeview"));
-        assert!(toks.iter().any(|t| t == "-debug-info-kind=constructor"));
-        // The compilation-dir token is blanked but its flag head survives.
-        assert!(toks.iter().any(|t| t == "-fdebug-compilation-dir=<path>"));
-    }
-
-    #[test]
-    fn semantic_tokens_keeps_windows_paths_for_clang_cl() {
-        // The path-literal gate: clang-cl (windows_aware = false) keeps
-        // its native paths raw, so its key stays machine-local (#299/#312).
-        let toks = resolved_semantic_tokens(CL_WIN, false, &[]).expect("cl fixture resolves");
-        assert!(
-            toks.iter().any(|t| has_windows_path(t)),
-            "clang-cl tokens must keep raw Windows paths, none found"
-        );
-        // And gnu-mode would strip them — proving the gate actually gates.
-        let gnu = resolved_semantic_tokens(CL_WIN, true, &[]).unwrap();
-        assert_ne!(toks, gnu, "windows_aware must change the cl token list");
-    }
-
     #[test]
     fn semantic_tokens_is_deterministic() {
         assert_eq!(
-            semantic_tokens(O2, true, &[]),
-            semantic_tokens(O2, true, &[])
+            semantic_tokens(O2, &[]),
+            semantic_tokens(O2, &[])
         );
     }
 
@@ -753,8 +605,8 @@ mod tests {
         // `-###` expands it into a concrete `-target-feature` set that
         // differs from the plain `-O2` baseline — so the resolved
         // token lists differ, and the cache keys will too.
-        let plain = resolved_semantic_tokens(O2, true, &[]).unwrap();
-        let native = resolved_semantic_tokens(O2_NATIVE, true, &[]).unwrap();
+        let plain = resolved_semantic_tokens(O2, &[]).unwrap();
+        let native = resolved_semantic_tokens(O2_NATIVE, &[]).unwrap();
         assert_ne!(
             plain, native,
             "-march=native must change the resolved invocation"
@@ -763,9 +615,9 @@ mod tests {
 
     #[test]
     fn mcpu_resolves_each_cpu_to_its_own_key() {
-        let plain = resolved_semantic_tokens(O2, true, &[]).unwrap();
-        let m1 = resolved_semantic_tokens(O2_MCPU_M1, true, &[]).unwrap();
-        let m2 = resolved_semantic_tokens(O2_MCPU_M2, true, &[]).unwrap();
+        let plain = resolved_semantic_tokens(O2, &[]).unwrap();
+        let m1 = resolved_semantic_tokens(O2_MCPU_M1, &[]).unwrap();
+        let m2 = resolved_semantic_tokens(O2_MCPU_M2, &[]).unwrap();
         assert_ne!(plain, m1, "-mcpu=apple-m1 must change the resolved invocation");
         assert_ne!(m1, m2, "-mcpu=apple-m1 and -mcpu=apple-m2 must key differently");
         assert!(m1.windows(2).any(|pair| pair[0] == "-target-cpu" && pair[1] == "apple-a14"), "{m1:?}");
@@ -780,9 +632,9 @@ mod tests {
     fn gdwarf_version_changes_resolved_tokens() {
         let plain_paths = ["main.c".to_string()];
         let dwarf_paths = ["kache-fixture-main.c".to_string()];
-        let plain = resolved_semantic_tokens(O2, true, &plain_paths).unwrap();
-        let dwarf2 = resolved_semantic_tokens(O2_GDWARF2, true, &dwarf_paths).unwrap();
-        let dwarf4 = resolved_semantic_tokens(O2_GDWARF4, true, &dwarf_paths).unwrap();
+        let plain = resolved_semantic_tokens(O2, &plain_paths).unwrap();
+        let dwarf2 = resolved_semantic_tokens(O2_GDWARF2, &dwarf_paths).unwrap();
+        let dwarf4 = resolved_semantic_tokens(O2_GDWARF4, &dwarf_paths).unwrap();
 
         assert!(dwarf2.iter().any(|t| t == "-dwarf-version=2"));
         assert!(dwarf4.iter().any(|t| t == "-dwarf-version=4"));
@@ -842,8 +694,8 @@ mod tests {
             "build/b.o".to_string(),
         ];
 
-        let toks_a = semantic_tokens(line_a, true, &per_a);
-        let toks_b = semantic_tokens(line_b, true, &per_b);
+        let toks_a = semantic_tokens(line_a, &per_a);
+        let toks_b = semantic_tokens(line_b, &per_b);
 
         // Each TU blanks its OWN paths → the two token lists are identical:
         // a record stored by either TU serves the other with the same key.
@@ -871,8 +723,8 @@ mod tests {
         // second line even references a NEIGHBOUR's depfile (the #keyrace leak).
         let line_a = r#" "clang" "-cc1" "-O2" "-dependency-file" "build/a.c.d" "-MT" "build/a.c.o" "-c" "x/a.c" "#;
         let line_b = r#" "clang" "-cc1" "-O2" "-dependency-file" "build/neighbour.c.d" "-MT" "build/b.c.o" "-c" "x/a.c" "#;
-        let toks_a = semantic_tokens(line_a, true, &[]);
-        let toks_b = semantic_tokens(line_b, true, &[]);
+        let toks_a = semantic_tokens(line_a, &[]);
+        let toks_b = semantic_tokens(line_b, &[]);
         assert_eq!(
             toks_a, toks_b,
             "depfile path/target must not enter the key: {toks_a:?} vs {toks_b:?}"
@@ -899,8 +751,8 @@ mod tests {
     fn dependency_file_flags_are_dropped_from_gnu_tokens() {
         let line_a = r#" /usr/lib/gcc/cc1plus -O2 -MD build/a.c.d -MF build/a.c.d -MT build/a.c.o -MP -mabi=lp64 a.c "#;
         let line_b = r#" /usr/lib/gcc/cc1plus -O2 -MD build/neighbour.c.d -MF build/b.c.d -MT build/b.c.o -MP -mabi=lp64 a.c "#;
-        let toks_a = gnu_semantic_tokens(line_a, true, &[]);
-        let toks_b = gnu_semantic_tokens(line_b, true, &[]);
+        let toks_a = gnu_semantic_tokens(line_a, &[]);
+        let toks_b = gnu_semantic_tokens(line_b, &[]);
         assert_eq!(
             toks_a, toks_b,
             "gnu depfile path/target must not enter the key: {toks_a:?} vs {toks_b:?}"
@@ -929,7 +781,7 @@ mod tests {
     #[test]
     fn semantic_tokens_drops_clang_dependency_sidecar_flags() {
         let line = r#" "/usr/bin/clang" "-cc1" "-O2" "-dependency-file" "build/other-tu.d" "-MT" "obj/other-tu.o" "-MQ" "obj quoted.o" "-dependency-dot" "deps/other-tu.dot" "-MP" "-MG" "-sys-header-deps" "-module-file-deps" "-O3" "src/this-tu.c" "#;
-        let toks = semantic_tokens(line, true, &[]);
+        let toks = semantic_tokens(line, &[]);
         for dropped in [
             "-dependency-file",
             "build/other-tu.d",
@@ -962,7 +814,7 @@ mod tests {
     #[test]
     fn gnu_semantic_tokens_drops_dependency_sidecar_flags() {
         let line = " /usr/lib/gcc/cc1 -quiet -O2 -MD build/other-tu.d -MMD build/other-tu.mmd -MF deps/other-tu.d -MT obj/other-tu.o -MQ obj/quoted.o -MP -MG -M -O3 -MM -fno-semantic-interposition src/this-tu.c -o /tmp/ccXYZ.s";
-        let toks = gnu_semantic_tokens(line, true, &[]);
+        let toks = gnu_semantic_tokens(line, &[]);
         for dropped in [
             "-MD",
             "build/other-tu.d",
@@ -1039,7 +891,7 @@ mod tests {
 
     #[test]
     fn gnu_semantic_tokens_strip_paths_temp_and_output_management() {
-        let toks = resolved_semantic_tokens(GCC_O2, true, &[]).expect("gcc fixture resolves");
+        let toks = resolved_semantic_tokens(GCC_O2, &[]).expect("gcc fixture resolves");
         // No absolute path (cc1 binary, source, dumpdir, the random temp .s)
         // may survive.
         for tok in &toks {
@@ -1072,7 +924,7 @@ mod tests {
     /// different token list and cannot collide.
     #[test]
     fn gnu_tokens_keep_wrapv_and_param_value_issue_580() {
-        let toks = resolved_semantic_tokens(GCC_WRAPV_PARAM, true, &[])
+        let toks = resolved_semantic_tokens(GCC_WRAPV_PARAM, &[])
             .expect("gcc -fwrapv --param fixture resolves");
         assert!(
             toks.iter().any(|t| t == "-fwrapv"),
@@ -1086,7 +938,6 @@ mod tests {
         // Same line with only the param value changed → different tokens.
         let other = resolved_semantic_tokens(
             &GCC_WRAPV_PARAM.replace("ssp-buffer-size=4", "ssp-buffer-size=8"),
-            true,
             &[],
         )
         .expect("edited fixture resolves");
@@ -1109,7 +960,7 @@ mod tests {
             CLANG_UBSAN_STRIP_PATH.contains(TOKEN),
             "fixture must carry the resolved token"
         );
-        let toks = resolved_semantic_tokens(CLANG_UBSAN_STRIP_PATH, true, &[])
+        let toks = resolved_semantic_tokens(CLANG_UBSAN_STRIP_PATH, &[])
             .expect("clang -fsanitize-undefined-strip-path-components fixture resolves");
         assert!(
             toks.iter()
@@ -1120,7 +971,6 @@ mod tests {
         // Same compile without the flag → a different token list.
         let without = resolved_semantic_tokens(
             &CLANG_UBSAN_STRIP_PATH.replace(format!("{TOKEN} ").as_str(), ""),
-            true,
             &[],
         )
         .expect("edited fixture resolves");
@@ -1136,7 +986,6 @@ mod tests {
         let other = resolved_semantic_tokens(
             &CLANG_UBSAN_STRIP_PATH
                 .replace(TOKEN, "\"-fsanitize-undefined-strip-path-components=-2\""),
-            true,
             &[],
         )
         .expect("edited fixture resolves");
@@ -1151,8 +1000,8 @@ mod tests {
         // The fixtures differ only in the random `-o /tmp/ccXXXX.s` temp;
         // after normalization the token lists must be identical (the temp
         // is the one token that varied across clone-a/clone-b/repeat runs).
-        let a = resolved_semantic_tokens(GCC_O2, true, &[]).unwrap();
-        let b = resolved_semantic_tokens(GCC_O2, true, &[]).unwrap();
+        let a = resolved_semantic_tokens(GCC_O2, &[]).unwrap();
+        let b = resolved_semantic_tokens(GCC_O2, &[]).unwrap();
         assert_eq!(a, b);
     }
 
@@ -1161,8 +1010,8 @@ mod tests {
         // `-march=native` expands to a concrete `-march=armv8-a+…` feature
         // string in the cc1plus line, so it must change the token list —
         // the same probe-captures-codegen guarantee as the clang path.
-        let plain = resolved_semantic_tokens(GCC_O2, true, &[]).unwrap();
-        let native = resolved_semantic_tokens(GCC_O2_NATIVE, true, &[]).unwrap();
+        let plain = resolved_semantic_tokens(GCC_O2, &[]).unwrap();
+        let native = resolved_semantic_tokens(GCC_O2_NATIVE, &[]).unwrap();
         assert_ne!(plain, native, "-march=native must change gnu tokens");
     }
 

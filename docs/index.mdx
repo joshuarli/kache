@@ -47,7 +47,7 @@ For the details, read [cache keys](/docs/how-it-works/cache-key),
 | --- | --- |
 | Rust libraries | Linux and macOS |
 | Rust executables, test binaries and build scripts | Cached by default (`cache_executables`). Build-script runs are cached |
-| C and C++ object compilation | GCC, Clang, Apple Clang, and clang-cl. MSVC `cl.exe` is not cached |
+| C and C++ object compilation | GCC, Clang, and Apple Clang. MSVC-driver compilers (`cl.exe`, `clang-cl`) are not cached |
 | Local cache | Content-addressed storage with automatic garbage collection |
 | Build visibility | Stats, miss explanations, and reports |
 

@@ -15,7 +15,7 @@ prediction and aggregate statistics records. Runtime-to-record conversions and
 validation stay in the application. Existing envelopes retain their JSON format.
 
 Compiler execution has separate versioned messages. Native strings preserve Unix
-bytes or Windows UTF-16, and the handoff separates preparation from commitment.
+bytes, and the handoff separates preparation from commitment.
 Descriptor transfer and execution remain with the IPC and application layers.
 
 Released with Kache under the same version number.

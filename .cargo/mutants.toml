@@ -31,9 +31,9 @@ gitignore = true
 # struct is declared inside `probe_macos` and exists nowhere else, so naming it
 # is exactly as narrow.
 #
-# C/C++ output independence has three cfg-selected implementations. The Linux
-# lane exercises the Unix implementation; the Windows body is covered by the
-# Windows lane, while unsupported targets deliberately use a constant fallback.
+# C/C++ output independence has cfg-selected implementations. The Linux lane
+# exercises the Unix implementation, while unsupported targets deliberately use
+# a constant fallback.
 #
 # Kani proof harnesses are compiled and executed only by `cargo kani`; the
 # mutation lane's `cargo test` process cannot observe changes under `cfg(kani)`.
@@ -78,8 +78,8 @@ gitignore = true
 #
 # `default_cache_executables` is a per-platform constant: on this lane the
 # real value IS true, so the with-true replacement is value-identical here
-# (the with-false variant is caught); the macOS/Windows Test lanes pin
-# their expected values.
+# (the with-false variant is caught); the macOS Test lane pins its
+# expected value.
 #
 # `touch_mtime_write_clock` ORs together disjoint open(2) flag bits, and
 # `O_RDONLY` is zero: for disjoint operands `|` and `^` compute identical
@@ -94,46 +94,6 @@ gitignore = true
 # fd 0, which `open` returns solely when stdin is closed — no test can
 # arrange that without racing the whole test process's stdio; the `==` and
 # `>` mutations of the same comparison are killed.
-#
-# `sample_write_clock` is `#[cfg(not(unix))]`: the same platform-lane
-# property as `probe_macos` above — the ubuntu lane never compiles it, so
-# every mutant inside it "survives" by construction. Its behavior is
-# exercised by the Windows arm of `Test (Windows)` (the write-clock
-# ordering test) and by the e2e lifecycle on the Windows runner.
-#
-# The two `windows_*` path adapters only translate host `Path` components into
-# platform-neutral classifiers. Ubuntu cannot compile their Windows bodies;
-# the classifiers remain in scope and have exhaustive Linux-runnable tests.
-#
-# `windows_kache_processes` is `#[cfg(windows)]`: the `sample_write_clock`
-# property again — the ubuntu lane never compiles it, so every mutant inside
-# it survives by construction. Kept as narrow as the name allows: the decision
-# it feeds, `cmdline_is_daemon_run`, is deliberately `#[cfg(any(windows, test))]`
-# precisely so this lane still mutation-tests the matching rule that decides
-# which processes force_recover may kill.
-#
-# The two operator mutants inside `find_daemon_pids` are the same story: both
-# live in its `#[cfg(windows)]` arm — `*pid != own_pid && cmdline_is_daemon_run(..)`
-# — which this lane does not compile. Its Unix arm is untouched by the change
-# that introduced these entries, so nothing here narrows coverage of the code
-# the lane can actually reach. The function's return value stays fully in
-# scope and is killed by tests asserting both directions: a process running a
-# `kache` executable is found, and a shell whose command line merely mentions
-# `kache daemon run` is not.
-#
-# The clean reclaim scanner has the same narrow platform boundary. The Windows
-# syscall adapter and the unsupported-target wrapper are not compiled by the
-# Ubuntu mutation lane, so replacement mutants inside those wrappers cannot be
-# observed there. Their logic is deliberately extracted into the platform-neutral
-# `windows_file_identity_from_parts`, `windows_storage_observation`, and
-# `unsupported_storage_observation` helpers, which remain mutation-tested on
-# Linux. Hosted Windows tests still exercise the real identity syscall, stable
-# identity, link count, and failure behavior. Only the cfg-only adapters below
-# are excluded.
-#
-# `run_cargo_non_unix` is the process-status half of the guarded Cargo
-# front-end. The Ubuntu mutation lane compiles only the Unix `exec` half;
-# hosted Windows tests still compile the status/exit-code path.
 #
 # `report_key_divergence` is a two-line stderr printer for the e2e convergence
 # diagnostic. Its only effect is bytes on the e2e driver's stderr, which an
@@ -180,7 +140,7 @@ gitignore = true
 # The benchmark entry points orchestrate real repository clones, compilers,
 # cache daemons, and multi-gigabyte scenarios. Their whole-body `Ok(())`
 # replacement cannot be observed by the hermetic `cargo test` process. The
-# Linux/macOS/Windows E2E smoke lanes exercise those entry points instead.
+# Linux/macOS E2E smoke lanes exercise those entry points instead.
 # Keep only the whole-body replacements out of this lane: their parsing,
 # selection, measurement, verdict, artifact, and OTLP helpers remain in scope.
 # `run_cold_phase` and `run_mbx_cold_phase` are the same shape: a full
@@ -201,44 +161,28 @@ gitignore = true
 # `oso_prefix_root_for_key_inner` and key folding remain mutation-tested on
 # every host.
 #
-# `cache_fs` also has thin macOS and Windows syscall wrappers which this Ubuntu
+# `cache_fs` also has thin macOS syscall wrappers which this Ubuntu
 # lane cannot compile. Their sizing and validation rules are extracted into
 # platform-neutral helpers and stay mutation-tested here; hosted platform tests
 # exercise the real wrappers.
 #
-# Installed MSVC discovery is a Windows-only adapter around find-msvc-tools.
-# The Ubuntu mutation lane cannot compile that body, while replacing the
-# non-Windows stub with `Ok(())` is value-identical. Keep only that whole-body
-# replacement out of this lane. Cross-platform tests cover the environment
-# guard and composition helpers; the hosted Windows test runs the real adapter
-# without requiring a developer prompt.
- #
+#
 # The service repository has no identity-manifest store yet, so its
 # `identity_candidates` implementation returns `Ok(Vec::new())`. Replacing that
 # with `Ok(vec![])` is the same value. The daemon and core planner identity paths
 # remain in scope and are exercised with populated manifests.
 #
-# The Windows copy-restore warning adapter calls volume APIs and emits console
-# advice. Linux does not compile it; its portable classification helpers remain
-# in mutation scope.
-#
 # kache-fs keeps native APFS queries in a macOS-only module and names the other
 # platform adapters explicitly. The Ubuntu mutation lane cannot compile those
-# adapters; macOS and Windows tests exercise them. The portable APFS allocation
-# classifier, extent walker and Windows identity assembly stay in scope.
+# adapters; macOS tests exercise them. The portable APFS allocation
+# classifier and extent walker stay in scope.
 # TempDir is fixture setup and cleanup, exposed by the testing feature for
 # consumer tests; mutating it tests the harness instead of filesystem behavior.
-# windows_identity combines a shifted u32 with an unshifted u32. Their bits do
-# not overlap, so replacing OR with XOR produces the same u64 for every input.
 #
 # `print_pull_summary` and `print_sccache_summary` are `print_mbx_summary`'s
 # shape: they only write the human summary to the e2e driver's stderr. The
 # numbers they print come from `disk_usage::measure`, `bytes_to_mib` and the
 # phase parsers, which are tested directly.
-#
-# `disk_usage::other` is the non-Unix fallback for inode identity and
-# allocated size. The ubuntu lane never compiles it; `disk_usage::unix` and
-# the measurement walk stay in scope.
 #
 # `bench_host::macos` and `bench_host::other` are the same shape: thin
 # wrappers around `sysctl` and `mount`, and a constant fallback, that the
@@ -247,20 +191,17 @@ gitignore = true
 # wrappers through the host smoke test.
 # The compiler handoff adapter calls Darwin-only sandbox APIs. Its decision
 # logic lives in src/fallback/sandbox.rs and stays in this Linux lane.
-# The Linux mutation runner does not compile these Windows modules. Native
-# process, token, console and pipe behavior belongs to the required Windows
-# test job. Portable execution DTOs, retry policy and Unix transport stay here.
 exclude_globs = [
     "crates/kache-fs/src/apfs.rs",
     "src/fallback/macos.rs",
-    # Native adapters absent from the Ubuntu mutation binary. Required macOS
-    # and Windows test jobs exercise them; shared broker logic stays in scope.
+    # Native adapters absent from the Ubuntu mutation binary. The required
+    # macOS test job exercises them; shared broker logic stays in scope.
     "src/invocation/unix_broker/macos.rs",
     "src/daemon_execution_macos.rs",
 ]
 # `notice::show`, `notice::show_requested` and `notice::terminal` open the
 # controlling terminal, and the lane has none: `terminal` already returns
-# None (and Windows never compiles a terminal at all), `show` already logs and
+# None, `show` already logs and
 # `show_requested` already writes to the test's own stderr, so replacing any
 # of them, with any value, changes nothing a test can see.
 # `notice::deliver`, which picks terminal, stderr or log, stays in scope and
@@ -272,25 +213,10 @@ exclude_re = [
     # touch uses two disjoint kernel flags. XOR and OR produce the same mask;
     # symlink and FIFO tests exercise the meaningful removal of either flag.
     "crates/kache-ipc/src/execution/workspace.rs:.*replace \\| with \\^ in touch$",
-    # Drive-prefix components are a Windows Path API. The native Windows
-    # tests check client drive selection and invalid per-drive directories.
-    # InvocationEnv's shared resolution and command policy stay in scope.
-    "crates/kache-config/src/invocation.rs:.*InvocationEnv::resolve_drive_relative",
     # Like join_inflight_download's deadline: observing < versus <= needs
     # an exact Instant equality. The EOF/exit test covers an alive child
     # both before and beyond the deadline, including the true/== mutants.
     "src/probe/mod.rs:.*replace < with <= in run_family_probe_for",
-    # This replacement names the inactive non-Unix terminal stub on Linux.
-    # Keep the real Unix terminal opener and its viable mutations in scope.
-    "src/invocation/io.rs:.*replace process_terminal -> Option<File> with Some\\(Default::default\\(\\)\\)",
-    # The broker and Windows-only IO arms are not compiled by this Linux lane.
-    # Native Windows acceptance covers compiler ownership and console replay.
-    "src/invocation/io.rs:.*InvocationIo::broker",
-    "src/invocation/io.rs:.*InvocationIo::from_broker",
-    "src/invocation/io.rs:.*delete match arm (Source|Sink)::Windows",
-    # Only the Windows ParentDir guard uses equality in this function. Its
-    # lexical-path behavior is checked by native Windows configuration tests.
-    "crates/kache-config/src/config.rs:.*replace == with != in resolve_config_path_for",
     # Linux receives CLOEXEC atomically, so its spawn guard already returns None.
     # Other Unix hosts exercise the admission lock and fcntl adapter natively.
     "crates/kache-ipc/src/descriptors.rs:.*replace spawn_guard -> .* with None",
@@ -303,18 +229,11 @@ exclude_re = [
     # reader and the shared request/descriptor policy in mutation scope.
     "crates/kache-client/src/creation_mask.rs:.*(native_getter|inherited_mask)( ->|$)",
     "crates/kache-ipc/src/lib.rs:.*(PeerAuditToken::pid|peer_audit_token)",
-    # These deadline adapters and pipe guards are cfg(windows), so this Linux
-    # lane never compiles them. Native Windows tests exercise busy/connected
-    # deadlines, delivery, framing, reply identity and negotiation refusal.
-    # The Unix sender and shared bounded-worker/protocol policy stay in scope.
-    "crates/kache-ipc/src/lib.rs:.*(pipe_path|discard_pipe_writes_on_drop::<impl Drop for Discard<'_>>::drop|discard_sync_pipe_writes_on_drop::<impl Drop for Discard<'_>>::drop)( ->| with |$)",
-    # Only the Windows arm has these operators or guarded retries. Keep the
-    # connect_tokio body replacement and its Unix transport mutation-tested.
+    # Codesigning runs only on macOS, where the macOS Test lane exercises it.
     "src/compiler/platform.rs:.*MacOsPlatform::codesign",
     "src/compiler/platform.rs:.*replace <impl Platform for MacOsPlatform>::ensure_binary_loadable -> .* with Ok\\(Default::default\\(\\)\\)",
-    "crates/kache-protocol/src/execution.rs:.*delete match arm Self::Windows",
     # interprocess 2.4.4's Unix socket flush is already Ok(()). Socket writes
-    # are unbuffered; the Windows pipe flush stays in its native test job.
+    # are unbuffered.
     "crates/kache-ipc/src/execution/unix.rs:.*::flush -> .* with Ok\\(\\(\\)\\)",
     # When another start wins the race, `daemon start` asks the running daemon
     # for its version with a short deadline. A past deadline only drops the
@@ -329,7 +248,7 @@ exclude_re = [
     # bound with `<`; `<` versus `<=` differs only when the elapsed time equals
     # the bound to the nanosecond, which no test can arrange. Both sides of
     # each bound are tested.
-    "crates/kache-fs/src/copy.rs:.*(native_reflink_macos|native_reflink_windows|native_reflink_unsupported|windows_cluster_size)",
+    "crates/kache-fs/src/copy.rs:.*(native_reflink_macos|native_reflink_unsupported)",
     "crates/kache-fs/src/lib.rs:.*testutil::",
     # `scheduler/pressure.rs` asks the OS whether memory is short: each
     # `under_pressure` is compiled for one platform and reads live kernel
@@ -374,11 +293,6 @@ exclude_re = [
     "replace \\| with \\^ in touch_mtime_write_clock",
     "replace \\| with & in touch_mtime_write_clock",
     "replace < with <= in touch_mtime_write_clock",
-    # The Windows-only store wrapper stays excluded. The shared kache-fs
-    # sampler is compiled on Linux and remains in mutation scope.
-    "crates/kache-store/src/link.rs:.*sample_write_clock",
-    "windows_pattern_has_ambiguous_root",
-    "windows_path_uses_device_namespace",
     # sysctl hw.memsize: compiled only on macOS, where Test (macOS) runs
     # the_machines_memory_is_read against it.
     "macos_memsize",
@@ -393,11 +307,7 @@ exclude_re = [
     "replace print_mbx_summary with \\(\\)",
     "replace print_pull_summary with \\(\\)",
     "replace print_sccache_summary with \\(\\)",
-    "crates/kache-e2e/src/disk_usage.rs:.*other::",
     "crates/kache-e2e/src/bench_host.rs:.*(macos|other)::",
-    # The test runner's Windows console adapter, the `disk_usage::other`
-    # shape: the ubuntu lane never compiles it. The Unix `signals` module
-    # stays in scope, and the runner's integration tests kill its mutants.
     "replace run_cold_phase .* with Ok",
     "replace run_mbx_cold_phase .* with Ok",
     "src/cache_fs.rs:.*replace statfs_total_bytes_macos",
@@ -454,8 +364,7 @@ exclude_re = [
     "replace > with >= in FileHashCache<'_>::get_cc_preprocess_memo",
     # `cargo_tagged` opens a tag with `O_NOFOLLOW | O_NONBLOCK`. The two flags
     # are separate bits, so `^` builds the same value as `|`; the symlink and
-    # FIFO tests check the flags themselves. The pre-open check that stands
-    # in for them elsewhere is `#[cfg(not(unix))]`, never built in this lane.
+    # FIFO tests check the flags themselves.
     "crates/kache-store/src/filesystem.rs:\\d+:\\d+: replace \\| with \\^$",
     # `init`'s target-recovery offer reads this process's environment and
     # stdin and prints; its decision (`recovery_offer`), settings
