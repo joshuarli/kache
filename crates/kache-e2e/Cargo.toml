@@ -24,15 +24,6 @@ path = "src/bin/kache-cc-bench.rs"
 [[bin]]
 name = "e2e-fallback"
 path = "src/bin/e2e-fallback.rs"
-
-[[bin]]
-name = "kache-cc"
-path = "src/bin/kache-cc.rs"
-
-[[bin]]
-name = "kache-cxx"
-path = "src/bin/kache-cxx.rs"
-
 [dependencies]
 anyhow = "1"
 blake3 = "1"
