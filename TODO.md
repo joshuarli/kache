@@ -282,11 +282,11 @@ Next: 97
 - **Fix with:** architect
 - **Effort:** L
 
-### KACH-94 · P3 · Repeated daemon identity mismatches bypass the compiler cache on Linux
+### KACH-94 · P3 · Repeated daemon identity mismatches bypass the compiler cache on Linux and macOS
 
 - **Area:** Daemon startup and compiler handoff
-- **Where:** crates/kache-daemon/src/client.rs and crates/kache-daemon/src/peer.rs; Threadripper x86-64 musl compiler wrappers
-- **Problem:** A single-job Stuff release-profile build with the November 9 Rust nightly logged at least 59 daemon handoff warnings and compiled locally. The control socket repeatedly reported peer PID 6541 while startup expected 12363 or 1856. Both 6541 and 12363 were live processes running the same installed kache-engine. The kache 2.0.0-rc.2 frontend SHA-256 was 2b4fe8aaf7f0a1428efdb39d49d8906e156f0eb634960613c000858624ebeb55 and the engine SHA-256 was dcb2a722aceaf5c3ab862a1a4cbf0aad2295b3b1dbe40b0b9ad66eaf5854211e. The cause of the disagreement is unknown.
+- **Where:** crates/kache-daemon/src/client.rs and crates/kache-daemon/src/peer.rs; Threadripper x86-64 musl compiler wrappers; m1-max macOS arm64 compiler wrappers
+- **Problem:** A single-job Stuff release-profile build with the November 9 Rust nightly logged at least 59 daemon handoff warnings and compiled locally. The control socket repeatedly reported peer PID 6541 while startup expected 12363 or 1856. Both 6541 and 12363 were live processes running the same installed kache-engine. The kache 2.0.0-rc.2 frontend SHA-256 was 2b4fe8aaf7f0a1428efdb39d49d8906e156f0eb634960613c000858624ebeb55 and the engine SHA-256 was dcb2a722aceaf5c3ab862a1a4cbf0aad2295b3b1dbe40b0b9ad66eaf5854211e. The cause of the disagreement is unknown. On 2026-12-05 the same mismatch appeared on macOS arm64 (m1-max) during an xsh `cargo dev test macos --ci` build with the same nightly: release 4fa9cb64a488 of kache 2.0.0-rc.2 (frontend SHA-256 abf9ab29d293dedba8d9bc7656713248bce2e25a159b0ba75f01a496ef6314fb, engine SHA-256 756b6312555aa2088b9446efc742917231c7cc29f976d37fc6f21fbbb8b7a636) logged 2,145 handoff warnings in the first ten minutes, 804 of them "daemon did not accept compiler execution after startup" and the rest "control peer refused: peer PID 71588 is not the expected PID 27972", and compiled locally.
 - **Recommendation:** Trace which process owns each runtime endpoint and publishes its state during concurrent normal starts in an isolated cache. Preserve peer identity validation. Verify successive ordinary compiler invocations use the same authenticated live daemon and return a cache hit on a repeated compile.
 - **Fix with:** root-cause
 - **Effort:** M
