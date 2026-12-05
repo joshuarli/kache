@@ -10,7 +10,6 @@ ARG LLVM_RELEASE_TAG=release-b29e4d07a2b9a5e72319b37429cf375149212755
 ARG GLUON_RELEASE_TAG=release-fa8b6aace38683a17ee3f398d8b568341c7192fe
 
 RUN apk add --no-cache --repository=https://mirror.17166969.xyz/current/alpine/v3.24/main --repository=https://mirror.17166969.xyz/current/alpine/v3.24/community \
-    aws-lc=5.0.0-r3 \
     binutils=2.45.1-r1 \
     bash=5.3.9-r1 \
     file=5.47-r2 \
