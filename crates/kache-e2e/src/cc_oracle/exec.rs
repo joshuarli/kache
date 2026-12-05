@@ -551,6 +551,9 @@ pub fn run_arm(case: &Case, profile: Profile, arm: Arm, ctx: &ArmContext<'_>) ->
         std::fs::remove_dir_all(ctx.fixture)?;
     }
     copy_tree(&case.source_dir, ctx.fixture).with_context(|| format!("preparing {}", case.id))?;
+    for action in &case.setup {
+        apply(action, case, arm, ctx, &state.join("store"), 0).with_context(|| format!("setting up {}", case.id))?;
+    }
     wait_until_settled(ctx.fixture)?;
 
     let raw_like = matches!(arm, Arm::Raw | Arm::RawRepeat | Arm::RawPassthrough);

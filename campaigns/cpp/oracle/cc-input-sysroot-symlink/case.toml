@@ -2,6 +2,7 @@ summary = "retargeting a sysroot directory symlink (--sysroot and -isysroot, sin
 cohort = "blocking"
 profiles = ["transparent"]
 outputs = ["u.o"]
+setup = [{ op = "symlink", path = "sysroot", target = "sysA" }]
 
 [[compile]]
 argv = ["{cc}", "--sysroot=sysroot", "-isysroot", "sysroot", "-c", "u.c", "-o", "u.o"]

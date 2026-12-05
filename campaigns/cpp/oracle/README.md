@@ -131,6 +131,7 @@ families = ["clang"]           # optional; empty means every compiler family
 requires = [["{cxx}", "-ftrivial-auto-var-init=zero", "-x", "c++", "-fsyntax-only", "-"]]
 profiles = ["transparent", "reproducible"]
 outputs = ["unit.o", "unit.d"] # removed by delete-outputs; checked by omit-sidecar
+setup = [{ op = "symlink", path = "cfg.h", target = "a.h" }]  # before the first step; symlinks only, since git cannot hold them portably
 env = { CPATH = "{fixture}/inc" }  # every arm; may not set harness, KACHE_* or CCACHE_* variables
 ccache_config = { sloppiness = "pch_defines,time_macros" }  # ccache arms only: a conditional profile
 
