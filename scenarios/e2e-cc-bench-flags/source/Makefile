@@ -5,7 +5,7 @@
 # fan -ffast-math out into -ffinite-math-only/-ffp-contract=fast/-menable-no-infs/
 # … and forward -mrecip=/-fno-finite-math-only, so the cache key captures their
 # codegen effect. (kache parses -### for clang, not gcc, so this fixture pins
-# clang — mirrors e2e-cc-cl-xclang-deps.) -fno-lto is a no-op for a -c compile.
+# clang.) -fno-lto is a no-op for a -c compile.
 #
 # Before they were modeled, the real Firefox build passed these TUs through
 # uncached ("cc unsupported flag(s): -ffast-math -mrecip=none

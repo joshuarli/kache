@@ -50,13 +50,10 @@ fn refused_double_dash_invocation_is_exact_passthrough() {
     let dir = FixtureDir::new();
 
     // Fake compiler: dump every argument it receives, one per line, then
-    // succeed. A real clang-cl would *fail* on this argv if a flag landed
-    // after `--`; we assert the ordering directly instead of depending on
-    // a real clang-cl being installed.
+    // succeed. A real driver would read a flag after `--` as an input; we
+    // assert the ordering directly instead of depending on a real compiler.
     // Named `cc` (no extension) so kache's wrapper recognizer accepts it
-    // as a C compiler and a GNU dialect is inferred — the dialect that
-    // injects `-ffile-prefix-map` today (clang-cl injection is gated by
-    // #285).
+    // as a C compiler.
     let argv_dump = dir.path().join("argv.txt");
     let fake = dir.path().join("cc");
     kache_fs::testutil::write_executable(
@@ -68,22 +65,20 @@ fn refused_double_dash_invocation_is_exact_passthrough() {
     );
 
     // A real source keeps the invocation representative of cc-rs.
-    let source = dir.path().join("windows.c");
+    let source = dir.path().join("unit.c");
     fs::write(&source, b"int main(void){return 0;}\n").unwrap();
 
     let cache_dir = dir.path().join("cache");
     let config = dir.path().join("kache.toml");
 
-    // Mirror the cc-rs clang-cl shape: flags, an object output, then the
-    // source behind a `--` separator. A GNU-dialect compiler name keeps
-    // prefix-map injection enabled (clang-cl injection is gated by #285),
-    // so this guards the argv ordering on the path that injects today.
+    // Flags, an object output, then the source behind a `--` separator:
+    // this guards the argv ordering on the path that injects prefix maps.
     let output = Command::new(kache_binary())
         .args([
             fake.to_str().unwrap(),
             "-c",
             "-o",
-            "windows.o",
+            "unit.o",
             "--",
             source.to_str().unwrap(),
         ])
@@ -107,7 +102,7 @@ fn refused_double_dash_invocation_is_exact_passthrough() {
 
     assert_eq!(
         args,
-        ["-c", "-o", "windows.o", "--", source.to_str().unwrap()],
+        ["-c", "-o", "unit.o", "--", source.to_str().unwrap()],
         "refused passthrough must preserve the original argv without cache-only flags"
     );
 }

@@ -151,7 +151,7 @@ Next: 97
 
 - **Area:** Docs · tests
 - **Where:** docs/commands/reference.mdx, .cargo/mutants.toml lines 1-250
-- **Problem:** No test compares kache --help with the command reference (it documented a removed completions command), and the mutants.toml header still describes removed Windows and TUI exclusions.
+- **Problem:** No test compares kache --help with the command reference (it documented a removed completions command), and the mutants.toml header still describes removed TUI exclusions.
 - **Recommendation:** Add a test that diffs --help output against the reference, and rewrite the mutants.toml header.
 - **Fix with:** single-source-of-truth
 - **Effort:** S

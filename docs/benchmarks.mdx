@@ -17,26 +17,21 @@ and its merge base, and mbx, sequentially on one runner. sccache runs weekly.
 | Weekly, Sunday | hk, eza, aube | As the nightly, plus sccache: 1 of each | 1 cold + 3 warm batches |
 | Nightly | Lance, OpenDAL | Kache and mbx, each: 1 cold, 3 same-checkout warm, 3 cross-checkout warm | — |
 | Nightly | LLVM | Kache: 1 cold, 3 same-checkout warm, 3 cross-checkout warm | — |
-| Nightly | Firefox Linux/Windows, SurrealDB, cuda-oxide, kobe | One measurement per configured phase | — |
+| Nightly | Firefox Linux, SurrealDB, cuda-oxide, kobe | One measurement per configured phase | — |
 
 The opt-in also runs on same-repository draft PRs. Adding either trigger or
 pushing a new commit starts a measurement; a newer run cancels the older one.
 Fork PRs cannot use the self-hosted benchmark runner.
 
-Firefox Linux/Windows, including the next-commit variants, run only on the
+Firefox Linux, including the next-commit variants, runs only on the
 nightly schedule. Manual `all` excludes Firefox. Substrate is no longer a
 benchmark subject.
-
-The two Firefox/Windows arms run in their own workflow on the same nightly
-cron. Each takes five to six hours. A workflow run finishes only when its
-slowest job does, so while they shared a workflow with the Linux matrix, every
-other arm's telemetry waited for them.
 
 | Subject | Kache | sccache | mbx |
 | --- | --- | --- | --- |
 | hk, eza, aube | yes | weekly | yes |
 | Firefox Linux | yes | yes | C and C++ only |
-| Firefox Windows, LLVM, cuda-oxide, kobe | yes | — | — |
+| LLVM, cuda-oxide, kobe | yes | — | — |
 | SurrealDB, Lance, OpenDAL | yes | — | yes |
 
 The sccache arms have their own workflow and their own schedule: weekly, and

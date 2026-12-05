@@ -1,11 +1,11 @@
 ---
 title: C/C++ caching
-description: Cache supported GCC, Clang, and clang-cl object compilations
+description: Cache supported GCC and Clang object compilations
 ---
 
 Kache caches conservative, single-source C and C++ object compilations. If it cannot prove that an invocation is safe to cache, it runs the real compiler unchanged.
 
-MSVC `cl.exe` runs directly without caching, including when the `cc` crate selects it through `RUSTC_WRAPPER`.
+MSVC-driver compilers (`cl.exe`, `clang-cl` and `clang --driver-mode=cl`) run directly without caching, including when the `cc` crate selects one through `RUSTC_WRAPPER`.
 
 ## Cargo build scripts
 
@@ -95,12 +95,6 @@ The `cc` crate needs `CC_KNOWN_WRAPPER_CUSTOM` so it keeps the real compiler arg
 
 Meson 1.13 and later recognise `kache cc` and `kache c++` in `CC` and `CXX`. Older versions treat `kache` as the compiler, which breaks projects that also build Rust; use the PATH shims there.
 
-For clang-cl driver mode:
-
-```powershell
-$env:CC = "kache clang-cl"
-```
-
 ## Cached invocations
 
 Supported shapes compile one source into one object, or preprocess one source to a file or, with no `-o`, to standard output:
@@ -109,7 +103,6 @@ Supported shapes compile one source into one object, or preprocess one source to
 cc -c src/foo.c -o build/foo.o
 c++ -c src/foo.cpp -o build/foo.o
 cc -E src/foo.c -o build/foo.i
-clang-cl /c foo.c /Fofoo.obj
 ```
 
 The source can be C, C++, Objective-C, Objective-C++, or assembly that goes through the preprocessor (`.S`, `.sx`). `cc -S src/foo.c -o build/foo.s` caches the assembly like an object. For supported `@file` response files, kache keys the expanded arguments and response file contents, then compiles from a private snapshot of those arguments.
@@ -120,9 +113,9 @@ The key includes the content of the source and of every header the compile reads
 
 Kache can learn a GCC or Clang compile's read set without a separate preprocessor run. The first time it sees an invocation it compiles right away and asks the compiler for a dependency file alongside the object. A caller's own `-MD` file serves when present. Kache then fingerprints the files the compile read and keys from their digest. Peers compiling the same unit in other build directories wait for that record instead of compiling too.
 
-Units the compile-first path does not cover run the preprocessor first, so Kache can look up an existing entry before compiling: clang-cl, a caller that asks for `-MMD`, and some out-of-tree build layouts.
+Units the compile-first path does not cover run the preprocessor first, so Kache can look up an existing entry before compiling: a caller that asks for `-MMD`, and some out-of-tree build layouts.
 
-When a record exists but a file in it changed, Kache runs the preprocessor to rediscover the read set. It derives the same key a compile would, so it still finds an entry stored from an earlier state of the tree. A read set that includes a file the assembler opens on its own is compiled and not cached. So is a compile whose key hashed a file modified while the build ran, or just before it by the margin file times can trail the clock: within the same kernel clock tick on Linux, 1 ms on macOS and Windows, 20 ms on other systems, and 2 seconds on file systems that keep whole seconds, such as HFS+ and FAT. When Kache keys before compiling, a file whose timestamp is in the future when Kache reads it counts as clock skew, not a change.
+When a record exists but a file in it changed, Kache runs the preprocessor to rediscover the read set. It derives the same key a compile would, so it still finds an entry stored from an earlier state of the tree. A read set that includes a file the assembler opens on its own is compiled and not cached. So is a compile whose key hashed a file modified while the build ran, or just before it by the margin file times can trail the clock: within the same kernel clock tick on Linux, 1 ms on macOS, 20 ms on other systems, and 2 seconds on file systems that keep whole seconds, such as HFS+ and FAT. When Kache keys before compiling, a file whose timestamp is in the future when Kache reads it counts as clock skew, not a change.
 
 On a miss Kache compiles with `SOURCE_DATE_EPOCH=0` unless the build exports its own value, so objects that use `__DATE__` or `__TIME__` stay identical between rebuilds and show the Unix epoch date. Set `KACHE_CC_SOURCE_DATE_EPOCH=passthrough` to stop Kache from setting it.
 
@@ -130,7 +123,7 @@ A hit replays the warnings the compile printed. A compile without warnings is re
 
 A cache directory on a network or virtual file system, which can corrupt Kache's index, is reported by `kache doctor` and in Kache's log. Kache does not add the warning to a compile's standard error, so the compile's messages match the compiler's own.
 
-Kache recognizes GCC, Clang, Apple Clang, clang-cl, versioned names such as `gcc-13`, target-prefixed compiler names, and cargo-zigbuild's `zigcc-*` wrappers. It can probe other wrapper names to identify the underlying compiler family.
+Kache recognizes GCC, Clang, Apple Clang, versioned names such as `gcc-13`, target-prefixed compiler names, and cargo-zigbuild's `zigcc-*` wrappers. It can probe other wrapper names to identify the underlying compiler family.
 
 ## Preprocessor memos
 
@@ -181,9 +174,7 @@ When the automatic roots do not cover a container mount or out-of-tree layout, s
 KACHE_BASE_DIR="$PWD" cmake --build build
 ```
 
-`KACHE_CC_PATH_NORMALIZE=0` turns the mapping off, and keys then depend on absolute paths. clang-cl ignores `-ffile-prefix-map`, so clang-cl keys always keep absolute paths and its entries are reused only from the same paths. When a miss traces to another checkout, `kache explain <crate>` names the setting to change.
-
-clang-cl debug objects stay on the machine because CodeView records paths that clang-cl does not remap.
+`KACHE_CC_PATH_NORMALIZE=0` turns the mapping off, and keys then depend on absolute paths. When a miss traces to another checkout, `kache explain <crate>` names the setting to change.
 
 Literal `__has_include` and `__has_include_next` probes track header availability in user include directories, explicit system include directories, and include-path environment variables. Quoted probes also check beside the file containing the probe. When a header appears or disappears, Kache rediscovers the dependencies before reusing the preprocessing memo. Headers actually included then invalidate the memo when their contents change.
 
@@ -199,7 +190,7 @@ Kache currently passes through:
 - assembly output (`-S`) without `-o`, and output to standard output (`-o -`)
 - multi-source invocations, and multi-architecture invocations that also ask for coverage, split DWARF or serialized diagnostics
 - `-x` languages other than C, C++, Objective-C, Objective-C++, and assembly, such as `-x cuda` and `-x hip`, and `.cu` sources given to `cc` or `clang`
-- response files under clang-cl or GNU-style response files with ambiguous syntax (empty quoted arguments, a backslash before a line break, carriage returns, vertical tabs, or form feeds)
+- response files with ambiguous syntax (empty quoted arguments, a backslash before a line break, carriage returns, vertical tabs, or form feeds)
 - precompiled headers built without `-o` or from another precompiled header, `-include-pch` outside `-c`, `-include` naming a `.pch` or `.gch`, building module files, and implicit modules
 - coverage, split DWARF and serialized diagnostics outside `-c`, such as `-S --coverage`
 - assembly, including inline `asm` in C, that reads another file with `.incbin` or `.include`

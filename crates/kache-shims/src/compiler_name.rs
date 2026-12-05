@@ -1,7 +1,6 @@
 //! Lexical compiler-name rules, shared by the frontend and compiler adapter.
 
-const C_FAMILY_DRIVERS: [(&str, bool); 7] = [
-    ("clang-cl", false),
+const C_FAMILY_DRIVERS: [(&str, bool); 6] = [
     ("clang++", false),
     ("clang", false),
     ("gcc", true),
@@ -34,16 +33,19 @@ fn strip_compiler_qualifiers(mut name: &str) -> (&str, bool) {
     (name, removed_mingw_flavor)
 }
 
-pub fn compiler_driver(name: &str) -> Option<&'static str> {
-    let (base, removed_mingw_flavor) = strip_compiler_qualifiers(name);
-    C_FAMILY_DRIVERS.iter().find_map(|(driver, family)| {
-        let exact = base == *driver;
-        let target_prefixed = base.strip_suffix(driver).is_some_and(|prefix| {
+fn names_driver(base: &str, driver: &str) -> bool {
+    base == driver
+        || base.strip_suffix(driver).is_some_and(|prefix| {
             prefix.strip_suffix('-').is_some_and(|target| {
                 !target.is_empty() && target.bytes().any(|byte| byte.is_ascii_alphanumeric())
             })
-        });
-        if !exact && !target_prefixed {
+        })
+}
+
+pub fn compiler_driver(name: &str) -> Option<&'static str> {
+    let (base, removed_mingw_flavor) = strip_compiler_qualifiers(name);
+    C_FAMILY_DRIVERS.iter().find_map(|(driver, family)| {
+        if !names_driver(base, driver) {
             return None;
         }
         // `-posix` and `-win32` are MinGW GCC-compatible alternatives, not
@@ -59,6 +61,18 @@ pub fn compiler_driver(name: &str) -> Option<&'static str> {
 pub fn is_cc_compiler_name(program: &str) -> bool {
     let name = basename(program).to_ascii_lowercase();
     compiler_driver(&name).is_some() || name == "zigcc" || name.starts_with("zigcc-")
+}
+
+/// An MSVC-driver name: `cl`, or `clang-cl` with its version and target
+/// qualifiers. Kache has no cache adapter for the MSVC driver dialect, so
+/// these run uncached.
+pub fn is_msvc_driver_name(program: &str) -> bool {
+    let name = basename(program).to_ascii_lowercase();
+    if name == "cl" {
+        return true;
+    }
+    let (base, removed_mingw_flavor) = strip_compiler_qualifiers(&name);
+    !removed_mingw_flavor && names_driver(base, "clang-cl")
 }
 
 /// Compiler-name shims have priority over CLI-looking compiler arguments.
@@ -92,7 +106,6 @@ mod tests {
             ("g++-12", "g++"),
             ("clang-19", "clang"),
             ("clang++-20.1", "clang++"),
-            ("clang-cl", "clang-cl"),
             ("aarch64-linux-gnu-gcc", "gcc"),
             ("x86_64-w64-mingw32-g++-posix-14.2", "g++"),
             ("x86_64-w64-mingw32-gcc-14.2-win32", "gcc"),
@@ -105,6 +118,7 @@ mod tests {
             "rustc",
             "notgcc",
             "clang-posix",
+            "clang-cl",
             "clang-cl-win32",
             "gcc-14.x",
             "gcc-14..2",
@@ -127,7 +141,6 @@ mod tests {
             "clang++-19",
             "zigcc",
             "zigcc-aarch64",
-            "/opt/toolchains/clang-cl",
             r"C:\tools\G++.ExE",
         ] {
             assert!(is_cc_compiler_name(program), "{program}");
@@ -137,6 +150,7 @@ mod tests {
             "",
             "c",
             "cl",
+            "clang-cl",
             "rustc",
             "cargo",
             "rustdoc",
@@ -149,6 +163,23 @@ mod tests {
         ] {
             assert!(!is_cc_compiler_name(program), "{program}");
             assert!(!is_compiler_shim_name(program), "{program}");
+        }
+    }
+
+    #[test]
+    fn msvc_driver_names_cover_cl_and_qualified_clang_cl() {
+        for program in [
+            "cl",
+            "CL.EXE",
+            "clang-cl",
+            "clang-cl.exe",
+            "/opt/llvm/bin/clang-cl-19",
+            "x86_64-pc-windows-msvc-clang-cl",
+        ] {
+            assert!(is_msvc_driver_name(program), "{program}");
+        }
+        for program in ["clang", "gcc", "my-cl", "cl.exe.bak", "clang-cl-win32", "link.exe"] {
+            assert!(!is_msvc_driver_name(program), "{program}");
         }
     }
 

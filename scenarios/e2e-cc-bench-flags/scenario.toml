@@ -15,8 +15,7 @@
 # Modeling them lets those TUs cache instead of passing through.
 #
 # Pins clang because CapturedByProbe needs the resolved `cc -###` invocation, which
-# kache parses for clang but not gcc (so they correctly pass through on gcc) —
-# same rationale as e2e-cc-cl-xclang-deps.
+# kache parses for clang but not gcc (so they correctly pass through on gcc).
 #
 # Contract: cold MISSES and stores one entry; warm HITS with zero compiler runs —
 # the falsifiable proof the flags no longer refuse. A modified source MISSES again,
