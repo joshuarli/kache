@@ -74,9 +74,7 @@ const ACTION_SUFFIX: &str = ".kache-real.action";
 /// up to the profile directory (`../../`, or `../../../../` in Cargo's
 /// per-unit layout), each NUL-terminated. The launcher reads it instead of
 /// listing the directory.
-#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) const LAUNCH_RECORD: &str = ".kache-launch";
-#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) const SHIM_DIR: &str = ".kache-build-script-shims";
 /// The launcher binary for this target, built from `launcher/build_script.rs`.
 #[cfg(unix)]
@@ -231,13 +229,8 @@ pub(crate) fn install(executable: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(unix))]
-fn install(_executable: &Path) -> Result<()> {
-    anyhow::bail!("build-script launchers are only installed on Unix")
-}
 
 /// `../` once for each level `ancestor` sits above `directory`.
-#[cfg_attr(not(unix), allow(dead_code))]
 fn relative_to_ancestor(directory: &Path, ancestor: &Path) -> Option<String> {
     let depth = directory.strip_prefix(ancestor).ok()?.components().count();
     Some("../".repeat(depth))
@@ -1262,24 +1255,6 @@ fn is_system_path(candidate: &[u8]) -> bool {
             return true;
         }
     }
-    #[cfg(windows)]
-    {
-        const WINDOWS_SYSTEM_PREFIXES: &[&[u8]] = &[
-            b"C:\\Windows\\",
-            b"C:/Windows/",
-            b"C:\\Program Files\\",
-            b"C:/Program Files/",
-            b"C:\\Program Files (x86)\\",
-            b"C:/Program Files (x86)/",
-        ];
-        for prefix in WINDOWS_SYSTEM_PREFIXES {
-            if candidate.len() >= prefix.len()
-                && candidate[..prefix.len()].eq_ignore_ascii_case(prefix)
-            {
-                return true;
-            }
-        }
-    }
     false
 }
 
@@ -1310,12 +1285,6 @@ fn is_unmapped_absolute_path_token(word: &[u8]) -> bool {
         let rest = candidate.strip_prefix(b"//").unwrap_or(candidate);
         let rest = rest.strip_prefix(b"/").unwrap_or(rest);
         return !rest.is_empty() && !ends_word(rest[0]);
-    }
-    #[cfg(not(unix))]
-    if candidate.starts_with(b"/") && candidate.contains(&b'/') {
-        let rest = candidate.strip_prefix(b"//").unwrap_or(candidate);
-        let rest = rest.strip_prefix(b"/").unwrap_or(rest);
-        return rest.contains(&b'/') && !rest.is_empty() && !ends_word(rest[0]);
     }
     false
 }
@@ -2226,11 +2195,6 @@ fn restore_symlink(out_dir: &Path, symlink: &Symlink) -> Result<()> {
         std::os::unix::fs::symlink(&symlink.target, &path)?;
         Ok(())
     }
-    #[cfg(not(unix))]
-    anyhow::bail!(
-        "build-script symlinks are only restored on Unix: {}",
-        path.display()
-    )
 }
 
 /// Reject a recorded name that would escape `OUT_DIR`.
@@ -2254,8 +2218,6 @@ fn set_executable(path: &Path, executable: bool) -> Result<()> {
         let mode = if executable { 0o755 } else { 0o644 };
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
     }
-    #[cfg(not(unix))]
-    let _ = (path, executable);
     Ok(())
 }
 
@@ -2701,7 +2663,7 @@ mod tests {
             Some(PathBuf::from("/t"))
         );
         for target in [
-            "x86_64-unknown-linux-gnu",
+            "x86_64-unknown-linux-musl",
             "wasm32-wasip1",
             "wasm32-wasip2",
             "wasm32v1-none",

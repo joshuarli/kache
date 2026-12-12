@@ -1,6 +1,7 @@
-FROM ghcr.io/joshuarli/musl-toolchain@sha256:f088acc11e8573ebee6a0b15c151c1f172ad5dfe902eea0d821830048035b8dd AS rust
-FROM oci.17166969.xyz/fleet/alpine@sha256:18e8d8bac0133eb0e38c6c29bf0ec278fab454b3af55de7326ef5b7afbddb793
-COPY --from=oci.17166969.xyz/owned-tools@sha256:be78618c72ffc8bba93ab4cab1ed965372d6a58050f749af1258f486513c2021 /opt/laputa /opt/laputa
+FROM ghcr.io/joshuarli/musl-toolchain@sha256:5f6f992eb3c671fde7f41bdd93b07da10ba96bb5a476d99544ad21d6f0dfe9f7 AS rust
+FROM oci.17166969.xyz/fleet/alpine@sha256:2d75a80170d9754876d0afe00242df944d95f78d69098c39b1651fcb5aa789c4
+ADD --checksum=sha256:720a05ea4b6dbac75d19bb8fd9540e5083a429f0023aeb2bb08f19f97a1eb8dd https://mirror.17166969.xyz/current/alpine/keys/stuff-078fd572.rsa.pub /etc/apk/keys/stuff-078fd572.rsa.pub
+COPY --from=oci.17166969.xyz/owned-tools@sha256:17b15658eaa48a259182d74f7b3cef5269a3f706f88a29ac07ce511db32ede1e /opt/laputa /opt/laputa
 ENV PATH=$PATH:/opt/laputa/bin
 
 ARG TARGETARCH
@@ -8,8 +9,7 @@ ARG LLVM_VERSION=23.1.5
 ARG LLVM_RELEASE_TAG=release-b29e4d07a2b9a5e72319b37429cf375149212755
 ARG GLUON_RELEASE_TAG=release-fa8b6aace38683a17ee3f398d8b568341c7192fe
 
-RUN apk add --no-cache \
-    aws-lc=5.0.0-r3 \
+RUN apk add --no-cache --repository=https://mirror.17166969.xyz/current/alpine/v3.24/main --repository=https://mirror.17166969.xyz/current/alpine/v3.24/community \
     binutils=2.45.1-r1 \
     bash=5.3.9-r1 \
     file=5.47-r2 \

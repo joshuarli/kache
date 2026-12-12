@@ -3,10 +3,8 @@ use std::io;
 use std::path::Path;
 use std::time::Instant;
 
-#[cfg(all(feature = "local", unix))]
+#[cfg(feature = "local")]
 use crate::local::unix::open_private;
-#[cfg(all(feature = "local", windows))]
-use crate::local::windows::open_private;
 
 /// An exclusive OS file lock, released when this value is dropped.
 ///
@@ -39,13 +37,10 @@ impl ProcessLock {
 
     /// [`Self::acquire_until`] for a lock file private to this user.
     ///
-    /// Refuses a lock file that is a symlink, or a junction on Windows. On Unix
-    /// the file must also belong to the effective user, and its mode becomes
-    /// 0600. Either refusal is `PermissionDenied`. Directories on the path are
-    /// not checked: keep the lock in a private application-owned directory.
-    /// On Windows nothing about access is checked: a new file inherits the
-    /// directory's ACL, but an existing lock file keeps its own, so the caller
-    /// must secure a lock file it did not create.
+    /// Refuses a lock file that is a symlink. The file must also belong to the
+    /// effective user, and its mode becomes 0600. Either refusal is
+    /// `PermissionDenied`. Directories on the path are not checked: keep the
+    /// lock in a private application-owned directory.
     #[cfg(feature = "local")]
     pub fn acquire_private_until(
         path: impl AsRef<Path>,
@@ -124,7 +119,6 @@ fn locked(file: &File) -> io::Result<bool> {
 fn open_or_create(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
-    #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);

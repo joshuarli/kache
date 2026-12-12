@@ -1,0 +1,79 @@
+ar_determinism = "auto"
+blaze = false
+build_script_execution = true
+bypass_log is unset
+cache_dir = "/var/tmp/mbx-probe3/store"
+cache_links = true
+cc = true
+cc_store_path_specific = true
+compiler_warm is unset
+display = "auto"
+eager_incremental = false
+events = true
+events_max_size = "16MiB"
+forward_compiler_notifications = true
+gc.auto = true
+gc.events_max_age = "7d"
+gc.events_max_sessions = "256"
+gc.incremental_max_age = "30d"
+gc.incremental_max_size is unset; default: 5% of the cache disk, from 10 GiB to 100 GiB; with `gc.max_total_size`, 10% of the total, at least 10 GiB but never above the total
+gc.interval = "1h"
+gc.max_size is unset; default: 5% of the cache disk, from 5 GiB to 500 GiB; `gc.max_total_size` when set
+gc.max_total_size is unset
+gc.min_free_size = "1GiB"
+gc.rustc_max_age = "none"
+gc.store_reserve_size = "2GiB"
+http.download_timeout = "10m"
+http.read_stall_budget = "90s"
+http.retries = 3
+http.timeout = "30s"
+http.write_stall_budget = "30s"
+incremental = false
+learned_incremental = true
+linker.default = "system"
+linker.profiles is unset
+linker.selection is unset
+log = "info,portable_pty=off"
+pretty_inspect = false
+remote.mode = "read-write"
+remote.namespace is unset
+remote.oidc_audience is unset
+remote.s3_conditional_writes = "auto"
+remote.s3_endpoint is unset
+remote.s3_force_path_style is unset
+remote.s3_region is unset
+remote.token is unset
+remote.token_file is unset
+remote.trust_writes = false
+remote.url = ""
+restore_hardlink = true
+savings = "quips"
+scheduler.cgroup_root is unset
+scheduler.cpus is unset; default: the machine's logical CPUs, or a lower CPU quota or cpuset on a parent cgroup; builds in a container are also held to its CPU limit
+scheduler.enabled = true
+scheduler.memory is unset; default: 85% of physical memory, or of a lower memory limit on a parent cgroup; builds in a Linux cgroup with a memory limit are also held to 85% of that limit
+scheduler.pressure = true
+scheduler.priority = "normal"
+scheduler.reserve_cpus = 0
+scheduler.suspend = false
+scheduler.tests = false
+seed_incremental = true
+share_out_dir = true
+share_workspace_root = false
+shared_incremental is unset
+shims_dir is unset; default: `<cache_dir>/shims`
+stats_report is unset
+store_hardlink is unset
+summary = "auto"
+target.evict_first is unset
+target.keep is unset
+target.lanes = true
+target.max_age = "30d"
+target.max_executable_builds = "1"
+target.max_size is unset; default: 10% of the target disk, from 10 GiB to 100 GiB; shared budget when `gc.max_total_size` is set
+target.prune_outdated_dependencies = true
+target.root is unset; default: `<cache_dir>/targets`
+target.seed = true
+target.views = true
+verify = false
+verify_sample_rate = 0

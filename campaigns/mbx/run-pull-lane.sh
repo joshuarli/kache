@@ -1,0 +1,69 @@
+#!/bin/sh
+# Run one mr-boxington shootout pull lane: paired next-commit rebuilds of a
+# pinned real project, kache (base) against mbx (head), with the mbx
+# state-off ablation as a context arm. Usage:
+#
+#   sh campaigns/mbx/run-pull-lane.sh PROJECT OUTPUT [SAMPLES]
+#
+# e.g. sh campaigns/mbx/run-pull-lane.sh hk /var/tmp/mbx-lanes/hk-pull/run-01 5
+#
+# Environment controls (campaigns/mbx/pins.md): CI-shaped builds, mbx off its
+# famine floor on this host, local stores only, the fork's host config
+# neutralized, and no cargo config leakage — lane scratch must live outside
+# /home/josh because the host cargo config there injects a rustc wrapper that
+# would corrupt every non-kache arm. The musl static zlib Alpine splits into
+# zlib-static is fetched unprivileged and put on LIBRARY_PATH for every arm.
+set -eu
+
+project=$1
+output=$2
+samples=${3:-5}
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+syslib=/var/tmp/mbx-lanes/syslib/usr/lib
+
+if [ ! -f "$syslib/libz.a" ]; then
+    mkdir -p "$syslib" /var/tmp/mbx-lanes/syslib-stage
+    (cd /var/tmp/mbx-lanes/syslib-stage && apk fetch zlib-static >/dev/null 2>&1 \
+        && tar xzf zlib-static-*.apk && cp usr/lib/libz.a "$syslib/libz.a")
+fi
+
+ssl=/var/tmp/mbx-lanes/openssl
+if [ ! -f "$ssl/lib/libssl.a" ]; then
+    mkdir -p "$ssl/lib" "$ssl/include"
+    curl -fsSL --max-time 30 -o /var/tmp/mbx-lanes/apkindex.tar.gz \
+        https://dl-cdn.alpinelinux.org/alpine/edge/main/x86_64/APKINDEX.tar.gz
+    version=$(tar -xzOf /var/tmp/mbx-lanes/apkindex.tar.gz APKINDEX \
+        | awk '/^P:openssl-libs-static$/{found=1} found&&/^V:/{print substr($0,3); exit}')
+    curl -fsSL --max-time 30 -o /var/tmp/mbx-lanes/ssl.apk \
+        "https://dl-cdn.alpinelinux.org/alpine/edge/main/x86_64/openssl-libs-static-$version.apk"
+    (cd "$ssl" && tar xzf /var/tmp/mbx-lanes/ssl.apk usr/lib/libssl.a usr/lib/libcrypto.a \
+        && cp usr/lib/libssl.a usr/lib/libcrypto.a lib/ \
+        && cp -r /usr/include/openssl include/ && cp "$syslib/libz.a" lib/)
+fi
+
+mkdir -p /var/tmp/mbx-lanes
+: > /var/tmp/mbx-lanes/kache-empty.toml
+
+PATH="$repo/.work/mbx/bin:$PATH" \
+CI=1 \
+MBX_GC_MIN_FREE_SIZE=1GiB \
+MBX_REMOTE_URL= \
+LIBRARY_PATH="$syslib${LIBRARY_PATH:+:$LIBRARY_PATH}" \
+OPENSSL_DIR="$ssl" \
+OPENSSL_STATIC=1 \
+CARGO_HOME="$repo/.work/mbx/cargo-home" \
+KACHE_CONFIG=/var/tmp/mbx-lanes/kache-empty.toml \
+KACHE_HOST_CONFIG="" \
+KACHE_LOCAL_ONLY=1 \
+RUSTC_WRAPPER= RUSTC_WORKSPACE_WRAPPER= RUSTUP_TOOLCHAIN= \
+TMPDIR="$repo/.work/tmp" \
+python3 "$repo/scripts/bench-pull.py" \
+    --project "$project" \
+    --samples "$samples" \
+    --engine "$repo/target/release/kache-scenario" \
+    --kache "$repo/.work/mbx/bin/kache" \
+    --mbx "$repo/.work/mbx/bin/mbx" \
+    --mbx-stateoff \
+    --cargo-control \
+    --scenarios "$repo/scenarios" \
+    --output "$output"

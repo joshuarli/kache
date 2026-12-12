@@ -1,11 +1,9 @@
-//! `e2e-fallback` — cross-platform `KACHE_FALLBACK` wrapper for the harness.
+//! `e2e-fallback` — the `KACHE_FALLBACK` wrapper for the harness.
 //!
 //! kache invokes a configured fallback as `<fallback> <compiler> <args...>`
-//! whenever it declines to cache a compile. The fixtures used to point
-//! `KACHE_FALLBACK` at `#!/bin/sh` scripts (`fb.sh`, `fb-sccache.sh`), but a
-//! `.sh` can't be exec'd on Windows (`CreateProcess` → os error 193), and
-//! `.bat`/`.cmd` are not a safe substitute. This one binary replaces both
-//! scripts on every platform; the harness exposes its path as `$FALLBACK`.
+//! whenever it declines to cache a compile. This one binary replaces the
+//! `#!/bin/sh` scripts the fixtures used to point `KACHE_FALLBACK` at
+//! (`fb.sh`, `fb-sccache.sh`); the harness exposes its path as `$FALLBACK`.
 //!
 //! Behaviour is driven by env vars set in the fixture's `[env]` (mirroring what
 //! the shell wrappers did):

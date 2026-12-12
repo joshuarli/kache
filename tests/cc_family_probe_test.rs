@@ -6,16 +6,14 @@
 //! compiler, and runs the family probe as `kache -E <file>` — dropping
 //! `<compiler>`. kache must recover the real compiler from the
 //! environment and forward the probe to it. The old code hard-coded a
-//! spawn of the system `cc`, which does not exist on Windows MSVC
-//! toolchains, so the probe failed and the cc crate fell back to an
-//! unsupported GNU family, aborting the whole build.
+//! spawn of the system `cc`, so the probe answered for the wrong compiler
+//! or failed where no `cc` exists, aborting the whole build.
 //!
 //! This drives the real `kache` binary as the probe with `CC` pointing
 //! at `kache <fake-compiler>`, and asserts the probe is forwarded to the
 //! fake compiler (whose marker shows up on stdout) rather than the
 //! system `cc`. Unix-only: it relies on a shell-script stand-in for the
-//! compiler. The Windows shapes are covered by the `resolve_probe_compiler`
-//! unit tests in `src/compiler/cc.rs`.
+//! compiler.
 
 #![cfg(unix)]
 
@@ -37,7 +35,7 @@ fn family_probe_forwards_to_real_compiler_recovered_from_cc_env() {
     let _daemon = common::DaemonGuard::new(kache_binary(), dir.path().join("cache"));
 
     // A fake compiler: ignores its args, prints a unique marker. Stands
-    // in for clang-cl on a host where `cc` may or may not exist.
+    // in for a compiler other than the system `cc`.
     let fake = dir.path().join("fake-cc.sh");
     kache_fs::testutil::write_executable(
         &fake,

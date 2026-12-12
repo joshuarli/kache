@@ -89,53 +89,6 @@ fn concurrent_publishers_and_readers_only_observe_complete_records() {
     assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
 }
 
-/// On Windows a replacement can leave the record's name missing while the
-/// rename is in progress; the temporary file is still there. A read then
-/// waits for the publication, up to 2 s, instead of reporting no record.
-/// NTFS names ignore case, so a temporary of the same record under another
-/// case counts. The record appearing during the wait is covered step by
-/// step by the unit tests in `src/publication/windows.rs`.
-#[cfg(windows)]
-#[test]
-fn a_slot_read_waits_while_a_temporary_shows_a_publication() {
-    use std::time::{Duration, Instant};
-    let root = tempfile::tempdir().unwrap();
-    std::fs::write(
-        root.path()
-            .join(format!(".DISCOVERY.{}.0.tmp", std::process::id())),
-        b"new",
-    )
-    .unwrap();
-    let slot = kache_daemon::RecordSlot::new(root.path().join("discovery"));
-    let start = Instant::now();
-    assert_eq!(slot.read().unwrap(), None);
-    assert!(start.elapsed() >= Duration::from_secs(2));
-}
-
-/// A missing record is reported at once when no publication is in progress,
-/// including when a crash left an old temporary file behind.
-#[cfg(windows)]
-#[test]
-fn a_slot_read_does_not_wait_for_a_stale_temporary() {
-    use std::os::windows::fs::FileTimesExt;
-    use std::time::{Duration, Instant, SystemTime};
-    let root = tempfile::tempdir().unwrap();
-    let slot = kache_daemon::RecordSlot::new(root.path().join("discovery"));
-    let start = Instant::now();
-    assert_eq!(slot.read().unwrap(), None);
-    assert!(start.elapsed() < Duration::from_secs(1));
-
-    let temporary = std::fs::File::create(root.path().join(".discovery.1.0.tmp")).unwrap();
-    let created = SystemTime::now() - Duration::from_secs(60);
-    temporary
-        .set_times(std::fs::FileTimes::new().set_created(created))
-        .unwrap();
-    drop(temporary);
-    let start = Instant::now();
-    assert_eq!(slot.read().unwrap(), None);
-    assert!(start.elapsed() < Duration::from_secs(1));
-}
-
 /// Runs a closure when dropped, including during a panic.
 struct OnDrop<F: FnMut()>(F);
 impl<F: FnMut()> Drop for OnDrop<F> {
@@ -155,7 +108,6 @@ fn a_failed_rename_preserves_the_target_and_removes_the_temporary() {
     assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
 }
 
-#[cfg(unix)]
 #[test]
 fn a_published_record_is_owner_only() {
     use std::os::unix::fs::PermissionsExt;
@@ -223,14 +175,12 @@ fn a_slot_reads_only_a_bounded_regular_file() {
     assert_eq!(slot.read().unwrap_err().kind(), InvalidData);
     // A path that cannot exist is an error, not a missing record. Windows
     // reports it as not found.
-    #[cfg(unix)]
     {
         let below_a_file = RecordSlot::new(root.path().join("selected.record.lock/inner"));
         assert_ne!(below_a_file.read().unwrap_err().kind(), InvalidData);
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn a_slot_does_not_read_through_a_symlink() {
     let root = tempfile::tempdir().unwrap();
@@ -288,7 +238,6 @@ fn conditional_changes_decide_under_the_slot_lock() {
     assert!(!ProcessLock::is_held(&lock).unwrap());
 }
 
-#[cfg(unix)]
 #[test]
 fn publication_options_set_the_mode_and_sync_the_directory() {
     use kache_daemon::{RecordOptions, publish_record_with};
@@ -340,7 +289,6 @@ fn a_private_directory_is_created_and_must_be_a_real_directory() {
     std::fs::write(&file, b"").unwrap();
     assert!(ensure_private_dir(&file).is_err());
 
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let mode =
@@ -403,7 +351,6 @@ fn a_slot_reads_one_complete_version_while_records_are_replaced() {
     });
 }
 
-#[cfg(unix)]
 #[test]
 fn a_slot_refuses_a_fifo_without_waiting_for_a_writer() {
     let root = tempfile::tempdir().unwrap();

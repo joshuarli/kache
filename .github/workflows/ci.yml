@@ -61,16 +61,10 @@ jobs:
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: macos-26-e2e
-      - uses: laputa-systems/buildlib/setup@4ed2e0a1e0a5d23911ffccdd97349d30a7885f01 # v0.3.2
+      - uses: laputa-systems/buildlib/setup@33193d4e6de02cd035fd4f8aff99b87e2f82eb86 # v0.14.0
         with:
-          tools: gluon
+          tools: cmake gluon
           lock: .github/tools.lock.json
-      - name: Install fixture tools
-        run: |
-          # cmake-build publishes Linux musl assets only.
-          for tool in cmake; do
-            command -v "$tool" >/dev/null || brew install "$tool"
-          done
       - name: Fixture scenarios
         run: make e2e
       - name: Fixture scenarios with the cache disabled
@@ -154,16 +148,7 @@ jobs:
           cache-from: type=gha,scope=kache-${{ matrix.target }}
           cache-to: type=gha,mode=max,scope=kache-${{ matrix.target }}
       - name: test in image
-        run: |
-          docker run --rm --init \
-            --platform "${{ matrix.platform }}" \
-            -e CI \
-            -v "$GITHUB_WORKSPACE:/kache" \
-            -w /kache \
-            kache-builder:${{ matrix.target }} \
-            sh -ec '
-              make test TARGET=${{ matrix.target }}
-            '
+        run: make test-ci TARGET="${{ matrix.target }}" PLATFORM="${{ matrix.platform }}"
       - name: e2e in image
         run: |
           docker run --rm --init \
@@ -369,7 +354,7 @@ jobs:
             build-essential \
             gcc-riscv64-linux-gnu \
             gcc-arm-linux-gnueabihf
-      - uses: laputa-systems/buildlib/setup@4ed2e0a1e0a5d23911ffccdd97349d30a7885f01 # v0.3.2
+      - uses: laputa-systems/buildlib/setup@33193d4e6de02cd035fd4f8aff99b87e2f82eb86 # v0.14.0
         with:
           tools: cmake gluon
           lock: .github/tools.lock.json

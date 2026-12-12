@@ -1,0 +1,356 @@
+"""Paired pull-shape lanes: next-commit rebuilds against a seeded store.
+
+`bench.short` measures cold/warm cache reuse; this drives the pull shape the
+mr-boxington shootout is about: seed the store at one commit, drop the runner,
+rebuild at the child commit. The same engine binary runs every arm and writes
+the results; this driver only randomizes arm order, isolates scratch, and
+preserves the raw records, reusing the package's design randomization and
+measurement primitives so the samples stay consumable by `bench.stats` and
+`bench.inference`.
+
+Every sample is a full fresh-runner pass — cold seed build, then the pull
+build — because upstream's per-job methodology is a fresh runner each time,
+and because the cold passes double as the cold-overhead comparison. There is
+no cold reuse, so `cold_every` is fixed at one block per sample.
+
+    scripts/bench-pull.py --project hk --samples 5 \
+        --engine target/release/kache-scenario \
+        --kache target/release/kache --mbx path/to/mbx \
+        --output /var/tmp/mbx-lanes/hk-pull/run-01
+"""
+
+import argparse
+import json
+import os
+import platform
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+import tomllib
+from pathlib import Path
+
+from .design import ordered, plan
+from .engine import run_measurement, tool_path
+from .stats import summarize
+
+PASS_TIMEOUT = 5400
+
+SCENARIOS = {
+    "kache": "bench-{project}-pull-perf",
+    "mbx": "bench-{project}-pull-mbx",
+    "cargo": "bench-{project}-pull-cargo",
+}
+
+
+def arm_definitions(args):
+    arms = [
+        ("base", "kache", args.kache, {}),
+        ("head", "mbx", args.mbx, {}),
+    ]
+    if args.mbx_stateoff:
+        arms.append(("mbx-stateoff", "mbx", args.mbx, {"MBX_SHARED_INCREMENTAL": "0"}))
+    if args.cargo_control:
+        arms.append(("cargo", "cargo", "cargo", {}))
+    return [
+        (name, backend, tool_path(binary) if binary != "cargo" else "cargo", extra_env)
+        for name, backend, binary, extra_env in arms
+        if binary
+    ]
+
+
+def run_cargo_pass(scenario_path, scratch, env, logs):
+    """The plain-Cargo control: the scenario's trees and build, no cache tooling.
+
+    Nothing here is a cache measurement; it is the reference wall for the same
+    seed-then-child workload the cached arms run, with the same portability
+    knobs, so the overhead ratios have a denominator. The store questions do
+    not apply, so the result carries the phase walls and the identity fields
+    the pairing machinery needs, no more.
+    """
+    scenario = tomllib.loads(scenario_path.read_text())
+    source = scenario["source"]
+    scratch.mkdir(parents=True, exist_ok=True)
+    mirror = scratch.parent / "cargo-clone-ref"
+    if not mirror.exists():
+        subprocess.run(
+            ["git", "clone", "--mirror", source["repo"], str(mirror)],
+            check=True,
+            capture_output=True,
+        )
+    checkout = scratch / "clone"
+    subprocess.run(
+        ["git", "clone", str(mirror), str(checkout)], check=True, capture_output=True
+    )
+    subprocess.run(
+        ["git", "-C", str(checkout), "checkout", "--detach", source["ref"]],
+        check=True,
+        capture_output=True,
+    )
+    for entry in scenario.get("file", []):
+        target = checkout / entry["path"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(entry["content"])
+    build_env = dict(env, CARGO_INCREMENTAL="0")
+    prepare = scenario.get("prepare")
+    if prepare:
+        with (logs / "prepare.log").open("w") as stream:
+            subprocess.run(
+                ["sh", "-c", prepare], cwd=checkout, env=build_env,
+                check=True, stdout=stream, stderr=subprocess.STDOUT,
+            )
+
+    def build(phase):
+        began = time.monotonic()
+        with (logs / f"build-{phase}.log").open("w") as stream:
+            subprocess.run(
+                ["sh", "-c", scenario["build"]], cwd=checkout, env=build_env,
+                check=True, stdout=stream, stderr=subprocess.STDOUT,
+            )
+        return round((time.monotonic() - began) * 1000)
+
+    cold_ms = build("cold")
+    subprocess.run(
+        ["git", "-C", str(checkout), "checkout", "--detach", source["ref_next"]],
+        check=True,
+        capture_output=True,
+    )
+    for entry in scenario.get("file", []):
+        (checkout / entry["path"]).write_text(entry["content"])
+    shutil.rmtree(checkout / source.get("objdir", "target"), ignore_errors=True)
+    pull_ms = build("pull")
+    version = subprocess.run(
+        ["cargo", "--version"], capture_output=True, text=True, check=True, env=build_env
+    ).stdout.strip()
+    result = {
+        "project": scenario["name"],
+        "git_ref": source["ref"],
+        "ref_next": source["ref_next"],
+        "cache_backend": "cargo",
+        "cache_tool_version": version,
+        "cold": {"wall_ms": cold_ms, "wall_s": cold_ms // 1000},
+        "pull": {"wall_ms": pull_ms, "wall_s": pull_ms // 1000},
+        "verdict": {"ok": True},
+    }
+    (scratch / f"{scenario['name']}.json").write_text(json.dumps(result, indent=2) + "\n")
+    return result
+
+
+
+
+def writable_rmtree(path):
+    """Remove a tree that may hold read-only cache objects: mbx stores its
+    CAS read-only, and shutil.rmtree cannot unlink inside an unwritable
+    directory, so walk once making directories writable first."""
+    if not path.exists():
+        return
+    for root, dirs, _files in os.walk(path):
+        try:
+            os.chmod(root, 0o755)
+        except OSError:
+            pass
+        for d in dirs:
+            try:
+                os.chmod(os.path.join(root, d), 0o755)
+            except OSError:
+                pass
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def tree_bytes(path):
+    """Sum the apparent size of every file under path, counting hardlinked
+    files once per link within the tree: the store's disk footprint is what
+    the CI archive would carry, and within one tree each link is a member."""
+    total = 0
+    if not path.exists():
+        return total
+    stack = [path]
+    while stack:
+        current = stack.pop()
+        try:
+            entries = list(os.scandir(current))
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append(Path(entry.path))
+                elif entry.is_file(follow_symlinks=False):
+                    total += entry.stat(follow_symlinks=False).st_size
+            except OSError:
+                continue
+    return total
+
+
+def measurement_env(extra):
+    env = dict(
+        os.environ,
+        RUSTC_WRAPPER="",
+        RUSTC_WORKSPACE_WRAPPER="",
+        RUSTUP_TOOLCHAIN="",
+        CI="1",
+        MBX_GC_MIN_FREE_SIZE="1GiB",
+        MBX_REMOTE_URL="",
+    )
+    env.update(extra)
+    return env
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--project", required=True)
+    parser.add_argument("--samples", type=int, default=5)
+    parser.add_argument("--engine", type=Path, required=True)
+    parser.add_argument("--kache", default="kache")
+    parser.add_argument("--mbx")
+    parser.add_argument("--mbx-stateoff", action="store_true")
+    parser.add_argument("--cargo-control", action="store_true")
+    parser.add_argument("--scenarios", type=Path, default=Path("scenarios"))
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--timeout", type=int, default=PASS_TIMEOUT)
+    parser.add_argument("--order-seed", type=int)
+    args = parser.parse_args()
+
+    root = args.output.resolve()
+    if (root / "samples.json").exists():
+        raise ValueError(f"output already contains a run: {root}")
+    root.mkdir(parents=True, exist_ok=True)
+    arms = arm_definitions(args)
+    if len(arms) < 2:
+        raise ValueError("pull lanes need both the kache and mbx arms")
+    seed = args.order_seed if args.order_seed is not None else secrets.randbits(64)
+    design = plan(args.samples, 1, seed, 3)
+    records = []
+    started = time.monotonic()
+    payload = {
+        "schema_version": 1,
+        "shape": "pull",
+        "project": args.project,
+        "host": platform.node(),
+        "platform": f"{platform.system()} {platform.release()} {platform.machine()}",
+        "samples_requested": args.samples,
+        "cold_every": 1,
+        "randomization": design,
+        "records": records,
+    }
+
+    def save():
+        payload["elapsed_s"] = time.monotonic() - started
+        (root / "samples.json").write_text(json.dumps(payload, indent=2) + "\n")
+
+    save()
+    try:
+        for sample in range(args.samples):
+            for position, (arm, backend, binary, extra_env) in enumerate(
+                ordered(sample, arms, design)
+            ):
+                scratch = root / "scratch" / arm
+                writable_rmtree(scratch)
+                scenario = SCENARIOS[backend].format(project=args.project)
+                if backend == "cargo":
+                    logs = root / "logs" / f"{sample:02d}-{arm}"
+                    logs.mkdir(parents=True, exist_ok=True)
+                    print(
+                        f"{args.project}: sample {sample + 1}/{args.samples}, {arm}",
+                        flush=True,
+                    )
+                    began = time.monotonic()
+                    result = run_cargo_pass(
+                        args.scenarios.resolve() / scenario / "scenario.toml",
+                        scratch,
+                        measurement_env(extra_env),
+                        logs,
+                    )
+                    records.append(
+                        {
+                            "sample": sample,
+                            "position": position,
+                            "arm": arm,
+                            "backend": backend,
+                            "started_monotonic_s": began,
+                            "ended_monotonic_s": time.monotonic(),
+                            "cold_reused": False,
+                            "result": result,
+                        }
+                    )
+                    save()
+                    continue
+                command = [
+                    str(args.engine.resolve()),
+                    "--cache-backend",
+                    backend,
+                    f"--{backend}",
+                    binary,
+                    "--scenarios",
+                    str(args.scenarios.resolve()),
+                    "--select",
+                    f"name:{scenario}",
+                    "--profile",
+                    scenario,
+                    "--work-dir",
+                    str(scratch),
+                ]
+                logs = root / "logs" / f"{sample:02d}-{arm}"
+                logs.mkdir(parents=True, exist_ok=True)
+                print(
+                    f"{args.project}: sample {sample + 1}/{args.samples}, {arm}",
+                    flush=True,
+                )
+                began = time.monotonic()
+                try:
+                    with (logs / "engine.log").open("w") as stream:
+                        run_measurement(
+                            command,
+                            timeout=args.timeout,
+                            env=measurement_env(extra_env),
+                            stdout=stream,
+                            stderr=subprocess.STDOUT,
+                        )
+                finally:
+                    for artifact in scratch.glob("*"):
+                        if artifact.is_file() and artifact.suffix in (
+                            ".json",
+                            ".log",
+                            ".txt",
+                        ):
+                            shutil.copy2(artifact, logs / artifact.name)
+                result = json.loads((scratch / f"{scenario}.json").read_text())
+                if not result.get("verdict", {}).get("ok"):
+                    raise ValueError(f"sample {sample} {arm}: engine verdict not ok")
+                cache_bytes = tree_bytes(scratch / "cache")
+                result["cache_bytes_after_pull"] = cache_bytes
+                with open(logs / "cache-bytes.txt", "w") as stream:
+                    stream.write(f"{cache_bytes}\n")
+                records.append(
+                    {
+                        "sample": sample,
+                        "position": position,
+                        "arm": arm,
+                        "backend": backend,
+                        "started_monotonic_s": began,
+                        "ended_monotonic_s": time.monotonic(),
+                        "cold_reused": False,
+                        "result": result,
+                    }
+                )
+                save()
+    except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
+        payload["error"] = str(error)
+        save()
+        return 1
+    finally:
+        writable_rmtree(root / "scratch")
+    try:
+        summary = summarize(records, design, phases=("cold", "pull"))
+    except ValueError as error:
+        payload["summary_error"] = str(error)
+        save()
+        return 1
+    (root / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    save()
+    return int(bool(summary["failures"]))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -29,9 +29,6 @@ fn the_launcher_links_with_current_core_and_runs_the_preserved_script() {
         flag.push(linker);
         flags.extend(["-C".into(), flag]);
     }
-    if cfg!(all(target_os = "linux", target_env = "gnu")) {
-        flags.extend(["-C".into(), "link-arg=-lc".into()]);
-    }
     let output = launcher::build(&rustc, host, &source, &out, &flags).unwrap();
     assert!(output.status.success(), "{output:?}");
 

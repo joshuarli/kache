@@ -344,7 +344,7 @@ reuse = "miss"
 
     #[test]
     fn gate_selects_the_blocking_cohort_and_full_selects_everything() {
-        let cases = vec![case("a", "blocking", ""), case("b", "open", ""), case("c", "blocking", "\"windows\"")];
+        let cases = vec![case("a", "blocking", ""), case("b", "open", ""), case("c", "blocking", "\"linux\"")];
         let ids = |v: Vec<&Case>| v.iter().map(|c| c.id.clone()).collect::<Vec<_>>();
         assert_eq!(ids(select(&cases, &config(Selection::Gate, &[]), "macos").unwrap()), ["a"]);
         assert_eq!(ids(select(&cases, &config(Selection::Full, &[]), "macos").unwrap()), ["a", "b"]);

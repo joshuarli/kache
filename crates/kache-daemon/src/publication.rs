@@ -8,12 +8,6 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-#[cfg(windows)]
-#[allow(unsafe_code)]
-mod windows;
-#[cfg(windows)]
-use windows::{open_record, replace};
-
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 struct Temporary(PathBuf);
@@ -28,7 +22,6 @@ impl Drop for Temporary {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RecordOptions {
     durable: bool,
-    #[cfg(unix)]
     mode: u32,
     read_limit: u64,
 }
@@ -44,7 +37,6 @@ impl RecordOptions {
     pub const fn new() -> Self {
         Self {
             durable: false,
-            #[cfg(unix)]
             mode: 0o600,
             read_limit: 64 * 1024,
         }
@@ -52,12 +44,8 @@ impl RecordOptions {
 
     /// Make the rename itself survive a crash, not only the contents.
     ///
-    /// On Unix the parent directory is synced after the rename. Windows has no
-    /// directory sync, so the record is flushed again after the rename,
-    /// through the publisher's own handle. On a file system without POSIX
-    /// renames the record is reopened by name for that, and the open waits out
-    /// a concurrent replacement as [`RecordSlot::read`] does. An error from
-    /// that step means the record is in place but may not survive a crash.
+    /// The parent directory is synced after the rename. An error from that
+    /// step means the record is in place but may not survive a crash.
     pub const fn durable(mut self, durable: bool) -> Self {
         self.durable = durable;
         self
@@ -65,7 +53,6 @@ impl RecordOptions {
 
     /// Permission bits of a published record, set before any contents are
     /// written. Choosing anything wider than 0600 is the caller's decision.
-    #[cfg(unix)]
     pub const fn mode(mut self, mode: u32) -> Self {
         self.mode = mode;
         self
@@ -90,16 +77,8 @@ impl RecordOptions {
 /// directory is not synced; this does not promise survival across power loss.
 /// With `durable`, [`publish_record_with`] syncs it.
 ///
-/// A reader reads either the old record or the new one, never part of one.
-/// On Windows the temporary file is renamed through its own handle with POSIX
-/// semantics, falling back to `std::fs::rename` on a file system without
-/// them. Neither makes the replacement atomic for an open running at the same
-/// time: the open can fail with `PermissionDenied`, or find no record while
-/// the rename is in progress. [`RecordSlot::read`] and the slot's other reads
-/// retry both; any other reader must too. The publisher keeps its handle open
-/// for a moment after the rename, longer with `durable` while it flushes: a
-/// reader that does not share write and delete access can get a sharing
-/// violation then. `File::open` shares both.
+/// A reader reads either the old record or the new one, never part of one: the
+/// rename replaces the name in one step.
 pub fn publish_record(path: &Path, contents: &[u8]) -> io::Result<()> {
     publish_record_with(path, contents, RecordOptions::new())
 }
@@ -127,15 +106,9 @@ pub fn publish_record_with(path: &Path, contents: &[u8], options: RecordOptions)
         let temporary = parent.join(name);
         let mut open = OpenOptions::new();
         open.create_new(true).write(true);
-        #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
             open.mode(0o600);
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            open.access_mode(windows::ACCESS);
         }
         match open.open(&temporary) {
             Ok(file) => break (Temporary(temporary), file),
@@ -143,7 +116,6 @@ pub fn publish_record_with(path: &Path, contents: &[u8], options: RecordOptions)
             Err(e) => return Err(e),
         }
     };
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         file.set_permissions(std::fs::Permissions::from_mode(options.mode))?;
@@ -155,7 +127,6 @@ pub fn publish_record_with(path: &Path, contents: &[u8], options: RecordOptions)
 
 /// Close the written temporary file and rename it over the record. With
 /// `durable`, sync the directory, so the rename survives a crash.
-#[cfg(not(windows))]
 fn replace(file: File, from: &Path, to: &Path, durable: bool) -> io::Result<()> {
     drop(file);
     std::fs::rename(from, to)?;
@@ -169,7 +140,6 @@ fn replace(file: File, from: &Path, to: &Path, durable: bool) -> io::Result<()> 
 
 /// Open a record. A Unix rename replaces the name in one step, so an open
 /// finds the old record or the new one.
-#[cfg(not(windows))]
 fn open_record(open: &OpenOptions, path: &Path) -> io::Result<File> {
     open.open(path)
 }
@@ -178,31 +148,21 @@ fn open_record(open: &OpenOptions, path: &Path) -> io::Result<File> {
 /// Missing is `None`.
 ///
 /// The record is opened first and checked through that handle, so what is
-/// read is the version that was opened. A symlink is not followed (Unix
-/// `O_NOFOLLOW`, Windows `FILE_FLAG_OPEN_REPARSE_POINT`), and on Unix the open
-/// does not wait for a writer if the record is a FIFO.
+/// read is the version that was opened. A symlink is not followed
+/// (`O_NOFOLLOW`), and the open does not wait for a writer if the record is a
+/// FIFO.
 fn read_regular(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
     let not_regular = || io::Error::new(io::ErrorKind::InvalidData, "record is not a regular file");
     let mut open = OpenOptions::new();
     open.read(true);
-    #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         open.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        // FILE_FLAG_OPEN_REPARSE_POINT (0x0020_0000) and
-        // FILE_FLAG_BACKUP_SEMANTICS (0x0200_0000): open a link itself, and a
-        // directory at all, so both are refused below.
-        open.custom_flags(0x0220_0000);
     }
     let file = match open_record(&open, path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         // O_NOFOLLOW reports a symlink as ELOOP.
-        #[cfg(unix)]
         Err(error) if error.raw_os_error() == Some(libc::ELOOP) => return Err(not_regular()),
         Err(error) => return Err(error),
     };
@@ -223,10 +183,9 @@ fn read_regular(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
 
 /// Create `dir` if needed and check that it is private to this user.
 ///
-/// The directory itself must not be a symlink, or a junction on Windows. On
-/// Unix it must belong to the effective user, and its mode becomes 0700.
-/// Either refusal is `PermissionDenied`. Ancestors are not checked. On
-/// Windows, the ACL the directory inherits decides who else may use it.
+/// The directory itself must not be a symlink. It must belong to the effective
+/// user, and its mode becomes 0700. Either refusal is `PermissionDenied`.
+/// Ancestors are not checked.
 #[cfg(feature = "local")]
 pub fn ensure_private_dir(dir: &Path) -> io::Result<()> {
     std::fs::create_dir_all(dir)?;
@@ -234,7 +193,6 @@ pub fn ensure_private_dir(dir: &Path) -> io::Result<()> {
     if !metadata.is_dir() {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
-    #[cfg(unix)]
     {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         if metadata.uid() != crate::local::unix::own_uid() {
@@ -335,12 +293,6 @@ impl RecordSlot {
     /// sees one complete version. `None` when there is none. A record that
     /// is not a regular file, a symlink included, or that is longer than the
     /// read limit is `InvalidData`.
-    ///
-    /// On Windows an open that races a replacement can be refused, or find
-    /// no record while the rename is in progress. A refused open is retried a
-    /// few times. A missing record is waited for, up to 2 s, while a
-    /// temporary file of this record created in the last 10 s shows a
-    /// publication in progress; otherwise it is `None` at once.
     pub fn read(&self) -> io::Result<Option<Vec<u8>>> {
         read_regular(&self.0, self.1.read_limit)
     }

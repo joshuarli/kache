@@ -1,0 +1,34 @@
+# Plain-Cargo control for the hk pull lane: same trees, same knobs, no
+# cache tooling of any kind. Driven by bench.pull's cargo arm, which reads
+# this file for the pins and the build; there is no engine backend for it.
+name = "bench-hk-pull-cargo"
+tags = ["suite:bench", "project:hk", "backend:cargo", "lang:rust", "lang:cc", "scenario:pull"]
+requires = ["cargo", "rustc", "cc"]
+
+prepare = "cargo fetch --locked"
+
+build = """
+repo="$(pwd -P)"
+prefix_map="-ffile-prefix-map=$repo=. -fdebug-prefix-map=$repo=. -fmacro-prefix-map=$repo=."
+export CFLAGS="${CFLAGS:-} $prefix_map"
+export CXXFLAGS="${CXXFLAGS:-} $prefix_map"
+export SOURCE_DATE_EPOCH=1735689600
+export ZERO_AR_DATE=1
+
+cargo build --locked
+"""
+
+[source]
+kind     = "clone"
+repo     = "https://github.com/jdx/hk.git"
+ref      = "27bb615768b85c9ac88e2abf8895219b44462871"
+ref_next = "fc29ead1456ba7c1f62826c284126410a4014b00"
+objdir   = "target"
+
+[[file]]
+path = "rust-toolchain.toml"
+content = """
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+"""

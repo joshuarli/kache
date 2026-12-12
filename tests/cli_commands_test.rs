@@ -1642,8 +1642,6 @@ fn doctor_verify_exit_status_gates_on_corruption() {
                 use std::os::unix::fs::PermissionsExt;
                 perms.set_mode(0o644);
             }
-            #[cfg(not(unix))]
-            perms.set_readonly(false);
             std::fs::set_permissions(&path, perms).unwrap();
             std::fs::write(&path, vec![b'X'; meta.len() as usize]).unwrap();
             corrupted = true;
@@ -4179,8 +4177,6 @@ fn copy_kache_binary(path: &Path) {
                 .unwrap();
             assert!(status.success(), "copying {} failed: {status}", source.display());
         }
-        #[cfg(not(unix))]
-        std::fs::copy(source, destination).unwrap();
     }
 }
 

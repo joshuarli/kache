@@ -1,5 +1,4 @@
-//! Wall-clock IPC benchmark. Run with --release; see docs/benchmarks.md.
-#[cfg(unix)]
+//! Wall-clock IPC benchmark. Run with --release.
 mod unix {
     use kache_daemon::{
         Lifecycle, ServiceIdentity, client,
@@ -273,14 +272,6 @@ mod unix {
         Ok(())
     }
 }
-#[cfg(unix)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     unix::main()
-}
-#[cfg(not(unix))]
-fn main() {
-    eprintln!(
-        "ipc_bench currently measures Unix sockets; Windows named-pipe measurements are not implemented."
-    );
-    std::process::exit(1);
 }

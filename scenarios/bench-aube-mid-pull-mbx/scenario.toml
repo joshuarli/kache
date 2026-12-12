@@ -1,0 +1,38 @@
+# aube next-commit rebuild at the upstream mr-boxington PR #1086 pins: cold at
+# c95323df, then the synthetic commit that undoes one earlier single-file
+# commit — the top-crate or aube-resolver edit shape — reproduced exactly by
+# campaigns/mbx/build-aube-mirror.sh, which must run before the lane. The
+# mirror carries the deterministic synthetic commits upstream's trees require.
+name = "bench-aube-mid-pull-mbx"
+tags = ["suite:bench", "project:aube", "backend:mbx", "lang:rust", "lang:cc", "scenario:pull"]
+requires = ["cargo", "rustc", "cc"]
+
+prepare = "cargo fetch --locked"
+
+build = """
+export MBX_SHARE_WORKSPACE_ROOT=1
+repo="$(pwd -P)"
+prefix_map="-ffile-prefix-map=$repo=. -fdebug-prefix-map=$repo=. -fmacro-prefix-map=$repo=."
+export CFLAGS="${CFLAGS:-} $prefix_map"
+export CXXFLAGS="${CXXFLAGS:-} $prefix_map"
+export SOURCE_DATE_EPOCH=1735689600
+export ZERO_AR_DATE=1
+
+cargo build --locked
+"""
+
+[source]
+kind     = "clone"
+repo     = "/var/tmp/mbx-lanes/mirrors/aube.git"
+ref      = "c95323dfd3082a242faf51b20ac5cf028f137538"
+ref_next = "cb71429c23379da80694443890a1a2af9e808d1d"
+objdir   = "target"
+
+[[file]]
+path = "rust-toolchain.toml"
+content = """
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+"""
+

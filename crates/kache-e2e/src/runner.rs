@@ -1344,7 +1344,7 @@ fn binary_strings(run_cmd: &str, cwd: &Path) -> BinaryStrings {
     let Some(bin_path) = resolve_artifact(&raw_path) else {
         return BinaryStrings::Missing(format!(
             "binary inspection: artifact not found at `{}`",
-            crate::portable_path(&raw_path).display()
+            raw_path.display()
         ));
     };
     let Ok(strings_output) = Command::new("strings")
@@ -1388,44 +1388,14 @@ fn inspect_binary_required(run_cmd: &str, cwd: &Path, required: &[String]) -> Op
     None
 }
 
-/// Candidate on-disk paths for an inspected artifact, in priority
-/// order. When `exe_suffix` is non-empty and not already present, a suffixed
-/// variant is appended as a fallback. Pure — no filesystem access — so the
-/// suffix logic is testable on any host.
-fn artifact_candidates(path: &Path, exe_suffix: &str) -> Vec<PathBuf> {
-    let portable = crate::portable_path(path);
-    let mut candidates = vec![portable.clone()];
-    let already_suffixed = portable
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|ext| ext == exe_suffix.trim_start_matches('.'));
-    if !exe_suffix.is_empty() && !already_suffixed {
-        let mut suffixed = portable.into_os_string();
-        suffixed.push(exe_suffix);
-        candidates.push(PathBuf::from(suffixed));
-    }
-    candidates
-}
-
-/// The first existing [`artifact_candidates`] entry for `path`, using the
-/// platform's [`EXE_SUFFIX`](std::env::consts::EXE_SUFFIX). `None` if no
-/// candidate exists on disk. No-op fallback on Unix where `EXE_SUFFIX` is
-/// empty.
+/// The inspected artifact at `path`, or `None` if nothing exists there.
 fn resolve_artifact(path: &Path) -> Option<PathBuf> {
-    artifact_candidates(path, std::env::consts::EXE_SUFFIX)
-        .into_iter()
-        .find(|c| c.exists())
+    path.exists().then(|| path.to_path_buf())
 }
 
-/// Read a fixture-declared artifact under `base`, applying the same
-/// platform-exe-suffix resolution as [`resolve_artifact`].
-///
-/// Falls back to the unresolved join so a genuinely missing
-/// artifact still produces a meaningful "not found" error.
+/// Read a fixture-declared artifact under `base`.
 fn read_declared_artifact(base: &Path, artifact: &str) -> std::io::Result<Vec<u8>> {
-    let raw = base.join(artifact);
-    let resolved = resolve_artifact(&raw).unwrap_or(raw);
-    std::fs::read(resolved)
+    std::fs::read(base.join(artifact))
 }
 
 /// Scan every dep-info (`.d`) file under `root` for kache's target-dir
@@ -1475,7 +1445,7 @@ fn inspect_restored_depinfo(root: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        KeytraceFields, artifact_candidates, inspect_restored_depinfo, key_divergence_report,
+        KeytraceFields, inspect_restored_depinfo, key_divergence_report,
         VerifyResult, keytrace_dir, parse_keytrace, render_key_divergence, resolve_artifact,
     };
     use crate::phase::Phase;
@@ -1620,26 +1590,7 @@ mod tests {
     }
 
     #[test]
-    fn artifact_candidates_unix_is_single_unchanged() {
-        // Empty suffix (Unix): the path as written is the only candidate.
-        assert_eq!(
-            artifact_candidates(Path::new("/proj/target/release/foo"), ""),
-            vec![PathBuf::from("/proj/target/release/foo")]
-        );
-    }
-
-    #[test]
-    fn artifact_candidates_does_not_double_suffix() {
-        // A fixture that already names `foo.exe` must not get `foo.exe.exe`.
-        assert_eq!(
-            artifact_candidates(Path::new("/proj/target/release/foo.exe"), ".exe"),
-            vec![PathBuf::from("/proj/target/release/foo.exe")]
-        );
-    }
-
-    #[test]
-    fn resolve_artifact_finds_existing_suffixless_binary() {
-        // The Unix shape: the exact path exists, no suffix needed.
+    fn resolve_artifact_finds_existing_binary() {
         let dir = tempfile::tempdir().unwrap();
         let bin = dir.path().join("app");
         std::fs::write(&bin, b"\x7fELF").unwrap();

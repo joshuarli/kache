@@ -81,8 +81,8 @@ impl ServiceIdentity {
 
     /// Derive disjoint paths below a private per-user runtime directory.
     ///
-    /// The caller secures the root and creates these directories. Prefixes avoid
-    /// Windows device names; distinct components cannot alias through separators.
+    /// The caller secures the root and creates these directories. Distinct
+    /// components cannot alias through separators.
     /// No version is included, so an upgrader finds its predecessor's resources.
     ///
     /// Fails when the directory leaves no room for [`ServicePaths::control_socket`]
@@ -105,10 +105,6 @@ pub const CONTROL_SOCKET: SocketName = SocketName::new("control.sock");
 /// Conventional resource paths for one service identity under a per-user root.
 ///
 /// This is a naming helper, not peer authentication or a directory-security API.
-/// A Windows named pipe is not a file in this directory: name it with
-/// `local::pipe_name::for_current_user`, which scopes it by this identity and
-/// the user's SID, and bind it with `local::socket::acquire`, which restricts
-/// it to its owner, SYSTEM and Administrators.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServicePaths {
     directory: PathBuf,

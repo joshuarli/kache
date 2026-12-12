@@ -1,0 +1,32 @@
+# Plain-Cargo control for the aube pull lane; see bench-aube-pull-mbx.
+name = "bench-aube-pull-cargo"
+tags = ["suite:bench", "project:aube", "backend:cargo", "lang:rust", "lang:cc", "scenario:pull"]
+requires = ["cargo", "rustc", "cc"]
+
+prepare = "cargo fetch --locked"
+
+build = """
+repo="$(pwd -P)"
+prefix_map="-ffile-prefix-map=$repo=. -fdebug-prefix-map=$repo=. -fmacro-prefix-map=$repo=."
+export CFLAGS="${CFLAGS:-} $prefix_map"
+export CXXFLAGS="${CXXFLAGS:-} $prefix_map"
+export SOURCE_DATE_EPOCH=1735689600
+export ZERO_AR_DATE=1
+
+cargo build --locked
+"""
+
+[source]
+kind     = "clone"
+repo     = "/var/tmp/mbx-lanes/mirrors/aube.git"
+ref      = "c95323dfd3082a242faf51b20ac5cf028f137538"
+ref_next = "14e5fd38fd2209a1e675a98f2b9889f4ffb20f32"
+objdir   = "target"
+
+[[file]]
+path = "rust-toolchain.toml"
+content = """
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+"""

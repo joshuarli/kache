@@ -321,8 +321,8 @@ fn wrapped_compile_failures_do_not_degrade_the_run() {
 fn resolve_binary_never_guesses_an_extension() {
     let dir = std::env::temp_dir().join(format!("kb-resolvebin-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    // No `.exe` fallback: Windows support is gone, so a missing binary stays
-    // missing even when a same-named `.exe` sits beside it.
+    // No extension guessing: a missing binary stays missing even when a
+    // same-named `.exe` sits beside it.
     std::fs::write(dir.join("foo.exe"), b"x").unwrap();
     assert_eq!(resolve_binary(&dir.join("foo")), dir.join("foo"));
     std::fs::write(dir.join("bar"), b"x").unwrap();
@@ -2516,7 +2516,7 @@ fn a_reason_label_drops_paths_and_keeps_flags() {
         // A drive-letter spelling is a relative name on Unix, not a path
         // worth a placeholder.
         ("x C:/b/c y", "x C:/b/c y"),
-        // An MSVC option, a list of extensions and a relative name are not
+        // A slash option, a list of extensions and a relative name are not
         // paths worth a placeholder.
         (
             "x /DEF, (.lib/.a/.obj) obj/a.o y",

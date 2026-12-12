@@ -2,10 +2,11 @@
 # build-forest layout from #304.
 #
 # The build tree is reached through a SYMLINK that points outside the source
-# tree: `oot-link -> ../symlink-target` (committed), used as CARGO_TARGET_DIR.
+# tree: `oot-link -> ../symlink-target` (created by the build command, since git
+# cannot hold the link portably), used as CARGO_TARGET_DIR.
 # This mirrors the real-world `target -> builds/target` shunt. kache resolves
 # symlinks when deriving its path sentinels, so a relocated build (the symlink is
-# preserved by the relocate copy) must still converge — proving the symlinked
+# recreated at the new location) must still converge — proving the symlinked
 # out-of-tree layout caches across locations.
 
 name = "e2e-rust-symlinked-target"
@@ -22,14 +23,15 @@ path = "source"
 [env]
 RUSTC_WRAPPER = "$KACHE"
 KACHE_CACHE_EXECUTABLES = "1"
-# Build tree reached via the committed `oot-link` symlink (-> ../symlink-target),
+# Build tree reached via the `oot-link` symlink (-> ../symlink-target),
 # i.e. outside the source tree through a link.
 CARGO_TARGET_DIR = "oot-link"
 
 [commands]
-# Create the symlink's target dir first so `oot-link` resolves (cargo won't
-# create through a dangling symlink). Runs in every phase, including relocate.
-build = "mkdir -p ../symlink-target && cargo build --release"
+# Create the symlink's target dir and the link first so `oot-link` resolves
+# (cargo won't create through a dangling symlink). Runs in every phase,
+# including relocate.
+build = "mkdir -p ../symlink-target && ln -sfn ../symlink-target oot-link && cargo build --release"
 clean = "rm -rf ../symlink-target"
 
 [verify]
@@ -46,7 +48,7 @@ min_hits = 1
 should_not_recompile = true
 recompile_marker = "Compiling"
 
-# Relocate (the symlink is copied as a symlink): the build tree is still reached
+# Relocate (the symlink is recreated by the build command): the build tree is still reached
 # through the link at the new location, and the key must converge — hits, zero
 # misses.
 [assertions.relocate]

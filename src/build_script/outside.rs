@@ -1155,7 +1155,7 @@ mod tests {
         for relative in [
             "debug/build/scratch-1/out/lib",
             "my-custom-profile/build/scratch-1/out/lib",
-            "x86_64-unknown-linux-gnu/release/build/scratch/0123456789abcdef/out/lib",
+            "x86_64-unknown-linux-musl/release/build/scratch/0123456789abcdef/out/lib",
         ] {
             let path = dir.path().join("target").join(relative);
             std::fs::create_dir_all(&path).unwrap();
@@ -1431,7 +1431,7 @@ mod tests {
     fn a_named_cargo_build_root_refuses_recording_even_if_a_dependency_names_it() {
         let directory = tempfile::tempdir().unwrap();
         let mut env = sample_env(directory.path());
-        for relative in ["debug/build", "x86_64-unknown-linux-gnu/release/build"] {
+        for relative in ["debug/build", "x86_64-unknown-linux-musl/release/build"] {
             let build = directory.path().join("target").join(relative);
             std::fs::create_dir_all(&build).unwrap();
             std::fs::write(build.join("libdemo.a"), "archive").unwrap();

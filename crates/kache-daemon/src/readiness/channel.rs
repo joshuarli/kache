@@ -38,18 +38,11 @@
 //!
 //! # Passing the channel
 //!
-//! [`ENV`] tells the daemon where its end is.
-//!
-//! - On Unix it is the number of the write end of a pipe the launcher
-//!   creates, the only descriptor above stderr that survives the exec. The
-//!   daemon adopts that descriptor, which is why `Notifier::from_env` is
-//!   `unsafe`, as adopting descriptors passed by `LISTEN_FDS` is.
-//! - On Windows it is the name of a named pipe the launcher creates: 128
-//!   random bits, one inbound instance, a DACL that admits only the current
-//!   user, remote clients refused. The daemon opens it by name, so it
-//!   inherits no handle for it, and neither can any other child the launcher
-//!   starts. The launcher watches the daemon's process as well as the pipe,
-//!   so a daemon that exits before it connects is reported at once.
+//! [`ENV`] tells the daemon where its end is: the number of the write end of a
+//! pipe the launcher creates, the only descriptor above stderr that survives
+//! the exec. The daemon adopts that descriptor, which is why
+//! `Notifier::from_env` is `unsafe`, as adopting descriptors passed by
+//! `LISTEN_FDS` is.
 //!
 //! Taking the channel removes [`ENV`] from the daemon's environment, and its
 //! end is not inherited by programs the daemon starts.

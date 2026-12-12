@@ -112,13 +112,6 @@ pub struct ProbeRequest<'a> {
     /// corrupting other TUs' cache keys. Blanking them keeps the record
     /// invariant. Empty for callers that have no per-TU paths to hide.
     pub per_tu_paths: &'a [String],
-    /// Whether the resolved-invocation path sentinel should recognise
-    /// absolute Windows paths (drive / UNC). True for gnu/clang (their
-    /// objects are remapped via `-ffile-prefix-map`, so blanking host
-    /// paths in the key is portable); **false for clang-cl**, whose
-    /// objects keep raw native paths, so its key stays path-literal /
-    /// machine-local (#299/#312). POSIX `/…` is always sentinelled.
-    pub windows_aware: bool,
     /// Declared base dirs as `(root, target)` pairs: `KACHE_BASE_DIR` and
     /// `[paths].base_dirs`. A cwd or `PWD` under one is keyed by its path
     /// below the root, so a relocated tree reuses its probes. Empty keys
@@ -181,7 +174,6 @@ impl Prober for CcProber {
         let resolved = resolve_invocation_for(
             req.compiler,
             req.args,
-            req.windows_aware,
             req.per_tu_paths,
             env,
         );
@@ -272,7 +264,6 @@ pub(crate) fn probe_compiler_family_for(
         args: &[],
         key_args: &[],
         per_tu_paths: &[],
-        windows_aware: true,
         base_dirs: &[],
     };
     let key = cache::probe_key_for("cc-family", &request, env);
@@ -449,7 +440,6 @@ fn run_family_probe_for(program: &str, env: &InvocationEnv) -> Result<Option<Pro
 fn resolve_invocation_for(
     compiler: &str,
     args: &[String],
-    windows_aware: bool,
     per_tu_paths: &[String],
     env: &InvocationEnv,
 ) -> Option<(Vec<String>, Option<std::path::PathBuf>)> {
@@ -465,7 +455,7 @@ fn resolve_invocation_for(
         return None;
     }
     let stderr = String::from_utf8_lossy(&output.stderr);
-    let resolved = resolve::resolved_semantic_tokens(&stderr, windows_aware, per_tu_paths);
+    let resolved = resolve::resolved_semantic_tokens(&stderr, per_tu_paths);
     if resolved.is_none() {
         // Every unresolvable probe looks identical from the outside: the
         // caller refuses with "resolved invocation unavailable" and the one
@@ -603,7 +593,6 @@ fn live_probe_diagnostic_for(compiler: &str) -> LiveProbeDiagnostic {
         args: &args,
         key_args: &args,
         per_tu_paths: &[],
-        windows_aware: true,
         base_dirs: &[],
     };
     let config = match CcProber.probe(&req) {
@@ -741,7 +730,6 @@ mod tests {
             args: &[],
             key_args: &[],
             per_tu_paths: &[],
-            windows_aware: true,
             base_dirs: &[],
         }
     }
@@ -899,8 +887,6 @@ mod tests {
             "NEW_DEPLOYMENT_TARGET",
             "INCLUDE",
             "EXTERNAL_INCLUDE",
-            "CL",
-            "_CL_",
             "VCINSTALLDIR",
             "VCToolsInstallDir",
             "VCToolsVersion",
@@ -1445,7 +1431,6 @@ esac
             args: &args,
             key_args: &args,
             per_tu_paths: &[],
-            windows_aware: true,
             base_dirs: &[],
         };
         let Ok(config) = CcProber.probe(&request) else {
@@ -1886,7 +1871,6 @@ esac
             args: &["-O2".to_string()],
             key_args: &["-O2".to_string()],
             per_tu_paths: &[],
-            windows_aware: false,
             base_dirs: &[],
         };
         let config = CcProber.probe(&req).expect("probe succeeds");

@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 fn lock_child() {
     let path = std::env::var_os("KACHE_DAEMON_TEST_LOCK").unwrap();
     let expected = std::env::var("KACHE_DAEMON_TEST_AVAILABLE").unwrap() == "yes";
-    #[cfg(unix)]
     if std::env::var("KACHE_DAEMON_TEST_LEGACY").as_deref() == Ok("yes") {
         assert_eq!(legacy_lock(std::path::Path::new(&path)).is_some(), expected);
         return;
@@ -17,7 +16,6 @@ fn lock_child() {
     assert_eq!(ProcessLock::try_acquire(path).unwrap().is_some(), expected);
 }
 
-#[cfg(unix)]
 #[allow(unsafe_code)]
 fn legacy_lock(path: &std::path::Path) -> Option<std::fs::File> {
     use std::os::fd::AsRawFd;
@@ -36,7 +34,6 @@ fn legacy_lock(path: &std::path::Path) -> Option<std::fs::File> {
     (unsafe { flock(file.as_raw_fd(), 2 | 4) } == 0).then_some(file)
 }
 
-#[cfg(unix)]
 #[test]
 fn old_flock_and_new_file_locks_exclude_each_other_across_processes() {
     let dir = tempfile::tempdir().unwrap();
@@ -76,7 +73,6 @@ fn another_process_observes_ownership_and_drop_releases_the_same_file() {
     let path = dir.path().join("run.lock");
     std::fs::write(&path, b"persistent identity").unwrap();
     let owner = ProcessLock::try_acquire(&path).unwrap().unwrap();
-    #[cfg(unix)]
     let inode = {
         use std::os::unix::fs::MetadataExt;
         std::fs::metadata(&path).unwrap().ino()
@@ -85,7 +81,6 @@ fn another_process_observes_ownership_and_drop_releases_the_same_file() {
     drop(owner);
     assert_eq!(std::fs::read(&path).unwrap(), b"persistent identity");
     child(&path, true);
-    #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         assert_eq!(std::fs::metadata(path).unwrap().ino(), inode);
@@ -194,7 +189,7 @@ fn a_private_lock_excludes_every_other_holder() {
     );
 }
 
-#[cfg(all(unix, feature = "local"))]
+#[cfg(feature = "local")]
 #[test]
 fn a_private_lock_refuses_a_symlink_and_makes_the_file_owner_only() {
     use std::os::unix::fs::PermissionsExt;

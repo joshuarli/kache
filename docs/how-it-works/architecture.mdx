@@ -11,15 +11,14 @@ the daemon. The daemon runs concurrent cache pipelines, each with its own inputs
 jobserver, cancellation and accounting. It does not change its process-wide
 environment or working directory to serve a client.
 
-On Linux, macOS and Windows, the client starts native compiler children at the
+On Linux and macOS, the client starts native compiler children at the
 daemon's request and applies artifact copies, clones, links, transformed writes,
 timestamp updates and staged publication. The daemon selects cache entries and
 restore strategies. The client owns child cleanup and unpublished stages.
 
-All platforms share compiler inputs, workspace operations and the workspace
-executor. Unix transfers descriptors over private per-invocation sockets.
-Windows duplicates handles from the authenticated named-pipe peer and retains
-its native process token, job objects and console. Compiler output and artifact
+Both platforms share compiler inputs, workspace operations and the workspace
+executor. The client transfers descriptors over private per-invocation sockets.
+Compiler output and artifact
 contents travel through pipes or shared file handles, outside control messages.
 
 The engine starts a missing daemon on the first cache-enabled compile. If
@@ -36,9 +35,7 @@ namespaces and security labels, with Seccomp and NoNewPrivs disabled on both
 peers. Otherwise the client uses its local engine.
 
 On macOS, both peers must be outside Seatbelt sandboxes by default. Peer identity
-is checked with the kernel audit token. Windows requires matching process-token
-contexts. Different token generations carrying security attributes require local
-execution by default, even when both processes belong to the same user.
+is checked with the kernel audit token.
 
 For a daemon you trust to access the workspace, enable this
 setting in both the daemon's startup configuration and the build's configuration:
@@ -53,14 +50,6 @@ after changing its startup setting. On Linux this permits the client broker unde
 Seccomp filters and NoNewPrivs; it does not compare filter programs. On macOS
 it permits a sandboxed client or daemon after authenticating the peer. Unknown
 sandbox status still requires local execution.
-
-On Windows, this setting permits different `TSA://ProcUnique` values when both
-tokens contain only that known process-identity attribute, or both attribute
-lists are empty. Unknown attributes and changes to the attribute's type, flags
-or value count still require local execution. User, logon session, groups,
-privileges and the other token-context checks still apply. Token attributes can
-affect access rules, so enabling this option trusts the daemon to read inputs
-under its own token.
 
 Compiler children and brokered restore operations retain the client's
 restrictions. The daemon still discovers inputs, reads workspace files and
@@ -130,8 +119,7 @@ The daemon owns delegated compilation and periodic maintenance:
 - index upkeep when the machine is quiet
 - tracking in-flight compiles reported by wrappers
 
-The client connects through `<runtime_dir>/daemon.sock` on Unix or a named pipe
-on Windows. Before Commit, an unavailable daemon leaves the local engine
+The client connects through `<runtime_dir>/daemon.sock`. Before Commit, an unavailable daemon leaves the local engine
 responsible for compilation and local caching.
 
 See [Daemon overview](/docs/daemon/overview) and [Lifecycle](/docs/daemon/lifecycle).
@@ -142,4 +130,4 @@ As `RUSTC_WRAPPER`, Kache sees rustc and workspace-wrapper invocations, and cach
 
 On Unix, `kache init` also adds a shim directory to the front of `PATH` through your shell startup files. The `cargo` shim runs the real Cargo and marks its target directories in use while it runs, so cleanup leaves them alone; it caches nothing. Apart from these and the C and C++ compilers below, Kache wraps no other tools.
 
-C/C++ caching is separate. Kache must be invoked as the compiler wrapper (`kache cc`) or through a compiler-name shim on `PATH` (`kache init --shims`, Unix only). Supported object compilations use the same local store as rustc. clang-cl debug objects stay machine-local. See [C and C++](/docs/getting-started/c-cpp).
+C/C++ caching is separate. Kache must be invoked as the compiler wrapper (`kache cc`) or through a compiler-name shim on `PATH` (`kache init --shims`, Unix only). Supported object compilations use the same local store as rustc. See [C and C++](/docs/getting-started/c-cpp).

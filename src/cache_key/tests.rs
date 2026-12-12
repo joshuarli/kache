@@ -2,7 +2,7 @@ use super::*;
 use crate::args::RustcArgs;
 use crate::test_support::process_state_test_lock;
 
-const GNU_RUSTC_VERSION: &str = "rustc 1.90.0\nhost: x86_64-unknown-linux-gnu\nrelease: 1.90.0\n";
+const MUSL_RUSTC_VERSION: &str = "rustc 1.90.0\nhost: x86_64-unknown-linux-musl\nrelease: 1.90.0\n";
 const DARWIN_RUSTC_VERSION: &str = "rustc 1.90.0\nhost: aarch64-apple-darwin\nrelease: 1.90.0\n";
 
 fn client_invocation(cwd: &Path, overrides: &[(&str, Option<&std::ffi::OsStr>)]) -> InvocationEnv {
@@ -204,8 +204,8 @@ fn libc_fold_key(
 fn native_linux_linked_outputs_key_host_libc_version() {
     for crate_type in ["bin", "dylib", "cdylib", "proc-macro"] {
         let args = parsed_crate_type(crate_type, None);
-        let old = libc_fold_key(&args, GNU_RUSTC_VERSION, true, "2.36").unwrap();
-        let new = libc_fold_key(&args, GNU_RUSTC_VERSION, true, "2.39").unwrap();
+        let old = libc_fold_key(&args, MUSL_RUSTC_VERSION, true, "2.36").unwrap();
+        let new = libc_fold_key(&args, MUSL_RUSTC_VERSION, true, "2.39").unwrap();
         assert_ne!(old, new, "{crate_type} must re-key across libc versions");
     }
 }
@@ -214,22 +214,22 @@ fn native_linux_linked_outputs_key_host_libc_version() {
 fn rlibs_and_cross_targets_do_not_key_host_libc() {
     let rlib = parsed_crate_type("rlib", None);
     assert_eq!(
-        libc_fold_key(&rlib, GNU_RUSTC_VERSION, true, "2.36").unwrap(),
-        libc_fold_key(&rlib, GNU_RUSTC_VERSION, true, "2.39").unwrap(),
+        libc_fold_key(&rlib, MUSL_RUSTC_VERSION, true, "2.36").unwrap(),
+        libc_fold_key(&rlib, MUSL_RUSTC_VERSION, true, "2.39").unwrap(),
         "portable rlibs must not be tied to the host libc"
     );
 
-    let cross = parsed_crate_type("bin", Some("aarch64-unknown-linux-gnu"));
+    let cross = parsed_crate_type("bin", Some("aarch64-unknown-linux-musl"));
     assert_eq!(
-        libc_fold_key(&cross, GNU_RUSTC_VERSION, true, "2.36").unwrap(),
-        libc_fold_key(&cross, GNU_RUSTC_VERSION, true, "2.39").unwrap(),
+        libc_fold_key(&cross, MUSL_RUSTC_VERSION, true, "2.36").unwrap(),
+        libc_fold_key(&cross, MUSL_RUSTC_VERSION, true, "2.39").unwrap(),
         "cross-target output must not be tied to the build host libc"
     );
 
-    let explicit_native = parsed_crate_type("bin", Some("x86_64-unknown-linux-gnu"));
+    let explicit_native = parsed_crate_type("bin", Some("x86_64-unknown-linux-musl"));
     assert_ne!(
-        libc_fold_key(&explicit_native, GNU_RUSTC_VERSION, true, "2.36").unwrap(),
-        libc_fold_key(&explicit_native, GNU_RUSTC_VERSION, true, "2.39").unwrap(),
+        libc_fold_key(&explicit_native, MUSL_RUSTC_VERSION, true, "2.36").unwrap(),
+        libc_fold_key(&explicit_native, MUSL_RUSTC_VERSION, true, "2.39").unwrap(),
         "an explicit rustc-host target is still a native output"
     );
 }
@@ -238,19 +238,19 @@ fn rlibs_and_cross_targets_do_not_key_host_libc() {
 fn host_libc_probe_is_linux_only_and_fails_closed() {
     let bin = parsed_crate_type("bin", None);
     assert_eq!(
-        libc_fold_key(&bin, GNU_RUSTC_VERSION, false, "2.36").unwrap(),
-        libc_fold_key(&bin, GNU_RUSTC_VERSION, false, "2.39").unwrap(),
+        libc_fold_key(&bin, MUSL_RUSTC_VERSION, false, "2.36").unwrap(),
+        libc_fold_key(&bin, MUSL_RUSTC_VERSION, false, "2.39").unwrap(),
         "non-Linux hosts must not gain a Linux libc component"
     );
 
     let mut hasher = blake3::Hasher::new();
-    let err = fold_native_host_libc_signature(&mut hasher, &bin, GNU_RUSTC_VERSION, true, |_| {
+    let err = fold_native_host_libc_signature(&mut hasher, &bin, MUSL_RUSTC_VERSION, true, |_| {
         anyhow::bail!("probe failed")
     })
     .unwrap_err();
     assert!(
         err.to_string()
-            .contains("determining native Linux gnu-libc")
+            .contains("determining native Linux musl")
     );
 
     let missing_host = "rustc 1.90.0\nrelease: 1.90.0\n";
@@ -267,7 +267,7 @@ fn libc_identity_key(
     let read_set = fold_native_libc_identity_for(
         &mut hasher,
         args,
-        GNU_RUSTC_VERSION,
+        MUSL_RUSTC_VERSION,
         true,
         probe,
         &InvocationEnv::capture(),
@@ -280,7 +280,7 @@ fn a_libc_the_probe_names_keys_exactly_as_before() {
     let bin = parsed_crate_type("bin", None);
     assert_eq!(
         libc_identity_key(&bin, |_| Ok("2.39".to_string())).unwrap(),
-        (libc_fold_key(&bin, GNU_RUSTC_VERSION, true, "2.39").unwrap(), false),
+        (libc_fold_key(&bin, MUSL_RUSTC_VERSION, true, "2.39").unwrap(), false),
         "a host the probe identifies must keep its key and record no read set"
     );
 }
@@ -301,10 +301,10 @@ fn a_driver_link_the_probe_cannot_identify_is_keyed_by_its_read_set() {
         })
         .unwrap();
         assert!(read_set, "{linker:?}");
-        assert_ne!(key, libc_fold_key(&bin, GNU_RUSTC_VERSION, true, "2.39").unwrap());
+        assert_ne!(key, libc_fold_key(&bin, MUSL_RUSTC_VERSION, true, "2.39").unwrap());
         assert_eq!(
             key,
-            libc_fold_key(&bin, GNU_RUSTC_VERSION, true, link_read_set::LIBC_SIGNATURE).unwrap()
+            libc_fold_key(&bin, MUSL_RUSTC_VERSION, true, link_read_set::LIBC_SIGNATURE).unwrap()
         );
     }
 }
@@ -318,7 +318,7 @@ fn a_bare_linker_the_probe_cannot_identify_still_fails_closed() {
     .unwrap();
     let error = libc_identity_key(&bin, |_| bail!("probe failed")).unwrap_err();
     assert!(
-        error.to_string().contains("determining native Linux gnu-libc"),
+        error.to_string().contains("determining native Linux musl"),
         "{error:#}"
     );
 }
@@ -327,7 +327,7 @@ fn a_bare_linker_the_probe_cannot_identify_still_fails_closed() {
 fn outputs_without_a_native_link_take_no_read_set() {
     for args in [
         parsed_crate_type("rlib", None),
-        parsed_crate_type("bin", Some("aarch64-unknown-linux-gnu")),
+        parsed_crate_type("bin", Some("aarch64-unknown-linux-musl")),
     ] {
         assert!(
             !libc_identity_key(&args, |_| panic!("no native link to probe")).unwrap().1,
@@ -364,7 +364,7 @@ fn metadata_only_outputs_do_not_probe_or_key_host_libc() {
     let mut metadata = parsed_crate_type("bin", None);
     metadata.emit = vec!["metadata".to_string()];
     let mut hasher = blake3::Hasher::new();
-    fold_native_host_libc_signature(&mut hasher, &metadata, GNU_RUSTC_VERSION, true, |_| {
+    fold_native_host_libc_signature(&mut hasher, &metadata, MUSL_RUSTC_VERSION, true, |_| {
         panic!("metadata-only output must not probe libc")
     })
     .unwrap();
@@ -379,13 +379,13 @@ fn double_wrapper_uses_inner_rustc_host_banner() {
     bin.inner_rustc = Some(PathBuf::from("/toolchain/bin/rustc"));
     let version = rustc_version_for_native_link(&bin, "clippy 0.1.90\n", |path| {
         assert_eq!(path, Path::new("/toolchain/bin/rustc"));
-        Ok(GNU_RUSTC_VERSION.to_string())
+        Ok(MUSL_RUSTC_VERSION.to_string())
     })
     .unwrap();
 
     assert_eq!(
         rustc_host_triple(&version),
-        Some("x86_64-unknown-linux-gnu")
+        Some("x86_64-unknown-linux-musl")
     );
 }
 
@@ -460,7 +460,7 @@ fn runtime_fold_key(
             }
             Ok(objects)
         },
-        |_, _| Ok(linker.to_string()),
+        |_| Ok(linker.to_string()),
         |_| Ok(sdk.to_string()),
         &KeyEnv::from_parts(
             deployment_target.map(|target| ("MACOSX_DEPLOYMENT_TARGET", target)),
@@ -475,7 +475,7 @@ fn native_linux_linked_outputs_key_crt_object_hashes() {
     let args = parsed_linked_bin(None);
     let old = crt_fold_key(
         &args,
-        GNU_RUSTC_VERSION,
+        MUSL_RUSTC_VERSION,
         true,
         false,
         "crt1.o=aaa;libc.so.6=bbb",
@@ -485,7 +485,7 @@ fn native_linux_linked_outputs_key_crt_object_hashes() {
     .unwrap();
     let new = crt_fold_key(
         &args,
-        GNU_RUSTC_VERSION,
+        MUSL_RUSTC_VERSION,
         true,
         false,
         "crt1.o=aaa;libc.so.6=ccc",
@@ -502,7 +502,7 @@ fn rlibs_and_cross_targets_do_not_key_crt_or_sdk() {
     assert_eq!(
         crt_fold_key(
             &rlib,
-            GNU_RUSTC_VERSION,
+            MUSL_RUSTC_VERSION,
             true,
             true,
             "crt1.o=aaa;libc.so.6=bbb",
@@ -512,7 +512,7 @@ fn rlibs_and_cross_targets_do_not_key_crt_or_sdk() {
         .unwrap(),
         crt_fold_key(
             &rlib,
-            GNU_RUSTC_VERSION,
+            MUSL_RUSTC_VERSION,
             true,
             true,
             "crt1.o=zzz;libc.so.6=yyy",
@@ -523,11 +523,11 @@ fn rlibs_and_cross_targets_do_not_key_crt_or_sdk() {
         "portable rlibs must not be tied to CRT/SDK identity"
     );
 
-    let cross = parsed_linked_bin(Some("aarch64-unknown-linux-gnu"));
+    let cross = parsed_linked_bin(Some("aarch64-unknown-linux-musl"));
     assert_eq!(
         crt_fold_key(
             &cross,
-            GNU_RUSTC_VERSION,
+            MUSL_RUSTC_VERSION,
             true,
             false,
             "crt1.o=aaa;libc.so.6=bbb",
@@ -537,7 +537,7 @@ fn rlibs_and_cross_targets_do_not_key_crt_or_sdk() {
         .unwrap(),
         crt_fold_key(
             &cross,
-            GNU_RUSTC_VERSION,
+            MUSL_RUSTC_VERSION,
             true,
             false,
             "crt1.o=zzz;libc.so.6=yyy",
@@ -556,11 +556,11 @@ fn native_linux_crt_probe_fails_closed() {
     let err = fold_native_link_runtime_identity(
         &mut hasher,
         &bin,
-        GNU_RUSTC_VERSION,
+        MUSL_RUSTC_VERSION,
         true,
         false,
         |_| anyhow::bail!("no startup object"),
-        |_, _| unreachable!("the linker is placed after the CRT objects"),
+        |_| unreachable!("the linker is placed after the CRT objects"),
         |_| unreachable!("linux fold must not probe the macOS SDK"),
         &KeyEnv::default(),
     )
@@ -577,7 +577,7 @@ fn native_linux_links_key_the_linker_their_driver_runs() {
     let key = |linker: &str| {
         runtime_fold_key(
             &args,
-            GNU_RUSTC_VERSION,
+            MUSL_RUSTC_VERSION,
             true,
             false,
             "crt1.o=aaa;libc.so.6=bbb",
@@ -600,7 +600,7 @@ fn native_linux_linker_probe_fails_closed() {
     let err = fold_native_link_runtime_identity(
         &mut blake3::Hasher::new(),
         &bin,
-        GNU_RUSTC_VERSION,
+        MUSL_RUSTC_VERSION,
         true,
         false,
         |_| {
@@ -609,7 +609,7 @@ fn native_linux_linker_probe_fails_closed() {
                 ("libc.so.6".to_string(), "bbb".to_string()),
             ]))
         },
-        |_, _| anyhow::bail!("ld.mold is not installed"),
+        |_| anyhow::bail!("ld.mold is not installed"),
         |_| unreachable!("linux fold must not probe the macOS SDK"),
         &KeyEnv::default(),
     )
@@ -617,128 +617,6 @@ fn native_linux_linker_probe_fails_closed() {
     assert!(
         format!("{err:#}").contains("identifying the linker the native Linux link runs"),
         "{err:#}"
-    );
-}
-
-#[test]
-fn rustc_runs_bundled_lld_only_where_it_is_the_default() {
-    let bin = |flags: &[&str], target: Option<&str>| {
-        let mut argv: Vec<String> = [
-            "rustc",
-            "--crate-name",
-            "probe",
-            "--crate-type",
-            "bin",
-            "src/main.rs",
-        ]
-        .into_iter()
-        .map(str::to_string)
-        .collect();
-        argv.extend(flags.iter().map(|flag| flag.to_string()));
-        if let Some(target) = target {
-            argv.extend(["--target".to_string(), target.to_string()]);
-        }
-        RustcArgs::parse(&argv).unwrap()
-    };
-    let x86_64 = |release: &str| {
-        format!("rustc {release}\nhost: x86_64-unknown-linux-gnu\nrelease: {release}\n")
-    };
-    assert!(rustc_defaults_to_bundled_lld(
-        &bin(&[], None),
-        &x86_64("1.90.0")
-    ));
-    assert!(rustc_defaults_to_bundled_lld(
-        &bin(&[], None),
-        &x86_64("1.99.1")
-    ));
-    assert!(rustc_defaults_to_bundled_lld(
-        &bin(&[], None),
-        &x86_64("1.100.0-nightly")
-    ));
-    assert!(!rustc_defaults_to_bundled_lld(
-        &bin(&[], None),
-        &x86_64("1.89.0")
-    ));
-    assert!(!rustc_defaults_to_bundled_lld(
-        &bin(&[], None),
-        DARWIN_RUSTC_VERSION
-    ));
-    assert!(!rustc_defaults_to_bundled_lld(
-        &bin(&[], Some("aarch64-unknown-linux-gnu")),
-        &x86_64("1.90.0")
-    ));
-    for flag in [
-        "-Clinker-features=-lld",
-        "-Clink-self-contained=-linker",
-        "-Clinker-flavor=gnu-cc",
-    ] {
-        assert!(
-            !rustc_defaults_to_bundled_lld(&bin(&[flag], None), &x86_64("1.90.0")),
-            "{flag}"
-        );
-    }
-}
-
-/// With rustc's bundled lld in the default position, the link runs the
-/// `ld.lld` in rustc's `gcc-ld`, not the system `ld` on PATH.
-#[cfg(unix)]
-#[test]
-fn rustcs_bundled_lld_is_the_linker_when_rustc_defaults_to_it() {
-    let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().canonicalize().unwrap();
-    let bin = root.join("bin");
-    let sysroot = root.join("sysroot");
-    let gcc_ld = sysroot.join("lib/rustlib/x86_64-unknown-linux-gnu/bin/gcc-ld");
-    std::fs::create_dir_all(&bin).unwrap();
-    std::fs::create_dir_all(&gcc_ld).unwrap();
-    let driver = root.join("cc");
-    kache_fs::testutil::write_executable(
-        &driver,
-        "#!/bin/sh\ndirs=\"\"\nfor arg in \"$@\"; do case \"$arg\" in -B*) dirs=\"$dirs ${arg#-B}\" ;; -print-prog-name=*) name=${arg#-print-prog-name=}; for dir in $dirs; do if [ -x \"$dir/$name\" ]; then echo \"$dir/$name\"; exit 0; fi; done; echo \"$name\" ;; esac; done\n",
-    );
-    kache_fs::testutil::write_executable(&bin.join("ld"), "system ld");
-    kache_fs::testutil::write_executable(&bin.join("ld.lld"), "system lld");
-    kache_fs::testutil::write_executable(&gcc_ld.join("ld.lld"), "rustc's lld");
-    let env = InvocationEnv::from_parts([("PATH", &bin)], Some(root.clone()), None, root.clone());
-    let args = |flags: &[&str]| {
-        let mut argv: Vec<String> = [
-            "rustc",
-            "--crate-name",
-            "probe",
-            "--crate-type",
-            "bin",
-            "src/main.rs",
-        ]
-        .into_iter()
-        .map(str::to_string)
-        .collect();
-        argv.extend(["--sysroot".to_string(), sysroot.display().to_string()]);
-        argv.extend(flags.iter().map(|flag| flag.to_string()));
-        RustcArgs::parse_for(&argv, &env).unwrap()
-    };
-    let x86_64 = "rustc 1.90.0\nhost: x86_64-unknown-linux-gnu\nrelease: 1.90.0\n";
-    let linker = |flags: &[&str], version: &str| {
-        native_linker_for(&args(flags), version, &driver, None, &env).unwrap()
-    };
-
-    assert_eq!(linker(&[], x86_64), gcc_ld.join("ld.lld"));
-    assert_eq!(
-        linker(&["-Clinker-features=-lld"], x86_64),
-        bin.join("ld"),
-        "opting out of rustc's lld links with the system ld"
-    );
-    assert_eq!(
-        linker(
-            &[],
-            "rustc 1.89.0\nhost: x86_64-unknown-linux-gnu\nrelease: 1.89.0\n"
-        ),
-        bin.join("ld")
-    );
-    std::fs::remove_file(gcc_ld.join("ld.lld")).unwrap();
-    assert_eq!(
-        linker(&[], x86_64),
-        bin.join("ld"),
-        "a sysroot without rustc's lld leaves the system ld"
     );
 }
 
@@ -779,7 +657,7 @@ fn a_new_linker_behind_the_same_driver_changes_the_native_link_key() {
         fold_native_link_runtime_identity_for(
             &mut fold,
             &args,
-            GNU_RUSTC_VERSION,
+            MUSL_RUSTC_VERSION,
             true,
             false,
             |_| {
@@ -788,8 +666,8 @@ fn a_new_linker_behind_the_same_driver_changes_the_native_link_key() {
                     ("libc.so.6".to_string(), "bbb".to_string()),
                 ]))
             },
-            |driver, rustc_version| {
-                let linker = native_linker_for(&args, rustc_version, driver, Some(&memo), &env)?;
+            |driver| {
+                let linker = native_linker_for(&args, driver, Some(&memo), &env)?;
                 hasher.hash(&linker)
             },
             |_| unreachable!("linux fold must not probe the macOS SDK"),
@@ -808,17 +686,17 @@ fn a_new_linker_behind_the_same_driver_changes_the_native_link_key() {
 #[test]
 fn cross_target_and_library_outputs_place_no_linker() {
     for args in [
-        parsed_linked_bin(Some("aarch64-unknown-linux-gnu")),
+        parsed_linked_bin(Some("aarch64-unknown-linux-musl")),
         parsed_crate_type("rlib", None),
     ] {
         fold_native_link_runtime_identity(
             &mut blake3::Hasher::new(),
             &args,
-            GNU_RUSTC_VERSION,
+            MUSL_RUSTC_VERSION,
             true,
             false,
             |_| panic!("no CRT probe for {:?}", args.crate_types),
-            |_, _| panic!("no linker probe for {:?}", args.crate_types),
+            |_| panic!("no linker probe for {:?}", args.crate_types),
             |_| panic!("no SDK probe for {:?}", args.crate_types),
             &KeyEnv::default(),
         )
@@ -941,7 +819,7 @@ fn native_macos_sdk_probe_fails_closed() {
         false,
         true,
         |_| unreachable!("macOS fold must not probe Linux CRT"),
-        |_, _| unreachable!("macOS fold must not place a Linux linker"),
+        |_| unreachable!("macOS fold must not place a Linux linker"),
         |_| anyhow::bail!("sdk missing"),
         &KeyEnv::default(),
     )
@@ -964,7 +842,7 @@ fn the_sdk_probe_gets_sdkroot_from_the_snapshot() {
             false,
             true,
             |_| unreachable!("macOS fold must not probe Linux CRT"),
-            |_, _| unreachable!("macOS fold must not place a Linux linker"),
+            |_| unreachable!("macOS fold must not place a Linux linker"),
             |value| {
                 sdkroot = Some(value);
                 Ok("sdk".to_string())
@@ -1135,11 +1013,11 @@ fn metadata_only_outputs_do_not_probe_crt_or_sdk() {
     fold_native_link_runtime_identity(
         &mut hasher,
         &metadata,
-        GNU_RUSTC_VERSION,
+        MUSL_RUSTC_VERSION,
         true,
         true,
         |_| panic!("metadata-only output must not probe CRT"),
-        |_, _| panic!("metadata-only output must not place a linker"),
+        |_| panic!("metadata-only output must not place a linker"),
         |_| panic!("metadata-only output must not probe SDK"),
         &KeyEnv::default(),
     )
@@ -1178,8 +1056,8 @@ fn crt_fold_requires_linux_os_and_linux_rustc_host() {
 #[test]
 fn sdk_fold_requires_macos_os_and_darwin_rustc_host() {
     let args = parsed_linked_bin(None);
-    let a = crt_fold_key(&args, GNU_RUSTC_VERSION, false, true, "", "14.0 (a)", None).unwrap();
-    let b = crt_fold_key(&args, GNU_RUSTC_VERSION, false, true, "", "15.0 (b)", None).unwrap();
+    let a = crt_fold_key(&args, MUSL_RUSTC_VERSION, false, true, "", "14.0 (a)", None).unwrap();
+    let b = crt_fold_key(&args, MUSL_RUSTC_VERSION, false, true, "", "15.0 (b)", None).unwrap();
     assert_eq!(
         a, b,
         "a GNU rustc hosted on macOS must not fold the Darwin SDK"
@@ -1192,7 +1070,7 @@ fn disabled_probes_do_not_key_linux_crt_or_macos_sdk() {
     assert_eq!(
         crt_fold_key(
             &bin,
-            GNU_RUSTC_VERSION,
+            MUSL_RUSTC_VERSION,
             false,
             false,
             "crt1.o=aaa;libc.so.6=bbb",
@@ -3927,9 +3805,9 @@ fn a_build_script_compile_leaves_out_the_whole_target_directory() {
         args.out_dir = Some(root.join(out_dir));
         assert_eq!(target_of(&args), Some(root.join("target")), "{out_dir}");
     }
-    args.target = Some("x86_64-unknown-linux-gnu".to_string());
+    args.target = Some("x86_64-unknown-linux-musl".to_string());
     args.out_dir =
-        Some(root.join("target/x86_64-unknown-linux-gnu/debug/build/kt/0123456789abcdef/out"));
+        Some(root.join("target/x86_64-unknown-linux-musl/debug/build/kt/0123456789abcdef/out"));
     assert_eq!(
         target_of(&args),
         Some(root.join("target")),
@@ -7027,7 +6905,6 @@ fn outputs_of_flags(args: &[String]) -> KeyOutputs {
 /// Generic `-l` keying, checked on hosts that do not probe native MSVC
 /// inputs. On a Windows host the library must exist (fail closed), so the
 /// Windows shape lives in the `windows_*` tests with an injected probe.
-#[cfg(not(windows))]
 #[test]
 fn link_lib_changes_key() {
     let _lock = key_test_lock();
@@ -7371,7 +7248,7 @@ fn native_linker_side_files_fail_closed() {
         "rustc".to_string(),
         "src/lib.rs".to_string(),
         "-Clink-arg=-Wl,@rpath".to_string(),
-        "--target=x86_64-unknown-linux-gnu".to_string(),
+        "--target=x86_64-unknown-linux-musl".to_string(),
     ])
     .unwrap();
     assert!(
@@ -7950,7 +7827,6 @@ fn duplicate_native_search_dir_keeps_static_lib_cacheable() {
 /// Generic `-l` keying, checked on hosts that do not probe native MSVC
 /// inputs. On a Windows host the library must exist (fail closed), so the
 /// Windows shape lives in the `windows_*` tests with an injected probe.
-#[cfg(not(windows))]
 #[test]
 fn native_dylib_content_does_not_change_key() {
     let _lock = key_test_lock();
@@ -8144,7 +8020,6 @@ fn unit_args(crate_type: &str, out_dir: &Path, extra: &[&str]) -> Vec<String> {
 }
 
 /// [`key_of_flags`] for a key that may fail.
-#[cfg(not(windows))]
 fn try_key_of_flags(args: &[String]) -> Result<String> {
     let mut parsed = RustcArgs::parse(args).unwrap();
     parsed.source_file = None;
@@ -8157,7 +8032,6 @@ fn try_key_of_flags(args: &[String]) -> Result<String> {
 }
 
 /// Key `argv`, rewrite `file` with new bytes, and key it again.
-#[cfg(not(windows))]
 fn keys_around_rewrite(argv: &[String], file: &Path) -> (String, String) {
     std::fs::write(file, b"v1 native bytes").unwrap();
     let before = key_of_flags(argv);
@@ -8402,7 +8276,6 @@ fn apple_verbatim_system_dylib_install_name_is_not_keyed() {
     }
 }
 
-#[cfg(not(windows))]
 #[test]
 fn linux_embedded_rpath_is_keyed_raw() {
     let _lock = key_test_lock();
@@ -8414,7 +8287,7 @@ fn linux_embedded_rpath_is_keyed_raw() {
             "bin",
             Path::new("/out"),
             &[
-                "--target=x86_64-unknown-linux-gnu",
+                "--target=x86_64-unknown-linux-musl",
                 &format!("-Clink-arg=-Wl,-rpath,{path}"),
             ],
         ))
@@ -8437,7 +8310,6 @@ fn fold_rewrites(file: &Path, fold: impl Fn() -> Result<(String, KeyedNativeArch
 /// crates above a sys crate sees its OUT_DIR with no `-l`. The archive
 /// there reaches the binary through the sys crate's rlib, whose bytes the
 /// binary's `--extern`s do not cover.
-#[cfg(not(windows))]
 #[test]
 fn linked_output_keys_build_tree_archives_without_link_spec() {
     let _lock = key_test_lock();
@@ -8457,7 +8329,6 @@ fn linked_output_keys_build_tree_archives_without_link_spec() {
 /// dependency's rlib can carry those archives with no `-l` of this unit
 /// naming them. The same holds for a link-argument `-L` and for a static
 /// framework in a `framework=` dir.
-#[cfg(not(windows))]
 #[test]
 fn linked_output_scans_dirs_in_and_outside_the_workspace() {
     let _lock = key_test_lock();
@@ -8500,7 +8371,7 @@ fn system_dir_archives_key_only_by_name() {
     let normalizer = PathNormalizer::empty();
     let context = NativeLinkContext {
         system_dirs: vec![resolved_path(&tree.elsewhere)],
-        ..unix_context("x86_64-unknown-linux-gnu", &normalizer)
+        ..unix_context("x86_64-unknown-linux-musl", &normalizer)
     };
     std::fs::write(tree.elsewhere.join("libssl.a"), b"!<arch>\nssl").unwrap();
     let archive = tree.elsewhere.join("libz.a");
@@ -8543,9 +8414,9 @@ fn system_dir_thin_archive_refuses_only_a_link_that_names_it() {
     let normalizer = PathNormalizer::empty();
     let system = NativeLinkContext {
         system_dirs: vec![resolved_path(&tree.elsewhere)],
-        ..unix_context("x86_64-unknown-linux-gnu", &normalizer)
+        ..unix_context("x86_64-unknown-linux-musl", &normalizer)
     };
-    let elsewhere = unix_context("x86_64-unknown-linux-gnu", &normalizer);
+    let elsewhere = unix_context("x86_64-unknown-linux-musl", &normalizer);
     std::fs::write(tree.elsewhere.join("libthin.a"), b"!<thin>\n").unwrap();
     let fold = |context: &NativeLinkContext<'_>, dir: &Path, extra: &[&str]| {
         let argv = unit_args("bin", &tree.deps, extra);
@@ -8579,7 +8450,7 @@ fn system_dirs_and_the_build_tree_are_compared_resolved() {
         let context = NativeLinkContext {
             system_dirs: system_dirs.iter().map(|dir| resolved_path(dir)).collect(),
             build_tree: build_tree.iter().map(|root| root.to_path_buf()).collect(),
-            ..unix_context("x86_64-unknown-linux-gnu", &normalizer)
+            ..unix_context("x86_64-unknown-linux-musl", &normalizer)
         };
         let dirs = [dir.to_path_buf()];
         fold_rewrites(&tree.out.join("libfoo.a"), || {
@@ -8600,7 +8471,7 @@ fn system_dirs_and_the_build_tree_are_compared_resolved() {
 fn archive_scan_leaves_other_units_and_files_alone() {
     let tree = native_tree();
     let normalizer = PathNormalizer::empty();
-    let context = unix_context("x86_64-unknown-linux-gnu", &normalizer);
+    let context = unix_context("x86_64-unknown-linux-musl", &normalizer);
     let dirs = [tree.out.clone()];
     let rewrites = |argv: Vec<String>, file: &Path| {
         fold_rewrites(file, || fold_inputs(&argv, &dirs, &[], &context))
@@ -8618,7 +8489,7 @@ fn archive_scan_leaves_other_units_and_files_alone() {
 
     let system = NativeLinkContext {
         system_dirs: vec![resolved_path(&tree.target)],
-        ..unix_context("x86_64-unknown-linux-gnu", &normalizer)
+        ..unix_context("x86_64-unknown-linux-musl", &normalizer)
     };
     assert!(!fold_rewrites(&archive, || fold_inputs(
         &bin,
@@ -8643,7 +8514,7 @@ fn rlib_keys_archives_under_its_own_out_dir() {
     let fold_with = |argv: &[String], out_dir: Option<&Path>| {
         let context = NativeLinkContext {
             out_dir,
-            ..unix_context("x86_64-unknown-linux-gnu", &normalizer)
+            ..unix_context("x86_64-unknown-linux-musl", &normalizer)
         };
         fold_inputs(argv, &dirs, &[], &context)
     };
@@ -8684,7 +8555,7 @@ fn native_scan_dirs_follow_the_unit_and_skip_cargo_packages() {
     let context = NativeLinkContext {
         out_dir: Some(&unit_out),
         system_dirs: vec![resolved_path(&tree.elsewhere)],
-        ..unix_context("x86_64-unknown-linux-gnu", &normalizer)
+        ..unix_context("x86_64-unknown-linux-musl", &normalizer)
     };
     let native = tree.target.join("native");
     std::fs::create_dir_all(&native).unwrap();
@@ -8783,8 +8654,8 @@ fn build_tree_roots_are_the_target_dir_and_the_workspace() {
     );
     assert!(build_tree_roots_of(None, None, None).is_empty());
 
-    let triple = "x86_64-unknown-linux-gnu";
-    let cross = Path::new("/w/target/x86_64-unknown-linux-gnu/debug");
+    let triple = "x86_64-unknown-linux-musl";
+    let cross = Path::new("/w/target/x86_64-unknown-linux-musl/debug");
     assert_eq!(
         cargo_target_dir(cross, Some(triple)),
         Path::new("/w/target")
@@ -8796,7 +8667,7 @@ fn build_tree_roots_are_the_target_dir_and_the_workspace() {
     );
     assert_eq!(
         cargo_target_dir(cross, None),
-        Path::new("/w/target/x86_64-unknown-linux-gnu")
+        Path::new("/w/target/x86_64-unknown-linux-musl")
     );
     assert_eq!(
         cargo_target_dir(Path::new("/w/target/debug"), Some(triple)),
@@ -8819,11 +8690,11 @@ fn build_tree_roots_read_the_unit_out_dir_and_target() {
         "src/main.rs".to_string(),
         "--out-dir".to_string(),
         target
-            .join("x86_64-unknown-linux-gnu/debug/deps")
+            .join("x86_64-unknown-linux-musl/debug/deps")
             .to_string_lossy()
             .into_owned(),
         "--target".to_string(),
-        "x86_64-unknown-linux-gnu".to_string(),
+        "x86_64-unknown-linux-musl".to_string(),
     ])
     .unwrap();
     assert_eq!(
@@ -8933,7 +8804,7 @@ fn scanned_dirs_skip_system_dirs_outside_the_build_tree() {
         let context = NativeLinkContext {
             system_dirs: vec![resolved_path(system)],
             build_tree: build_tree.iter().map(|root| root.to_path_buf()).collect(),
-            ..unix_context("x86_64-unknown-linux-gnu", &normalizer)
+            ..unix_context("x86_64-unknown-linux-musl", &normalizer)
         };
         context.scanned_dirs(&[tree.out.clone(), tree.elsewhere.clone(), tree.out.clone()])
     };
@@ -8984,7 +8855,7 @@ fn audit_dirs_are_an_rlibs_scanned_dirs() {
     let normalizer = PathNormalizer::empty();
     let context = NativeLinkContext {
         system_dirs: vec![resolved_path(&tree.elsewhere)],
-        ..unix_context("x86_64-unknown-linux-gnu", &normalizer)
+        ..unix_context("x86_64-unknown-linux-musl", &normalizer)
     };
     let dirs = [tree.out.clone(), tree.elsewhere.clone(), tree.out.clone()];
     let audit_dirs = |crate_type: &str| {
@@ -9001,7 +8872,7 @@ fn audit_dirs_are_an_rlibs_scanned_dirs() {
 fn link_arg_lib_spec_refuses_a_link() {
     let tree = native_tree();
     let normalizer = PathNormalizer::empty();
-    let context = unix_context("x86_64-unknown-linux-gnu", &normalizer);
+    let context = unix_context("x86_64-unknown-linux-musl", &normalizer);
     let fold = |crate_type: &str, spec: &str| {
         let argv = unit_args(crate_type, &tree.deps, &["-l", spec]);
         fold_inputs(&argv, &[], &[], &context)
@@ -9126,7 +8997,7 @@ fn fold_native_dir_archives_names_dir_index_and_file() {
 fn unbundled_static_lib_keys_only_the_unit_that_links_it() {
     let tree = native_tree();
     let normalizer = PathNormalizer::empty();
-    let context = unix_context("x86_64-unknown-linux-gnu", &normalizer);
+    let context = unix_context("x86_64-unknown-linux-musl", &normalizer);
     let dirs = [tree.elsewhere.clone()];
     let archive = tree.elsewhere.join("libfoo.a");
     let rewrites = |crate_type: &str, spec: &str| {
@@ -9158,21 +9029,22 @@ fn unix_link_keys_a_library_only_a_default_dir_holds() {
         let native = [tree.out.clone()];
         fold_rewrites(&archive, || fold_inputs(&argv, &native, &[], &context))
     };
-    let gnu = "x86_64-unknown-linux-gnu";
-    assert!(fold_with("bin", "foo", &[], gnu));
-    assert!(fold_with("bin", "dylib=foo", &[], gnu));
-    assert!(!fold_with("rlib", "foo", &[], gnu), "an rlib does not link");
+    let musl = "x86_64-unknown-linux-musl";
+    let dynamic = ["-Ctarget-feature=-crt-static"];
+    assert!(fold_with("bin", "foo", &dynamic, musl));
+    assert!(fold_with("bin", "dylib=foo", &dynamic, musl));
+    assert!(!fold_with("rlib", "foo", &dynamic, musl), "an rlib does not link");
 
     std::fs::write(tree.elsewhere.join("libfoo.so"), b"shared").unwrap();
     assert!(
-        !fold_with("bin", "foo", &[], gnu),
+        !fold_with("bin", "foo", &dynamic, musl),
         "the shared library wins in its dir"
     );
     assert!(fold_with(
         "bin",
         "foo",
         &["-Ctarget-feature=+crt-static"],
-        gnu
+        musl
     ));
     assert!(
         fold_with("bin", "foo", &[], "x86_64-unknown-linux-musl"),
@@ -9182,7 +9054,7 @@ fn unix_link_keys_a_library_only_a_default_dir_holds() {
 
     // A shared library in a `-L` dir comes first.
     std::fs::write(tree.out.join("libfoo.so"), b"shared").unwrap();
-    assert!(!fold_with("bin", "foo", &[], gnu));
+    assert!(!fold_with("bin", "foo", &dynamic, musl));
 }
 
 /// A library a link argument names is looked up like `-l`, and its
@@ -9194,7 +9066,7 @@ fn unix_link_keys_libraries_named_in_link_arguments() {
     let normalizer = PathNormalizer::empty();
     let context = NativeLinkContext {
         default_dirs: vec![tree.elsewhere.clone()],
-        ..unix_context("x86_64-unknown-linux-gnu", &normalizer)
+        ..unix_context("x86_64-unknown-linux-musl", &normalizer)
     };
     std::fs::write(tree.elsewhere.join("libfoo.so"), b"shared").unwrap();
     let rewrites = |crate_type: &str, flag: &str, file: &Path| {
@@ -9268,7 +9140,7 @@ fn resolve_unix_library_follows_the_first_dir_with_a_candidate() {
         false,
         &dirs,
         false,
-        shared_library_extensions("x86_64-unknown-linux-gnu"),
+        shared_library_extensions("x86_64-unknown-linux-musl"),
         |path| path == Path::new("/one/libfoo.dylib") || path == Path::new("/one/libfoo.a"),
     );
     assert_eq!(elf, archive_in(&first));
@@ -9281,21 +9153,21 @@ fn shared_library_extensions_follow_the_object_format() {
         ["tbd", "dylib", "so"]
     );
     assert_eq!(
-        shared_library_extensions("x86_64-unknown-linux-gnu"),
+        shared_library_extensions("x86_64-unknown-linux-musl"),
         ["so"]
     );
 }
 
 #[test]
 fn static_link_preference_follows_crt_static() {
-    let gnu = "x86_64-unknown-linux-gnu";
+    let dynamic = "aarch64-apple-darwin";
     let musl = "x86_64-unknown-linux-musl";
-    assert!(!prefers_static_libraries(&[], gnu));
-    assert!(prefers_static_libraries(&["+crt-static"], gnu));
-    assert!(prefers_static_libraries(&["+sse2, +crt-static"], gnu));
+    assert!(!prefers_static_libraries(&[], dynamic));
+    assert!(prefers_static_libraries(&["+crt-static"], dynamic));
+    assert!(prefers_static_libraries(&["+sse2, +crt-static"], dynamic));
     assert!(!prefers_static_libraries(
         &["+crt-static", "-crt-static"],
-        gnu
+        dynamic
     ));
     assert!(prefers_static_libraries(&[], musl));
     assert!(!prefers_static_libraries(&["-crt-static"], musl));
@@ -9312,8 +9184,8 @@ fn link_target_defaults_to_the_wrapped_rustc_host() {
     assert_eq!(link_target(None, host), "x86_64-unknown-linux-musl");
     assert!(prefers_static_libraries(&[], link_target(None, host)));
     assert_eq!(
-        link_target(Some("aarch64-unknown-linux-gnu"), host),
-        "aarch64-unknown-linux-gnu"
+        link_target(Some("aarch64-unknown-linux-musl"), host),
+        "aarch64-unknown-linux-musl"
     );
     assert_eq!(link_target(None, None), "unknown");
 }
@@ -9323,14 +9195,14 @@ fn link_target_defaults_to_the_wrapped_rustc_host() {
 /// them.
 #[test]
 fn default_library_dirs_follow_a_host_native_unix_target() {
-    let linux = "x86_64-unknown-linux-gnu";
+    let linux = "x86_64-unknown-linux-musl";
     let dirs = |target: &str, host: &str, library_path: Option<&str>| {
         default_library_dirs(target, Some(host), library_path.map(std::ffi::OsStr::new))
     };
     let expected: Vec<PathBuf> = [
-        "/usr/local/lib/x86_64-linux-gnu",
-        "/lib/x86_64-linux-gnu",
-        "/usr/lib/x86_64-linux-gnu",
+        "/usr/local/lib/x86_64-linux-musl",
+        "/lib/x86_64-linux-musl",
+        "/usr/lib/x86_64-linux-musl",
         "/usr/local/lib64",
         "/lib64",
         "/usr/lib64",
@@ -9352,18 +9224,15 @@ fn default_library_dirs_follow_a_host_native_unix_target() {
         dirs(apple, apple, None),
         [PathBuf::from("/usr/lib"), PathBuf::from("/usr/local/lib")]
     );
-    assert!(dirs("aarch64-unknown-linux-gnu", linux, None).is_empty());
+    assert!(dirs("aarch64-unknown-linux-musl", linux, None).is_empty());
     assert!(default_library_dirs(linux, None, None).is_empty());
-    let other = "x86_64-pc-windows-gnu";
+    let other = "wasm32-unknown-unknown";
     assert!(dirs(other, other, Some("/opt/a")).is_empty());
     assert_eq!(
-        multiarch_name("aarch64-unknown-linux-gnu"),
-        "aarch64-linux-gnu"
+        multiarch_name("aarch64-unknown-linux-musl"),
+        "aarch64-linux-musl"
     );
-    assert_eq!(
-        multiarch_name("x86_64-linux-android"),
-        "x86_64-linux-android"
-    );
+    assert_eq!(multiarch_name("aarch64-apple-darwin"), "aarch64-apple-darwin");
 }
 
 #[test]
@@ -9389,7 +9258,6 @@ fn unix_library_request_reads_kindless_and_dylib_specs() {
 
 /// Files a link argument names are linker inputs: rebuilding one in place
 /// must re-key the binary.
-#[cfg(not(windows))]
 #[test]
 fn unix_link_keys_files_named_in_link_arguments() {
     let _lock = key_test_lock();
@@ -9431,7 +9299,6 @@ fn unix_link_keys_files_named_in_link_arguments() {
     }
 }
 
-#[cfg(not(windows))]
 #[test]
 fn relative_linker_input_uses_invocation_directory() {
     let _lock = key_test_lock();
@@ -9498,7 +9365,6 @@ fn linker_script_bytes_change_native_link_key() {
 
 /// A linking unit's `static` lib that no `-L` dir holds may come from a
 /// system dir the key never sees. A `-L` in the link arguments counts.
-#[cfg(not(windows))]
 #[test]
 fn unresolved_static_lib_refuses_a_linking_unit() {
     let _lock = key_test_lock();
@@ -9558,7 +9424,7 @@ fn rlib_bundle_uses_one_effective_spec_per_library() {
     let archive = tree.elsewhere.join("libfoo.a");
     std::fs::write(&archive, b"archive").unwrap();
     let normalizer = PathNormalizer::empty();
-    let context = unix_context("x86_64-unknown-linux-gnu", &normalizer);
+    let context = unix_context("x86_64-unknown-linux-musl", &normalizer);
     let dirs = [tree.elsewhere.clone()];
     for (specs, packed) in [
         (vec!["static=foo"], Some(false)),
@@ -9611,7 +9477,6 @@ fn native_bundle_audit_marks_rlibs_with_a_native_dir() {
     assert!(!marked("rlib", &[]));
     assert!(marked("rlib", &["-L", &outside]));
     assert!(!marked("rlib", &["-L", &search, "--emit=metadata"]));
-    #[cfg(not(windows))]
     assert!(!marked("bin", &["-L", &search]));
 
     let outputs = outputs_of_flags(&unit_args(
@@ -16544,7 +16409,7 @@ fn key_matrix_target_changes_key() {
     // key hashes the `--target` string, it does not invoke a
     // cross-compile.
     let mut t1 = base_args(&source);
-    t1.push("--target=x86_64-unknown-linux-gnu".to_string());
+    t1.push("--target=x86_64-unknown-linux-musl".to_string());
     let mut t2 = base_args(&source);
     t2.push("--target=aarch64-apple-darwin".to_string());
 
@@ -18594,7 +18459,6 @@ fn cc_preprocess_memo_finds_an_earlier_read_set_after_a_revert() {
     assert_eq!(found(&FileHasher::persistent(&db)), None);
 }
 
-#[cfg(not(windows))]
 #[test]
 fn linker_script_content_changes_key() {
     let _lock = key_test_lock();
@@ -18605,7 +18469,6 @@ fn linker_script_content_changes_key() {
     assert_ne!(before, after);
 }
 
-#[cfg(not(windows))]
 #[test]
 fn unknown_linker_file_changes_key() {
     let _lock = key_test_lock();
@@ -18616,7 +18479,6 @@ fn unknown_linker_file_changes_key() {
     assert_ne!(before, after);
 }
 
-#[cfg(not(windows))]
 #[test]
 fn linker_file_option_spellings_change_key() {
     let _lock = key_test_lock();
@@ -18641,7 +18503,6 @@ fn linker_file_option_spellings_change_key() {
     }
 }
 
-#[cfg(not(windows))]
 #[test]
 fn linker_script_resolves_through_search_path() {
     let _lock = key_test_lock();
@@ -18653,7 +18514,6 @@ fn linker_script_resolves_through_search_path() {
     assert_ne!(before, after);
 }
 
-#[cfg(not(windows))]
 #[test]
 fn linker_arguments_that_cannot_be_modeled_fail_closed() {
     let env = InvocationEnv::capture();
@@ -18685,7 +18545,6 @@ fn linker_arguments_that_cannot_be_modeled_fail_closed() {
     assert_eq!(separated.libs.len(), 1);
 }
 
-#[cfg(not(windows))]
 #[test]
 fn linker_segment_address_options_are_not_script_files() {
     let env = InvocationEnv::capture();
@@ -18694,7 +18553,6 @@ fn linker_segment_address_options_are_not_script_files() {
     }
 }
 
-#[cfg(not(windows))]
 #[test]
 fn linker_filelist_and_members_change_key() {
     let _lock = key_test_lock();

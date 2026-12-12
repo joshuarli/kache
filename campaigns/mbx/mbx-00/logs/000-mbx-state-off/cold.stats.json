@@ -1,0 +1,85 @@
+{
+  "version": 6,
+  "session_duration_ns": 374847702,
+  "wrapper_phases_ns": {
+    "compiler": 187780881,
+    "key": 7960632,
+    "lookup": 174072,
+    "permit_wait": 1032916,
+    "predict": 1475387,
+    "startup": 324357,
+    "store": 5908416,
+    "unattributed": 16943452
+  },
+  "lookups": 0,
+  "hits": 0,
+  "misses": 0,
+  "unconsulted": 2,
+  "incremental_compilations": 0,
+  "compiler_invocations_avoided": 0,
+  "estimated_compiler_duration_avoided_ns": 0,
+  "compiler": {
+    "unconsulted": {
+      "invocations": 2,
+      "duration_ns": 172451523
+    }
+  },
+  "slow_compilations": [
+    {
+      "crate_name": "shootout",
+      "duration_ns": 122356289
+    },
+    {
+      "crate_name": "middle",
+      "duration_ns": 50095234
+    }
+  ],
+  "verifications": 0,
+  "divergences": 0,
+  "prefetched_actions": 0,
+  "predictions_loaded": 0,
+  "prefetch_runs": 0,
+  "bypasses": {
+    "compiler-query": 2,
+    "standard-input": 1
+  },
+  "downloaded_bytes": 0,
+  "uploaded_bytes": 0,
+  "background_uploads": 0,
+  "background_upload_failures": 0,
+  "remote_blob_pack_uploads": 0,
+  "remote_blob_pack_upload_blobs": 0,
+  "upload_drain_duration_ns": 0,
+  "stored_bytes": 4983470,
+  "restored_output_files": 0,
+  "restored_output_bytes": 0,
+  "reflinked_output_files": 0,
+  "reflinked_output_bytes": 0,
+  "hardlinked_output_files": 0,
+  "hardlinked_output_bytes": 0,
+  "copied_output_files": 0,
+  "copied_output_bytes": 0,
+  "reused_output_files": 0,
+  "reused_output_bytes": 0,
+  "remote_failures": 0,
+  "remote_skipped": 0,
+  "remote_manifest_lookups": 0,
+  "remote_action_lookups": 0,
+  "remote_blob_requests": 0,
+  "remote_blob_pack_requests": 0,
+  "remote_blob_pack_blobs": 0,
+  "remote_manifest_lookup_duration_ns": 0,
+  "remote_action_lookup_duration_ns": 0,
+  "remote_blob_transfer_duration_ns": 0,
+  "local_cas_write_duration_ns": 2785645,
+  "prefetch_duration_ns": 0,
+  "materialization_duration_ns": 0,
+  "shared_state_restored_compilations": 0,
+  "shared_state_fetched_bytes": 0,
+  "shared_state_fetch_duration_ns": 0,
+  "shared_state_unpacked_bytes": 0,
+  "shared_state_unpack_duration_ns": 0,
+  "shared_state_packed_units": 0,
+  "shared_state_packed_bytes": 0,
+  "shared_state_pack_duration_ns": 0
+}

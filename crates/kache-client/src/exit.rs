@@ -26,7 +26,3 @@ pub fn raise_to_signal(signal: i32) -> ! {
     std::process::exit(128 + signal)
 }
 
-#[cfg(not(unix))]
-pub fn raise_to_signal(signal: i32) -> ! {
-    std::process::exit(128 + signal)
-}

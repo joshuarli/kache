@@ -109,7 +109,7 @@ def indexed(records, arm, phase=None):
     return selected
 
 
-def summarize(records, design=None, allow_incomplete=False):
+def summarize(records, design=None, allow_incomplete=False, phases=PHASES):
     if design is not None:
         checked(design)
         if design["family_size"] < 3:
@@ -123,7 +123,7 @@ def summarize(records, design=None, allow_incomplete=False):
         identity = (result["git_ref"], result["cache_tool_version"])
         if identities.setdefault(arm, identity) != identity:
             raise ValueError(f"{arm}: source or tool changed between samples")
-        for phase in PHASES:
+        for phase in phases:
             if phase == "cold" and record["cold_reused"]:
                 continue
             if not positive(result[phase]["wall_ms"]):
@@ -149,25 +149,26 @@ def summarize(records, design=None, allow_incomplete=False):
                 raise ValueError("cold seed reuse differs from randomization plan")
             if base[index]["result"]["git_ref"] != head[index]["result"]["git_ref"]:
                 raise ValueError("head/base measured different source revisions")
-            for phase in PHASES[1:]:
-                b, h = base[index]["result"][phase], head[index]["result"][phase]
-                for key, bv, hv in (
-                    ("misses", b.get("misses"), h.get("misses")),
-                    (
-                        "passthroughs",
-                        b.get("event_log", {}).get("passed_through"),
-                        h.get("event_log", {}).get("passed_through"),
-                    ),
-                ):
-                    if bv is None or hv is None:
-                        raise ValueError(f"{phase}: missing {key} counts")
-                    if any(type(value) is not int or value < 0 for value in (bv, hv)):
-                        raise ValueError(f"{phase}: invalid {key} counts")
-                    if hv > bv:
-                        failures.append(
-                            f"sample {index}, {phase}: {key} rose {bv} → {hv}"
-                        )
-        for phase in PHASES:
+            if base[index].get("backend") == head[index].get("backend"):
+                for phase in phases[1:]:
+                    b, h = base[index]["result"][phase], head[index]["result"][phase]
+                    for key, bv, hv in (
+                        ("misses", b.get("misses"), h.get("misses")),
+                        (
+                            "passthroughs",
+                            b.get("event_log", {}).get("passed_through"),
+                            h.get("event_log", {}).get("passed_through"),
+                        ),
+                    ):
+                        if bv is None or hv is None:
+                            raise ValueError(f"{phase}: missing {key} counts")
+                        if any(type(value) is not int or value < 0 for value in (bv, hv)):
+                            raise ValueError(f"{phase}: invalid {key} counts")
+                        if hv > bv:
+                            failures.append(
+                                f"sample {index}, {phase}: {key} rose {bv} → {hv}"
+                            )
+        for phase in phases:
             indices = [i for i in base if phase != "cold" or not base[i]["cold_reused"]]
             b = [base[i]["result"][phase]["wall_ms"] for i in indices]
             h = [head[i]["result"][phase]["wall_ms"] for i in indices]

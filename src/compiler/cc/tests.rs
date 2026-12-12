@@ -123,7 +123,7 @@ fn wp_depfiles_refuse_unsafe_or_ambiguous_forms() {
             assert!(!parsed.refuse_reasons(&[]).is_empty(), "{program} {other}");
         }
     }
-    for program in ["gcc", "cc", "c++", "clang-cl"] {
+    for program in ["gcc", "cc", "c++"] {
         for flag in ["-Wp,-MMD", "-Wp,-MD"] {
             let parsed = wp_args_for_family(
                 &[program, flag, "-c", "unit.c", "-o", "out.o"],
@@ -432,7 +432,7 @@ fn debug_detail_and_charset_flags_are_cached() {
     ] {
         let parsed = CcArgs::parse_for(&s(&["gcc", flag, "-c", "unit.c", "-o", "out.o"]), &env).unwrap();
         assert!(parsed.refuse_reasons(&[]).is_empty(), "{flag}: {:?}", parsed.refuse_reasons(&[]));
-        assert_eq!(classify_cc_flag(flag, Dialect::Gnu), Some(FlagClass::RawKeyed), "{flag}");
+        assert_eq!(classify_cc_flag(flag), Some(FlagClass::RawKeyed), "{flag}");
     }
     for flag in ["-finput-charset=ISO-8859-1", "-finput-charset=UTF-16"] {
         let parsed = CcArgs::parse_for(&s(&["gcc", flag, "-c", "unit.c", "-o", "out.o"]), &env).unwrap();
@@ -443,7 +443,7 @@ fn debug_detail_and_charset_flags_are_cached() {
 #[test]
 fn cpu_selection_is_probe_captured_and_does_not_refuse() {
     for flag in ["-mcpu=apple-m1", "-mcpu=cortex-a72", "-mcpu=native"] {
-        assert_eq!(classify_cc_flag(flag, Dialect::Gnu), Some(FlagClass::CapturedByProbe), "{flag}");
+        assert_eq!(classify_cc_flag(flag), Some(FlagClass::CapturedByProbe), "{flag}");
         let descs = refuse_descriptions(&["cc", "-c", "foo.c", "-o", "foo.o", "-O2", flag]);
         assert!(!descs.iter().any(|d| d.contains("unsupported flag")), "{flag} refused: {descs:?}");
     }
@@ -456,10 +456,10 @@ fn distribution_hardening_flags_are_probe_captured() {
         "-fzero-call-used-regs=all", "-fzero-call-used-regs=used-gpr", "-mno-red-zone", "-mred-zone",
         "-fharden-compares", "-fharden-conditional-branches",
     ] {
-        assert_eq!(classify_cc_flag(flag, Dialect::Gnu), Some(FlagClass::CapturedByProbe), "{flag}");
+        assert_eq!(classify_cc_flag(flag), Some(FlagClass::CapturedByProbe), "{flag}");
     }
     for flag in ["-fcf-protection=bogus", "-fzero-call-used-regs="] {
-        assert_eq!(classify_cc_flag(flag, Dialect::Gnu), None, "{flag}");
+        assert_eq!(classify_cc_flag(flag), None, "{flag}");
     }
 }
 
@@ -841,202 +841,55 @@ fn s(args: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn cc_flags_dep_info_is_gnu_only() {
-    use crate::compiler::flags::{Dialect, FlagClass};
-    // The `-MM?D|-M[FTQPG]` gnu dep-info row is tagged Gnu-only.
-    // Under Gnu every spelling is inert (NoObjectEffect).
+fn cc_flags_dep_info_is_inert() {
+    use crate::compiler::flags::FlagClass;
     for flag in ["-MD", "-MMD", "-MT", "-MF", "-MQ", "-MP", "-MG"] {
         assert_eq!(
-            classify_cc_flag(flag, Dialect::Gnu),
+            classify_cc_flag(flag),
             Some(FlagClass::NoObjectEffect),
-            "{flag} should be inert dep-info under Gnu"
+            "{flag} should be inert dep-info"
         );
     }
-    // Under Cl:
-    // - `-MD` and `-MT` are CRT-selection flags, classified as
-    //   CapturedByProbe by the Layer 2 cl rows. They must NOT refuse.
-    for flag in ["-MD", "-MT"] {
-        assert_eq!(
-            classify_cc_flag(flag, Dialect::Cl),
-            Some(FlagClass::CapturedByProbe),
-            "{flag} should be CapturedByProbe under Cl (CRT selection)"
-        );
-    }
-    // - The rest (`-MMD`, `-MF`, `-MQ`, `-MP`, `-MG`) have no
-    //   cl-specific row and still refuse (return None) under Cl.
-    for flag in ["-MMD", "-MF", "-MQ", "-MP", "-MG"] {
-        assert_eq!(
-            classify_cc_flag(flag, Dialect::Cl),
-            None,
-            "{flag} must refuse under Cl (no cl-specific row)"
-        );
-    }
-    // a dialect-less row still classifies under both
-    assert_eq!(
-        classify_cc_flag("-DFOO", Dialect::Cl),
-        Some(FlagClass::PreprocessorCaptured)
-    );
-}
-
-#[test]
-fn clang_cl_flag_classification() {
-    use crate::compiler::flags::{Dialect, FlagClass};
-    let cl = Dialect::Cl;
-    // codegen → CapturedByProbe (keyed via -###).
-    // Note: bare -O1/-O2 stay ModeledInKey under Cl — the earlier
-    // dialect-agnostic `-O[0-3sz]?` CC_FLAGS row matches them first.
-    // The /Onn forms, -Od, and -Ox fall through to the cl regex →
-    // CapturedByProbe. Both mechanisms key the level (no collision).
-    for f in [
-        "-guard:cf,nochecks",
-        "-Gy",
-        "-Gw",
-        "-Oy",
-        "/Oy",
-        "-Oy-",
-        "-Zl",
-        "/fp:fast",
-        "/clang:-fno-finite-math-only",
-        "-fms-compatibility-version=19.50",
-        "-MD",
-        "-MT",
-        "/MD",
-        "/O2",
-    ] {
-        assert_eq!(
-            classify_cc_flag(f, cl),
-            Some(FlagClass::CapturedByProbe),
-            "{f}"
-        );
-    }
-    // output + ignored → NoObjectEffect (accepted, not keyed)
-    for f in ["-Fofoo.obj", "/Fofoo.obj", "-Zc:inline", "/Wall", "/W4"] {
-        assert_eq!(
-            classify_cc_flag(f, cl),
-            Some(FlagClass::NoObjectEffect),
-            "{f}"
-        );
-    }
-    // standard → ModeledInKey; forced include → PreprocessorCaptured
-    assert_eq!(
-        classify_cc_flag("-std:c++20", cl),
-        Some(FlagClass::ModeledInKey)
-    );
-    assert_eq!(
-        classify_cc_flag("-FIfoo.h", cl),
-        Some(FlagClass::PreprocessorCaptured)
-    );
-    // gnu unaffected: -MD is still inert dep-info under Gnu
-    assert_eq!(
-        classify_cc_flag("-MD", Dialect::Gnu),
-        Some(FlagClass::NoObjectEffect)
-    );
 }
 
 #[test]
 fn parse_records_tool_family() {
     let gnu = CcArgs::parse(&s(&["gcc", "-c", "a.c"])).unwrap();
     assert_eq!(gnu.family, ToolFamily::Gnu);
-    let cl = CcArgs::parse(&s(&["clang-cl.exe", "-c", "a.c"])).unwrap();
-    assert_eq!(cl.family, ToolFamily::ClangCl);
+    let clang = CcArgs::parse(&s(&["clang.exe", "-c", "a.c"])).unwrap();
+    assert_eq!(clang.family, ToolFamily::Clang);
 }
 
 #[test]
-fn tool_family_detects_clang_cl_and_dialects() {
-    use crate::compiler::flags::Dialect;
-    let f = |prog: &str, rest: &[&str]| ToolFamily::detect(prog, &s(rest));
-
-    assert_eq!(f("clang-cl", &[]), ToolFamily::ClangCl);
-    assert_eq!(f("clang-cl.exe", &[]), ToolFamily::ClangCl);
-    assert_eq!(f(r"C:\VS\bin\clang-cl.EXE", &[]), ToolFamily::ClangCl);
-    assert_eq!(f("clang", &["--driver-mode=cl"]), ToolFamily::ClangCl);
-    assert_eq!(f("clang", &[]), ToolFamily::Clang);
-    assert_eq!(f("clang++-17", &[]), ToolFamily::Clang);
-    assert_eq!(f("clang-15", &[]), ToolFamily::Clang);
-    assert_eq!(f("aarch64-linux-gnu-clang", &[]), ToolFamily::Clang);
-    assert_eq!(
-        f("armv7a-linux-androideabi21-clang++-18", &[]),
-        ToolFamily::Clang
-    );
-    assert_eq!(f("clang-cl-17", &[]), ToolFamily::ClangCl);
-    assert_eq!(f("x86_64-w64-mingw32-clang-cl", &[]), ToolFamily::ClangCl);
-    assert_eq!(f("gcc", &[]), ToolFamily::Gnu);
-    assert_eq!(f("arm-linux-gnueabihf-gcc", &[]), ToolFamily::Gnu);
-    assert_eq!(f("/usr/bin/cc", &[]), ToolFamily::Gnu);
-    assert_eq!(f("g++", &[]), ToolFamily::Gnu);
-
-    assert_eq!(ToolFamily::Gnu.dialect(), Dialect::Gnu);
-    assert_eq!(ToolFamily::Clang.dialect(), Dialect::Gnu);
-    assert_eq!(ToolFamily::ClangCl.dialect(), Dialect::Cl);
+fn tool_family_detects_clang_and_gnu_drivers() {
+    for name in ["clang", "clang++-17", "clang-15", "aarch64-linux-gnu-clang", "zigcc"] {
+        assert_eq!(ToolFamily::detect(name), ToolFamily::Clang, "{name}");
+    }
+    for name in ["gcc", "arm-linux-gnueabihf-gcc", "/usr/bin/cc", "g++"] {
+        assert_eq!(ToolFamily::detect(name), ToolFamily::Gnu, "{name}");
+    }
 }
 
 // ── dialect-aware parser ─────────────────────────────────────
 
 #[test]
-fn clang_cl_output_and_std_parse() {
-    use crate::compiler::flags::Dialect;
-    let p = CcArgs::parse(&s(&[
-        "clang-cl",
-        "-c",
-        "-Fobuild\\foo.obj",
-        "-std:c++20",
-        "foo.c",
-    ]))
-    .unwrap();
-    assert_eq!(p.family.dialect(), Dialect::Cl);
-    assert_eq!(p.output.as_ref().unwrap().to_str(), Some("build\\foo.obj"));
-    assert_eq!(
-        p.object_output_path().unwrap().to_str(),
-        Some("build\\foo.obj")
-    );
-    assert_eq!(p.std.as_deref(), Some("c++20"));
-    // /-spellings too
-    let q = CcArgs::parse(&s(&["clang-cl", "-c", "/Fofoo.obj", "/std:c++17", "foo.c"])).unwrap();
-    assert_eq!(q.output.as_ref().unwrap().to_str(), Some("foo.obj"));
-    assert_eq!(q.std.as_deref(), Some("c++17"));
-}
-
-#[test]
-fn parser_skips_gnu_only_rows_under_cl() {
-    // -MT is a value-consuming gnu dep row. Under gcc the parser
-    // consumes it AND its following token; under clang-cl the gnu row
-    // is skipped (there -MT is single-token CRT selection), so the
-    // next token is parsed independently rather than swallowed. The
-    // value token carries a source extension so a broken skip is
-    // observable: if -MT failed to consume it, it would surface as a
-    // second source.
+fn dep_target_consumes_its_value() {
     let gnu = CcArgs::parse(&s(&["gcc", "-c", "-MT", "tgt.c", "a.c"])).unwrap();
     assert_eq!(gnu.sources.len(), 1, "-MT should consume tgt.c under gnu");
     assert_eq!(gnu.sources[0].to_str(), Some("a.c"));
-
-    // Under clang-cl the gnu -MT row is skipped, so -MT does NOT
-    // consume the following token; a.c is still the source. (If the
-    // skip were broken, -MT would swallow a.c → sources empty.)
-    let cl = CcArgs::parse(&s(&["clang-cl", "-c", "-MT", "a.c"])).unwrap();
-    assert_eq!(cl.sources.len(), 1, "-MT must not consume a.c under cl");
-    assert_eq!(cl.sources[0].to_str(), Some("a.c"));
 }
 
 #[test]
-fn config_args_keeps_crt_flags_under_cl_strips_dep_under_gnu() {
+fn config_args_strip_dep_targets() {
     // Gnu: -MT is per-TU dep-target noise → stripped (with its value).
     let gnu = CcArgs::parse(&s(&["gcc", "-c", "-MT", "tgt", "-DFOO", "a.c"])).unwrap();
     assert!(!gnu.config_args().iter().any(|a| a == "-MT" || a == "tgt"));
     assert!(gnu.config_args().iter().any(|a| a == "-DFOO"));
-
-    // Cl: -MT is CRT selection (CapturedByProbe) → MUST stay in the
-    // probe-memo key, or a -MT compile reuses a -MD record (false hit).
-    let cl = CcArgs::parse(&s(&["clang-cl", "-c", "-MT", "-DFOO", "a.c"])).unwrap();
-    assert!(cl.config_args().iter().any(|a| a == "-MT"));
-
-    // -MD — the spelling that motivated #285 — must likewise stay.
-    let cl_md = CcArgs::parse(&s(&["clang-cl", "-c", "-MD", "-DFOO", "a.c"])).unwrap();
-    assert!(cl_md.config_args().iter().any(|a| a == "-MD"));
 }
 
 #[test]
 fn probe_args_strip_terminal_formatting_and_preserve_operands() {
-    for driver in ["clang", "clang-cl"] {
+    for driver in ["clang"] {
         for flag in [
             "-fcolor-diagnostics",
             "-fno-color-diagnostics",
@@ -1278,59 +1131,6 @@ fn config_args_keeps_separated_param_value_issue_580() {
     );
 }
 
-#[test]
-fn config_args_strips_clang_cl_output() {
-    let p = CcArgs::parse(&s(&["clang-cl", "-c", "-Fofoo.obj", "-guard:cf", "foo.c"])).unwrap();
-    let cfg = p.config_args();
-    assert!(
-        !cfg.iter().any(|a| a.starts_with("-Fo")),
-        "-Fo must be stripped from probe-memo key: {cfg:?}"
-    );
-    assert!(
-        cfg.iter().any(|a| a == "-guard:cf"),
-        "codegen flag must stay: {cfg:?}"
-    );
-}
-
-#[test]
-fn clang_cl_firefox_style_invocation_is_cacheable() {
-    // The flags from issue #285's swgl log — non-debug subset.
-    let p = CcArgs::parse(&s(&[
-        "clang-cl",
-        "-c",
-        "foo.c",
-        "-Fofoo.obj",
-        "-fms-compatibility-version=19.50",
-        "-guard:cf,nochecks",
-        "-Gy",
-        "-Gw",
-        "-Oy",
-        "-Zc:inline",
-        "-MD",
-    ]))
-    .unwrap();
-    let refuse = p.refuse_reasons(&[]);
-    assert!(
-        refuse.is_empty(),
-        "should be cacheable, refused: {:?}",
-        refuse.iter().map(|r| r.description()).collect::<Vec<_>>()
-    );
-    // As of #312, -Z7 is also cacheable (path inputs are folded into the key).
-    let dbg = CcArgs::parse(&s(&["clang-cl", "-c", "foo.c", "-Fofoo.obj", "-Z7"])).unwrap();
-    assert!(
-        dbg.refuse_reasons(&[]).is_empty(),
-        "-Z7 must be cacheable after #312, got: {:?}",
-        dbg.refuse_reasons(&[])
-            .iter()
-            .map(|r| r.description())
-            .collect::<Vec<_>>()
-    );
-    assert!(
-        cl_debug_path_inputs(&dbg).is_some(),
-        "-Z7 must activate the cl_debug_path_inputs key fold"
-    );
-}
-
 // ── recognize ────────────────────────────────────────────────
 
 #[test]
@@ -1375,7 +1175,6 @@ fn recognizes_canonical_command_names() {
         "g++",
         "clang",
         "clang++",
-        "clang-cl",
         "zigcc",
         "/usr/bin/cc",
         "/usr/bin/gcc",
@@ -1393,7 +1192,6 @@ fn recognizes_windows_exe_command_paths() {
     for name in [
         "clang.exe",
         "clang++.exe",
-        "clang-cl.exe",
         "gcc.exe",
         "g++.exe",
         "C:/Users/dev/.mozbuild/clang/bin/clang.exe",
@@ -1438,7 +1236,6 @@ fn recognizes_target_prefixed_cross_compilers() {
         "aarch64-linux-gnu-g++-13",
         "x86_64-w64-mingw32-clang",
         "riscv64-unknown-elf-clang++-18.1",
-        "x86_64-w64-mingw32-clang-cl",
         "x86_64-w64-mingw32-gcc-posix",
         "x86_64-w64-mingw32-gcc-13-posix",
         "x86_64-w64-mingw32-g++-win32",
@@ -1616,17 +1413,16 @@ fn env(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 
 #[test]
 fn probe_compiler_recovers_real_compiler_from_target_cc_var() {
-    // The exact shape from issue #286: mozbuild sets the
-    // target-prefixed CC var to `kache <clang-cl>`, the cc crate
-    // drops clang-cl from the family probe, and kache must recover
-    // it from the environment.
+    // The shape from issue #286: a target-prefixed CC var set to
+    // `kache <compiler>`; the cc crate drops the compiler from the family
+    // probe, and kache must recover it from the environment.
     let vars = env(&[(
-        "CC_aarch64_pc_windows_msvc",
-        "C:/Users/sasch/.cargo/bin/kache.exe C:/Users/sasch/.mozbuild/clang/bin/clang-cl.exe",
+        "CC_aarch64_unknown_linux_musl",
+        "/home/dev/.cargo/bin/kache /opt/llvm/bin/clang",
     )]);
     assert_eq!(
         resolve_probe_compiler("kache", None, vars),
-        Some("C:/Users/sasch/.mozbuild/clang/bin/clang-cl.exe".to_string())
+        Some("/opt/llvm/bin/clang".to_string())
     );
 }
 
@@ -1659,10 +1455,10 @@ fn probe_compiler_prefers_cc_over_cxx() {
 #[test]
 fn probe_compiler_matches_self_stem_case_insensitively() {
     // Windows path with an upper-case .EXE and mixed-case stem.
-    let vars = env(&[("CC", r"C:\bin\KACHE.EXE clang-cl.exe")]);
+    let vars = env(&[("CC", r"C:\bin\KACHE.EXE clang.exe")]);
     assert_eq!(
         resolve_probe_compiler("kache", None, vars),
-        Some("clang-cl.exe".to_string())
+        Some("clang.exe".to_string())
     );
 }
 
@@ -1709,21 +1505,21 @@ fn probe_compiler_prefers_target_specific_cc_var() {
     // actually read — not whichever the environment lists first.
     let vars = env(&[
         ("HOST_CC", "kache gcc"),
-        ("CC_aarch64_pc_windows_msvc", "kache clang-cl.exe"),
+        ("CC_aarch64_apple_darwin", "kache clang"),
     ]);
     assert_eq!(
-        resolve_probe_compiler("kache", Some("aarch64-pc-windows-msvc"), vars),
-        Some("clang-cl.exe".to_string())
+        resolve_probe_compiler("kache", Some("aarch64-apple-darwin"), vars),
+        Some("clang".to_string())
     );
 }
 
 #[test]
 fn probe_compiler_matches_dashed_target_cc_var() {
     // The cc crate also reads the un-underscored `CC_<triple>` form.
-    let vars = env(&[("CC_aarch64-pc-windows-msvc", "kache clang-cl.exe")]);
+    let vars = env(&[("CC_aarch64-apple-darwin", "kache clang")]);
     assert_eq!(
-        resolve_probe_compiler("kache", Some("aarch64-pc-windows-msvc"), vars),
-        Some("clang-cl.exe".to_string())
+        resolve_probe_compiler("kache", Some("aarch64-apple-darwin"), vars),
+        Some("clang".to_string())
     );
 }
 
@@ -1731,10 +1527,10 @@ fn probe_compiler_matches_dashed_target_cc_var() {
 fn probe_compiler_target_specific_beats_bare_cc() {
     let vars = env(&[
         ("CC", "kache gcc"),
-        ("CC_x86_64_unknown_linux_gnu", "kache clang"),
+        ("CC_x86_64_unknown_linux_musl", "kache clang"),
     ]);
     assert_eq!(
-        resolve_probe_compiler("kache", Some("x86_64-unknown-linux-gnu"), vars),
+        resolve_probe_compiler("kache", Some("x86_64-unknown-linux-musl"), vars),
         Some("clang".to_string())
     );
 }
@@ -1796,22 +1592,6 @@ fn parse_default_mode_is_link() {
 fn parse_dash_c_sets_compile_mode() {
     let parsed = CcArgs::parse(&s(&["cc", "-c", "foo.c", "-o", "foo.o"])).unwrap();
     assert_eq!(parsed.mode, CompileMode::Compile);
-}
-
-#[test]
-fn parse_slash_c_sets_compile_mode_for_cl_only() {
-    // clang-cl accepts the MSVC `/c` spelling; kache must treat it as a
-    // compile (not default link mode → passthrough). Box-confirmed gap.
-    let cl = CcArgs::parse(&s(&["clang-cl", "/c", "a.c", "-Foa.obj"])).unwrap();
-    assert_eq!(cl.mode, CompileMode::Compile, "cl `/c` must set Compile");
-
-    // Dash `-c` still works for cl.
-    let cl_dash = CcArgs::parse(&s(&["clang-cl", "-c", "a.c"])).unwrap();
-    assert_eq!(cl_dash.mode, CompileMode::Compile);
-
-    // gnu must NOT treat `/c` as a compile marker (it's a path there).
-    let gnu = CcArgs::parse(&s(&["gcc", "/c", "a.c"])).unwrap();
-    assert_ne!(gnu.mode, CompileMode::Compile, "gnu `/c` is not a flag");
 }
 
 #[test]
@@ -2235,113 +2015,6 @@ fn refuses_response_files() {
     assert!(
         descs.iter().any(|d| d.contains("response file")),
         "expected response-file refuse, got: {descs:?}"
-    );
-}
-
-#[test]
-fn cl_slash_flag_refuses_but_gnu_treats_it_positional() {
-    // Layer 0's most operator-visible invariant, end to end: under
-    // clang-cl an unmodeled `/`-flag fails closed (refuse →
-    // passthrough); under gcc the same token is an inert positional,
-    // so it does not produce an unsupported-flag refusal.
-    //
-    // Note: `/O2` was previously the unmodeled example but Layer 2
-    // now classifies it as CapturedByProbe. Use `/unknown` (genuinely
-    // unmodeled) to keep testing the invariant that an unclassified
-    // slash flag refuses under Cl but not under Gnu.
-    let cl = refuse_descriptions(&["clang-cl", "-c", "/unknown", "a.c"]);
-    assert!(
-        cl.iter().any(|d| d.contains("unsupported flag")),
-        "clang-cl /unknown should refuse as an unsupported flag, got: {cl:?}"
-    );
-    let gnu = refuse_descriptions(&["gcc", "-c", "/unknown", "a.c"]);
-    assert!(
-        !gnu.iter().any(|d| d.contains("unsupported flag")),
-        "gcc /unknown is an inert positional, not an unsupported flag, got: {gnu:?}"
-    );
-    // But /O2 itself is now modeled (CapturedByProbe) and must not refuse.
-    let cl_o2 = refuse_descriptions(&["clang-cl", "-c", "/O2", "a.c"]);
-    assert!(
-        !cl_o2.iter().any(|d| d.contains("unsupported flag")),
-        "clang-cl /O2 is now CapturedByProbe (Layer 2) and must not refuse, got: {cl_o2:?}"
-    );
-}
-
-#[test]
-fn clang_cl_debug_is_now_cacheable_and_path_keyed() {
-    // As of #312 the old "clang-cl debug" refusal is gone. The `-g`
-    // form and the native MSVC `/Z7`/`-Z7`/`/Zi` spellings must all
-    // cache (empty refuse_reasons) and must be recognised as a debug
-    // compile that folds path inputs into the key.
-    for flag in ["-g2", "/Z7", "-Z7", "/Zi", "/ZI", "/Zd"] {
-        let p = CcArgs::parse(&s(&["clang-cl", "-c", "a.c", "-Foa.obj", flag])).unwrap();
-        let descs = p
-            .refuse_reasons(&[])
-            .iter()
-            .map(|r| r.description())
-            .collect::<Vec<_>>();
-        assert!(
-            descs.is_empty(),
-            "{flag} must be cacheable now, got: {descs:?}"
-        );
-        // cl_debug_path_inputs must return Some(…) so the key fold fires.
-        assert!(
-            cl_debug_path_inputs(&p).is_some(),
-            "{flag}: cl_debug_path_inputs must recognise a debug compile"
-        );
-        assert!(
-            p.embeds_codeview_debug(),
-            "{flag}: clang-cl debug objects stay machine-local"
-        );
-    }
-    // gcc debug never goes through the cl path-fold path.
-    let gnu = CcArgs::parse(&s(&["gcc", "-c", "a.c", "-g2"])).unwrap();
-    assert!(
-        !gnu.embeds_codeview_debug(),
-        "GCC debug objects may publish to a remote"
-    );
-    assert_eq!(
-        cl_debug_path_inputs(&gnu),
-        None,
-        "gnu debug must not fold cl paths"
-    );
-}
-
-#[test]
-fn clang_cl_debug_compiles_are_no_longer_refused() {
-    for f in ["/Z7", "/Zi", "/ZI", "-Z7"] {
-        let p = CcArgs::parse(&s(&["clang-cl", "-c", "a.c", "-Foa.obj", f])).unwrap();
-        let reasons = p.refuse_reasons(&[]);
-        assert!(
-            reasons.is_empty(),
-            "{f}: clang-cl debug must be cacheable now, got: {reasons:?}"
-        );
-    }
-    // -g form too.
-    let g = CcArgs::parse(&s(&["clang-cl", "-c", "a.c", "-Foa.obj", "-g"])).unwrap();
-    assert!(
-        g.refuse_reasons(&[]).is_empty(),
-        "-g clang-cl must be cacheable"
-    );
-}
-
-#[test]
-fn clang_cl_slash_c_compile_is_not_refused() {
-    // `/c` must be cacheable end-to-end: the parser sets compile mode AND
-    // the unsupported-flag classifier must accept it (ParserHandled).
-    // Regression for the box-found gap where `/c` hit "unsupported flag(s): /c".
-    let p = CcArgs::parse(&s(&["clang-cl", "/c", "a.c", "-Foa.obj"])).unwrap();
-    assert_eq!(p.mode, CompileMode::Compile);
-    assert!(
-        p.refuse_reasons(&[]).is_empty(),
-        "clang-cl /c must not be refused, got: {:?}",
-        p.refuse_reasons(&[])
-    );
-    // And the debug form stays cacheable too.
-    let d = CcArgs::parse(&s(&["clang-cl", "/c", "a.c", "-Foa.obj", "/Z7"])).unwrap();
-    assert!(
-        d.refuse_reasons(&[]).is_empty(),
-        "clang-cl /c /Z7 must not be refused"
     );
 }
 
@@ -2952,7 +2625,7 @@ fn caches_aws_lc_sys_prefix_symbols_and_jitterentropy_flags_issue_580() {
 fn caches_aws_lc_sys_ubsan_strip_path_components_issue_840() {
     let flag = "-fsanitize-undefined-strip-path-components=-1";
     assert_eq!(
-        classify_cc_flag(flag, Dialect::Gnu),
+        classify_cc_flag(flag),
         Some(FlagClass::CapturedByProbe),
         "{flag} must key through the resolved invocation"
     );
@@ -2991,7 +2664,7 @@ fn ubsan_strip_path_components_other_spellings_still_refuse_issue_840() {
         "-fsanitize-undefined-strip-path-components=-2",
     ] {
         assert_eq!(
-            classify_cc_flag(flag, Dialect::Gnu),
+            classify_cc_flag(flag),
             None,
             "{flag} is not modeled and must keep refusing"
         );
@@ -3005,13 +2678,13 @@ fn ubsan_strip_path_components_other_spellings_still_refuse_issue_840() {
 #[test]
 fn caches_trivial_auto_var_init_pattern_issue_849() {
     assert_eq!(
-        classify_cc_flag("-ftrivial-auto-var-init=zero", Dialect::Gnu),
+        classify_cc_flag("-ftrivial-auto-var-init=zero"),
         Some(FlagClass::CapturedByProbe),
         "Chromium's zero-initialization mode keys through the resolved invocation too"
     );
     let flag = "-ftrivial-auto-var-init=pattern";
     assert_eq!(
-        classify_cc_flag(flag, Dialect::Gnu),
+        classify_cc_flag(flag),
         Some(FlagClass::CapturedByProbe),
         "{flag} must key through the resolved invocation"
     );
@@ -3035,7 +2708,7 @@ fn trivial_auto_var_init_other_spellings_still_refuse_issue_849() {
         "-ftrivial-auto-var-init=patterns",
     ] {
         assert_eq!(
-            classify_cc_flag(flag, Dialect::Gnu),
+            classify_cc_flag(flag),
             None,
             "{flag} is not modeled and must keep refusing"
         );
@@ -3265,7 +2938,7 @@ fn cc_flags_table_classifies_known_cache_safe_flags() {
     }
 }
 
-/// Issue #424/#438 — Firefox's Windows clang-cl build passes
+/// Issue #424/#438 — Firefox's build passes
 /// `-fansi-escape-codes` as a *bare* driver flag (not `-Xclang`
 /// forwarded). It only forces ANSI color escapes in diagnostics, so it
 /// has no object effect and must classify as `NoObjectEffect` in both
@@ -3274,11 +2947,7 @@ fn cc_flags_table_classifies_known_cache_safe_flags() {
 #[test]
 fn bare_fansi_escape_codes_is_inert_issue_424() {
     assert_eq!(
-        classify_cc_flag("-fansi-escape-codes", Dialect::Gnu),
-        Some(FlagClass::NoObjectEffect)
-    );
-    assert_eq!(
-        classify_cc_flag("-fansi-escape-codes", Dialect::Cl),
+        classify_cc_flag("-fansi-escape-codes"),
         Some(FlagClass::NoObjectEffect)
     );
 }
@@ -3290,12 +2959,12 @@ fn bare_fansi_escape_codes_is_inert_issue_424() {
 #[test]
 fn firefox_windows_remaining_flags_are_cacheable_issue_424() {
     let descs = refuse_descriptions(&[
-        "clang-cl",
+        "clang",
         "-c",
-        "-TP",
         "-ffp-contract=off",
         "-fansi-escape-codes",
-        "-FoBasePrincipal.obj",
+        "-o",
+        "BasePrincipal.o",
         "caps/BasePrincipal.cpp",
     ]);
     assert!(
@@ -3344,73 +3013,6 @@ fn codegen_knob_stems_classify_in_both_polarities() {
     assert!(
         descs.iter().any(|d| d.contains("unsupported flag")),
         "an unknown -f flag must still refuse, got: {descs:?}"
-    );
-}
-
-#[test]
-fn firefox_windows_oy_no_longer_refuses() {
-    // clang-cl `-Oy` is the MSVC spelling of `-fomit-frame-pointer`.
-    // #285 modeled only `-Oy-` (disable). Firefox Windows still passes
-    // the enable polarity on thousands of TUs.
-    for flag in ["-Oy", "/Oy"] {
-        let descs = refuse_descriptions(&["clang-cl", "-c", "foo.c", "-Fofoo.obj", flag]);
-        assert!(
-            !descs.iter().any(|d| d.contains("unsupported flag")),
-            "Firefox Windows {flag} must classify, got: {descs:?}"
-        );
-    }
-    let disable = refuse_descriptions(&["clang-cl", "-c", "foo.c", "-Fofoo.obj", "-Oy-"]);
-    assert!(
-        !disable.iter().any(|d| d.contains("unsupported flag")),
-        "-Oy- must stay classified, got: {disable:?}"
-    );
-}
-
-#[test]
-fn firefox_windows_remaining_nightly_flags_classify() {
-    // Last firefox-windows scrape after -Oy: -Zl, -fcxx-exceptions,
-    // -ffreestanding, /fp:fast, /clang:-fno-finite-math-only, and the
-    // dash -Wall group (already NoObjectEffect; pin it on clang-cl).
-    for flag in [
-        "-Zl",
-        "/Zl",
-        "-fcxx-exceptions",
-        "-fno-cxx-exceptions",
-        "-ffreestanding",
-        "-fno-freestanding",
-        "/fp:fast",
-        "-fp:fast",
-        "/clang:-fno-finite-math-only",
-        "-Wall",
-        "-Wno-parentheses",
-        "-Wno-unused-function",
-        "/Wall",
-        "/W4",
-    ] {
-        let descs = refuse_descriptions(&["clang-cl", "-c", "foo.c", "-Fofoo.obj", flag]);
-        assert!(
-            !descs.iter().any(|d| d.contains("unsupported flag")),
-            "Firefox Windows {flag} must classify, got: {descs:?}"
-        );
-    }
-    let combo = refuse_descriptions(&[
-        "clang-cl",
-        "-c",
-        "foo.c",
-        "-Fofoo.obj",
-        "-Oy",
-        "-Wall",
-        "-Wno-parentheses",
-        "-Wno-unused-function",
-    ]);
-    assert!(
-        combo.is_empty(),
-        "the 64-TU -Oy + -Wall group must cache, got: {combo:?}"
-    );
-    let stdout = refuse_descriptions(&["clang-cl", "-E", "foo.c"]);
-    assert!(
-        !stdout.iter().any(|d| d.contains("to stdout")),
-        "-E to stdout must cache, got: {stdout:?}"
     );
 }
 
@@ -3468,7 +3070,7 @@ fn cc_rs_no_omit_leaf_frame_pointer_no_longer_refuses_issue_839() {
     );
     // The related-but-distinct gcc spelling stays unmodeled.
     assert_eq!(
-        classify_cc_flag("-momit-leaf-frame-pointer", Dialect::Gnu),
+        classify_cc_flag("-momit-leaf-frame-pointer"),
         None,
         "-momit-leaf-frame-pointer is not modeled and must keep refusing"
     );
@@ -3483,7 +3085,7 @@ fn cc_rs_no_omit_leaf_frame_pointer_no_longer_refuses_issue_839() {
 fn zstd_sys_merge_all_constants_caches_issue_856() {
     for flag in ["-fmerge-all-constants", "-fno-merge-all-constants"] {
         assert_eq!(
-            classify_cc_flag(flag, Dialect::Gnu),
+            classify_cc_flag(flag),
             Some(FlagClass::CapturedByProbe),
             "{flag} must key through the resolved invocation"
         );
@@ -3502,7 +3104,7 @@ fn zstd_sys_merge_all_constants_caches_issue_856() {
     // Adjacent gcc spelling stays unmodeled: `-fmerge-constants` is a
     // different knob and must not ride in on the stem list.
     assert_eq!(
-        classify_cc_flag("-fmerge-constants", Dialect::Gnu),
+        classify_cc_flag("-fmerge-constants"),
         None,
         "-fmerge-constants is a different knob and must keep refusing"
     );
@@ -3785,7 +3387,7 @@ fn classifier_accepts_gdwarf2_issue_838() {
 #[test]
 fn classifier_accepts_gfull_issue_857() {
     assert_eq!(
-        classify_cc_flag("-gfull", Dialect::Gnu),
+        classify_cc_flag("-gfull"),
         Some(FlagClass::CapturedByProbe),
         "-gfull must key through the resolved invocation"
     );
@@ -3813,7 +3415,7 @@ fn classifier_accepts_gfull_issue_857() {
 fn gfull_neighbours_still_refuse_issue_857() {
     for flag in ["-gused", "-gfuller", "-gfull-dwarf"] {
         assert_eq!(
-            classify_cc_flag(flag, Dialect::Gnu),
+            classify_cc_flag(flag),
             None,
             "{flag} is not modeled and must keep refusing"
         );
@@ -3909,7 +3511,7 @@ fn classifier_accepts_aligned_new_modes() {
         let descs = refuse_descriptions(&["cc", "-c", "foo.cpp", "-o", "foo.o", flag]);
         assert!(descs.is_empty(), "{flag} must not refuse: {descs:?}");
         assert_eq!(
-            classify_cc_flag(flag, Dialect::Gnu),
+            classify_cc_flag(flag),
             Some(FlagClass::CapturedByProbe),
             "{flag} must be included in the resolved-invocation key"
         );
@@ -3987,7 +3589,7 @@ fn outcome_gates_are_raw_keyed() {
         "-Wno-error-implicit-function-declaration",
     ] {
         assert_eq!(
-            classify_cc_flag(flag, Dialect::Gnu),
+            classify_cc_flag(flag),
             Some(FlagClass::RawKeyed),
             "{flag} is an outcome gate and must be keyed directly"
         );
@@ -4045,7 +3647,7 @@ fn mabi_is_raw_keyed_and_cacheable_issue_823() {
         "-mcmodel=large",
     ] {
         assert_eq!(
-            classify_cc_flag(flag, Dialect::Gnu),
+            classify_cc_flag(flag),
             Some(FlagClass::RawKeyed),
             "{flag} selects the ABI and must be folded into the key verbatim"
         );
@@ -4116,7 +3718,7 @@ fn closed_set_m_flags_are_raw_keyed_issue_826() {
         "-mstack-protector-guard-reg=sp_el0",
     ] {
         assert_eq!(
-            classify_cc_flag(flag, Dialect::Gnu),
+            classify_cc_flag(flag),
             Some(FlagClass::RawKeyed),
             "{flag} is a closed-set -m flag and must fold verbatim"
         );
@@ -4159,17 +3761,6 @@ fn closed_set_m_flags_are_raw_keyed_issue_826() {
             "{flag} is host-relative and must still refuse, got: {descs:?}"
         );
     }
-}
-
-#[test]
-fn cc_link_probe_is_windows_aware_for_gnu_not_clang_cl() {
-    assert!(CcCompiler::cc_link_probe_is_windows_aware(ToolFamily::Gnu));
-    assert!(CcCompiler::cc_link_probe_is_windows_aware(
-        ToolFamily::Clang
-    ));
-    assert!(!CcCompiler::cc_link_probe_is_windows_aware(
-        ToolFamily::ClangCl
-    ));
 }
 
 #[test]
@@ -4370,7 +3961,7 @@ fn ring_cross_compile_invocation_is_cacheable_issue_823() {
 }
 
 /// The flags the `cc` crate injects on its own for
-/// `armv7-unknown-linux-gnueabihf` (cc-rs `lib.rs`: `-march=armv7-a
+/// a hard-float 32-bit Arm Linux target (cc-rs `lib.rs`: `-march=armv7-a
 /// -mfpu=vfpv3-d16 -mfloat-abi=hard`), plus `-mthumb` for the thumbv7
 /// variants. No hand-written build file mentions these — refusing any
 /// one of them silently uncaches every arm cross build.
@@ -4404,7 +3995,7 @@ fn cc_rs_armv7_injected_flags_are_cacheable_issue_823() {
 fn host_relative_m_knobs_still_refuse_issue_823() {
     for flag in &["-mtune=native", "-mtune=skylake", "-mfpu=auto"] {
         assert_eq!(
-            classify_cc_flag(flag, Dialect::Gnu),
+            classify_cc_flag(flag),
             None,
             "{flag} is not modeled and must keep refusing"
         );
@@ -4418,7 +4009,7 @@ fn wa_debug_prefix_map_is_raw_keyed_issue_644() {
         "-Wa,--debug-prefix-map=/build/aws-lc-sys-0.44.1=/vendor/aws-lc",
     ] {
         assert_eq!(
-            classify_cc_flag(flag, Dialect::Gnu),
+            classify_cc_flag(flag),
             Some(FlagClass::RawKeyed),
             "{flag} should be keyed directly"
         );
@@ -4510,7 +4101,7 @@ fn wa_debug_prefix_map_does_not_open_other_assembler_flags_issue_644() {
         "-Wa,--debug-prefix-map=/from=/to,--fatal-warnings",
         "-Wa,--something-else",
     ] {
-        assert_eq!(classify_cc_flag(flag, Dialect::Gnu), None, "{flag}");
+        assert_eq!(classify_cc_flag(flag), None, "{flag}");
         let descs = refuse_descriptions(&["cc", "-c", "foo.S", "-o", "foo.o", flag]);
         assert!(
             descs.iter().any(|d| d.contains("unsupported flag")),
@@ -4676,7 +4267,7 @@ fn classifier_accepts_target_arch_objc_flags() {
         // Sticky --target= for several real triples Firefox uses
         "--target=arm64-apple-macosx",
         "--target=wasm32-wasi",
-        "--target=aarch64-linux-gnu",
+        "--target=aarch64-linux-musl",
         // Separate-arg form
         "-target",
         // -march= family — native + specific microarchs
@@ -4849,7 +4440,7 @@ fn classifier_accepts_parser_handled_and_preprocessor_only_flags() {
         ("-xobjective-c", FlagClass::CapturedByProbe),
     ] {
         assert_eq!(
-            classify_cc_flag(flag, Dialect::Gnu),
+            classify_cc_flag(flag),
             Some(expected),
             "{flag} should have the expected class"
         );
@@ -4857,21 +4448,8 @@ fn classifier_accepts_parser_handled_and_preprocessor_only_flags() {
 }
 
 #[test]
-fn cc_arg_spec_for_token_filters_by_dialect() {
-    // `-MT` is a dep-target parse row tagged Gnu-only (Layer 0). It
-    // must resolve under Gnu but NOT under Cl — otherwise a future cl
-    // row for an overlapping spelling would be shadowed by the gnu
-    // row (the Layer 2 prerequisite).
-    assert!(cc_arg_spec_for_token("-MT", Dialect::Gnu).is_some());
-    assert!(cc_arg_spec_for_token("-MT", Dialect::Cl).is_none());
-    // A dialect-less row (`-o`) resolves under both.
-    assert!(cc_arg_spec_for_token("-o", Dialect::Gnu).is_some());
-    assert!(cc_arg_spec_for_token("-o", Dialect::Cl).is_some());
-}
-
-#[test]
 fn arg_analysis_exposes_bucket_and_normalized_value_form() {
-    let language = analyze_cc_arg("-xc++", Dialect::Gnu);
+    let language = analyze_cc_arg("-xc++");
     assert_eq!(language.class, Some(FlagClass::CapturedByProbe));
     assert_eq!(language.bucket, CcArgBucket::ProbeKeyed);
     assert_eq!(
@@ -4880,7 +4458,7 @@ fn arg_analysis_exposes_bucket_and_normalized_value_form() {
     );
     assert_eq!(language.refusal, None);
 
-    let include = analyze_cc_arg("-Ivendor", Dialect::Gnu);
+    let include = analyze_cc_arg("-Ivendor");
     assert_eq!(include.class, Some(FlagClass::PreprocessorCaptured));
     assert_eq!(include.bucket, CcArgBucket::Preprocessor);
     assert_eq!(
@@ -4888,7 +4466,7 @@ fn arg_analysis_exposes_bucket_and_normalized_value_form() {
         vec!["-I".to_string(), "vendor".to_string()]
     );
 
-    let unknown = analyze_cc_arg("-funknown", Dialect::Gnu);
+    let unknown = analyze_cc_arg("-funknown");
     assert_eq!(unknown.class, None);
     assert_eq!(unknown.bucket, CcArgBucket::TooHard);
     assert_eq!(unknown.refusal, Some("cc: unsupported flag"));
@@ -4929,36 +4507,18 @@ fn unsupported_flag_reason_excludes_classified_mixed_flags() {
     );
 }
 
-/// Issue #411 — `-TP`/`-TC` (force C++/C source) and `-ffile-reproducible`
-/// classify as `CapturedByProbe`: they affect the object (language mode,
-/// embedded paths) but clang resolves each into a distinct `-cc1` token,
-/// so the resolved-token hash keys them.
+/// Issue #411 — `-ffile-reproducible` classifies as `CapturedByProbe`: it
+/// affects embedded paths, and clang resolves it into a `-cc1` token, so
+/// the resolved-token hash keys it. The MSVC `-TP`/`-TC` spellings are
+/// not GNU driver flags and refuse.
 #[test]
-fn force_lang_and_file_reproducible_classify_as_probe_captured_issue_411() {
+fn file_reproducible_classifies_as_probe_captured_issue_411() {
     assert_eq!(
-        classify_cc_flag("-TP", Dialect::Cl),
+        classify_cc_flag("-ffile-reproducible"),
         Some(FlagClass::CapturedByProbe)
     );
-    assert_eq!(
-        classify_cc_flag("/TP", Dialect::Cl),
-        Some(FlagClass::CapturedByProbe)
-    );
-    assert_eq!(
-        classify_cc_flag("-TC", Dialect::Cl),
-        Some(FlagClass::CapturedByProbe)
-    );
-    assert_eq!(
-        classify_cc_flag("-ffile-reproducible", Dialect::Cl),
-        Some(FlagClass::CapturedByProbe)
-    );
-    assert_eq!(
-        classify_cc_flag("-ffile-reproducible", Dialect::Gnu),
-        Some(FlagClass::CapturedByProbe)
-    );
-    // `-TP`/`-TC` are clang-cl spellings; under the gnu dialect they are
-    // not known flags (gnu uses `-x c++`), so they must refuse there.
-    assert_eq!(classify_cc_flag("-TP", Dialect::Gnu), None);
-    assert_eq!(classify_cc_flag("-TC", Dialect::Gnu), None);
+    assert_eq!(classify_cc_flag("-TP"), None);
+    assert_eq!(classify_cc_flag("-TC"), None);
 }
 
 /// Issue #411 — the `-Xclang` forwarded-flag classifier accepts the inert
@@ -4967,39 +4527,36 @@ fn force_lang_and_file_reproducible_classify_as_probe_captured_issue_411() {
 /// `-Xclang`-wrapped codegen flag can't slip past.
 #[test]
 fn xclang_forwarded_classifier_issue_411() {
-    let cl = Dialect::Cl;
     assert_eq!(
-        classify_xclang_forwarded("-MP", cl),
+        classify_xclang_forwarded("-MP"),
         Some(FlagClass::NoObjectEffect)
     );
     assert_eq!(
-        classify_xclang_forwarded("-dependency-file", cl),
+        classify_xclang_forwarded("-dependency-file"),
         Some(FlagClass::NoObjectEffect)
     );
     assert_eq!(
-        classify_xclang_forwarded("-fansi-escape-codes", cl),
+        classify_xclang_forwarded("-fansi-escape-codes"),
         Some(FlagClass::NoObjectEffect)
     );
     // The dep-target flags that MUST accompany `-dependency-file` (cc1
-    // rejects it otherwise). These previously slipped past only because
-    // the bare `-MT` token collided with the clang-cl CRT row; the
-    // forwarding path must classify them on their own merits.
+    // rejects it otherwise).
     assert_eq!(
-        classify_xclang_forwarded("-MT", cl),
+        classify_xclang_forwarded("-MT"),
         Some(FlagClass::NoObjectEffect)
     );
     assert_eq!(
-        classify_xclang_forwarded("-MQ", cl),
+        classify_xclang_forwarded("-MQ"),
         Some(FlagClass::NoObjectEffect)
     );
     assert_eq!(
-        classify_xclang_forwarded("-sys-header-deps", cl),
+        classify_xclang_forwarded("-sys-header-deps"),
         Some(FlagClass::NoObjectEffect)
     );
     // A bare value (e.g. the dependency-file path, itself forwarded as
     // its own `-Xclang <path>`) is inert.
     assert_eq!(
-        classify_xclang_forwarded("dom/ipc/Unified_cpp_dom_ipc5.cpp.pp", cl),
+        classify_xclang_forwarded("dom/ipc/Unified_cpp_dom_ipc5.cpp.pp"),
         Some(FlagClass::NoObjectEffect)
     );
     // #428: a forwarded flag that matches a modeled CapturedByProbe codegen
@@ -5007,80 +4564,34 @@ fn xclang_forwarded_classifier_issue_411() {
     // also forces the probe), so `-Xclang -ffp-contract=off` / `-ffast-math`
     // cache instead of passing through.
     assert_eq!(
-        classify_xclang_forwarded("-ffp-contract=off", cl),
+        classify_xclang_forwarded("-ffp-contract=off"),
         Some(FlagClass::CapturedByProbe)
     );
     assert_eq!(
-        classify_xclang_forwarded("-ffast-math", cl),
+        classify_xclang_forwarded("-ffast-math"),
         Some(FlagClass::CapturedByProbe)
     );
     // An UNMODELED forwarded flag (not in CC_FLAGS) must still refuse —
     // not be swallowed blindly.
-    assert_eq!(classify_xclang_forwarded("-mllvm", cl), None);
-    assert_eq!(classify_xclang_forwarded("-fnot-a-real-flag", cl), None);
-}
-
-/// Issue #411 — a full Firefox/Windows clang-cl invocation: `-TP`,
-/// `-ffile-reproducible`, and `-Xclang`-forwarded cc1 dep-info /
-/// diagnostics flags. All must classify so the compile is cacheable
-/// instead of passing through as "unsupported flag(s)".
-#[test]
-fn firefox_windows_clang_cl_compile_is_cacheable_issue_411() {
-    let parsed = CcArgs::parse(&s(&[
-        "clang-cl",
-        "-c",
-        "-TP",
-        "-ffile-reproducible",
-        "-Xclang",
-        "-MP",
-        "-Xclang",
-        "-dependency-file",
-        "-Xclang",
-        "dom/ipc/Unified_cpp_dom_ipc5.cpp.pp",
-        "-Xclang",
-        "-MT",
-        "-Xclang",
-        "Unified_cpp_dom_ipc5.obj",
-        "-Xclang",
-        "-fansi-escape-codes",
-        "-FoUnified_cpp_dom_ipc5.obj",
-        "dom/ipc/Unified_cpp_dom_ipc5.cpp",
-    ]))
-    .unwrap();
-    // The dep-file path must not be miscounted as a second source.
-    assert_eq!(parsed.sources.len(), 1, "exactly one source TU");
-    let descs: Vec<&str> = parsed
-        .refuse_reasons(&[])
-        .iter()
-        .map(|r| r.description())
-        .collect();
-    assert!(
-        !descs.iter().any(|d| d.contains("unsupported flag")),
-        "issue #411 flags must all classify; got: {descs:?}"
-    );
-    // `-TP` / `-ffile-reproducible` are CapturedByProbe, so the resolved
-    // `-###` invocation is required to key them safely.
-    assert!(
-        cc_flags_need_resolved_invocation(&parsed),
-        "probe-captured flags must force the resolved invocation"
-    );
+    assert_eq!(classify_xclang_forwarded("-mllvm"), None);
+    assert_eq!(classify_xclang_forwarded("-fnot-a-real-flag"), None);
 }
 
 /// Issue #428: a `-Xclang`-forwarded flag that matches a modeled
-/// `CapturedByProbe` codegen knob now CACHES — Firefox's Windows clang-cl
-/// build passes `-Xclang -ffp-contract=off` on ~every TU, and the resolved
-/// cc1 probe records the forwarded flag, so the key differentiates it. An
+/// `CapturedByProbe` codegen knob now CACHES — Firefox's build passes
+/// `-Xclang -ffp-contract=off` on ~every TU, and the resolved cc1 probe records the forwarded flag, so the key differentiates it. An
 /// UNMODELED `-Xclang` codegen flag still refuses (the #411 boundary holds
 /// for anything not in `CC_FLAGS` — the relaxation is principled, not blind).
 #[test]
 fn xclang_forwarded_modeled_knob_caches_unmodeled_refuses_issue_428() {
     // Modeled knob via -Xclang: must NOT refuse.
     let ok = refuse_descriptions(&[
-        "clang-cl",
+        "clang",
         "-c",
         "-Xclang",
         "-ffp-contract=off",
-        "-Foa.obj",
+        "-o",
+        "a.o",
         "a.cpp",
     ]);
     assert!(
@@ -5089,11 +4600,12 @@ fn xclang_forwarded_modeled_knob_caches_unmodeled_refuses_issue_428() {
     );
     // Unmodeled forwarded flag: must still refuse, naming the flag.
     let bad = refuse_descriptions(&[
-        "clang-cl",
+        "clang",
         "-c",
         "-Xclang",
         "-fnot-a-real-codegen-flag",
-        "-Foa.obj",
+        "-o",
+        "a.o",
         "a.cpp",
     ]);
     let detail = bad
@@ -5183,11 +4695,6 @@ fn refuses_preprocess_and_assemble_modes() {
     );
     let named = refuse_descriptions(&["cc", "-S", "foo.c", "-o", "foo.s"]);
     assert!(named.is_empty(), "-S -o must cache, got: {named:?}");
-    let cl = refuse_descriptions(&["clang-cl", "-S", "foo.c", "-o", "foo.s"]);
-    assert!(
-        cl.iter().any(|d| d.contains("assembly")),
-        "clang-cl -S stays refused, got: {cl:?}"
-    );
 }
 
 #[test]
@@ -5389,14 +4896,6 @@ fn object_output_path_defaults_to_source_stem_dot_o() {
 }
 
 #[test]
-fn object_output_path_defaults_to_obj_for_clang_cl() {
-    let cl = CcArgs::parse(&s(&["clang-cl", "-c", "foo.c"])).unwrap();
-    assert_eq!(cl.object_output_path().unwrap().to_str(), Some("foo.obj"));
-    let gnu = CcArgs::parse(&s(&["gcc", "-c", "foo.c"])).unwrap();
-    assert_eq!(gnu.object_output_path().unwrap().to_str(), Some("foo.o"));
-}
-
-#[test]
 fn depinfo_output_path_uses_mf_or_object_stem() {
     let explicit = CcArgs::parse(&s(&["cc", "-c", "foo.c", "-MMD", "-MF", "deps/foo.d"])).unwrap();
     assert_eq!(
@@ -5485,22 +4984,6 @@ fn build_preprocess_args_strips_dep_info_flags() {
 }
 
 #[test]
-fn build_preprocess_args_uses_slash_e_for_clang_cl() {
-    use crate::compiler::flags::Dialect;
-    let cl = CcArgs::parse(&s(&["clang-cl", "-c", "a.c", "-DFOO"])).unwrap();
-    assert_eq!(cl.family.dialect(), Dialect::Cl);
-    let args = build_preprocess_args(&cl);
-    assert_eq!(args.first().map(String::as_str), Some("/E"));
-    assert!(!args.iter().any(|a| a == "-E" || a == "-P"));
-    assert!(args.iter().any(|a| a == "-DFOO"));
-    assert!(args.iter().any(|a| a == "a.c"));
-    assert!(!args.iter().any(|a| a == "-c"));
-    let gnu = CcArgs::parse(&s(&["gcc", "-c", "a.c"])).unwrap();
-    let g = build_preprocess_args(&gnu);
-    assert_eq!(g, ["-E", "a.c"]);
-}
-
-#[test]
 fn line_markers_are_split_from_the_text_and_prefix_mapped() {
     let maps = [CcPrefixMap {
         from: "/w/tree".to_string(),
@@ -5535,26 +5018,14 @@ fn code_moved_to_another_line_changes_the_expansion_key() {
 }
 
 #[test]
-fn preprocess_dep_capture_is_complete_for_both_dialects() {
+fn preprocess_dep_capture_writes_a_private_depfile() {
     let dep = || "memo inputs.d".to_string();
     let gnu = CcArgs::parse(&s(&["gcc", "-c", "a.c"])).unwrap();
-    let gnu_args = add_preprocess_dep_capture(&gnu, build_preprocess_args(&gnu), dep());
+    let gnu_args = add_preprocess_dep_capture(build_preprocess_args(&gnu), dep());
     assert!(gnu_args.windows(2).any(|args| args == ["-MD", "-MF"]));
     assert!(gnu_args.iter().any(|arg| arg == "memo inputs.d"));
 
-    let cl = CcArgs::parse(&s(&["clang-cl", "-c", "a.c"])).unwrap();
-    let cl_args = add_preprocess_dep_capture(&cl, build_preprocess_args(&cl), dep());
-    assert!(
-        cl_args
-            .windows(2)
-            .any(|args| args == ["-Xclang", "-dependency-file"])
-    );
-    assert!(
-        cl_args
-            .windows(2)
-            .any(|args| args == ["-Xclang", "-sys-header-deps"]),
-        "clang-cl memo dependency capture must include system headers"
-    );
+   
 }
 
 #[test]
@@ -6245,70 +5716,24 @@ fn cc_preprocess_memo_key_ignores_only_volatile_environment() {
     }
 }
 
-#[test]
-fn cc_prefix_maps_empty_for_clang_cl() {
-    let cwd = std::path::Path::new("/work/proj");
-    let cl = CcArgs::parse(&s(&["clang-cl", "-c", "/work/proj/a.c"])).unwrap();
-    assert!(cc_prefix_maps_cfg(&cl, cwd, None, None, &[]).is_empty());
-    let gnu = CcArgs::parse(&s(&["gcc", "-c", "/work/proj/a.c"])).unwrap();
-    assert!(!cc_prefix_maps_cfg(&gnu, cwd, None, None, &[]).is_empty());
-}
-
-/// #299 ("Firefox fails to build sandbox on Windows"): a clang-cl
-/// invocation must reach the real compiler with the EXACT argv kache was
-/// given — zero injected flags. clang-cl rejects `-ffile-prefix-map` as
-/// an unknown argument, so injecting it makes any `-Werror` compile fail.
-/// Firefox's `configure` detects `-ffile-reproducible` with a `-Werror`
-/// probe run through the compiler wrapper; an injected `-ffile-prefix-map`
-/// turned that probe into an error, so `-ffile-reproducible` was reported
-/// unsupported and dropped. Without it, `__FILE__` kept mozbuild's
-/// forward slashes and chromium's `base\location.cc` `static_assert`
-/// failed. clang-cl gets empty prefix maps (#295), so the composed argv
-/// (what `execute` spawns) must be byte-identical to the original `rest`.
-#[test]
-fn clang_cl_invocation_injects_no_flags_issue_299() {
-    let cwd = std::path::Path::new("/work/proj");
-    let cl = CcArgs::parse(&s(&[
-        "clang-cl",
-        "-Werror",
-        "-ffile-reproducible",
-        "-c",
-        "/work/proj/a.c",
-        "-Foa.obj",
-    ]))
-    .unwrap();
-    let maps = cc_prefix_maps_cfg(&cl, cwd, None, None, &[]);
-    assert!(
-        maps.is_empty(),
-        "clang-cl must get no prefix maps (#295/#299)"
-    );
-    let composed = compose_cc_args(&cl.rest, file_prefix_map_args(&maps));
-    assert_eq!(
-        composed, cl.rest,
-        "kache must inject nothing into a clang-cl argv, or it poisons \
-             `-Werror` compiles/probes (#299); got {composed:?}"
-    );
-}
-
-/// #300: cc-rs emits `--` before the source on clang-cl, and the
-/// clang/clang-cl driver treats everything after `--` as an input
+/// #300: the clang driver treats everything after `--` as an input
 /// file. Appended `-ffile-prefix-map` flags must therefore be spliced
 /// in *before* the separator, or the driver counts them as extra
-/// source files and fails with "cannot specify '-Fo…' when compiling
-/// multiple source files".
+/// source files.
 #[test]
 fn compose_cc_args_splices_appended_flags_before_double_dash() {
-    let rest = s(&["-c", "-Fofoo.o", "--", "windows.c"]);
+    let rest = s(&["-c", "-o", "foo.o", "--", "unit.c"]);
     let appended = s(&["-ffile-prefix-map=/a=<CC_ROOT>"]);
     let out = compose_cc_args(&rest, appended);
     assert_eq!(
         out,
         s(&[
             "-c",
-            "-Fofoo.o",
+            "-o",
+            "foo.o",
             "-ffile-prefix-map=/a=<CC_ROOT>",
             "--",
-            "windows.c"
+            "unit.c"
         ]),
         "appended flags must land before `--`, not after"
     );
@@ -6324,7 +5749,7 @@ fn compose_cc_args_appends_at_end_without_double_dash() {
 
 #[test]
 fn compose_cc_args_is_identity_when_nothing_appended() {
-    let rest = s(&["-c", "-Fofoo.o", "--", "windows.c"]);
+    let rest = s(&["-c", "-o", "foo.o", "--", "unit.c"]);
     assert_eq!(compose_cc_args(&rest, Vec::new()), rest);
 }
 
@@ -8183,123 +7608,6 @@ fn execute_pins_source_date_epoch_on_real_compile() {
     );
 }
 
-// ── Layer 4: Firefox-corpus clang-cl flag classification ─────
-
-#[test]
-fn clang_cl_layer4_flag_classification() {
-    use crate::compiler::flags::{Dialect, FlagClass};
-    let cl = Dialect::Cl;
-    // object-material → CapturedByProbe
-    for f in [
-        "-EHsc",
-        "-EHs-c-",
-        "/EHsc",
-        "-GR-",
-        "/GR-",
-        "-GS-",
-        "/GS",
-        "-Brepro",
-        "-utf-8",
-        "-Zc:wchar_t",
-        "-Zc:forScope-",
-    ] {
-        assert_eq!(
-            classify_cc_flag(f, cl),
-            Some(FlagClass::CapturedByProbe),
-            "{f}"
-        );
-    }
-    // -Zc:inline stays NoObjectEffect (Layer 2 Exact row matched first)
-    assert_eq!(
-        classify_cc_flag("-Zc:inline", cl),
-        Some(FlagClass::NoObjectEffect)
-    );
-    // __FILE__-affecting → PreprocessorCaptured
-    assert_eq!(
-        classify_cc_flag("-FC", cl),
-        Some(FlagClass::PreprocessorCaptured)
-    );
-    // no object effect → NoObjectEffect
-    for f in [
-        "-nologo",
-        "-wd4800",
-        "/wd4244",
-        "-FS",
-        "-Gm-",
-        "-external:W0",
-    ] {
-        assert_eq!(
-            classify_cc_flag(f, cl),
-            Some(FlagClass::NoObjectEffect),
-            "{f}"
-        );
-    }
-    // refused (out of scope) → None
-    assert_eq!(classify_cc_flag("-bigobj", cl), None);
-    assert_eq!(classify_cc_flag("-showIncludes", cl), None);
-}
-
-#[test]
-fn clang_cl_full_firefox_invocation_is_cacheable() {
-    // Layer 2 + Layer 4 modeled flags (minus -Z7/-bigobj/-showIncludes).
-    let p = CcArgs::parse(&s(&[
-        "clang-cl",
-        "-c",
-        "foo.c",
-        "-Fofoo.obj",
-        "-std:c++20",
-        "-fms-compatibility-version=19.50",
-        "-guard:cf,nochecks",
-        "-Gy",
-        "-Gw",
-        "-Oy",
-        "-Zc:inline",
-        "-Zc:wchar_t",
-        "-MD",
-        "-EHs-c-",
-        "-GR-",
-        "-GS-",
-        "-nologo",
-        "-wd4800",
-        "-utf-8",
-        "-FS",
-        "-external:W0",
-        "-Brepro",
-        "-FC",
-    ]))
-    .unwrap();
-    let refuse = p.refuse_reasons(&[]);
-    assert!(
-        refuse.is_empty(),
-        "should cache, refused: {:?}",
-        refuse.iter().map(|r| r.description()).collect::<Vec<_>>()
-    );
-    // -bigobj and -showIncludes still refuse.
-    let big = CcArgs::parse(&s(&["clang-cl", "-c", "foo.c", "-Fofoo.obj", "-bigobj"])).unwrap();
-    assert!(!big.refuse_reasons(&[]).is_empty());
-}
-
-#[test]
-fn clang_cl_debug_flags_require_the_resolved_probe() {
-    // /Z7 etc. are CapturedByProbe: their variant/codegen is only safely
-    // keyed via `cc -###`, so the compile must require the probe (bail if
-    // absent) — otherwise /ZI and /Z7, which differ, could collide.
-    for f in ["/Z7", "/Zi", "/ZI", "/Zd", "-Z7"] {
-        let p = CcArgs::parse(&s(&["clang-cl", "-c", "a.c", "-Foa.obj", f])).unwrap();
-        assert!(
-            cc_flags_need_resolved_invocation(&p),
-            "{f}: clang-cl debug must require the -### probe (CapturedByProbe)"
-        );
-    }
-    // A non-debug clang-cl compile with only modeled flags need NOT
-    // require the probe (sanity: the assertion above isn't vacuously true).
-    let nodebug = CcArgs::parse(&s(&["clang-cl", "-c", "a.c", "-Foa.obj"])).unwrap();
-    assert!(
-        !cc_flags_need_resolved_invocation(&nodebug),
-        "plain clang-cl compile without debug flags must not require the probe"
-    );
-}
-
 /// The per-TU path set handed to the probe must list every spelling a
 /// cc1 line uses for a per-TU file: the path as written (`-o build/u00.o`)
 /// AND the basename (`-main-file-name u00.c`). Missing the basename is
@@ -8313,61 +7621,6 @@ fn cc_resolved_per_tu_paths_includes_full_path_and_basename() {
     assert!(set.contains("build/u00.o"), "full output path: {set:?}");
     assert!(set.contains("u00.o"), "output basename: {set:?}");
     assert!(!set.contains(""), "must never blank an empty token");
-}
-
-#[test]
-fn cl_debug_path_inputs_folds_source_output_and_dir() {
-    let comp = |args: &[&str]| cl_debug_path_inputs(&CcArgs::parse(&s(args)).unwrap());
-
-    // Source filename leaks (H1): foo.c vs bar.c → different components.
-    let foo = comp(&["clang-cl", "-c", "foo.c", "-Fofoo.obj", "/Z7"]);
-    let bar = comp(&["clang-cl", "-c", "bar.c", "-Fobar.obj", "/Z7"]);
-    assert!(foo.is_some() && bar.is_some());
-    assert_ne!(
-        foo, bar,
-        "different source/output must change the component (H1/D3)"
-    );
-
-    // Absolute source path leaks (H2).
-    let a1 = comp(&["clang-cl", "-c", "C:\\d1\\a.c", "-Foa.obj", "/Z7"]);
-    let a2 = comp(&["clang-cl", "-c", "C:\\d2\\a.c", "-Foa.obj", "/Z7"]);
-    assert_ne!(
-        a1, a2,
-        "absolute source path must change the component (H2)"
-    );
-
-    // Output name leaks independently (D3): same source, different -Fo.
-    let p = comp(&["clang-cl", "-c", "a.c", "-Fopp.obj", "/Z7"]);
-    let q = comp(&["clang-cl", "-c", "a.c", "-Foqq.obj", "/Z7"]);
-    assert_ne!(p, q, "different -Fo must change the component (D3)");
-
-    // Explicit -fdebug-compilation-dir is used (else current_dir()).
-    let explicit = comp(&[
-        "clang-cl",
-        "-c",
-        "a.c",
-        "-Foa.obj",
-        "/Z7",
-        "-fdebug-compilation-dir=C:\\proj\\x",
-    ])
-    .unwrap();
-    assert!(
-        explicit.iter().any(|e| e.contains("C:\\proj\\x")),
-        "explicit compilation-dir must appear in the component"
-    );
-
-    // /Zi, /ZI, -Zi also trigger the fold.
-    for f in ["/Zi", "/ZI", "-Zi"] {
-        assert!(
-            comp(&["clang-cl", "-c", "a.c", "-Foa.obj", f]).is_some(),
-            "{f} must fold"
-        );
-    }
-
-    // Non-debug cl → None (no fold; preserves cross-CWD/name hit-rate).
-    assert_eq!(comp(&["clang-cl", "-c", "a.c", "-Foa.obj"]), None);
-    // gnu debug → None (gnu normalizes via -ffile-prefix-map, not this path).
-    assert_eq!(comp(&["gcc", "-c", "a.c", "-g"]), None);
 }
 
 #[cfg(unix)]
@@ -10058,10 +9311,6 @@ fn direct_keying_applies_to_gnu_object_compiles_with_complete_depfiles() {
         !cc_direct_key_shape_ok(&parse(&["cc", "-E", "a.c", "-o", "a.i"])),
         "only object compiles"
     );
-    assert!(
-        !cc_direct_key_shape_ok(&parse(&["clang-cl", "/c", "a.c", "/Foa.obj"])),
-        "the private capture flags are GNU spellings"
-    );
 }
 
 #[test]
@@ -10662,15 +9911,15 @@ fn dependency_out_dir_maps_drop_the_metadata_hash() {
     );
     // A target triple between the target directory and the profile.
     let cross = maps_for(
-        "/work/check/target/aarch64-unknown-linux-gnu",
+        "/work/check/target/aarch64-unknown-linux-musl",
         &[
-            "/work/check/target/aarch64-unknown-linux-gnu/debug/build/libz-sys-0123456789abcdef/out/include",
+            "/work/check/target/aarch64-unknown-linux-musl/debug/build/libz-sys-0123456789abcdef/out/include",
         ],
     );
     assert_eq!(
         mapped(
             &cross,
-            "-I/work/check/target/aarch64-unknown-linux-gnu/debug/build/libz-sys-0123456789abcdef/out/include"
+            "-I/work/check/target/aarch64-unknown-linux-musl/debug/build/libz-sys-0123456789abcdef/out/include"
         ),
         shared
     );
@@ -11086,206 +10335,6 @@ fn memo_key_ignores_the_order_of_the_prefix_maps() {
 }
 
 #[test]
-fn clang_cl_separate_value_is_not_read_as_a_flag() {
-    // cargo-xwin passes include dirs as `-I <dir>` with absolute Unix paths.
-    // Under clang-cl a leading `/` spells a flag, but the token is `-I`'s
-    // value and the compile is cacheable.
-    for argv in [
-        &[
-            "clang-cl",
-            "-c",
-            "-I",
-            "/abs/include",
-            "/Fofoo.obj",
-            "foo.c",
-        ][..],
-        &["clang-cl", "-c", "foo.c", "-o", "/abs/out/foo.obj"][..],
-        &["gcc", "-c", "-I", "/abs/include", "-o", "foo.o", "foo.c"][..],
-    ] {
-        let parsed = CcArgs::parse(&s(argv)).unwrap();
-        let reasons = parsed.refuse_reasons(&[]);
-        assert!(reasons.is_empty(), "{argv:?}: {reasons:?}");
-    }
-    let parsed = CcArgs::parse(&s(&[
-        "clang-cl",
-        "-c",
-        "-I",
-        "/abs/include",
-        "/Fofoo.obj",
-        "foo.c",
-    ]))
-    .unwrap();
-    assert_eq!(parsed.includes, vec![PathBuf::from("/abs/include")]);
-}
-
-#[test]
-fn clang_cl_flag_after_a_separate_value_is_still_classified() {
-    // Only the one value token is skipped: an unmodeled flag right after it,
-    // or after a flag that takes no value, still refuses the compile.
-    for (argv, flag) in [
-        (
-            &[
-                "clang-cl",
-                "-c",
-                "-I",
-                "/abs/include",
-                "/kache-unknown",
-                "foo.c",
-            ][..],
-            "/kache-unknown",
-        ),
-        (
-            &["clang-cl", "-c", "/kache-unknown", "foo.c"][..],
-            "/kache-unknown",
-        ),
-    ] {
-        let parsed = CcArgs::parse(&s(argv)).unwrap();
-        let reasons = format!("{:?}", parsed.refuse_reasons(&[]));
-        assert!(reasons.contains(flag), "{argv:?}: {reasons}");
-    }
-}
-
-/// The compile cargo-xwin's `CFLAGS_x86_64_pc_windows_msvc` produces through
-/// the `cc` crate (libwebp-sys, cross-compiled from Linux).
-fn cargo_xwin_clang_cl_argv() -> Vec<String> {
-    s(&[
-        "clang-cl",
-        "-nologo",
-        "-MT",
-        "-O2",
-        "-Brepro",
-        "--target=x86_64-pc-windows-msvc",
-        "-I",
-        "/home/u/.cargo/registry/src/libwebp-sys-0.9.6/vendor",
-        "-D_CRT_SECURE_NO_WARNINGS",
-        "-msse4.1",
-        "-DNDEBUG=1",
-        "--target=x86_64-pc-windows-msvc",
-        "-Wno-unused-command-line-argument",
-        "-fuse-ld=lld-link",
-        "/imsvc",
-        "/home/u/.cache/cargo-xwin/xwin/crt/include",
-        "/imsvc",
-        "/home/u/.cache/cargo-xwin/xwin/sdk/include/ucrt",
-        "-Fo/home/u/target/out/ba9ae331e1c03d63-sharpyuv_cpu.o",
-        "-c",
-        "--",
-        "/home/u/.cargo/registry/src/libwebp-sys-0.9.6/vendor/sharpyuv/sharpyuv_cpu.c",
-    ])
-}
-
-#[test]
-fn cargo_xwin_clang_cl_compile_is_cacheable() {
-    let parsed = CcArgs::parse(&cargo_xwin_clang_cl_argv()).unwrap();
-    let reasons = parsed.refuse_reasons(&[]);
-    assert!(reasons.is_empty(), "{reasons:?}");
-    assert_eq!(parsed.sources.len(), 1);
-}
-
-#[test]
-fn clang_cl_system_include_and_linker_selection_rows() {
-    use crate::compiler::flags::{Dialect, FlagClass};
-    for flag in [
-        "/imsvc",
-        "-imsvc",
-        "/imsvcC:\\sdk\\include",
-        "-imsvc/sdk/include",
-    ] {
-        assert_eq!(
-            classify_cc_flag(flag, Dialect::Cl),
-            Some(FlagClass::PreprocessorCaptured),
-            "{flag}"
-        );
-    }
-    // `-imsvc` is a clang-cl spelling only.
-    assert_eq!(classify_cc_flag("-imsvc", Dialect::Gnu), None);
-    for dialect in [Dialect::Gnu, Dialect::Cl] {
-        assert_eq!(
-            classify_cc_flag("-fuse-ld=lld-link", dialect),
-            Some(FlagClass::RawKeyed)
-        );
-    }
-    // The joined spelling is one token; nothing after it is consumed.
-    let parsed = CcArgs::parse(&s(&[
-        "clang-cl",
-        "-c",
-        "/imsvcC:\\sdk",
-        "/kache-unknown",
-        "foo.c",
-    ]))
-    .unwrap();
-    assert!(format!("{:?}", parsed.refuse_reasons(&[])).contains("/kache-unknown"));
-}
-
-#[test]
-fn clang_cl_system_include_dirs_stay_in_the_preprocessor_expansion() {
-    // The SDK headers must reach the key: `/EP` keeps `/imsvc <dir>`.
-    let parsed = CcArgs::parse(&cargo_xwin_clang_cl_argv()).unwrap();
-    let args = build_preprocess_args(&parsed);
-    let at = args
-        .iter()
-        .position(|arg| arg == "/imsvc")
-        .expect("/imsvc kept");
-    assert_eq!(args[at + 1], "/home/u/.cache/cargo-xwin/xwin/crt/include");
-}
-
-#[test]
-fn clang_cl_dash_system_include_consumes_only_its_value() {
-    let parsed = CcArgs::parse(&s(&[
-        "clang-cl",
-        "-c",
-        "-imsvc",
-        "/sdk/include",
-        "/kache-unknown",
-        "foo.c",
-    ]))
-    .unwrap();
-    let unsupported = parsed
-        .refuse_reasons(&[])
-        .iter()
-        .map(|reason| reason.description())
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(unsupported.contains("/kache-unknown"), "{unsupported}");
-    assert!(!unsupported.contains("/sdk/include"), "{unsupported}");
-    let args = build_preprocess_args(&parsed);
-    let at = args.iter().position(|arg| arg == "-imsvc").unwrap();
-    assert_eq!(args[at + 1], "/sdk/include");
-}
-
-#[test]
-fn clang_cl_double_dash_as_a_flag_value_does_not_end_classification() {
-    let reasons = refuse_descriptions(&["clang-cl", "-c", "-I", "--", "/kache-unknown", "foo.c"]);
-    assert!(
-        reasons
-            .iter()
-            .any(|reason| reason.contains("/kache-unknown")),
-        "a consumed value cannot hide the following unsupported flag: {reasons:?}"
-    );
-}
-
-#[test]
-fn clang_cl_double_dash_does_not_hide_untracked_inputs() {
-    for input in ["/abs/extra.ll", "/kache-unknown", "-kache-unknown"] {
-        let parsed = CcArgs::parse(&s(&["clang-cl", "-c", "a.c", "--", input])).unwrap();
-        assert_eq!(parsed.sources, vec![PathBuf::from("a.c")]);
-        assert!(
-            classify_and_trace_cc_flags(&parsed, &[]).contains(&input),
-            "an untracked input after -- must refuse: {input}"
-        );
-    }
-}
-
-#[test]
-fn clang_cl_double_dash_keeps_the_single_source_contract() {
-    let reasons = refuse_descriptions(&["clang-cl", "-c", "a.c", "--", "/abs/extra.c"]);
-    assert!(
-        reasons.iter().any(|reason| reason.contains("multi-source")),
-        "tracked sources after -- still count toward the single-source limit: {reasons:?}"
-    );
-}
-
-#[test]
 fn gnu_double_dash_does_not_skip_unsupported_flags() {
     let reasons = refuse_descriptions(&["gcc", "-c", "a.c", "--", "-kache-unknown"]);
     assert!(
@@ -11298,7 +10347,7 @@ fn gnu_double_dash_does_not_skip_unsupported_flags() {
 
 #[test]
 fn linker_selection_is_keyed_with_warning_outcome_gates() {
-    for compiler in ["gcc", "clang-cl"] {
+    for compiler in ["gcc", "clang"] {
         let raw_flags = |linker: Option<&str>| {
             let mut argv = s(&[compiler, "-c", "a.c", "-Werror"]);
             if let Some(flag) = linker {
@@ -11605,7 +10654,6 @@ fn response_files_expand_for_gnu_drivers_only_and_refuse_when_unsafe() {
         Some(args(&["gcc", "-O2", "-DV=1", "-c", "u.c", "-o", "u.o"]))
     );
     assert_eq!(cc_args_with_response_files(&args(&["gcc", "-c", "u.c"]), &env), None);
-    assert_eq!(cc_args_with_response_files(&args(&["clang-cl", "@args.rsp"]), &env), None);
     for unsafe_file in ["@empty.rsp", "@missing.rsp"] {
         assert_eq!(cc_args_with_response_files(&args(&["gcc", unsafe_file]), &env), None, "{unsafe_file}");
     }
@@ -12499,7 +11547,6 @@ fn header_probe_scanner_chromium_preserves_real_probes() {
         assert!(cc_header_probes(&cc_splice_lines(text.as_bytes())).is_none(), "{text}");
     }
 }
-
 
 #[test]
 fn header_probe_scanner_trigraph_contexts() {

@@ -1,0 +1,33 @@
+# mise next-commit rebuild through mbx at the upstream mr-boxington PR #1086
+# pins, the mbx arm of bench-mise-pull-perf.
+name = "bench-mise-pull-mbx"
+tags = ["suite:bench", "project:mise", "backend:mbx", "lang:rust", "lang:cc", "scenario:pull"]
+requires = ["cargo", "rustc", "cc"]
+
+prepare = "cargo fetch --locked"
+
+build = """
+export MBX_SHARE_WORKSPACE_ROOT=1
+repo="$(pwd -P)"
+prefix_map="-ffile-prefix-map=$repo=. -fdebug-prefix-map=$repo=. -fmacro-prefix-map=$repo=."
+export CFLAGS="${CFLAGS:-} $prefix_map"
+export CXXFLAGS="${CXXFLAGS:-} $prefix_map"
+export ZERO_AR_DATE=1
+
+cargo build --locked
+"""
+
+[source]
+kind     = "clone"
+repo     = "https://github.com/jdx/mise.git"
+ref      = "809489d68c0f7a0c2eca0dd55d3757f6072b072b"
+ref_next = "603ddb87b8d49e82e0284da29f2daadc251fd9dd"
+objdir   = "target"
+
+[[file]]
+path = "rust-toolchain.toml"
+content = """
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+"""

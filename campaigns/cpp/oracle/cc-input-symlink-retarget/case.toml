@@ -2,6 +2,7 @@ summary = "a retargeted header symlink invalidates; a target with identical cont
 cohort = "blocking"
 profiles = ["transparent", "reproducible"]
 outputs = ["u.o"]
+setup = [{ op = "symlink", path = "cfg.h", target = "a.h" }]
 
 [[compile]]
 argv = ["{cc}", "-c", "u.c", "-o", "u.o"]

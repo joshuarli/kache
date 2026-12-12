@@ -1,0 +1,28 @@
+project: hk  host: threadripper  samples: 5
+randomization: independent seed 13113797184409740028
+
+| arm | cold median s (n) | pull median s (n) | pull hits | pull misses |
+| --- | ---: | ---: | ---: | ---: |
+| head | 60.3 (n=5) | 9.1 (n=5) | 352,352,557,352,352 | 1,1,1,1,1 |
+| base | 200.8 (n=5) | 16.9 (n=5) | 353,353,353,353,353 | 1,1,1,1,1 |
+| mbx-stateoff | 53.3 (n=5) | 19.0 (n=5) | 352,352,352,352,352 | 1,1,1,1,1 |
+
+  s0 head         pos0 cold   63.0s pull   16.9s
+  s0 base         pos1 cold  197.1s pull   14.6s
+  s0 mbx-stateoff pos2 cold   47.4s pull   13.9s
+  s1 head         pos0 cold   59.1s pull    8.0s
+  s1 base         pos1 cold  182.9s pull   16.9s
+  s1 mbx-stateoff pos2 cold   57.6s pull   19.0s
+  s2 base         pos0 cold  200.8s pull   19.6s
+  s2 head         pos1 cold   60.3s pull    9.1s
+  s2 mbx-stateoff pos2 cold   61.2s pull   20.2s
+  s3 head         pos0 cold   65.9s pull   10.1s
+  s3 base         pos1 cold  211.5s pull   14.4s
+  s3 mbx-stateoff pos2 cold   45.8s pull   14.4s
+  s4 head         pos0 cold   47.1s pull    7.5s
+  s4 base         pos1 cold  227.7s pull   29.0s
+  s4 mbx-stateoff pos2 cold   53.3s pull   26.7s
+
+paired comparisons (base=kache, head=mbx):
+  cold: head/base median -68.8% geometric -71.1% interval95 [None, None] outcome inconclusive n=5
+  pull: head/base median -52.4% geometric -46.0% interval95 [None, None] outcome inconclusive n=5

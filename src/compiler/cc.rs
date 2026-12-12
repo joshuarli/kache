@@ -58,7 +58,7 @@ use std::sync::OnceLock;
 
 use crate::invocation::InvocationEnv;
 
-use super::flags::{Dialect, FlagClass, FlagSpec, Matcher};
+use super::flags::{FlagClass, FlagSpec, Matcher};
 use super::{
     Artifact, ArtifactKind, ArtifactSet, CompileResult, Compiler, CompilerAdapter, CompilerId,
     KeyCtx, RefuseReason, classify_by_filename,
@@ -71,8 +71,6 @@ pub enum ToolFamily {
     Gnu,
     /// clang / clang++ in the default (gcc-compatible) driver mode.
     Clang,
-    /// clang in MSVC driver mode (`clang-cl` or `--driver-mode=cl`).
-    ClangCl,
 }
 
 /// Store name for a `-E` expansion that went to stdout (no `-o`).
@@ -83,7 +81,7 @@ pub(crate) fn cc_expansion_is_stdout(parsed: &CcArgs) -> bool {
     parsed.mode == CompileMode::Preprocess && parsed.output.is_none()
 }
 
-/// The `-E` / `/E` key probe sets this so a kache shim does not cache
+/// The `-E` key probe sets this so a kache shim does not cache
 /// the probe as a user-facing stdout preprocess.
 #[cfg(test)]
 pub(crate) fn cc_is_internal_key_probe() -> bool {
@@ -95,31 +93,19 @@ pub(crate) fn cc_is_internal_key_probe_for(env: &InvocationEnv) -> bool {
 }
 
 impl ToolFamily {
-    /// The flag dialect this family speaks (Gnu and Clang share one).
-    pub fn dialect(self) -> Dialect {
-        match self {
-            ToolFamily::Gnu | ToolFamily::Clang => Dialect::Gnu,
-            ToolFamily::ClangCl => Dialect::Cl,
-        }
-    }
-
     /// Detect the family from argv0 and the argument list.
     ///
-    /// `clang-cl` (including versioned/target-prefixed forms) or any argv
-    /// carrying `--driver-mode=cl` is `ClangCl`. A
-    /// `clang`/`clang++`/`clang-<n>` basename is `Clang`.
+    /// A `clang`/`clang++`/`clang-<n>` basename is `Clang`.
     /// `zigcc` wrappers (cargo-zigbuild) are also `Clang` — zig's cc is
     /// clang-based.
-    /// Everything else (gcc, cc, g++, c++) is `Gnu`. Bare `cl` is NOT
-    /// special-cased — real MSVC `cl.exe` stays out of scope.
-    pub fn detect(program: &str, rest: &[String]) -> ToolFamily {
+    /// Everything else (gcc, cc, g++, c++) is `Gnu`. MSVC-driver
+    /// invocations (`cl`, `clang-cl`, `--driver-mode=cl`) never reach
+    /// here: they run uncached.
+    pub fn detect(program: &str) -> ToolFamily {
         let name = super::command_basename(program)
             .map(super::strip_windows_exe_suffix)
             .unwrap_or(program)
             .to_ascii_lowercase();
-        if rest.iter().any(|a| a == "--driver-mode=cl") {
-            return ToolFamily::ClangCl;
-        }
         if name == "zigcc" || name.starts_with("zigcc-") {
             return ToolFamily::Clang;
         }
@@ -273,7 +259,7 @@ pub struct CcArgs {
     /// Language override from `-x c` / `-x c++` / `-x objective-c`.
     /// Without this flag, the compiler infers from source extension.
     pub language_override: Option<String>,
-    /// Detected compiler driver family (selects the flag dialect).
+    /// Detected compiler driver family.
     pub family: ToolFamily,
     pub(crate) probed_family: Option<crate::probe::ProbedFamily>,
     /// Path ownership captured at parse time for portable dependency sidecars.
@@ -342,10 +328,6 @@ enum CcArgAction {
     AuxInfo,
     IncludePch,
     Include,
-    /// clang-cl `/imsvc`: a system include directory. Its headers reach the
-    /// key through the preprocessor expansion like `-isystem`'s; the
-    /// parser only has to consume the value.
-    SystemInclude,
     Sysroot,
     /// Clang `-ivfsoverlay`: the overlay's bytes are keyed with the other
     /// driver files; the parser only consumes the value.
@@ -372,8 +354,6 @@ struct CcArgSpec {
     action: CcArgAction,
     bucket: CcArgBucket,
     source: &'static str,
-    /// Dialect this row applies to. `None` = any dialect.
-    dialect: Option<Dialect>,
 }
 
 #[derive(Debug, Clone)]
@@ -461,7 +441,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::AuxInfo,
         bucket: CcArgBucket::RawKeyed,
         source: "GCC auxiliary declarations output",
-        dialect: Some(Dialect::Gnu),
     },
     CcArgSpec {
         matcher: Matcher::Exact("-c"),
@@ -469,18 +448,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::SetMode(CompileMode::Compile),
         bucket: CcArgBucket::Structural,
         source: "compile mode marker",
-        dialect: None,
-    },
-    CcArgSpec {
-        // MSVC `/c` slash spelling of the compile-only marker. clang-cl
-        // accepts both `-c` and `/c`; without this kache misreads `/c`
-        // builds as link mode and passes them through (box-confirmed).
-        matcher: Matcher::Exact("/c"),
-        value_form: CcArgValueForm::Flag,
-        action: CcArgAction::SetMode(CompileMode::Compile),
-        bucket: CcArgBucket::Structural,
-        source: "compile mode marker (cl)",
-        dialect: Some(Dialect::Cl),
     },
     CcArgSpec {
         matcher: Matcher::Exact("-E"),
@@ -488,7 +455,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::SetMode(CompileMode::Preprocess),
         bucket: CcArgBucket::Structural,
         source: "preprocess mode marker",
-        dialect: None,
     },
     CcArgSpec {
         matcher: Matcher::Exact("-S"),
@@ -496,7 +462,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::SetMode(CompileMode::Assemble),
         bucket: CcArgBucket::Structural,
         source: "assembly mode marker",
-        dialect: None,
     },
     CcArgSpec {
         matcher: Matcher::Exact("-o"),
@@ -504,7 +469,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::SetOutput,
         bucket: CcArgBucket::Artifact,
         source: "primary output path",
-        dialect: None,
     },
     CcArgSpec {
         matcher: Matcher::Exact("-isysroot"),
@@ -512,7 +476,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::Sysroot,
         bucket: CcArgBucket::Preprocessor,
         source: "system header and framework search root",
-        dialect: Some(Dialect::Gnu),
     },
     CcArgSpec {
         matcher: Matcher::Exact("-fPIC"),
@@ -520,7 +483,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::SetPic,
         bucket: CcArgBucket::ModeledInKey,
         source: "position-independent code",
-        dialect: None,
     },
     CcArgSpec {
         matcher: Matcher::Exact("-fpic"),
@@ -528,7 +490,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::SetPic,
         bucket: CcArgBucket::ModeledInKey,
         source: "position-independent code",
-        dialect: None,
     },
     CcArgSpec {
         matcher: Matcher::Exact("-g"),
@@ -536,7 +497,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::SetDebugLevel(2),
         bucket: CcArgBucket::ModeledInKey,
         source: "debug-info level",
-        dialect: None,
     },
     CcArgSpec {
         matcher: Matcher::Exact("-g0"),
@@ -544,7 +504,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::SetDebugLevel(0),
         bucket: CcArgBucket::ModeledInKey,
         source: "debug-info level",
-        dialect: None,
     },
     CcArgSpec {
         matcher: Matcher::Exact("-g1"),
@@ -552,7 +511,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::SetDebugLevel(1),
         bucket: CcArgBucket::ModeledInKey,
         source: "debug-info level",
-        dialect: None,
     },
     CcArgSpec {
         matcher: Matcher::Exact("-g2"),
@@ -560,7 +518,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::SetDebugLevel(2),
         bucket: CcArgBucket::ModeledInKey,
         source: "debug-info level",
-        dialect: None,
     },
     CcArgSpec {
         matcher: Matcher::Exact("-g3"),
@@ -568,7 +525,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::SetDebugLevel(3),
         bucket: CcArgBucket::ModeledInKey,
         source: "debug-info level",
-        dialect: None,
     },
     CcArgSpec {
         matcher: Matcher::Exact("-O"),
@@ -576,7 +532,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::SetOptimization(OptLevel::O1),
         bucket: CcArgBucket::ModeledInKey,
         source: "optimization level",
-        dialect: None,
     },
     CcArgSpec {
         matcher: Matcher::Exact("-O0"),
@@ -584,7 +539,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::SetOptimization(OptLevel::O0),
         bucket: CcArgBucket::ModeledInKey,
         source: "optimization level",
-        dialect: None,
     },
     CcArgSpec {
         matcher: Matcher::Exact("-O1"),
@@ -592,7 +546,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::SetOptimization(OptLevel::O1),
         bucket: CcArgBucket::ModeledInKey,
         source: "optimization level",
-        dialect: None,
     },
     CcArgSpec {
         matcher: Matcher::Exact("-O2"),
@@ -600,7 +553,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::SetOptimization(OptLevel::O2),
         bucket: CcArgBucket::ModeledInKey,
         source: "optimization level",
-        dialect: None,
     },
     CcArgSpec {
         matcher: Matcher::Exact("-O3"),
@@ -608,7 +560,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::SetOptimization(OptLevel::O3),
         bucket: CcArgBucket::ModeledInKey,
         source: "optimization level",
-        dialect: None,
     },
     CcArgSpec {
         matcher: Matcher::Exact("-Os"),
@@ -616,7 +567,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::SetOptimization(OptLevel::Os),
         bucket: CcArgBucket::ModeledInKey,
         source: "optimization level",
-        dialect: None,
     },
     CcArgSpec {
         matcher: Matcher::Exact("-Oz"),
@@ -624,7 +574,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::SetOptimization(OptLevel::Oz),
         bucket: CcArgBucket::ModeledInKey,
         source: "optimization level",
-        dialect: None,
     },
     CcArgSpec {
         matcher: Matcher::Exact("-Og"),
@@ -632,21 +581,14 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::SetOptimization(OptLevel::Og),
         bucket: CcArgBucket::ModeledInKey,
         source: "optimization level",
-        dialect: None,
     },
-    // ── GNU dep-info rows — gnu dialect only ─────────────────────
-    // In clang-cl mode, `-MD`/`-MMD` are CRT-selection flags (matching
-    // MSVC `/MD`/`/MDd`), `-MT`/`-MF`/`-MQ` are also CRT/output
-    // spellings, and `-MP`/`-MG` are unrelated. Tagging these rows
-    // `Dialect::Gnu` makes the parser skip them entirely under clang-cl
-    // so they fall through to the flag classifier / unknown-flag path.
+    // ── GNU dep-info rows ────────────────────────────────────────
     CcArgSpec {
         matcher: Matcher::Exact("-MD"),
         value_form: CcArgValueForm::Flag,
         action: CcArgAction::DepIncludeSystem(true),
         bucket: CcArgBucket::NoObjectEffect,
         source: "dependency sidecar",
-        dialect: Some(Dialect::Gnu),
     },
     CcArgSpec {
         matcher: Matcher::Exact("-MMD"),
@@ -654,7 +596,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::DepIncludeSystem(false),
         bucket: CcArgBucket::NoObjectEffect,
         source: "dependency sidecar",
-        dialect: Some(Dialect::Gnu),
     },
     CcArgSpec {
         matcher: Matcher::Exact("-MP"),
@@ -662,7 +603,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::DepPhonyTargets,
         bucket: CcArgBucket::NoObjectEffect,
         source: "dependency sidecar phony targets",
-        dialect: Some(Dialect::Gnu),
     },
     CcArgSpec {
         matcher: Matcher::Exact("-MG"),
@@ -670,7 +610,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::DepMissingGenerated,
         bucket: CcArgBucket::NoObjectEffect,
         source: "dependency sidecar generated headers",
-        dialect: Some(Dialect::Gnu),
     },
     CcArgSpec {
         matcher: Matcher::Exact("-MF"),
@@ -678,7 +617,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::DepOutput,
         bucket: CcArgBucket::Artifact,
         source: "dependency output path",
-        dialect: Some(Dialect::Gnu),
     },
     CcArgSpec {
         matcher: Matcher::Exact("-MT"),
@@ -686,7 +624,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::DepTarget,
         bucket: CcArgBucket::NoObjectEffect,
         source: "dependency target",
-        dialect: Some(Dialect::Gnu),
     },
     CcArgSpec {
         matcher: Matcher::Exact("-ivfsoverlay"),
@@ -694,7 +631,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::VfsOverlay,
         bucket: CcArgBucket::Preprocessor,
         source: "KACH-33 — clang virtual file system overlay, keyed by content",
-        dialect: Some(Dialect::Gnu),
     },
     CcArgSpec {
         matcher: Matcher::Exact("-include-pch"),
@@ -702,7 +638,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::IncludePch,
         bucket: CcArgBucket::Preprocessor,
         source: "clang precompiled header input, keyed by content and input stamps",
-        dialect: Some(Dialect::Gnu),
     },
     CcArgSpec {
         matcher: Matcher::Exact("--serialize-diagnostics"),
@@ -710,7 +645,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::SerializeDiagnostics,
         bucket: CcArgBucket::Artifact,
         source: "clang serialized diagnostics output path",
-        dialect: Some(Dialect::Gnu),
     },
     CcArgSpec {
         matcher: Matcher::Exact("-serialize-diagnostics"),
@@ -718,7 +652,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::SerializeDiagnostics,
         bucket: CcArgBucket::Artifact,
         source: "clang serialized diagnostics output path",
-        dialect: Some(Dialect::Gnu),
     },
     CcArgSpec {
         matcher: Matcher::Exact("-MQ"),
@@ -726,7 +659,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::DepTarget,
         bucket: CcArgBucket::NoObjectEffect,
         source: "dependency target",
-        dialect: Some(Dialect::Gnu),
     },
     CcArgSpec {
         matcher: Matcher::Prefix("-x"),
@@ -734,7 +666,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::LanguageOverride,
         bucket: CcArgBucket::ProbeKeyed,
         source: "language override",
-        dialect: None,
     },
     CcArgSpec {
         matcher: Matcher::Prefix("-I"),
@@ -742,25 +673,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::Include,
         bucket: CcArgBucket::Preprocessor,
         source: "include search path",
-        dialect: None,
-    },
-    // clang-cl's system include directory, separate or joined. cargo-xwin
-    // passes the CRT and Windows SDK headers this way.
-    CcArgSpec {
-        matcher: Matcher::Prefix("/imsvc"),
-        value_form: CcArgValueForm::CanBeSeparated { prefix: "/imsvc" },
-        action: CcArgAction::SystemInclude,
-        bucket: CcArgBucket::Preprocessor,
-        source: "system include search path",
-        dialect: Some(Dialect::Cl),
-    },
-    CcArgSpec {
-        matcher: Matcher::Prefix("-imsvc"),
-        value_form: CcArgValueForm::CanBeSeparated { prefix: "-imsvc" },
-        action: CcArgAction::SystemInclude,
-        bucket: CcArgBucket::Preprocessor,
-        source: "system include search path",
-        dialect: Some(Dialect::Cl),
     },
     CcArgSpec {
         matcher: Matcher::Prefix("-D"),
@@ -768,7 +680,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::Define,
         bucket: CcArgBucket::Preprocessor,
         source: "preprocessor define",
-        dialect: None,
     },
     CcArgSpec {
         matcher: Matcher::Prefix("-std="),
@@ -776,7 +687,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::SetStd,
         bucket: CcArgBucket::ModeledInKey,
         source: "language standard",
-        dialect: None,
     },
     CcArgSpec {
         matcher: Matcher::Prefix("--std="),
@@ -784,44 +694,6 @@ static CC_ARG_SPECS: &[CcArgSpec] = &[
         action: CcArgAction::SetStd,
         bucket: CcArgBucket::ModeledInKey,
         source: "language standard",
-        dialect: Some(Dialect::Gnu),
-    },
-    // ── clang-cl output and standard rows (#285) ─────────────────
-    // clang-cl uses `-Fo<obj>` / `/Fo<obj>` (concatenated, no space)
-    // for the object output path, analogous to gnu `-o <obj>`.
-    CcArgSpec {
-        matcher: Matcher::Prefix("-Fo"),
-        value_form: CcArgValueForm::Concatenated { prefix: "-Fo" },
-        action: CcArgAction::SetOutput,
-        bucket: CcArgBucket::Artifact,
-        source: "clang-cl object output (#285)",
-        dialect: Some(Dialect::Cl),
-    },
-    CcArgSpec {
-        matcher: Matcher::Prefix("/Fo"),
-        value_form: CcArgValueForm::Concatenated { prefix: "/Fo" },
-        action: CcArgAction::SetOutput,
-        bucket: CcArgBucket::Artifact,
-        source: "clang-cl object output (#285)",
-        dialect: Some(Dialect::Cl),
-    },
-    // clang-cl language standard: `-std:c++20` / `/std:c++20`.
-    // The value after the prefix (e.g. `c++20`) is stored in `parsed.std`.
-    CcArgSpec {
-        matcher: Matcher::Prefix("-std:"),
-        value_form: CcArgValueForm::Concatenated { prefix: "-std:" },
-        action: CcArgAction::SetStd,
-        bucket: CcArgBucket::ModeledInKey,
-        source: "clang-cl language standard (#285)",
-        dialect: Some(Dialect::Cl),
-    },
-    CcArgSpec {
-        matcher: Matcher::Prefix("/std:"),
-        value_form: CcArgValueForm::Concatenated { prefix: "/std:" },
-        action: CcArgAction::SetStd,
-        bucket: CcArgBucket::ModeledInKey,
-        source: "clang-cl language standard (#285)",
-        dialect: Some(Dialect::Cl),
     },
 ];
 
@@ -840,11 +712,10 @@ impl CcArgs {
             .split_first()
             .context("cc invocation missing argv[0]")?;
 
-        let family = ToolFamily::detect(program, rest);
-        let probed_family = if family.dialect() == Dialect::Gnu
-            && rest
-                .iter()
-                .any(|arg| arg.starts_with("-Wp,") || arg == "-emit-llvm" || cc_report_flag(arg))
+        let family = ToolFamily::detect(program);
+        let probed_family = if rest
+            .iter()
+            .any(|arg| arg.starts_with("-Wp,") || arg == "-emit-llvm" || cc_report_flag(arg))
         {
             crate::probe::probe_compiler_family_for(program, env)
         } else {
@@ -882,16 +753,14 @@ impl CcArgs {
         let mut idx = 0;
         let mut explicit_language = false;
         while idx < rest.len() {
-            if family.dialect() == Dialect::Gnu
-                && let Some((input, value)) = xclang_forwarded_input_at(rest, idx)
-            {
+            if let Some((input, value)) = xclang_forwarded_input_at(rest, idx) {
                 if input == XclangInput::Pch {
                     parsed.include_pch = Some(PathBuf::from(value));
                 }
                 idx += 4;
                 continue;
             }
-            if let Some(arg) = parse_cc_arg_at(rest, idx, family.dialect()) {
+            if let Some(arg) = parse_cc_arg_at(rest, idx) {
                 apply_cc_arg(&mut parsed, &mut depinfo, &arg);
                 if matches!(arg.spec.action, CcArgAction::LanguageOverride) {
                     explicit_language = arg.value.as_deref().is_some_and(|language| language != "none");
@@ -959,7 +828,7 @@ impl CcArgs {
     ///   anything it does not classify is refused with the offending
     ///   flags named in the reason.
     /// - **Output to stdout** (`-o -`): not a cacheable artifact.
-    /// - **Assemble mode**: `-S` without `-o`, or under clang-cl, is still
+    /// - **Assemble mode**: `-S` without `-o` is still
     ///   refused. `-S -o` and `-E` to a named file or to stdout are cached.
     pub fn refuse_reasons(&self, extra_allowlist_flags: &[String]) -> Vec<RefuseReason> {
         let mut reasons = Vec::new();
@@ -1029,14 +898,12 @@ impl CcArgs {
             // the expansion is the artifact. `-o -` is still refused below.
             CompileMode::Preprocess => {}
             // `-S` to a named file is a single-output compile like `-c`.
-            CompileMode::Assemble if (self.output.is_some() || self.emits_llvm()) && self.family.dialect() == Dialect::Gnu => {}
+            CompileMode::Assemble if self.output.is_some() || self.emits_llvm() => {}
             CompileMode::Assemble => reasons.push(RefuseReason::Unsupported(
                 "cc assembly mode -S without -o — not yet",
             )),
             CompileMode::Precompile
-                if self.output.is_some()
-                    && self.family.dialect() == Dialect::Gnu
-                    && self.include_pch.is_none() => {}
+                if self.output.is_some() && self.include_pch.is_none() => {}
             CompileMode::Precompile => reasons.push(RefuseReason::Unsupported(
                 "cc precompiled header without -o, or built from another PCH — not yet",
             )),
@@ -1145,8 +1012,7 @@ impl CcArgs {
         // Universal objects are keyed slice by slice. Sidecars would need
         // one file per slice.
         if self.is_universal()
-            && (self.family.dialect() != Dialect::Gnu
-                || !self.sidecar_outputs().is_empty()
+            && (!self.sidecar_outputs().is_empty()
                 || self.coverage_instrumented()
                 || self.emits_reports())
         {
@@ -1310,8 +1176,8 @@ impl CcArgs {
     /// The object file a `-c` compile produces.
     ///
     /// `-o <path>` if explicit; otherwise the compiler default — the
-    /// source file's stem with a `.o` (gnu dialect) or `.obj` (cl
-    /// dialect) extension, in the current working directory. Returns
+    /// source file's stem with a `.o` extension (`.bc`/`.ll` for LLVM
+    /// IR), in the current working directory. Returns
     /// `None` only for degenerate invocations with no source (which
     /// `refuse_reasons` already rejects, so callers on the cache path
     /// won't hit `None`).
@@ -1320,11 +1186,12 @@ impl CcArgs {
             return Some(o.clone());
         }
         let stem = self.sources.first()?.file_stem()?;
-        let ext = match self.family.dialect() {
-            Dialect::Cl => "obj",
-            Dialect::Gnu if self.emits_llvm() && self.mode == CompileMode::Assemble => "ll",
-            Dialect::Gnu if self.emits_llvm() => "bc",
-            Dialect::Gnu => "o",
+        let ext = if self.emits_llvm() && self.mode == CompileMode::Assemble {
+            "ll"
+        } else if self.emits_llvm() {
+            "bc"
+        } else {
+            "o"
         };
         Some(PathBuf::from(format!("{}.{ext}", stem.to_string_lossy())))
     }
@@ -1399,7 +1266,7 @@ impl CcArgs {
     /// targets never write one, so the `.dwo` is only certain under debug
     /// info on other hosts.
     pub(crate) fn sidecar_outputs(&self) -> Vec<CcSidecarOutput> {
-        if self.mode != CompileMode::Compile || self.family.dialect() != Dialect::Gnu {
+        if self.mode != CompileMode::Compile {
             return Vec::new();
         }
         let Some(object) = self.object_output_path() else {
@@ -1515,13 +1382,12 @@ impl CcArgs {
     /// deliberately return no object-shaped paths: `-E foo.c` does not
     /// select `foo.o`.
     pub(crate) fn compiler_output_paths(&self) -> Vec<PathBuf> {
-        let ext = match (self.mode, self.family.dialect()) {
-            (CompileMode::Compile, Dialect::Cl) => "obj",
-            (CompileMode::Compile, Dialect::Gnu) if self.emits_llvm() => "bc",
-            (CompileMode::Assemble, Dialect::Gnu) if self.emits_llvm() => "ll",
-            (CompileMode::Compile, Dialect::Gnu) => "o",
-            (CompileMode::Assemble, _) => "s",
-            (CompileMode::Precompile, _) => {
+        let ext = match self.mode {
+            CompileMode::Compile if self.emits_llvm() => "bc",
+            CompileMode::Assemble if self.emits_llvm() => "ll",
+            CompileMode::Compile => "o",
+            CompileMode::Assemble => "s",
+            CompileMode::Precompile => {
                 return match &self.output {
                     Some(output) => vec![output.clone()],
                     None => self
@@ -1531,7 +1397,7 @@ impl CcArgs {
                         .collect(),
                 };
             }
-            (CompileMode::Preprocess | CompileMode::Link, _) => return Vec::new(),
+            CompileMode::Preprocess | CompileMode::Link => return Vec::new(),
         };
 
         let objects = if let Some(output) = &self.output {
@@ -1598,52 +1464,27 @@ impl CcArgs {
         cc_target_arch(self)
     }
 
-    /// True when this clang-cl compile requests debug info that CodeView
-    /// records with un-remapped paths. Those objects stay in the local store.
-    #[cfg(test)]
-    pub fn embeds_codeview_debug(&self) -> bool {
-        cl_debug_present(self)
-    }
-
     /// The subset of `rest` that identifies the *compile configuration*
     /// — per-translation-unit noise removed: source files, the `-o`
-    /// output path, and (under the Gnu dialect only) dependency-file
-    /// flags (`-MF`/`-MT`/`-MQ`) with their values. Under the Cl dialect
-    /// those `-M*` spellings are CRT selection (codegen), so they are
-    /// kept. The resolved-invocation probe (`cc -###`) is memoized on
+    /// output path, and dependency-file flags (`-MF`/`-MT`/`-MQ`) with
+    /// their values. The resolved-invocation probe (`cc -###`) is memoized on
     /// this, so every TU of a build that shares a flag set reuses one
     /// probe record instead of re-resolving per file.
     pub fn config_args(&self) -> Vec<String> {
         let mut out = Vec::new();
         let probe_args = self.probe_args();
         let mut iter = probe_args.iter();
-        // Per-TU noise to drop from the probe-memo key. GnuDialect drops
-        // the dep-target flags (`-MT`/`-MF`/`-MQ`) and their values; the
-        // cl dialect must NOT — there `-MT`/`-MD` are CRT-selection
-        // codegen (CapturedByProbe) and stripping them from the memo key
-        // would collapse distinct CRTs into one record (false hit, #285).
-        let drops_value: &[&str] = match self.family.dialect() {
-            Dialect::Gnu => &[
-                "-o",
-                "-MF",
-                "-MT",
-                "-MQ",
-                "--serialize-diagnostics",
-                "-serialize-diagnostics",
-            ],
-            Dialect::Cl => &["-o"],
-        };
+        let drops_value: &[&str] = &[
+            "-o",
+            "-MF",
+            "-MT",
+            "-MQ",
+            "--serialize-diagnostics",
+            "-serialize-diagnostics",
+        ];
         while let Some(arg) = iter.next() {
             if drops_value.contains(&arg.as_str()) {
                 iter.next(); // also drop the flag's value
-            } else if self.family.dialect() == Dialect::Cl
-                && (arg.starts_with("-Fo") || arg.starts_with("/Fo"))
-            {
-                // `-Fo<obj>` / `/Fo<obj>` — concatenated output token,
-                // per-TU noise. Strip it from the probe-memo key so the
-                // same config with different output paths reuses one probe
-                // record. The value is embedded in the token (no next-arg
-                // to consume).
             } else if self
                 .sources
                 .iter()
@@ -1699,8 +1540,7 @@ impl CcArgs {
                 rest = remaining;
                 continue;
             }
-            let consumed =
-                parse_cc_arg_at(rest, 0, self.family.dialect()).map_or(1, |parsed| parsed.consumed);
+            let consumed = parse_cc_arg_at(rest, 0).map_or(1, |parsed| parsed.consumed);
             let (args, remaining) = rest.split_at(consumed);
             let out = if cc_terminal_diagnostic_flag(arg) { &mut formatting } else { &mut kept };
             out.extend_from_slice(args);
@@ -1827,11 +1667,11 @@ fn xclang_forwarded_input_at(args: &[String], idx: usize) -> Option<(XclangInput
     Some((input, value.as_str()))
 }
 
-fn parse_cc_arg_at(args: &[String], idx: usize, dialect: Dialect) -> Option<ParsedCcArg> {
+fn parse_cc_arg_at(args: &[String], idx: usize) -> Option<ParsedCcArg> {
     let arg = args.get(idx)?;
     CC_ARG_SPECS
         .iter()
-        .find_map(|spec| parse_cc_arg_with_spec(spec, args, idx, arg, dialect))
+        .find_map(|spec| parse_cc_arg_with_spec(spec, args, idx, arg))
 }
 
 fn parse_cc_arg_with_spec(
@@ -1839,15 +1679,7 @@ fn parse_cc_arg_with_spec(
     args: &[String],
     idx: usize,
     arg: &str,
-    dialect: Dialect,
 ) -> Option<ParsedCcArg> {
-    // Skip rows that are restricted to a different dialect (mirrors the
-    // classifier's dialect filter in `flags::classify_against`).
-    if let Some(d) = spec.dialect
-        && d != dialect
-    {
-        return None;
-    }
     match spec.value_form {
         CcArgValueForm::Flag => cc_arg_spec_matches(spec, arg).then_some(ParsedCcArg {
             spec,
@@ -1963,7 +1795,7 @@ fn apply_cc_arg(parsed: &mut CcArgs, depinfo: &mut Option<DepInfoSpec>, arg: &Pa
                 parsed.defines.push(parse_define(value));
             }
         }
-        CcArgAction::SystemInclude | CcArgAction::Sysroot | CcArgAction::AuxInfo | CcArgAction::VfsOverlay => {}
+        CcArgAction::Sysroot | CcArgAction::AuxInfo | CcArgAction::VfsOverlay => {}
     }
 }
 
@@ -2099,7 +1931,7 @@ fn cc_forwarded_macro_list(arg: &str) -> bool {
 }
 
 fn cc_wp_dependency_spec(parsed: &CcArgs) -> Option<DepInfoSpec> {
-    if parsed.family.dialect() != Dialect::Gnu || parsed.mode != CompileMode::Compile {
+    if parsed.mode != CompileMode::Compile {
         return None;
     }
     let family = parsed.probed_family?;
@@ -2115,7 +1947,7 @@ fn cc_wp_dependency_spec(parsed: &CcArgs) -> Option<DepInfoSpec> {
                 return None;
             }
             wp = Some(cc_wp_dependency_option(token)?);
-        } else if let Some(arg) = parse_cc_arg_at(&parsed.rest, idx, parsed.family.dialect()) {
+        } else if let Some(arg) = parse_cc_arg_at(&parsed.rest, idx) {
             if matches!(
                 arg.spec.action,
                 CcArgAction::DepIncludeSystem(_)
@@ -2129,11 +1961,7 @@ fn cc_wp_dependency_spec(parsed: &CcArgs) -> Option<DepInfoSpec> {
             idx += arg.consumed;
             continue;
         }
-        idx += if takes_separate_value(&parsed.rest, idx, parsed.family.dialect()) {
-            2
-        } else {
-            1
-        };
+        idx += if takes_separate_value(&parsed.rest, idx) { 2 } else { 1 };
     }
     let (include_system, output) = wp?;
     if family == crate::probe::ProbedFamily::Gnu && output.is_none() {
@@ -2156,10 +1984,8 @@ fn cc_wp_dependency_spec(parsed: &CcArgs) -> Option<DepInfoSpec> {
     })
 }
 
-/// Build the argv for a preprocess-only run, dialect-dependent.
-///
-/// **Gnu dialect** — the original args with mode/output/dep-info flags
-/// stripped and `-E` forced:
+/// Build the argv for a preprocess-only run: the original args with
+/// mode/output/dep-info flags stripped and `-E` forced:
 /// - `-c` / `-S` removed — we force `-E` (preprocess only).
 /// - `-o <arg>` removed — preprocessed output must go to stdout, not
 ///   a file (we capture and hash it).
@@ -2171,66 +1997,33 @@ fn cc_wp_dependency_spec(parsed: &CcArgs) -> Option<DepInfoSpec> {
 ///   reach the object's debug line table and the diagnostics a hit
 ///   replays. [`split_line_markers`] keys them apart from the text so
 ///   their paths do not bind the key to a checkout.
-///
-/// **Cl dialect** — `/E` preprocesses to stdout with the same markers
-/// (gnu `-E` writes nothing to stdout under clang-cl).
-/// Only compile-mode (`-c`/`-S`) and output (`-o`, `-Fo`/`/Fo`) flags are
-/// stripped; the `-M*` spellings are CRT-selection codegen in this dialect
-/// (they affect `_MT`/`_DLL` defines), so they are KEPT in the expansion.
 fn build_preprocess_args(parsed: &CcArgs) -> Vec<String> {
-    match parsed.family.dialect() {
-        Dialect::Gnu => {
-            let mut out = vec!["-E".to_string()];
-            let mut iter = parsed.rest.iter();
-            let wp_dependency = cc_wp_dependency_spec(parsed).is_some();
-            while let Some(arg) = iter.next() {
-                if arg == "-aux-info" { iter.next(); continue; }
-                if cc_report_flag(arg) { continue; }
-                if wp_dependency && cc_wp_dependency_option(arg).is_some() {
-                    continue;
-                }
-                match arg.as_str() {
-                    "-c" | "-S" | "-P" | "-emit-llvm" => {}
-                    "-o" | "-MF" | "-MT" | "-MQ" | "--serialize-diagnostics"
-                    | "-serialize-diagnostics" => {
-                        iter.next(); // also drop the flag's value
-                    }
-                    "-MMD" | "-MD" | "-MP" | "-MG" => {}
-                    "-fdiagnostics-format=json-file" => {}
-                    _ => out.push(arg.clone()),
-                }
-            }
-            out
+    let mut out = vec!["-E".to_string()];
+    let mut iter = parsed.rest.iter();
+    let wp_dependency = cc_wp_dependency_spec(parsed).is_some();
+    while let Some(arg) = iter.next() {
+        if arg == "-aux-info" { iter.next(); continue; }
+        if cc_report_flag(arg) { continue; }
+        if wp_dependency && cc_wp_dependency_option(arg).is_some() {
+            continue;
         }
-        Dialect::Cl => {
-            // `/E` = preprocess to stdout with line markers. Drop
-            // compile-mode + output flags; keep preprocessor-affecting
-            // flags so the hash reflects them.
-            let mut out = vec!["/E".to_string()];
-            let mut iter = parsed.rest.iter();
-            while let Some(arg) = iter.next() {
-                match arg.as_str() {
-                    "-c" | "-S" => {}
-                    "-o" => {
-                        iter.next();
-                    }
-                    // Attached output form (`-Fofoo.obj` / `/Fofoo.obj`).
-                    // clang-cl build systems use the attached form
-                    // exclusively; a space-separated `/Fo obj` would leave
-                    // a stray token, but such an invocation refuses before
-                    // this point (output flags are unmodeled until Layer 2).
-                    _ if arg.starts_with("-Fo") || arg.starts_with("/Fo") => {}
-                    _ => out.push(arg.clone()),
-                }
+        match arg.as_str() {
+            "-c" | "-S" | "-P" | "-emit-llvm" => {}
+            "-o" | "-MF" | "-MT" | "-MQ" | "--serialize-diagnostics"
+            | "-serialize-diagnostics" => {
+                iter.next(); // also drop the flag's value
             }
-            out
+            "-MMD" | "-MD" | "-MP" | "-MG" => {}
+            "-fdiagnostics-format=json-file" => {}
+            _ => out.push(arg.clone()),
         }
     }
+    out
 }
 
 /// Hash the preprocessor expansion of the translation unit.
 ///
-/// Runs `<cc> -E …` (gnu) or `<cc> /E …` (clang-cl) — see
+/// Runs `<cc> -E …` — see
 /// [`build_preprocess_args`] — with `SOURCE_DATE_EPOCH` pinned so the
 /// `__DATE__` / `__TIME__` macros expand deterministically (without
 /// this the hash would change every second → ~0% hit rate; support is probed
@@ -2250,41 +2043,22 @@ fn capture_depfile(dir: &Path) -> Option<(PathBuf, String)> {
 }
 
 fn add_preprocess_dep_capture(
-    parsed: &CcArgs,
     pp_args: Vec<String>,
     path: String,
 ) -> Vec<String> {
-    let extra = match parsed.family.dialect() {
-        Dialect::Gnu => vec![
-            "-MD".to_string(),
-            "-MF".to_string(),
-            path,
-            "-MT".to_string(),
-            CC_PREPROCESS_MEMO_TARGET.to_string(),
-        ],
-        Dialect::Cl => vec![
-            "-Xclang".to_string(),
-            "-dependency-file".to_string(),
-            "-Xclang".to_string(),
-            path,
-            "-Xclang".to_string(),
-            "-MT".to_string(),
-            "-Xclang".to_string(),
-            CC_PREPROCESS_MEMO_TARGET.to_string(),
-            // clang-cl excludes system headers from dependency output unless
-            // this cc1 option is present. A partial header set is never safe
-            // for direct-mode reuse.
-            "-Xclang".to_string(),
-            "-sys-header-deps".to_string(),
-        ],
-    };
+    let extra = vec![
+        "-MD".to_string(),
+        "-MF".to_string(),
+        path,
+        "-MT".to_string(),
+        CC_PREPROCESS_MEMO_TARGET.to_string(),
+    ];
     compose_cc_args(&pp_args, extra)
 }
 
 /// Parse the Make dependency rule emitted into the probe's private file.
 /// Continuations, escaped spaces/hash/backslashes, and Make's `$$` spelling
-/// are decoded. The target may remain user-selected under clang-cl when its
-/// earlier forwarded `-MT` wins; only the private output path is authoritative.
+/// are decoded. Only the private output path is authoritative.
 /// Any unfamiliar/malformed shape disables memoization.
 fn parse_preprocess_dependencies(raw: &str, cwd: &Path) -> Result<Vec<PathBuf>> {
     let bytes = raw.as_bytes();
@@ -2481,7 +2255,7 @@ fn split_line_markers(expansion: &[u8], prefix_maps: &[CcPrefixMap]) -> (Vec<u8>
     (text, markers.then_some(layout))
 }
 
-/// `# 12 "file" 1 3` (GCC, Clang, clang-cl `/E`) or `#line 12 "file"`.
+/// `# 12 "file" 1 3` (GCC, Clang) or `#line 12 "file"`.
 fn is_line_marker(line: &[u8]) -> bool {
     line.strip_prefix(b"# ")
         .or_else(|| line.strip_prefix(b"#line "))
@@ -3387,8 +3161,7 @@ fn cc_time_macro_free_read_set(
         (arg.starts_with("-D") || (index > 0 && tokens[index - 1] == "-D"))
             && arg.contains('<')
     });
-    if parsed.family.dialect() != Dialect::Gnu
-        || parsed.mode == CompileMode::Precompile
+    if parsed.mode == CompileMode::Precompile
         || parsed.sources.is_empty()
         || parsed.include_pch.is_some()
         || elided_macro
@@ -3459,7 +3232,7 @@ fn preprocess_hash(
         .as_ref()
         .and_then(|dir| capture_depfile(dir.path()));
     let mut pp_args = dep_path.as_ref().map_or(pp_args.clone(), |(_, arg)| {
-        add_preprocess_dep_capture(parsed, pp_args.clone(), arg.clone())
+        add_preprocess_dep_capture(pp_args.clone(), arg.clone())
     });
     let run = |args: &[String]| {
         crate::opcounts::record_preprocessor_run();
@@ -3510,10 +3283,9 @@ fn preprocess_hash(
         );
     }
     if output.stdout.is_empty() {
-        // Zero preprocessor output: a mis-detected family ran the wrong
-        // preprocess flags (gnu `-E` under clang-cl writes to a file),
-        // or a degenerate empty TU. Either way refuse rather than hash
-        // nothing → passthrough.
+        // Zero preprocessor output: a degenerate empty TU or a driver that
+        // does not honor `-E`. Refuse rather than hash nothing →
+        // passthrough.
         anyhow::bail!("cc -E key probe produced no output");
     }
     let time_macro_free = unpinned.then(|| cc_time_macro_free_inputs(
@@ -3855,70 +3627,70 @@ fn parse_define(s: &str) -> (String, Option<String>) {
 /// the safety signal: a flag kache has never seen could miscache,
 /// so the conservative default is to passthrough.
 pub static CC_FLAGS: &[FlagSpec] = &[
-    FlagSpec { matcher: Matcher::Exact("-fstack-usage"), class: FlagClass::RawKeyed, source: "GCC object-derived .su; reports key literal argv/cwd/maps and original input content; LTO and dump overrides refuse", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Exact("-fsave-optimization-record"), class: FlagClass::RawKeyed, source: "Clang object-derived .opt.yaml; source locations bind reports to literal paths and input content; format/file overrides remain unmodeled", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Regex(r"-fopt-info(-optimized)?(=.*)?"), class: FlagClass::RawKeyed, source: "GCC bare/optimized stderr only; bounded modes because other verbosity is unverified; =file variants refuse because GCC appends instead of replacing existing output", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Regex(r"-fcallgraph-info(=(su|da)(,(su|da))*)?"), class: FlagClass::RawKeyed, source: "GCC object-derived .ci; bounded marker lists only; literal paths and original input content are keyed; LTO/dump overrides refuse", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Regex(r"-Wa,-adhln(=[^,]+)?"), class: FlagClass::RawKeyed, source: "GCC/GAS stdout or explicit listing; h reads debug source files, so line-marker targets outside the dependency read set and inline .file refuse; only literal, local, validated read sets may reuse the memo; mixed forwarding and LTO refuse", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Exact("-aux-info"), class: FlagClass::RawKeyed, source: "GCC explicit auxiliary declarations output, if written (C++ ignores it); literal argv/cwd/maps and original input content keyed", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Regex(r"-fsanitize-coverage=(trace-pc|trace-pc-guard|inline-8bit-counters|pc-table|trace-cmp)(,(trace-pc|trace-pc-guard|inline-8bit-counters|pc-table|trace-cmp))*"), class: FlagClass::RawKeyed, source: "argv-only sanitizer instrumentation, including fuzzer-no-link combinations; other modes remain unmodeled", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Exact("-frecord-gcc-switches"), class: FlagClass::RawKeyed, source: "Clang records input/output/include paths and prefix-map operands; key the full literal argv, cwd and injected maps, bind to this checkout, and disable private dependency capture", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Exact("-fno-delete-null-pointer-checks"), class: FlagClass::RawKeyed, source: "clang compile flag", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Exact("-fno-strict-overflow"), class: FlagClass::RawKeyed, source: "clang compile flag", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Exact("-fno-ident"), class: FlagClass::RawKeyed, source: "clang compile flag", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Exact("-fno-lifetime-dse"), class: FlagClass::RawKeyed, source: "clang compile flag", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Exact("-flto"), class: FlagClass::RawKeyed, source: "clang compile flag", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Exact("-emit-llvm"), class: FlagClass::RawKeyed, source: "verified Clang -c/-S only; source_filename and textual ModuleID retain literal input spelling, so key argv/cwd/maps and bind to the checkout; disable private dependency capture; LTO flags retain their existing raw keying; universal and other modes refuse", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Regex(r"-flto=(thin|full)"), class: FlagClass::RawKeyed, source: "clang compile flag", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Exact("-fsplit-lto-unit"), class: FlagClass::RawKeyed, source: "clang compile flag", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Exact("-fwhole-program-vtables"), class: FlagClass::RawKeyed, source: "clang compile flag", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Exact("-fcomplete-member-pointers"), class: FlagClass::RawKeyed, source: "clang compile flag", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Exact("-mno-outline"), class: FlagClass::RawKeyed, source: "clang compile flag", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Exact("-no-canonical-prefixes"), class: FlagClass::RawKeyed, source: "clang compile flag", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Prefix("-mprefer-vector-width="), class: FlagClass::RawKeyed, source: "clang vector width preference", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Prefix("-mmacos-version-min="), class: FlagClass::RawKeyed, source: "clang compile flag", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Prefix("-fsanitize="), class: FlagClass::RawKeyed, source: "clang compile flag", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Prefix("-fno-sanitize="), class: FlagClass::RawKeyed, source: "clang compile flag", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Prefix("-fsanitize-trap="), class: FlagClass::RawKeyed, source: "clang compile flag", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Prefix("-fsanitize-ignore-for-ubsan-feature="), class: FlagClass::RawKeyed, source: "clang compile flag", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Prefix("-fmodule-name="), class: FlagClass::RawKeyed, source: "clang compile flag", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Prefix("-fprofile-use="), class: FlagClass::ParserHandled, source: "clang compile flag", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Exact("-fprofile-use"), class: FlagClass::ParserHandled, source: "KACH-34 — profile next to the object (GCC) or default.profdata (Clang), keyed by content or absence", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Prefix("-fprofile-instr-use="), class: FlagClass::ParserHandled, source: "CCP-03 — clang instrumented profile, keyed by content like -fprofile-use=", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Prefix("-fprofile-sample-use="), class: FlagClass::ParserHandled, source: "CCP-03 — clang sample profile, keyed by content", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Regex(r"--?specs=.+"), class: FlagClass::ParserHandled, source: "CCP-02 — GCC specs file keyed by content; searched names and %include refuse", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Prefix("--config="), class: FlagClass::ParserHandled, source: "CCP-02 — clang config file keyed by content; searched names and nested @files refuse", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Prefix("--warning-suppression-mappings="), class: FlagClass::ParserHandled, source: "clang compile flag", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Prefix("-fsanitize-ignorelist="), class: FlagClass::ParserHandled, source: "clang sanitizer ignorelist, keyed by content", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Prefix("-fcrash-diagnostics-dir="), class: FlagClass::NoObjectEffect, source: "clang compile flag", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Regex(r"-f(?:no-)?unique-section-names"), class: FlagClass::RawKeyed, source: "clang compile flag", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Regex(r"-f(?:PIE|pie)"), class: FlagClass::RawKeyed, source: "position-independent executable code", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Regex(r"-fno-(?:pic|pie)"), class: FlagClass::CapturedByProbe, source: "Bun Darwin relocation mode; the resolved invocation captures precedence relative to -fPIC and -fPIE", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Regex(r"-glldb|-gz=zlib|-fno-standalone-debug"), class: FlagClass::RawKeyed, source: "Bun Darwin debug-information format and compression", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Regex(r"-fno-c\+\+-static-destructors|-fno-builtin-malloc|-ftls-model=initial-exec"), class: FlagClass::RawKeyed, source: "Bun Darwin runtime code generation", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Regex(r"-ferror-limit=100|-Qunused-arguments"), class: FlagClass::RawKeyed, source: "Bun Darwin diagnostic limit and unused-argument warning suppression", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Prefix("-ffile-compilation-dir="), class: FlagClass::RawKeyed, source: "compilation directory embedded in debug and coverage data; keyed by value", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Regex(r"-Wa,(?:--crel|--allow-experimental-crel)(?:,(?:--crel|--allow-experimental-crel))*"), class: FlagClass::RawKeyed, source: "assembler: compact relocations (CREL); exact options only so other assembler flags still refuse", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Prefix("-Xarch_"), class: FlagClass::RawKeyed, source: "CCP-07 — clang per-slice operand; keyed with its operand, and each slice is preprocessed with its own operands", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Prefix("-fmodule-file="), class: FlagClass::ParserHandled, source: "CCP-06 — clang explicit module consumer; the key folds the module file's bytes", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Prefix("-fprebuilt-module-path="), class: FlagClass::ParserHandled, source: "CCP-06 — clang prebuilt module directory; the key folds every module file in it", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Exact("-ivfsoverlay"), class: FlagClass::ParserHandled, source: "KACH-33 — clang VFS overlay keyed by content; overlays that report virtual names refuse", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Exact("-include-pch"), class: FlagClass::ParserHandled, source: "CCP-06 — clang PCH consumer; the key folds the PCH bytes and its inputs' stamps", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Exact("--coverage"), class: FlagClass::RawKeyed, source: "CCP-05 — gcov instrumentation and notes; the sidecar key folds the paths the outputs embed", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Exact("-fprofile-arcs"), class: FlagClass::RawKeyed, source: "CCP-05 — gcov arc instrumentation; the object names its absolute .gcda path", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Exact("-ftest-coverage"), class: FlagClass::RawKeyed, source: "CCP-05 — gcov notes file", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Regex(r"-fprofile-dir=.+"), class: FlagClass::RawKeyed, source: "profile directory keyed verbatim; coverage keys the exact cwd and object spelling, retaining GCC path mangling; -fprofile-prefix-path remains unmodeled and GCC profile-use directories refuse", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Regex(r"-fprofile-generate=.+"), class: FlagClass::RawKeyed, source: "generation directory keyed verbatim and bound to cwd/object like gcov; notes, when requested, use the coverage sidecar model; bare/empty generation and profile-prefix-path remain unmodeled", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Regex(r"-g(no-)?column-info|-gline-tables-only|-gline-directives-only|-gmlt"), class: FlagClass::RawKeyed, source: "CCP-03 — debug-info detail; embedded paths follow the -g path handling", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Regex(r"-f(no-)?short-wchar"), class: FlagClass::RawKeyed, source: "CCP-03 — wchar_t width changes wide literal bytes", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Regex(r"-finput-charset=(?i:utf-?8)"), class: FlagClass::RawKeyed, source: "CCP-03 — UTF-8 input only; source scans assume ASCII-compatible bytes", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Regex(r"-f(wide-)?exec-charset=.+"), class: FlagClass::RawKeyed, source: "CCP-03 — execution charsets change string literal bytes", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Regex(r"-Wp,-[DU][^,]+(,-[DU][^,]+)*"), class: FlagClass::CapturedByProbe, source: "CCP-03 — forwarded defines reach the resolved -cc1 line", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Regex(r"-f(no-)?plt|-fcf-protection(=(full|branch|return|none|check))?|-fzero-call-used-regs=[a-z-]+|-m(no-)?red-zone|-fharden-(compares|conditional-branches)"), class: FlagClass::CapturedByProbe, source: "CCP-03 — distribution hardening codegen; both drivers resolve it into the -cc1 line", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Exact("-Xpreprocessor"), class: FlagClass::CapturedByProbe, source: "CCP-03 — forwarded -D/-U operand reaches the resolved -cc1 line; other operands refuse", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Exact("-gsplit-dwarf"), class: FlagClass::RawKeyed, source: "CCP-05 — split DWARF; the object names its .dwo as the output was spelled", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Exact("--serialize-diagnostics"), class: FlagClass::NoObjectEffect, source: "CCP-05 — clang serialized diagnostics output path", dialect: Some(Dialect::Gnu) },
-    FlagSpec { matcher: Matcher::Exact("-serialize-diagnostics"), class: FlagClass::NoObjectEffect, source: "CCP-05 — clang serialized diagnostics output path", dialect: Some(Dialect::Gnu) },
+    FlagSpec { matcher: Matcher::Exact("-fstack-usage"), class: FlagClass::RawKeyed, source: "GCC object-derived .su; reports key literal argv/cwd/maps and original input content; LTO and dump overrides refuse" },
+    FlagSpec { matcher: Matcher::Exact("-fsave-optimization-record"), class: FlagClass::RawKeyed, source: "Clang object-derived .opt.yaml; source locations bind reports to literal paths and input content; format/file overrides remain unmodeled" },
+    FlagSpec { matcher: Matcher::Regex(r"-fopt-info(-optimized)?(=.*)?"), class: FlagClass::RawKeyed, source: "GCC bare/optimized stderr only; bounded modes because other verbosity is unverified; =file variants refuse because GCC appends instead of replacing existing output" },
+    FlagSpec { matcher: Matcher::Regex(r"-fcallgraph-info(=(su|da)(,(su|da))*)?"), class: FlagClass::RawKeyed, source: "GCC object-derived .ci; bounded marker lists only; literal paths and original input content are keyed; LTO/dump overrides refuse" },
+    FlagSpec { matcher: Matcher::Regex(r"-Wa,-adhln(=[^,]+)?"), class: FlagClass::RawKeyed, source: "GCC/GAS stdout or explicit listing; h reads debug source files, so line-marker targets outside the dependency read set and inline .file refuse; only literal, local, validated read sets may reuse the memo; mixed forwarding and LTO refuse" },
+    FlagSpec { matcher: Matcher::Exact("-aux-info"), class: FlagClass::RawKeyed, source: "GCC explicit auxiliary declarations output, if written (C++ ignores it); literal argv/cwd/maps and original input content keyed" },
+    FlagSpec { matcher: Matcher::Regex(r"-fsanitize-coverage=(trace-pc|trace-pc-guard|inline-8bit-counters|pc-table|trace-cmp)(,(trace-pc|trace-pc-guard|inline-8bit-counters|pc-table|trace-cmp))*"), class: FlagClass::RawKeyed, source: "argv-only sanitizer instrumentation, including fuzzer-no-link combinations; other modes remain unmodeled" },
+    FlagSpec { matcher: Matcher::Exact("-frecord-gcc-switches"), class: FlagClass::RawKeyed, source: "Clang records input/output/include paths and prefix-map operands; key the full literal argv, cwd and injected maps, bind to this checkout, and disable private dependency capture" },
+    FlagSpec { matcher: Matcher::Exact("-fno-delete-null-pointer-checks"), class: FlagClass::RawKeyed, source: "clang compile flag" },
+    FlagSpec { matcher: Matcher::Exact("-fno-strict-overflow"), class: FlagClass::RawKeyed, source: "clang compile flag" },
+    FlagSpec { matcher: Matcher::Exact("-fno-ident"), class: FlagClass::RawKeyed, source: "clang compile flag" },
+    FlagSpec { matcher: Matcher::Exact("-fno-lifetime-dse"), class: FlagClass::RawKeyed, source: "clang compile flag" },
+    FlagSpec { matcher: Matcher::Exact("-flto"), class: FlagClass::RawKeyed, source: "clang compile flag" },
+    FlagSpec { matcher: Matcher::Exact("-emit-llvm"), class: FlagClass::RawKeyed, source: "verified Clang -c/-S only; source_filename and textual ModuleID retain literal input spelling, so key argv/cwd/maps and bind to the checkout; disable private dependency capture; LTO flags retain their existing raw keying; universal and other modes refuse" },
+    FlagSpec { matcher: Matcher::Regex(r"-flto=(thin|full)"), class: FlagClass::RawKeyed, source: "clang compile flag" },
+    FlagSpec { matcher: Matcher::Exact("-fsplit-lto-unit"), class: FlagClass::RawKeyed, source: "clang compile flag" },
+    FlagSpec { matcher: Matcher::Exact("-fwhole-program-vtables"), class: FlagClass::RawKeyed, source: "clang compile flag" },
+    FlagSpec { matcher: Matcher::Exact("-fcomplete-member-pointers"), class: FlagClass::RawKeyed, source: "clang compile flag" },
+    FlagSpec { matcher: Matcher::Exact("-mno-outline"), class: FlagClass::RawKeyed, source: "clang compile flag" },
+    FlagSpec { matcher: Matcher::Exact("-no-canonical-prefixes"), class: FlagClass::RawKeyed, source: "clang compile flag" },
+    FlagSpec { matcher: Matcher::Prefix("-mprefer-vector-width="), class: FlagClass::RawKeyed, source: "clang vector width preference" },
+    FlagSpec { matcher: Matcher::Prefix("-mmacos-version-min="), class: FlagClass::RawKeyed, source: "clang compile flag" },
+    FlagSpec { matcher: Matcher::Prefix("-fsanitize="), class: FlagClass::RawKeyed, source: "clang compile flag" },
+    FlagSpec { matcher: Matcher::Prefix("-fno-sanitize="), class: FlagClass::RawKeyed, source: "clang compile flag" },
+    FlagSpec { matcher: Matcher::Prefix("-fsanitize-trap="), class: FlagClass::RawKeyed, source: "clang compile flag" },
+    FlagSpec { matcher: Matcher::Prefix("-fsanitize-ignore-for-ubsan-feature="), class: FlagClass::RawKeyed, source: "clang compile flag" },
+    FlagSpec { matcher: Matcher::Prefix("-fmodule-name="), class: FlagClass::RawKeyed, source: "clang compile flag" },
+    FlagSpec { matcher: Matcher::Prefix("-fprofile-use="), class: FlagClass::ParserHandled, source: "clang compile flag" },
+    FlagSpec { matcher: Matcher::Exact("-fprofile-use"), class: FlagClass::ParserHandled, source: "KACH-34 — profile next to the object (GCC) or default.profdata (Clang), keyed by content or absence" },
+    FlagSpec { matcher: Matcher::Prefix("-fprofile-instr-use="), class: FlagClass::ParserHandled, source: "CCP-03 — clang instrumented profile, keyed by content like -fprofile-use=" },
+    FlagSpec { matcher: Matcher::Prefix("-fprofile-sample-use="), class: FlagClass::ParserHandled, source: "CCP-03 — clang sample profile, keyed by content" },
+    FlagSpec { matcher: Matcher::Regex(r"--?specs=.+"), class: FlagClass::ParserHandled, source: "CCP-02 — GCC specs file keyed by content; searched names and %include refuse" },
+    FlagSpec { matcher: Matcher::Prefix("--config="), class: FlagClass::ParserHandled, source: "CCP-02 — clang config file keyed by content; searched names and nested @files refuse" },
+    FlagSpec { matcher: Matcher::Prefix("--warning-suppression-mappings="), class: FlagClass::ParserHandled, source: "clang compile flag" },
+    FlagSpec { matcher: Matcher::Prefix("-fsanitize-ignorelist="), class: FlagClass::ParserHandled, source: "clang sanitizer ignorelist, keyed by content" },
+    FlagSpec { matcher: Matcher::Prefix("-fcrash-diagnostics-dir="), class: FlagClass::NoObjectEffect, source: "clang compile flag" },
+    FlagSpec { matcher: Matcher::Regex(r"-f(?:no-)?unique-section-names"), class: FlagClass::RawKeyed, source: "clang compile flag" },
+    FlagSpec { matcher: Matcher::Regex(r"-f(?:PIE|pie)"), class: FlagClass::RawKeyed, source: "position-independent executable code" },
+    FlagSpec { matcher: Matcher::Regex(r"-fno-(?:pic|pie)"), class: FlagClass::CapturedByProbe, source: "Bun Darwin relocation mode; the resolved invocation captures precedence relative to -fPIC and -fPIE" },
+    FlagSpec { matcher: Matcher::Regex(r"-glldb|-gz=zlib|-fno-standalone-debug"), class: FlagClass::RawKeyed, source: "Bun Darwin debug-information format and compression" },
+    FlagSpec { matcher: Matcher::Regex(r"-fno-c\+\+-static-destructors|-fno-builtin-malloc|-ftls-model=initial-exec"), class: FlagClass::RawKeyed, source: "Bun Darwin runtime code generation" },
+    FlagSpec { matcher: Matcher::Regex(r"-ferror-limit=100|-Qunused-arguments"), class: FlagClass::RawKeyed, source: "Bun Darwin diagnostic limit and unused-argument warning suppression" },
+    FlagSpec { matcher: Matcher::Prefix("-ffile-compilation-dir="), class: FlagClass::RawKeyed, source: "compilation directory embedded in debug and coverage data; keyed by value" },
+    FlagSpec { matcher: Matcher::Regex(r"-Wa,(?:--crel|--allow-experimental-crel)(?:,(?:--crel|--allow-experimental-crel))*"), class: FlagClass::RawKeyed, source: "assembler: compact relocations (CREL); exact options only so other assembler flags still refuse" },
+    FlagSpec { matcher: Matcher::Prefix("-Xarch_"), class: FlagClass::RawKeyed, source: "CCP-07 — clang per-slice operand; keyed with its operand, and each slice is preprocessed with its own operands" },
+    FlagSpec { matcher: Matcher::Prefix("-fmodule-file="), class: FlagClass::ParserHandled, source: "CCP-06 — clang explicit module consumer; the key folds the module file's bytes" },
+    FlagSpec { matcher: Matcher::Prefix("-fprebuilt-module-path="), class: FlagClass::ParserHandled, source: "CCP-06 — clang prebuilt module directory; the key folds every module file in it" },
+    FlagSpec { matcher: Matcher::Exact("-ivfsoverlay"), class: FlagClass::ParserHandled, source: "KACH-33 — clang VFS overlay keyed by content; overlays that report virtual names refuse" },
+    FlagSpec { matcher: Matcher::Exact("-include-pch"), class: FlagClass::ParserHandled, source: "CCP-06 — clang PCH consumer; the key folds the PCH bytes and its inputs' stamps" },
+    FlagSpec { matcher: Matcher::Exact("--coverage"), class: FlagClass::RawKeyed, source: "CCP-05 — gcov instrumentation and notes; the sidecar key folds the paths the outputs embed" },
+    FlagSpec { matcher: Matcher::Exact("-fprofile-arcs"), class: FlagClass::RawKeyed, source: "CCP-05 — gcov arc instrumentation; the object names its absolute .gcda path" },
+    FlagSpec { matcher: Matcher::Exact("-ftest-coverage"), class: FlagClass::RawKeyed, source: "CCP-05 — gcov notes file" },
+    FlagSpec { matcher: Matcher::Regex(r"-fprofile-dir=.+"), class: FlagClass::RawKeyed, source: "profile directory keyed verbatim; coverage keys the exact cwd and object spelling, retaining GCC path mangling; -fprofile-prefix-path remains unmodeled and GCC profile-use directories refuse" },
+    FlagSpec { matcher: Matcher::Regex(r"-fprofile-generate=.+"), class: FlagClass::RawKeyed, source: "generation directory keyed verbatim and bound to cwd/object like gcov; notes, when requested, use the coverage sidecar model; bare/empty generation and profile-prefix-path remain unmodeled" },
+    FlagSpec { matcher: Matcher::Regex(r"-g(no-)?column-info|-gline-tables-only|-gline-directives-only|-gmlt"), class: FlagClass::RawKeyed, source: "CCP-03 — debug-info detail; embedded paths follow the -g path handling" },
+    FlagSpec { matcher: Matcher::Regex(r"-f(no-)?short-wchar"), class: FlagClass::RawKeyed, source: "CCP-03 — wchar_t width changes wide literal bytes" },
+    FlagSpec { matcher: Matcher::Regex(r"-finput-charset=(?i:utf-?8)"), class: FlagClass::RawKeyed, source: "CCP-03 — UTF-8 input only; source scans assume ASCII-compatible bytes" },
+    FlagSpec { matcher: Matcher::Regex(r"-f(wide-)?exec-charset=.+"), class: FlagClass::RawKeyed, source: "CCP-03 — execution charsets change string literal bytes" },
+    FlagSpec { matcher: Matcher::Regex(r"-Wp,-[DU][^,]+(,-[DU][^,]+)*"), class: FlagClass::CapturedByProbe, source: "CCP-03 — forwarded defines reach the resolved -cc1 line" },
+    FlagSpec { matcher: Matcher::Regex(r"-f(no-)?plt|-fcf-protection(=(full|branch|return|none|check))?|-fzero-call-used-regs=[a-z-]+|-m(no-)?red-zone|-fharden-(compares|conditional-branches)"), class: FlagClass::CapturedByProbe, source: "CCP-03 — distribution hardening codegen; both drivers resolve it into the -cc1 line" },
+    FlagSpec { matcher: Matcher::Exact("-Xpreprocessor"), class: FlagClass::CapturedByProbe, source: "CCP-03 — forwarded -D/-U operand reaches the resolved -cc1 line; other operands refuse" },
+    FlagSpec { matcher: Matcher::Exact("-gsplit-dwarf"), class: FlagClass::RawKeyed, source: "CCP-05 — split DWARF; the object names its .dwo as the output was spelled" },
+    FlagSpec { matcher: Matcher::Exact("--serialize-diagnostics"), class: FlagClass::NoObjectEffect, source: "CCP-05 — clang serialized diagnostics output path" },
+    FlagSpec { matcher: Matcher::Exact("-serialize-diagnostics"), class: FlagClass::NoObjectEffect, source: "CCP-05 — clang serialized diagnostics output path" },
     // ── ModeledInKey: parser extracts into a typed field ──
     FlagSpec {
         // `-O` family: bare, digit (`-O0`..`-O3`), `-Os`/`-Oz`, `-Og`.
@@ -3928,7 +3700,6 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Regex(r"-O[0-3sz]?|-Og"),
         class: FlagClass::ModeledInKey,
         source: "PR #94 — opt level. Regex captures family; -Ofast/+others fall through to refuse.",
-        dialect: None,
     },
     FlagSpec {
         // `-g` family: bare or with a level digit (`-g0`..`-g3`). The
@@ -3938,31 +3709,26 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Regex(r"-g[0-3]?"),
         class: FlagClass::ModeledInKey,
         source: "PR #94 — debug level. Regex captures `-g`/`-g0..3`; -gdwarf-* etc. refuse.",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("-fPIC"),
         class: FlagClass::ModeledInKey,
         source: "PR #94",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("-fpic"),
         class: FlagClass::ModeledInKey,
         source: "PR #94",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Prefix("-std="),
         class: FlagClass::ModeledInKey,
         source: "PR #94",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Prefix("--std="),
         class: FlagClass::ModeledInKey,
         source: "GNU language standard option",
-        dialect: Some(Dialect::Gnu),
     },
     FlagSpec {
         // Single `-arch <value>`. The parser sets `cache_target_arch`
@@ -3971,62 +3737,39 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Exact("-arch"),
         class: FlagClass::ModeledInKey,
         source: "PR #94",
-        dialect: None,
     },
     // ── ParserHandled: parser routes to structural invocation state ──
     FlagSpec {
         matcher: Matcher::Exact("-c"),
         class: FlagClass::ParserHandled,
         source: "PR #94 — compile mode marker parsed into CompileMode.",
-        dialect: None,
     },
     FlagSpec {
-        // End-of-options marker. Does not change object bytes; Firefox's
-        // Windows clang-cl nightly still refused it as an unclassified flag.
+        // End-of-options marker. Does not change object bytes.
         matcher: Matcher::Exact("--"),
         class: FlagClass::NoObjectEffect,
-        source: "Firefox Windows 0.20 nightly — end-of-options marker.",
-        dialect: None,
-    },
-    FlagSpec {
-        // MSVC `/c` slash spelling of the compile-mode marker (cl only).
-        // The parser already routes `/c` to CompileMode::Compile via
-        // CC_ARG_SPECS; this row tells the unsupported-flag classifier the
-        // token is known (ParserHandled) so it isn't rejected. Without it,
-        // a `/c` clang-cl compile is refused as `unsupported flag(s): /c`
-        // (box-confirmed). Mirrors the `-c` row above. (#312)
-        matcher: Matcher::Exact("/c"),
-        class: FlagClass::ParserHandled,
-        source: "Issue #312 — MSVC /c compile-mode marker, cl dialect.",
-        dialect: Some(Dialect::Cl),
+        source: "end-of-options marker.",
     },
     FlagSpec {
         matcher: Matcher::Exact("-E"),
         class: FlagClass::ParserHandled,
         source: "Flag audit — preprocessor mode marker parsed into CompileMode.",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("-S"),
         class: FlagClass::ParserHandled,
         source: "Flag audit — assembly mode marker parsed into CompileMode.",
-        dialect: None,
     },
     FlagSpec {
-        // `--driver-mode=<mode>` selects the driver dialect clang speaks —
-        // `cl` turns a plain `clang` into clang-cl (a real cross-/Linux way
-        // to get MSVC-driver behavior, and how kache's own Linux e2e drives
-        // the clang-cl path). The token is consumed structurally by
-        // `ToolFamily::detect`; it carries no object effect of its own, and
-        // the dialect's actual codegen/preprocessor consequences are already
-        // keyed (the `-E`/`/EP` preprocessor hash sees the MSVC predefined
-        // macros, the `-###` probe sees the resolved cc1 line). Without this
-        // row every `clang --driver-mode=cl` compile refused on the token
-        // itself. Prefix-matched so `=gcc`/`=g++`/`=cpp` are covered too.
+        // `--driver-mode=<mode>` selects the driver clang emulates
+        // (`gcc`, `g++`, `cpp`). It carries no object effect of its own;
+        // the mode's codegen/preprocessor consequences are keyed by the
+        // preprocessor hash and the `-###` probe's resolved cc1 line.
+        // `--driver-mode=cl` never reaches this table: MSVC-driver
+        // invocations run uncached.
         matcher: Matcher::Prefix("--driver-mode="),
         class: FlagClass::ParserHandled,
-        source: "Issue #411 — driver-mode selector; consumed by ToolFamily::detect, effects keyed via preprocessor + -### probe.",
-        dialect: None,
+        source: "Issue #411 — driver-mode selector, effects keyed via preprocessor + -### probe.",
     },
     // ── CapturedByProbe: `cc -###` resolved tokens differentiate ──
     //
@@ -4046,19 +3789,16 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Prefix("-mmacosx-version-min="),
         class: FlagClass::CapturedByProbe,
         source: "Issue #114 — Darwin deployment target.",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Prefix("-fstrict-flex-arrays="),
         class: FlagClass::CapturedByProbe,
         source: "Issue #114 — strict-flex-arrays codegen knob.",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Prefix("-ffp-contract="),
         class: FlagClass::CapturedByProbe,
         source: "Issue #114 — fp-contract codegen knob.",
-        dialect: None,
     },
     FlagSpec {
         // Clang's automatic-variable hardening mode changes generated code and
@@ -4069,13 +3809,11 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Exact("-ftrivial-auto-var-init=pattern"),
         class: FlagClass::CapturedByProbe,
         source: "Issue #849 — Firefox automatic-variable pattern initialization; Apple clang forwards the value to -cc1 verbatim (verified -###).",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("-ftrivial-auto-var-init=zero"),
         class: FlagClass::CapturedByProbe,
         source: "Chromium official macOS build; Apple clang forwards the value to -cc1 verbatim (verified -###).",
-        dialect: None,
     },
     // ── Codegen knobs: one sorted stem list, BOTH polarities ──
     //
@@ -4110,7 +3848,6 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         )),
         class: FlagClass::CapturedByProbe,
         source: "#114/#245/#418/#422/#426/#580/#856 + 0.20 nightly — codegen knobs, both polarities, resolved into -cc1 tokens. One sorted stem per knob covers -f<stem> AND -fno-<stem> (prevents the missed-polarity passthrough class). unroll-loops / asynchronous-unwind-tables from lance/Firefox passthroughs. common: libtool adds -fno-common to every Darwin shared-object compile (expat 2.7.1); clang forwards -fcommon to -cc1 and drops its default -fno-common, GCC forwards both (verified -###). cxx-exceptions / freestanding from Firefox Windows nightly.",
-        dialect: None,
     },
     FlagSpec {
         // `-mrecip=<value>` (x86 reciprocal-estimate codegen). Prefix-matched so
@@ -4119,7 +3856,6 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Prefix("-mrecip="),
         class: FlagClass::CapturedByProbe,
         source: "Firefox nightly bench — reciprocal-estimate codegen selector; value forwarded to -cc1 (verified clang -###).",
-        dialect: None,
     },
     FlagSpec {
         // `-mno-omit-leaf-frame-pointer` (clang): forces frame pointers for
@@ -4135,13 +3871,11 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Exact("-mno-omit-leaf-frame-pointer"),
         class: FlagClass::CapturedByProbe,
         source: "Issue #839 — cc-rs forced-frame-pointer flag (aws-lc-sys debug builds); clang -### resolves to -mframe-pointer=all.",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("-pthread"),
         class: FlagClass::CapturedByProbe,
         source: "Issue #114 — pthread feature switch (also visible via _REENTRANT in preprocessor).",
-        dialect: None,
     },
     FlagSpec {
         // Firefox nightly still passed `-fno-stack-protector` through because
@@ -4151,13 +3885,11 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Regex(r"-f(?:no-)?stack-protector(?:-strong|-all)?"),
         class: FlagClass::CapturedByProbe,
         source: "Issue #114 + Firefox 0.20 nightly — stack-protector family, both polarities.",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("-fstack-clash-protection"),
         class: FlagClass::CapturedByProbe,
         source: "Issue #245 — stack-clash-protection codegen hardening (Firefox).",
-        dialect: None,
     },
     // `--param <name>=<value>` / `--param=<name>=<value>` — backend tuning
     // knobs (`ssp-buffer-size`, `max-inline-insns-auto`, …). Real codegen
@@ -4177,13 +3909,11 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Exact("--param"),
         class: FlagClass::CapturedByProbe,
         source: "Issue #580 — aws-lc-sys jitterentropy `--param ssp-buffer-size=4`; gcc forwards the pair to cc1, clang drops it.",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Prefix("--param="),
         class: FlagClass::CapturedByProbe,
         source: "Issue #580 — joined spelling of --param; value rides through to cc1.",
-        dialect: None,
     },
     // `-fsanitize-undefined-strip-path-components=-1` (clang-only). aws-lc-sys
     // 0.44 adds it to the same jitterentropy TUs as the `--param` rows above
@@ -4201,33 +3931,27 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Exact("-fsanitize-undefined-strip-path-components=-1"),
         class: FlagClass::CapturedByProbe,
         source: "Issue #840 — aws-lc-sys 0.44 jitterentropy UBSan path-stripping; Apple clang forwards the value to -cc1 verbatim (verified -###).",
-        dialect: None,
     },
     // (math-errno, strict-aliasing, omit-frame-pointer, unwind-tables —
     // #114/#426 — are now covered by the sorted codegen-knob stem list above,
     // both polarities.)
-    // `-ffile-reproducible` / `-fno-file-reproducible` (clang). Firefox's
-    // Windows build passes `-ffile-reproducible` (it also `-Werror`-probes
-    // for it — see `clang_cl_invocation_injects_no_flags_issue_299`). The
+    // `-ffile-reproducible` / `-fno-file-reproducible` (clang). The
     // flag controls how clang renders embedded paths (`__FILE__`, debug
     // info) for reproducibility; clang forwards it to `-cc1`, so its full
     // effect is captured by the resolved-token hash. `CapturedByProbe`,
     // not `NoObjectEffect`: it can change object bytes (the `__FILE__`
-    // path separator), so it must be keyed. Dialect-agnostic — the flag is
-    // gnu-spelled and accepted by both the default driver and clang-cl;
-    // under a driver whose `-###` doesn't resolve, the probe contract
-    // refuses rather than under-keys. (Issue #411 — Firefox/Windows.)
+    // path separator), so it must be keyed. Under a driver whose `-###`
+    // doesn't resolve, the probe contract refuses rather than under-keys.
+    // (Issue #411.)
     FlagSpec {
         matcher: Matcher::Exact("-ffile-reproducible"),
         class: FlagClass::CapturedByProbe,
         source: "Issue #411 — clang reproducible embedded paths; keyed via -### resolved tokens.",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("-fno-file-reproducible"),
         class: FlagClass::CapturedByProbe,
         source: "Issue #411 — clang reproducible embedded paths (negation); keyed via -### resolved tokens.",
-        dialect: None,
     },
     // Firefox debug-info & clang argument-wrapper flags.
     // The debug-info flags affect DWARF
@@ -4244,7 +3968,6 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Exact("-gdwarf-4"),
         class: FlagClass::CapturedByProbe,
         source: "Issue #117 — DWARF v4 emission (Firefox baseline).",
-        dialect: None,
     },
     // cc-rs selects `-gdwarf-2` for every Apple target when debug info is
     // enabled, so every Rust workspace with native deps hits this on macOS
@@ -4253,7 +3976,6 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Exact("-gdwarf-2"),
         class: FlagClass::CapturedByProbe,
         source: "Issue #838 — DWARF v2 emission; cc-rs default on Apple targets.",
-        dialect: None,
     },
     // ring's Darwin build.rs requires full debug information so Apple's
     // dead strip can see which symbols are used. Apple clang's `-###`
@@ -4266,13 +3988,11 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Exact("-gfull"),
         class: FlagClass::CapturedByProbe,
         source: "Issue #857 — Darwin full debug info; ring 0.17 dead-strip contract. Apple clang -### resolves it to standalone DWARF; keyed via those tokens.",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("-gsimple-template-names"),
         class: FlagClass::CapturedByProbe,
         source: "Issue #117 — clang template-name compression in debug info.",
-        dialect: None,
     },
     FlagSpec {
         // `-mllvm=` passes through to LLVM. Different `-mllvm`
@@ -4283,7 +4003,6 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Exact(DWARF_LINKAGE_NAMES_ABSTRACT_FLAG),
         class: FlagClass::CapturedByProbe,
         source: "Issue #117 — LLVM debug-info abstraction (Firefox baseline). Listed by exact value rather than `-mllvm=*` wildcard so unmodeled LLVM flags still refuse.",
-        dialect: None,
     },
     // Compiler path-remapping flags: `-ffile-prefix-map` (= `-fdebug-prefix-map`
     // + `-fmacro-prefix-map`). Build systems pass these to make the OBJECT
@@ -4308,19 +4027,16 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Prefix("-ffile-prefix-map="),
         class: FlagClass::CapturedByProbe,
         source: "Build-system path remapping (e.g. Firefox --enable-path-remapping). Resolved-token hash captures it; per-checkout `from` normalized via cc prefix maps.",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Prefix("-fdebug-prefix-map="),
         class: FlagClass::CapturedByProbe,
         source: "Build-system debug-info path remapping. Resolved-token hash captures it; per-checkout `from` normalized via cc prefix maps.",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Prefix("-fmacro-prefix-map="),
         class: FlagClass::CapturedByProbe,
         source: "Build-system __FILE__ path remapping. Resolved-token hash captures it; per-checkout `from` normalized via cc prefix maps.",
-        dialect: None,
     },
     FlagSpec {
         // `aws-lc-sys` passes this spelling for assembler sources because
@@ -4333,7 +4049,6 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Regex(r"-Wa,--debug-prefix-map=[^,=]+=[^,]*"),
         class: FlagClass::RawKeyed,
         source: "Issue #644 — GNU assembler debug path remapping; raw-keyed because the cc1 probe omits the separate assembler subprocess.",
-        dialect: Some(Dialect::Gnu),
     },
     // C++ ABI, RTTI, and exception flags.
     // Each row affects the resulting object materially — `-fno-rtti`
@@ -4354,49 +4069,41 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Prefix("-stdlib="),
         class: FlagClass::CapturedByProbe,
         source: "Issue #116 — C++ standard-library selector (libc++ / libstdc++).",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("-fno-exceptions"),
         class: FlagClass::CapturedByProbe,
         source: "Issue #116 — C++ exception mode (off).",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("-fexceptions"),
         class: FlagClass::CapturedByProbe,
         source: "Issue #116 — C++ exception mode (on).",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("-fno-rtti"),
         class: FlagClass::CapturedByProbe,
         source: "Issue #116 — C++ RTTI mode (off).",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("-frtti"),
         class: FlagClass::CapturedByProbe,
         source: "Issue #116 — C++ RTTI mode (on).",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("-fno-sized-deallocation"),
         class: FlagClass::CapturedByProbe,
         source: "Issue #116 — C++ sized-deallocation (disabled).",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("-faligned-new"),
         class: FlagClass::CapturedByProbe,
         source: "RocksDB C++17 aligned new/delete (enabled); resolved cc1 tokens distinguish this from the default and -fno-aligned-new.",
-        dialect: Some(Dialect::Gnu),
     },
     FlagSpec {
         matcher: Matcher::Exact("-fno-aligned-new"),
         class: FlagClass::CapturedByProbe,
         source: "Issue #116 — C++ aligned new/delete (disabled).",
-        dialect: None,
     },
     // ELF symbol-visibility defaults (Firefox bench evidence, post-#146).
     // `-fvisibility=hidden` and `-fvisibility-inlines-hidden` are pure-
@@ -4415,13 +4122,11 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Exact("-fvisibility=hidden"),
         class: FlagClass::CapturedByProbe,
         source: "Firefox bench evidence (post-#146) — symbol visibility default = hidden.",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("-fvisibility-inlines-hidden"),
         class: FlagClass::CapturedByProbe,
         source: "Firefox bench evidence (post-#146) — inline-function visibility default = hidden.",
-        dialect: None,
     },
     // (`-f[no-]semantic-interposition` — the SINGLE flag that degraded the first
     // LLVM CMake/Ninja bench to a 0% hit rate, on every Release TU — is now in
@@ -4442,13 +4147,12 @@ pub static CC_FLAGS: &[FlagSpec] = &[
     // adjacent / unmodeled cases.
     FlagSpec {
         // Sticky `--target=arm64-apple-macosx` / `--target=wasm32-wasi`
-        // / `--target=aarch64-linux-gnu`. The probe resolves the
+        // / `--target=aarch64-linux-musl`. The probe resolves the
         // triple into a `-cc1 -triple <value>` token, so different
         // targets produce different keys.
         matcher: Matcher::Prefix("--target="),
         class: FlagClass::CapturedByProbe,
         source: "Issue #115 — cross-compilation target triple (sticky form).",
-        dialect: None,
     },
     FlagSpec {
         // Separate-arg form: `-target <triple>`. The value classifies
@@ -4457,7 +4161,6 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Exact("-target"),
         class: FlagClass::CapturedByProbe,
         source: "Issue #115 — cross-compilation target triple (separate-arg form).",
-        dialect: None,
     },
     FlagSpec {
         // `-march=` family: `native`, `armv8-a`, `armv8.2-a+dotprod`,
@@ -4468,7 +4171,6 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Prefix("-march="),
         class: FlagClass::CapturedByProbe,
         source: "Issue #115 — architecture selection. `Prefix` is safe because the probe resolves the value into target-cpu/target-feature tokens.",
-        dialect: None,
     },
     FlagSpec {
         // `-mcpu=` family: `apple-m1`, `cortex-a72`, `native`. Like
@@ -4480,7 +4182,6 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Prefix("-mcpu="),
         class: FlagClass::CapturedByProbe,
         source: "CPU selection. `Prefix` is safe because the probe resolves the value into target-cpu/target-feature tokens (clang) or the expanded cc1 `-mcpu=` (gcc).",
-        dialect: None,
     },
     // ── Cross-target ABI / ISA-state selectors (issue #823) ──
     //
@@ -4495,7 +4196,7 @@ pub static CC_FLAGS: &[FlagSpec] = &[
     // `-mtune=`/`-mcpu=` have one), so the flag text alone determines the
     // object — the exact property a verbatim fold keys. Clang does lower
     // them into the resolved cc1 line (verified: `-### --target=
-    // riscv64-unknown-linux-gnu -mabi=lp64d` yields `"-target-abi" "lp64d"`
+    // <riscv64 triple> -mabi=lp64d` yields `"-target-abi" "lp64d"`
     // against `"lp64"` for `-mabi=lp64`), so the probe would key them on
     // clang — but probe-captured soundness would rest on every supported
     // driver spelling the effect into that line, and a driver that omitted
@@ -4507,7 +4208,6 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Prefix("-mabi="),
         class: FlagClass::RawKeyed,
         source: "Issue #823 — target ABI selection; closed value set, keyed verbatim.",
-        dialect: None,
     },
     FlagSpec {
         // Float ABI: `soft` / `softfp` / `hard`. cc-rs injects
@@ -4515,7 +4215,6 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Prefix("-mfloat-abi="),
         class: FlagClass::RawKeyed,
         source: "Issue #823 — arm float ABI; closed value set (soft/softfp/hard), keyed verbatim.",
-        dialect: None,
     },
     FlagSpec {
         // Code model: `tiny`/`small`/`kernel`/`medium`/`large` (x86,
@@ -4524,7 +4223,6 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Prefix("-mcmodel="),
         class: FlagClass::RawKeyed,
         source: "Issue #823 — code model; closed value set, keyed verbatim.",
-        dialect: None,
     },
     FlagSpec {
         // Concrete arm FPU names — the standardized set gcc and clang
@@ -4540,7 +4238,6 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         ),
         class: FlagClass::RawKeyed,
         source: "Issue #823 — concrete arm FPU selection; enumerated so `-mfpu=auto` (resolved inside cc1, not text-deterministic) still refuses.",
-        dialect: None,
     },
     FlagSpec {
         // Instruction-set state: Thumb vs ARM encoding, both polarities —
@@ -4551,20 +4248,17 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Regex(r"-m(?:(?:no-)?thumb|arm)"),
         class: FlagClass::RawKeyed,
         source: "Issue #823 — arm/thumb instruction-set state, keyed verbatim in argv order.",
-        dialect: None,
     },
     FlagSpec {
         // x87 vs SSE math. Closed set; no `native`/`auto`.
         matcher: Matcher::Regex(r"-mfpmath=(?:sse|387|both)"),
         class: FlagClass::RawKeyed,
         source: "Issue #826 — x87/SSE fp math; enumerated so unknown values still refuse.",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Regex(r"-mtls-dialect=(?:gnu2?|trad|desc)"),
         class: FlagClass::RawKeyed,
         source: "Issue #826 — TLS dialect; closed value set, keyed verbatim.",
-        dialect: None,
     },
     FlagSpec {
         // aarch64 pointer-auth / BTI / GCS. Combinations gcc documents;
@@ -4574,37 +4268,31 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         ),
         class: FlagClass::RawKeyed,
         source: "Issue #826 — aarch64 branch protection; enumerated closed set.",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("-mgeneral-regs-only"),
         class: FlagClass::RawKeyed,
         source: "Issue #826 — restrict to general registers; valueless, keyed verbatim.",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Regex(r"-mstack-protector-guard=(?:tls|global|sysreg)"),
         class: FlagClass::RawKeyed,
         source: "Issue #826 — stack-protector guard location; enumerated so host-relative values refuse.",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Prefix("-mstack-protector-guard-offset="),
         class: FlagClass::RawKeyed,
         source: "Issue #826 — stack-protector guard offset; numeric, keyed verbatim.",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Prefix("-mstack-protector-guard-reg="),
         class: FlagClass::RawKeyed,
         source: "Issue #826 — stack-protector guard register name; keyed verbatim.",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("-msimd128"),
         class: FlagClass::CapturedByProbe,
         source: "Issue #115 — WASM SIMD128 enable.",
-        dialect: None,
     },
     FlagSpec {
         // x86 width / SIMD / ISA feature flags seen in Firefox passthroughs
@@ -4623,7 +4311,6 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         ),
         class: FlagClass::CapturedByProbe,
         source: "Issue #375 (extended, Firefox nightly bench) — x86 width + SIMD/ISA codec feature flags; resolved into target-cpu/target-feature tokens.",
-        dialect: None,
     },
     // (`-f[no-]function-sections` / `-f[no-]data-sections` — #115 — are now in
     // the sorted codegen-knob stem list above, both polarities.)
@@ -4636,7 +4323,6 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Exact("-Wa,--noexecstack"),
         class: FlagClass::CapturedByProbe,
         source: "Issue #115 — assembler: non-executable stack section flag. Listed by exact value rather than `-Wa,*` wildcard so unmodeled assembler flags still refuse.",
-        dialect: None,
     },
     FlagSpec {
         // Separate-arg form: `-x <lang>`. Value is positional. The
@@ -4644,13 +4330,11 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Exact("-x"),
         class: FlagClass::CapturedByProbe,
         source: "Issue #115 — language override (separate-arg form).",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Regex(r"-Wp,-M(?:M)?D(?:,[^,]+)?"),
         class: FlagClass::NoObjectEffect,
         source: "isolated depfile modelled by DepInfoSpec using the verified compiler family; mixed lists/options and unknown families refuse; bare GCC overwrites its source",
-        dialect: Some(Dialect::Gnu),
     },
     FlagSpec {
         // Sticky language override forms. The parser records the
@@ -4661,50 +4345,42 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Regex(r"-x(?:c|c\+\+|objective-c|objective-c\+\+)"),
         class: FlagClass::CapturedByProbe,
         source: "Issue #115 / flag audit — sticky language override forms.",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("-fobjc-exceptions"),
         class: FlagClass::CapturedByProbe,
         source: "Issue #115 — Objective-C exception model.",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("-fobjc-arc"),
         class: FlagClass::CapturedByProbe,
         source: "Issue #115 — Objective-C ARC mode.",
-        dialect: None,
     },
     // ── PreprocessorCaptured: cc -E -P expansion hash subsumes effect ──
     FlagSpec {
         matcher: Matcher::Prefix("-D"),
         class: FlagClass::PreprocessorCaptured,
         source: "PR #94",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Prefix("-U"),
         class: FlagClass::PreprocessorCaptured,
         source: "PR #94",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Prefix("-I"),
         class: FlagClass::PreprocessorCaptured,
         source: "PR #94",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Prefix("--sysroot"),
         class: FlagClass::PreprocessorCaptured,
         source: "PR #94",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("-include"),
         class: FlagClass::PreprocessorCaptured,
         source: "PR #94",
-        dialect: None,
     },
     // `--include=<file>` / `--include <file>` — the long spellings of
     // `-include`. Same forced-include semantics, so the header's bytes land
@@ -4714,7 +4390,7 @@ pub static CC_FLAGS: &[FlagSpec] = &[
     // refusing until they are modeled on their own terms.
     //
     // aws-lc-sys drives its BoringSSL symbol-prefixing through the `=` form
-    // (`builder/cc_builder.rs`: `--include=` for non-cl, `/FI` for cl), so
+    // (`builder/cc_builder.rs`: `--include=`), so
     // before this row 56 of its TUs passed through uncached, the `.a`
     // diverged per checkout, and the `extern:` content hash re-keyed the
     // whole rustls/TLS subtree above it (#580).
@@ -4722,19 +4398,16 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Prefix("--include="),
         class: FlagClass::PreprocessorCaptured,
         source: "Issue #580 — aws-lc-sys boringssl_prefix_symbols forced include; `=` form of -include.",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("--include"),
         class: FlagClass::PreprocessorCaptured,
         source: "Issue #580 — separated form of --include=<file>.",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("-imacros"),
         class: FlagClass::PreprocessorCaptured,
         source: "PR #94",
-        dialect: None,
     },
     FlagSpec {
         // Separated (`-isystem <dir>`) and joined (`-isystem<dir>`) forms:
@@ -4747,81 +4420,56 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Regex(r"-isystem(?:[^-=$].*)?"),
         class: FlagClass::PreprocessorCaptured,
         source: "PR #94; joined form excluding -isystem-* and sysroot-indirect values.",
-        dialect: None,
-    },
-    FlagSpec {
-        // clang-cl's `-isystem`: `/imsvc <dir>` or joined. The `/EP`
-        // expansion keeps it, so the headers it finds are in the key.
-        matcher: Matcher::Prefix("/imsvc"),
-        class: FlagClass::PreprocessorCaptured,
-        source: "clang-cl system include directory (cargo-xwin CRT and SDK headers).",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Prefix("-imsvc"),
-        class: FlagClass::PreprocessorCaptured,
-        source: "clang-cl system include directory, dash spelling.",
-        dialect: Some(Dialect::Cl),
     },
     FlagSpec {
         matcher: Matcher::Prefix("--rtlib="),
         class: FlagClass::RawKeyed,
         source: "runtime selection and compile diagnostics",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Prefix("--unwindlib="),
         class: FlagClass::RawKeyed,
         source: "unwind runtime selection and compile diagnostics",
-        dialect: None,
     },
     FlagSpec {
         // No linker runs for `-c` or `-E`, but an unused-argument warning
         // can fail under `-Werror`. Key the spelling so a successful entry
-        // without it cannot hide that failure. cargo-xwin puts
-        // `-fuse-ld=lld-link` in every CFLAGS.
+        // without it cannot hide that failure.
         matcher: Matcher::Prefix("-fuse-ld="),
         class: FlagClass::RawKeyed,
         source: "linker selection; unused-argument diagnostics can change compile success.",
-        dialect: None,
     },
     FlagSpec {
         // Separated and joined (`-iquote<dir>`) forms, as for `-isystem`.
         matcher: Matcher::Regex(r"-iquote(?:[^=$].*)?"),
         class: FlagClass::PreprocessorCaptured,
         source: "PR #94; joined form excluding sysroot-indirect values.",
-        dialect: None,
     },
     FlagSpec {
         // Separated and joined (`-idirafter<dir>`) forms, as for `-isystem`.
         matcher: Matcher::Regex(r"-idirafter(?:[^=$].*)?"),
         class: FlagClass::PreprocessorCaptured,
         source: "PR #94; joined form excluding sysroot-indirect values.",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("-isysroot"),
         class: FlagClass::PreprocessorCaptured,
         source: "PR #94",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("-nostdinc"),
         class: FlagClass::PreprocessorCaptured,
         source: "PR #94",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("-nostdinc++"),
         class: FlagClass::PreprocessorCaptured,
         source: "PR #94",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("-undef"),
         class: FlagClass::PreprocessorCaptured,
         source: "PR #94",
-        dialect: None,
     },
     // ── NoObjectEffect: diagnostics / dep-info / build mechanics ──
     //
@@ -4847,7 +4495,6 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Regex(r"-W(no-)?error.*"),
         class: FlagClass::RawKeyed,
         source: "review #2 — outcome gate: -Werror/-Wno-error change success vs failure; keyed verbatim.",
-        dialect: None,
     },
     FlagSpec {
         // `-pedantic-errors` is the error-flavored member of the -pedantic
@@ -4858,7 +4505,6 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Exact("-pedantic-errors"),
         class: FlagClass::RawKeyed,
         source: "review #2 — outcome gate: -pedantic-errors changes success vs failure.",
-        dialect: None,
     },
     FlagSpec {
         // `-W*` warnings — the remaining, genuinely diagnostics-only
@@ -4870,56 +4516,47 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Regex(r"-W[^,]*"),
         class: FlagClass::NoObjectEffect,
         source: "PR #94 — warnings. Regex excludes `-Wl,*`/`-Wa,*`/`-Wp,*` passthrough forms.",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("-w"),
         class: FlagClass::NoObjectEffect,
         source: "PR #94",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Prefix("-pedantic"),
         class: FlagClass::NoObjectEffect,
         source: "PR #94",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Prefix("-fdiagnostics-"),
         class: FlagClass::NoObjectEffect,
         source: "PR #94",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Prefix("-fno-diagnostics-"),
         class: FlagClass::NoObjectEffect,
         source: "CCP-05 — negated diagnostic formatting; keyed with the formatting flags",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("-fcolor-diagnostics"),
         class: FlagClass::NoObjectEffect,
         source: "PR #94",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("-fno-color-diagnostics"),
         class: FlagClass::NoObjectEffect,
         source: "PR #94",
-        dialect: None,
     },
     FlagSpec {
         // Forces ANSI color escapes in diagnostics regardless of TTY
         // detection — terminal coloring only, no object effect. A real
-        // clang driver flag in both dialects (Firefox's Windows clang-cl
-        // build passes it bare, not just `-Xclang` forwarded as #411
-        // covered), with no clang-cl spelling collision. Same family as
+        // clang driver flag, passed bare as well as `-Xclang` forwarded
+        // (#411). Same family as
         // `-fcolor-diagnostics` above. Re-added after #430's codegen-knob
         // refactor dropped it (issue #438; originally #425/#424).
         matcher: Matcher::Exact("-fansi-escape-codes"),
         class: FlagClass::NoObjectEffect,
-        source: "Issue #424/#438 — Firefox/Windows bare diagnostics flag; ANSI color escapes only, no object effect.",
-        dialect: None,
+        source: "Issue #424/#438 — bare diagnostics flag; ANSI color escapes only, no object effect.",
     },
     FlagSpec {
         // Dep-info generation: -MD, -MMD, -MF, -MT, -MQ, -MP, -MG.
@@ -4928,39 +4565,33 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         // table layout but the row stays declarative this way.
         matcher: Matcher::Regex(r"-MM?D|-M[FTQPG]"),
         class: FlagClass::NoObjectEffect,
-        source: "PR #94 — gcc dep-info flags. Gnu-dialect ONLY: in cl mode -MD/-MT/-MTd/-MDd are CRT selection (codegen), -MP is multi-process; they must not classify as inert dep-info (issue #285).",
-        dialect: Some(Dialect::Gnu),
+        source: "PR #94 — gcc dep-info flags.",
     },
     FlagSpec {
         matcher: Matcher::Exact("-o"),
         class: FlagClass::NoObjectEffect,
         source: "PR #94",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("-P"),
         class: FlagClass::NoObjectEffect,
         source: "Flag audit — preprocessor line-marker suppression has no compile-mode object effect.",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("-pipe"),
         class: FlagClass::NoObjectEffect,
         source: "PR #94",
-        dialect: None,
     },
-    FlagSpec { matcher: Matcher::Exact("-fno-lto"), class: FlagClass::RawKeyed, source: "LTO mode", dialect: None },
+    FlagSpec { matcher: Matcher::Exact("-fno-lto"), class: FlagClass::RawKeyed, source: "LTO mode" },
     FlagSpec {
         matcher: Matcher::Exact("-v"),
         class: FlagClass::NoObjectEffect,
         source: "PR #94",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("--verbose"),
         class: FlagClass::NoObjectEffect,
         source: "PR #94",
-        dialect: None,
     },
     // Clang argument-wrapper flags. These
     // bracket a section of the command line where clang suppresses
@@ -4972,538 +4603,11 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         matcher: Matcher::Exact("--start-no-unused-arguments"),
         class: FlagClass::NoObjectEffect,
         source: "Issue #117 — clang unused-argument warning region (open).",
-        dialect: None,
     },
     FlagSpec {
         matcher: Matcher::Exact("--end-no-unused-arguments"),
         class: FlagClass::NoObjectEffect,
         source: "Issue #117 — clang unused-argument warning region (close).",
-        dialect: None,
-    },
-    // ── clang-cl flag classification (#285) ──────────────────────
-    //
-    // All rows below carry `dialect: Some(Dialect::Cl)` — they apply
-    // exclusively to clang-cl invocations. Gnu/clang dialect behaviour
-    // is unchanged.
-
-    // NoObjectEffect — output path and conformance flags that do not
-    // affect the resulting object bytes.
-    FlagSpec {
-        // `-Fo<obj>` / `/Fo<obj>` — object output path. Classified here
-        // so the classifier gate doesn't refuse it; the parser extracts
-        // it into `CcArgs.output` (Artifact bucket).
-        matcher: Matcher::Prefix("-Fo"),
-        class: FlagClass::NoObjectEffect,
-        source: "Issue #285 — clang-cl object output path, no object-content effect.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Prefix("/Fo"),
-        class: FlagClass::NoObjectEffect,
-        source: "Issue #285 — clang-cl object output path, no object-content effect.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        // `-Zc:inline` / `/Zc:inline` — clang-cl ignores this flag
-        // entirely in cc1; confirmed via -### that it generates no cc1
-        // token and produces no object-content difference.
-        matcher: Matcher::Exact("-Zc:inline"),
-        class: FlagClass::NoObjectEffect,
-        source: "Issue #285 — clang-cl ignores -Zc:inline (no cc1 token, no object effect).",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("/Zc:inline"),
-        class: FlagClass::NoObjectEffect,
-        source: "Issue #285 — clang-cl ignores /Zc:inline (no cc1 token, no object effect).",
-        dialect: Some(Dialect::Cl),
-    },
-    // ModeledInKey — language standard is extracted by the parser into
-    // `CcArgs.std` and folded directly into the cache key.
-    FlagSpec {
-        matcher: Matcher::Prefix("-std:"),
-        class: FlagClass::ModeledInKey,
-        source: "Issue #285 — clang-cl language standard (-std:c++NN); modeled in key via CcArgs.std.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Prefix("/std:"),
-        class: FlagClass::ModeledInKey,
-        source: "Issue #285 — clang-cl language standard (/std:c++NN); modeled in key via CcArgs.std.",
-        dialect: Some(Dialect::Cl),
-    },
-    // PreprocessorCaptured — forced-include headers enter the /EP
-    // preprocessor hash, so their content is already in the key.
-    FlagSpec {
-        matcher: Matcher::Prefix("-FI"),
-        class: FlagClass::PreprocessorCaptured,
-        source: "Issue #285 — clang-cl forced include; content captured by /EP preprocessor hash.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Prefix("/FI"),
-        class: FlagClass::PreprocessorCaptured,
-        source: "Issue #285 — clang-cl forced include; content captured by /EP preprocessor hash.",
-        dialect: Some(Dialect::Cl),
-    },
-    // CapturedByProbe — keyed via the clang-cl -### resolved-token
-    // stream. Different values produce different cc1 tokens → different
-    // keys. Safe only when the probe resolves; `cc_flags_need_resolved_invocation`
-    // ensures the key refuses if the probe is unavailable.
-    FlagSpec {
-        // `-guard:cf` / `-guard:cf,nochecks` / `/guard:cf` etc. The
-        // `Prefix` wildcard is intentional and safe here BECAUSE this is
-        // CapturedByProbe: clang-cl -### resolves each guard variant into
-        // a distinct -cc1 token (e.g. `-cfguard`) so the key differentiates
-        // per-value automatically. An unrecognized guard variant still
-        // produces a distinct -### token → distinct key (no miscache risk).
-        matcher: Matcher::Prefix("-guard:"),
-        class: FlagClass::CapturedByProbe,
-        source: "Issue #285 — clang-cl Control Flow Guard. Prefix wildcard safe: -### resolves each variant to a distinct -cc1 token.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Prefix("/guard:"),
-        class: FlagClass::CapturedByProbe,
-        source: "Issue #285 — clang-cl Control Flow Guard (/guard: spelling). Prefix wildcard safe: -### resolves each variant to a distinct -cc1 token.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        // `-fms-compatibility-version=<ver>` — MSVC version emulation.
-        // `Prefix` wildcard is safe here BECAUSE this is CapturedByProbe:
-        // clang-cl -### reflects the exact version number into a -cc1
-        // token, so different versions produce different keys.
-        matcher: Matcher::Prefix("-fms-compatibility-version="),
-        class: FlagClass::CapturedByProbe,
-        source: "Issue #285 — MSVC compatibility version. Prefix wildcard safe: -### reflects the exact version into a -cc1 token.",
-        dialect: Some(Dialect::Cl),
-    },
-    // Function/global inlining and frame-pointer optimizations.
-    FlagSpec {
-        matcher: Matcher::Exact("-Gy"),
-        class: FlagClass::CapturedByProbe,
-        source: "Issue #285 — clang-cl function-level linking (COMDAT). Keyed via -### resolved tokens.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("/Gy"),
-        class: FlagClass::CapturedByProbe,
-        source: "Issue #285 — clang-cl function-level linking (COMDAT). Keyed via -### resolved tokens.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("-Gw"),
-        class: FlagClass::CapturedByProbe,
-        source: "Issue #285 — clang-cl global data optimization (COMDAT). Keyed via -### resolved tokens.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("/Gw"),
-        class: FlagClass::CapturedByProbe,
-        source: "Issue #285 — clang-cl global data optimization (COMDAT). Keyed via -### resolved tokens.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("-Oy"),
-        class: FlagClass::CapturedByProbe,
-        source: "clang-cl omit frame pointer (MSVC spelling of -fomit-frame-pointer). Keyed via -### resolved tokens. -Oy- was modeled in #285; Firefox Windows uses the enable polarity.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("/Oy"),
-        class: FlagClass::CapturedByProbe,
-        source: "clang-cl omit frame pointer (slash spelling). Keyed via -### resolved tokens.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("-Oy-"),
-        class: FlagClass::CapturedByProbe,
-        source: "Issue #285 — clang-cl frame-pointer omission disabled. Keyed via -### resolved tokens.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("-Zl"),
-        class: FlagClass::CapturedByProbe,
-        source: "clang-cl omit default library name from the object (.drectve). Firefox Windows nightly. Keyed via -### resolved tokens.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("/Zl"),
-        class: FlagClass::CapturedByProbe,
-        source: "clang-cl omit default library name from the object (.drectve). Keyed via -### resolved tokens.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Prefix("-fp:"),
-        class: FlagClass::CapturedByProbe,
-        source: "clang-cl floating-point model (-fp:fast/precise/strict). Firefox Windows nightly. Prefix safe: -### reflects the model into cc1.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Prefix("/fp:"),
-        class: FlagClass::CapturedByProbe,
-        source: "clang-cl floating-point model (/fp:fast/precise/strict). Prefix safe: -### reflects the model into cc1.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Prefix("/clang:"),
-        class: FlagClass::CapturedByProbe,
-        source: "clang-cl /clang:<flag> forwards a clang driver flag. Firefox Windows uses /clang:-fno-finite-math-only. Prefix safe: -### captures the forwarded token.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Prefix("-clang:"),
-        class: FlagClass::CapturedByProbe,
-        source: "clang-cl -clang:<flag> dash spelling of /clang:. Prefix safe: -### captures the forwarded token.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("/WX"),
-        class: FlagClass::RawKeyed,
-        source: "clang-cl warnings-as-errors (/WX). Outcome gate, same contract as -Werror.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("-WX"),
-        class: FlagClass::RawKeyed,
-        source: "clang-cl warnings-as-errors (-WX). Outcome gate, same contract as -Werror.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Regex(r"/W(all|[0-4])"),
-        class: FlagClass::NoObjectEffect,
-        source: "clang-cl warning level (/W0-/W4, /Wall). Diagnostics only. Dash -Wall is already covered by the dialect-agnostic -W* row.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("/Oy-"),
-        class: FlagClass::CapturedByProbe,
-        source: "Issue #285 — clang-cl frame-pointer omission disabled. Keyed via -### resolved tokens.",
-        dialect: Some(Dialect::Cl),
-    },
-    // CRT (C Runtime) selection flags. Under Cl these are codegen flags
-    // (they define `_MT`/`_DLL` macros and link the appropriate CRT),
-    // not dep-info markers (cf. the Gnu-dialect row above which tags
-    // the same spellings as NoObjectEffect).
-    FlagSpec {
-        matcher: Matcher::Exact("-MD"),
-        class: FlagClass::CapturedByProbe,
-        source: "Issue #285 — clang-cl CRT: multithreaded DLL (dynamic). Keyed via -### resolved tokens.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("-MDd"),
-        class: FlagClass::CapturedByProbe,
-        source: "Issue #285 — clang-cl CRT: multithreaded DLL debug. Keyed via -### resolved tokens.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("-MT"),
-        class: FlagClass::CapturedByProbe,
-        source: "Issue #285 — clang-cl CRT: multithreaded static. Keyed via -### resolved tokens.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("-MTd"),
-        class: FlagClass::CapturedByProbe,
-        source: "Issue #285 — clang-cl CRT: multithreaded static debug. Keyed via -### resolved tokens.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("/MD"),
-        class: FlagClass::CapturedByProbe,
-        source: "Issue #285 — clang-cl CRT: multithreaded DLL (dynamic). Keyed via -### resolved tokens.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("/MDd"),
-        class: FlagClass::CapturedByProbe,
-        source: "Issue #285 — clang-cl CRT: multithreaded DLL debug. Keyed via -### resolved tokens.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("/MT"),
-        class: FlagClass::CapturedByProbe,
-        source: "Issue #285 — clang-cl CRT: multithreaded static. Keyed via -### resolved tokens.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("/MTd"),
-        class: FlagClass::CapturedByProbe,
-        source: "Issue #285 — clang-cl CRT: multithreaded static debug. Keyed via -### resolved tokens.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        // clang-cl optimization levels, `-` and `/` spellings, keyed via
-        // the cc1 level in `-###`. NOTE: the bare `-O1`/`-O2` spellings
-        // are already matched by the earlier dialect-agnostic `-O[0-3sz]?`
-        // ModeledInKey row (→ `parsed.optimization`), so this row only
-        // fires for `/O1`/`/O2`/`-Od`/`/Od`/`-Ox`/`/Ox`. Both paths key
-        // the level, just by different mechanisms. `-Os`/`-Oz`/`-Ofast`
-        // are not in this set and still refuse.
-        matcher: Matcher::Regex(r"[-/]O[12dx]"),
-        class: FlagClass::CapturedByProbe,
-        source: "Issue #285 — clang-cl optimization levels. Bare -O1/-O2 are caught earlier as ModeledInKey; this row covers /Onn and -Od/-Ox. -### resolves each to a distinct cc1 level. -Ofast/-Os/-Oz not matched → still refuse.",
-        dialect: Some(Dialect::Cl),
-    },
-    // ── clang-cl Layer 4: Firefox-corpus flag classification (#285) ──
-    //
-    // All rows carry `dialect: Some(Dialect::Cl)`. Gnu/clang dialect
-    // behaviour is unchanged.
-
-    // ── CapturedByProbe: exception / RTTI / stack-protector / misc codegen ──
-    //
-    // Each row's effect is reflected in the clang-cl -### token stream:
-    //   -EHsc   → -fexceptions + -fcxx-exceptions
-    //   -GR-    → -fno-rtti
-    //   -GS-    → removes -stack-protector from cc1
-    //   -Brepro → removes -mincremental-linker-compatible from cc1
-    //   -utf-8  → clang-cl is UTF-8 by default; the flag is inert (no cc1 token)
-    //             but remains CapturedByProbe — keyed if it ever produces a token,
-    //             inert if not; the probe requirement is always met for clang-cl.
-    //   -Zc:*   → various conformance knobs reflected into cc1 tokens per value.
-    //             NOTE: `-Zc:inline` / `/Zc:inline` are listed BEFORE these Prefix
-    //             rows (exact rows appear earlier in the table) so they continue to
-    //             resolve as NoObjectEffect via first-match.
-    // `Prefix` wildcards on CapturedByProbe are safe: the -### stream captures the
-    // exact value (or the flag is inert), so an unknown suffix still produces a
-    // distinct key (no miscache risk).
-    // clang-cl source-language override: `-TP`/`/TP` force every input to
-    // compile as C++, `-TC`/`/TC` force C (MSVC `/TP` / `/TC`). This
-    // changes the language the front end uses (and thus the object), but
-    // clang-cl resolves it into the `-cc1 -x c++` / `-x c` token, so the
-    // resolved-token hash differentiates it — the same treatment as the
-    // gnu `-x <lang>` override. (Issue #411 — Firefox/Windows compiles
-    // `Unified_cpp_*.cpp` with `-TP`.)
-    FlagSpec {
-        matcher: Matcher::Exact("-TP"),
-        class: FlagClass::CapturedByProbe,
-        source: "Issue #411 — clang-cl force-C++ source mode (-TP). -### resolves it into the -cc1 -x c++ token.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("/TP"),
-        class: FlagClass::CapturedByProbe,
-        source: "Issue #411 — clang-cl force-C++ source mode (/TP). -### resolves it into the -cc1 -x c++ token.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("-TC"),
-        class: FlagClass::CapturedByProbe,
-        source: "Issue #411 — clang-cl force-C source mode (-TC). -### resolves it into the -cc1 -x c token.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("/TC"),
-        class: FlagClass::CapturedByProbe,
-        source: "Issue #411 — clang-cl force-C source mode (/TC). -### resolves it into the -cc1 -x c token.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Prefix("-EH"),
-        class: FlagClass::CapturedByProbe,
-        source: "#285 Layer 4 — clang-cl exception model (-EHsc, -EHs-c-, …). Prefix safe: -### resolves each variant into distinct -fexceptions/-fcxx-exceptions tokens (or their negations).",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Prefix("/EH"),
-        class: FlagClass::CapturedByProbe,
-        source: "#285 Layer 4 — clang-cl exception model (/EH* spelling). Prefix safe: -### resolves each variant into distinct -fexceptions/-fcxx-exceptions tokens (or their negations).",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("-GR"),
-        class: FlagClass::CapturedByProbe,
-        source: "#285 Layer 4 — clang-cl RTTI enabled (-GR). -### reflects -frtti.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("-GR-"),
-        class: FlagClass::CapturedByProbe,
-        source: "#285 Layer 4 — clang-cl RTTI disabled (-GR-). -### reflects -fno-rtti.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("/GR"),
-        class: FlagClass::CapturedByProbe,
-        source: "#285 Layer 4 — clang-cl RTTI enabled (/GR). -### reflects -frtti.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("/GR-"),
-        class: FlagClass::CapturedByProbe,
-        source: "#285 Layer 4 — clang-cl RTTI disabled (/GR-). -### reflects -fno-rtti.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("-GS"),
-        class: FlagClass::CapturedByProbe,
-        source: "#285 Layer 4 — clang-cl stack-buffer-security-check enabled (-GS). -### reflects -stack-protector.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("-GS-"),
-        class: FlagClass::CapturedByProbe,
-        source: "#285 Layer 4 — clang-cl stack-buffer-security-check disabled (-GS-). -### removes -stack-protector.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("/GS"),
-        class: FlagClass::CapturedByProbe,
-        source: "#285 Layer 4 — clang-cl stack-buffer-security-check enabled (/GS). -### reflects -stack-protector.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("/GS-"),
-        class: FlagClass::CapturedByProbe,
-        source: "#285 Layer 4 — clang-cl stack-buffer-security-check disabled (/GS-). -### removes -stack-protector.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("-Brepro"),
-        class: FlagClass::CapturedByProbe,
-        source: "#285 Layer 4 — clang-cl reproducible build (-Brepro). -### removes -mincremental-linker-compatible.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("/Brepro"),
-        class: FlagClass::CapturedByProbe,
-        source: "#285 Layer 4 — clang-cl reproducible build (/Brepro). -### removes -mincremental-linker-compatible.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("-utf-8"),
-        class: FlagClass::CapturedByProbe,
-        source: "#285 Layer 4 — clang-cl UTF-8 source/execution charset (-utf-8). clang-cl is UTF-8 by default; the flag produces no cc1 token but is inert — CapturedByProbe is safe (keyed if token present, inert if not; probe always resolves for clang-cl).",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("/utf-8"),
-        class: FlagClass::CapturedByProbe,
-        source: "#285 Layer 4 — clang-cl UTF-8 source/execution charset (/utf-8). Same rationale as -utf-8.",
-        dialect: Some(Dialect::Cl),
-    },
-    // -Zc: conformance flags. The Exact rows for -Zc:inline / /Zc:inline
-    // appear EARLIER in the table and resolve first (NoObjectEffect), so
-    // only non-inline -Zc: values reach these Prefix rows.
-    FlagSpec {
-        matcher: Matcher::Prefix("-Zc:"),
-        class: FlagClass::CapturedByProbe,
-        source: "#285 Layer 4 — clang-cl conformance flags (-Zc:wchar_t, -Zc:forScope, …). Prefix safe: -### captures the exact value (or flag is inert); placed AFTER the -Zc:inline Exact row so that spelling resolves NoObjectEffect first.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Prefix("/Zc:"),
-        class: FlagClass::CapturedByProbe,
-        source: "#285 Layer 4 — clang-cl conformance flags (/Zc:* spelling). Prefix safe: -### captures the exact value (or flag is inert); placed AFTER the /Zc:inline Exact row so that spelling resolves NoObjectEffect first.",
-        dialect: Some(Dialect::Cl),
-    },
-    // ── PreprocessorCaptured: -FC makes __FILE__ expand to the full path ──
-    //
-    // clang accepts `-FC` and ignores it: `__FILE__` keeps the argv
-    // spelling (checked with clang 23), and the key folds that spelling.
-    FlagSpec {
-        matcher: Matcher::Exact("-FC"),
-        class: FlagClass::PreprocessorCaptured,
-        source: "#285 Layer 4 — clang-cl full-path __FILE__ (-FC). MSVC makes __FILE__ absolute; clang accepts the flag and ignores it.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("/FC"),
-        class: FlagClass::PreprocessorCaptured,
-        source: "#285 Layer 4 — clang-cl full-path __FILE__ (/FC). MSVC makes __FILE__ absolute; clang accepts the flag and ignores it.",
-        dialect: Some(Dialect::Cl),
-    },
-    // ── NoObjectEffect: diagnostics / build mechanics ──
-    //
-    // None of these flags change the resulting object bytes.
-    FlagSpec {
-        matcher: Matcher::Exact("-nologo"),
-        class: FlagClass::NoObjectEffect,
-        source: "#285 Layer 4 — clang-cl suppress banner (-nologo). Pure build-output mechanic; no object effect.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("/nologo"),
-        class: FlagClass::NoObjectEffect,
-        source: "#285 Layer 4 — clang-cl suppress banner (/nologo). Pure build-output mechanic; no object effect.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        // `-wdNNNN` / `/wdNNNN` — disable a specific warning by number.
-        // Warnings only affect diagnostics, never the object.
-        matcher: Matcher::Prefix("-wd"),
-        class: FlagClass::NoObjectEffect,
-        source: "#285 Layer 4 — clang-cl disable warning (-wdNNNN). Diagnostics only; no object effect.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Prefix("/wd"),
-        class: FlagClass::NoObjectEffect,
-        source: "#285 Layer 4 — clang-cl disable warning (/wdNNNN). Diagnostics only; no object effect.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        // `-FS` / `/FS` — force synchronous PDB writes (serializes access
-        // to the shared .pdb across parallel compilations). Pure build
-        // mechanic; has no effect on the object file content.
-        matcher: Matcher::Exact("-FS"),
-        class: FlagClass::NoObjectEffect,
-        source: "#285 Layer 4 — clang-cl force synchronous PDB writes (-FS). Build mechanic; no object effect.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("/FS"),
-        class: FlagClass::NoObjectEffect,
-        source: "#285 Layer 4 — clang-cl force synchronous PDB writes (/FS). Build mechanic; no object effect.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        // `-Gm-` / `/Gm-` — disable minimal rebuild (deprecated MSVC flag).
-        // Has no effect on the object content.
-        matcher: Matcher::Exact("-Gm-"),
-        class: FlagClass::NoObjectEffect,
-        source: "#285 Layer 4 — clang-cl minimal rebuild disabled (-Gm-, deprecated). No object effect.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Exact("/Gm-"),
-        class: FlagClass::NoObjectEffect,
-        source: "#285 Layer 4 — clang-cl minimal rebuild disabled (/Gm-, deprecated). No object effect.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        // `-external:W<n>` / `/external:W<n>` and similar external-header
-        // warning-level flags. These only affect diagnostics for headers
-        // treated as "external" (system headers); no object effect.
-        matcher: Matcher::Prefix("-external:"),
-        class: FlagClass::NoObjectEffect,
-        source: "#285 Layer 4 — clang-cl external-header warning level (-external:*). Diagnostics only; no object effect.",
-        dialect: Some(Dialect::Cl),
-    },
-    FlagSpec {
-        matcher: Matcher::Prefix("/external:"),
-        class: FlagClass::NoObjectEffect,
-        source: "#285 Layer 4 — clang-cl external-header warning level (/external:*). Diagnostics only; no object effect.",
-        dialect: Some(Dialect::Cl),
-    },
-    // ── clang-cl debug-info flags (#312) ─────────────────────────
-    //
-    // MSVC `/Z7`/`/Zi`/`/ZI`/`/Zd` and their `-` spellings embed
-    // CodeView debug info in the object. Their codegen effect is in the
-    // `-cc1` line (`-gcodeview`, `-debug-info-kind`, edit-and-continue),
-    // so the variant is keyed via the `cc -###` resolved tokens —
-    // `CapturedByProbe`. This also enforces the safety contract: if the
-    // probe is unavailable the compile bails rather than under-keying
-    // (box-confirmed: `/Z7` and `/Zi` resolve identically and produce
-    // identical objects, but `/ZI` differs). The PATH inputs the debug
-    // object embeds (source/output/compilation-dir) are a separate
-    // concern, folded into the key by `cl_debug_path_inputs`.
-    FlagSpec {
-        matcher: Matcher::Regex(r"[-/]Z[7iId]"),
-        class: FlagClass::CapturedByProbe,
-        source: "Issue #312 — clang-cl CodeView debug-info flags; variant captured via cc -### resolved tokens; embedded paths folded by cl_debug_path_inputs.",
-        dialect: Some(Dialect::Cl),
     },
 ];
 
@@ -5555,12 +4659,9 @@ fn classify_and_trace_cc_flags<'a>(
     let mut summary = FlagClassificationSummary::default();
     let mut rejected = Vec::new();
 
-    let dialect = parsed.family.dialect();
     let mut args = parsed.rest.iter().enumerate();
     while let Some((idx, arg)) = args.next() {
-        if dialect == Dialect::Gnu
-            && let Some((input, _)) = xclang_forwarded_input_at(&parsed.rest, idx)
-        {
+        if let Some((input, _)) = xclang_forwarded_input_at(&parsed.rest, idx) {
             let class = match input {
                 XclangInput::Pch => FlagClass::ParserHandled,
                 XclangInput::Include => FlagClass::PreprocessorCaptured,
@@ -5572,11 +4673,11 @@ fn classify_and_trace_cc_flags<'a>(
         }
         // `-Xclang <tok>` forwards `<tok>` straight to the cc1 front end,
         // so the driver-level table can't classify it — `<tok>` means
-        // whatever cc1 makes of it (cc1 `-MP` is dep-info phony targets,
-        // not the clang-cl driver's `/MP`). Classify the forwarded token
+        // whatever cc1 makes of it (cc1 `-MP` is dep-info phony targets).
+        // Classify the forwarded token
         // against the cc1 allow-list and consume the pair, so its value
         // (itself a separate `-Xclang <value>`) isn't reprocessed.
-        // Issue #411 (Firefox/Windows).
+        // Issue #411.
         if arg == "-Xclang" {
             // The marker only forwards; it has no object effect itself.
             summary.record(Some(FlagClass::NoObjectEffect));
@@ -5585,7 +4686,7 @@ fn classify_and_trace_cc_flags<'a>(
                 log::trace!("[cc:{subject}] flag -Xclang (no operand) -> NoObjectEffect");
                 continue;
             };
-            let class = classify_xclang_forwarded(inner, dialect);
+            let class = classify_xclang_forwarded(inner);
             summary.record(class);
             match class {
                 Some(class) => log::trace!(
@@ -5616,7 +4717,7 @@ fn classify_and_trace_cc_flags<'a>(
             continue;
         }
 
-        let analysis = analyze_cc_arg(arg, dialect);
+        let analysis = analyze_cc_arg(arg);
         summary.record(analysis.class);
         match analysis.class {
             Some(class) => log::trace!(
@@ -5637,26 +4738,7 @@ fn classify_and_trace_cc_flags<'a>(
                 rejected.push(arg.as_str());
             }
         }
-        if dialect == Dialect::Cl && arg == "--" {
-            // clang-cl reads everything after `--` as an input file, which
-            // the `cc` crate relies on for sources with absolute Unix paths
-            // (`/home/...`) that would otherwise spell flags.
-            // Only the parsed sources are tracked by the compile key.
-            // An extra input such as LLVM IR must not bypass the gate.
-            for (_, input) in args.by_ref() {
-                if !parsed
-                    .sources
-                    .iter()
-                    .any(|source| source.as_os_str() == OsStr::new(input))
-                {
-                    summary.record(None);
-                    log::trace!("[cc:{subject}] untracked input after --: {input}");
-                    rejected.push(input.as_str());
-                }
-            }
-            break;
-        }
-        if takes_separate_value(&parsed.rest, idx, dialect)
+        if takes_separate_value(&parsed.rest, idx)
             && let Some((_, value)) = args.next()
         {
             log::trace!("[cc:{subject}] value {value} of {arg} -> consumed by the flag");
@@ -5693,13 +4775,12 @@ fn cc_extra_flags_for_key<'a>(
     if extra_allowlist_flags.is_empty() {
         return Vec::new();
     }
-    let dialect = parsed.family.dialect();
     let mut matched: Vec<&str> = parsed
         .rest
         .iter()
         .map(String::as_str)
         .filter(|arg| {
-            classify_cc_flag(arg, dialect).is_none()
+            classify_cc_flag(arg).is_none()
                 && extra_allowlist_flags.iter().any(|f| f == arg)
         })
         .collect();
@@ -5733,7 +4814,6 @@ fn cc_supported_mllvm_value(value: &str) -> bool {
 /// order-sensitive. For GNU as's `--debug-prefix-map=OLD=NEW`, normalize only
 /// the location-dependent `OLD`; `NEW` is object material and stays verbatim.
 fn cc_raw_flags_for_key(parsed: &CcArgs, prefix_maps: &[CcPrefixMap]) -> Vec<Vec<u8>> {
-    let dialect = parsed.family.dialect();
     let mut flags = Vec::new();
     if !parsed.response_file_digests.is_empty() {
         flags.push(format!("response-files.v1={:?}", parsed.response_file_digests).into_bytes());
@@ -5748,14 +4828,14 @@ fn cc_raw_flags_for_key(parsed: &CcArgs, prefix_maps: &[CcPrefixMap]) -> Vec<Vec
                 flags.push(arg.as_bytes().to_vec());
                 flags.push(value.as_bytes().to_vec());
             }
-        } else if classify_cc_flag(arg, dialect) == Some(FlagClass::RawKeyed) {
+        } else if classify_cc_flag(arg) == Some(FlagClass::RawKeyed) {
             flags.push(normalize_raw_keyed_cc_flag(arg, prefix_maps));
         }
     }
     let mut trailing_language_flags = Vec::new();
     let mut idx = 0;
     while idx < parsed.rest.len() {
-        if let Some(arg) = parse_cc_arg_at(&parsed.rest, idx, dialect) {
+        if let Some(arg) = parse_cc_arg_at(&parsed.rest, idx) {
             if matches!(arg.spec.action, CcArgAction::LanguageOverride) {
                 trailing_language_flags.extend(parsed.rest[idx..idx + arg.consumed].iter().map(|token| token.as_bytes().to_vec()));
             }
@@ -5764,7 +4844,7 @@ fn cc_raw_flags_for_key(parsed: &CcArgs, prefix_maps: &[CcPrefixMap]) -> Vec<Vec
             if !parsed.rest[idx].starts_with('-') || parsed.rest[idx] == "-" {
                 trailing_language_flags.clear();
             }
-            idx += if takes_separate_value(&parsed.rest, idx, dialect) { 2 } else { 1 };
+            idx += if takes_separate_value(&parsed.rest, idx) { 2 } else { 1 };
         }
     }
     flags.extend(trailing_language_flags);
@@ -5822,22 +4902,19 @@ fn normalize_resolved_cc_token(
 /// the next token as its value (`-I <dir>`, `-o <path>`, `-D <name>`).
 ///
 /// That token is the flag's value and is never classified as a flag of its
-/// own. Under clang-cl a token starting with `/` is a flag spelling, so an
-/// absolute Unix path in a separate `-I` value (cargo-xwin and other
-/// clang-cl cross builds) would otherwise read as an unknown flag and refuse
-/// the compile.
-fn takes_separate_value(rest: &[String], idx: usize, dialect: Dialect) -> bool {
-    parse_cc_arg_at(rest, idx, dialect).is_some_and(|arg| arg.consumed == 2)
+/// own.
+fn takes_separate_value(rest: &[String], idx: usize) -> bool {
+    parse_cc_arg_at(rest, idx).is_some_and(|arg| arg.consumed == 2)
 }
 
-fn analyze_cc_arg(arg: &str, dialect: Dialect) -> CcArgAnalysis<'_> {
-    let class = classify_cc_flag(arg, dialect);
-    let spec = cc_arg_spec_for_token(arg, dialect);
+fn analyze_cc_arg(arg: &str) -> CcArgAnalysis<'_> {
+    let class = classify_cc_flag(arg);
+    let spec = cc_arg_spec_for_token(arg);
     CcArgAnalysis {
         arg,
         class,
         bucket: cc_arg_bucket(class, spec),
-        normalized: normalize_cc_arg(arg, dialect),
+        normalized: normalize_cc_arg(arg),
         refusal: class.is_none().then_some("cc: unsupported flag"),
         source: spec.map(|spec| spec.source),
     }
@@ -5861,8 +4938,8 @@ fn cc_arg_bucket(class: Option<FlagClass>, spec: Option<&'static CcArgSpec>) -> 
     }
 }
 
-fn normalize_cc_arg(arg: &str, dialect: Dialect) -> Vec<String> {
-    let Some(spec) = cc_arg_spec_for_token(arg, dialect) else {
+fn normalize_cc_arg(arg: &str) -> Vec<String> {
+    let Some(spec) = cc_arg_spec_for_token(arg) else {
         return vec![arg.to_string()];
     };
     match spec.value_form {
@@ -5884,14 +4961,8 @@ fn normalize_cc_arg(arg: &str, dialect: Dialect) -> Vec<String> {
     }
 }
 
-fn cc_arg_spec_for_token(arg: &str, dialect: Dialect) -> Option<&'static CcArgSpec> {
+fn cc_arg_spec_for_token(arg: &str) -> Option<&'static CcArgSpec> {
     CC_ARG_SPECS.iter().find(|spec| {
-        // Skip rows restricted to a different dialect, so a token shared
-        // across dialects (e.g. `-MT`) resolves to the row for the active
-        // dialect — not whichever appears first in the table.
-        if spec.dialect.is_some_and(|d| d != dialect) {
-            return false;
-        }
         match spec.value_form {
             CcArgValueForm::Flag | CcArgValueForm::Separated => cc_arg_spec_matches(spec, arg),
             CcArgValueForm::Concatenated { prefix } => arg.starts_with(prefix),
@@ -5909,13 +4980,12 @@ fn cc_arg_spec_for_token(arg: &str, dialect: Dialect) -> Option<&'static CcArgSp
 /// over [`CC_FLAGS`] with a lazy regex cache. Returns `None` for any
 /// argument no row matches — the caller treats that as "unsupported
 /// flag, refuse to cache".
-fn classify_cc_flag(arg: &str, dialect: Dialect) -> Option<FlagClass> {
+fn classify_cc_flag(arg: &str) -> Option<FlagClass> {
     static CACHE: OnceLock<crate::compiler::flags::RegexCache> = OnceLock::new();
     crate::compiler::flags::classify_against(
         arg,
         CC_FLAGS,
         CACHE.get_or_init(|| crate::compiler::flags::build_regex_cache(CC_FLAGS)),
-        dialect,
     )
 }
 
@@ -5924,22 +4994,18 @@ fn classify_cc_flag(arg: &str, dialect: Dialect) -> Option<FlagClass> {
 /// sidecar emission or terminal diagnostics — so an `-Xclang`-wrapped one
 /// is safe to cache past. A forwarded flag NOT on this list still refuses
 /// (see [`classify_xclang_forwarded`]), so an `-Xclang`-wrapped *codegen*
-/// flag can never slip through. Sourced from Firefox's Windows build
-/// (issue #411).
+/// flag can never slip through (issue #411).
 ///
 /// These are deliberately classified only in forwarded (`-Xclang`)
-/// position, NOT as bare driver flags: e.g. cc1 `-MP` means "emit phony
-/// dep targets", whereas the clang-cl driver's `/MP` is multi-process
-/// compilation — different flags that happen to share a spelling.
+/// position, NOT as bare driver flags: the cc1 spellings mean something
+/// else to the driver.
 const XCLANG_INERT_CC1_FLAGS: &[&str] = &[
     // ── dep-info sidecar family ──────────────────────────────────────
     // Every one of these only shapes the `.d`/`.pp` dependency sidecar;
     // none changes a byte of the object. They are listed as a *family*,
     // not just the two flags issue #411 happened to surface, because they
     // co-occur: cc1 rejects `-dependency-file` unless a `-MT`/`-MQ` target
-    // accompanies it, so a build that forwards one forwards several. (cc1
-    // spellings — distinct from the clang-cl driver's `/MT` CRT-selection
-    // flag, which is why these are recognized only in forwarded position.)
+    // accompanies it, so a build that forwards one forwards several.
     "-dependency-file", // write the dep sidecar (path is a separate -Xclang value)
     "-MT",              // dependency target name
     "-MQ",              // dependency target name, quoted for make
@@ -5961,7 +5027,7 @@ const XCLANG_INERT_CC1_FLAGS: &[&str] = &[
 /// pair.
 ///
 /// A forwarded flag that matches a modeled `CapturedByProbe` codegen knob
-/// (`-Xclang -ffp-contract=off`, the Firefox/Windows clang-cl shape of #428)
+/// (`-Xclang -ffp-contract=off`, the shape of #428)
 /// is allowed and keyed via the probe: `-Xclang` forwards it to cc1, where the
 /// `cc -###` resolved cc1 line records it (verified: `-Xclang -ffp-contract=off`
 /// appends `-ffp-contract=off` to the dump), so the cache key already
@@ -5970,34 +5036,31 @@ const XCLANG_INERT_CC1_FLAGS: &[&str] = &[
 /// `cc_flags_need_resolved_invocation` forces the probe and refuses to cache if
 /// it cannot resolve — there is no under-keying path. An UNMODELED `-Xclang`
 /// codegen flag (not in `CC_FLAGS`) still returns `None` and refuses.
-fn classify_xclang_forwarded(inner: &str, dialect: Dialect) -> Option<FlagClass> {
+fn classify_xclang_forwarded(inner: &str) -> Option<FlagClass> {
     if !inner.starts_with('-') {
         // A value token (e.g. the dependency-file path). No object effect;
-        // its content is irrelevant to the resulting `.obj`.
+        // its content is irrelevant to the resulting object.
         return Some(FlagClass::NoObjectEffect);
     }
-    // Inert cc1 flags FIRST: a forwarded `-MT`/`-MP`/… is the cc1 dep-info flag,
-    // which must NOT be confused with the clang-cl driver flag of the same
-    // spelling (`/MT` = CRT selection, a CapturedByProbe codegen knob). The
-    // driver-level `classify_cc_flag` below would misread the cc1 spelling as
-    // the driver flag, so the forwarded-position allow-list wins.
+    // Inert cc1 flags FIRST: a forwarded `-MT`/`-MP`/… is the cc1 dep-info
+    // flag, so the forwarded-position allow-list wins over the driver-level
+    // `classify_cc_flag` below.
     if XCLANG_INERT_CC1_FLAGS.contains(&inner) {
         return Some(FlagClass::NoObjectEffect);
     }
-    if classify_cc_flag(inner, dialect) == Some(FlagClass::CapturedByProbe) {
+    if classify_cc_flag(inner) == Some(FlagClass::CapturedByProbe) {
         return Some(FlagClass::CapturedByProbe);
     }
     None
 }
 
 fn cc_flags_need_resolved_invocation(parsed: &CcArgs) -> bool {
-    let dialect = parsed.family.dialect();
     // Any driver-level probe-keyed flag forces the resolved `cc -###`
     // invocation so the key captures its codegen effect.
     if parsed
         .rest
         .iter()
-        .any(|arg| analyze_cc_arg(arg, dialect).bucket == CcArgBucket::ProbeKeyed)
+        .any(|arg| analyze_cc_arg(arg).bucket == CcArgBucket::ProbeKeyed)
     {
         return true;
     }
@@ -6008,47 +5071,10 @@ fn cc_flags_need_resolved_invocation(parsed: &CcArgs) -> bool {
     // past it — without the probe its codegen effect would not be keyed.
     parsed.rest.windows(2).any(|w| {
         w[0] == "-Xclang"
-            && classify_xclang_forwarded(&w[1], dialect) == Some(FlagClass::CapturedByProbe)
+            && classify_xclang_forwarded(&w[1]) == Some(FlagClass::CapturedByProbe)
     })
 }
 
-/// MSVC debug-info markers that embed absolute CodeView paths into the
-/// object. clang-cl puts debug info in the `.obj` for all of these (no
-/// compile-time PDB — box-confirmed), so each is a single cacheable
-/// artifact once the embedded path inputs are keyed.
-const CL_DEBUG_FLAGS: &[&str] = &["/Z7", "/Zi", "/ZI", "/Zd", "-Z7", "-Zi", "-ZI", "-Zd"];
-
-/// Whether this clang-cl invocation requests debug info (native MSVC
-/// spelling or a `-g` form parsed into `debug_level`). Only meaningful
-/// for `Dialect::Cl`; the caller gates on dialect.
-///
-/// NOTE: `cl_debug_present` does NOT imply the `-###` probe is forced.
-/// The native `/Z*` spellings are modeled `CapturedByProbe` (the
-/// `/Z7`-vs-`/ZI` variant split is keyed via resolved tokens, bailing if
-/// the probe is absent). The bare `-g` form has no such variant — it is
-/// `ModeledInKey` via `debug_level` and its embedded paths are folded
-/// here — so a `-g`-only clang-cl compile keys correctly without the
-/// probe. Don't assume `cl_debug_present ⇒ probe required`.
-fn cl_debug_present(parsed: &CcArgs) -> bool {
-    parsed.family.dialect() == Dialect::Cl
-        && (parsed.debug_level.is_some_and(|d| d > 0)
-            || parsed
-                .rest
-                .iter()
-                .any(|a| CL_DEBUG_FLAGS.contains(&a.as_str())))
-}
-
-/// The per-TU path inputs a clang-cl debug object embeds in CodeView that
-/// the cache key would otherwise miss: the source file path(s) as spelled
-/// on the command line, the output object name from `-Fo`/`-o`, and the
-/// effective compilation directory (an explicit `-fdebug-compilation-dir`
-/// or `-ffile-compilation-dir` value if present, otherwise the OS cwd).
-/// These are exactly the tokens `config_args()` strips (source, output)
-/// plus the compilation directory. `-I` dirs and flags are already in the
-/// key via the resolved tokens. Capture, not remap — clang-cl stays
-/// path-literal (#299/#312). `None` when this is not a clang-cl debug
-/// compile (no fold; non-debug objects don't embed these, so
-/// cross-CWD/name hits stay correct).
 /// Per-TU path strings that can appear verbatim in the resolved `cc -###`
 /// token stream and MUST be kept out of the cache key.
 ///
@@ -6134,52 +5160,6 @@ fn cc_sidecar_key(parsed: &CcArgs) -> Option<String> {
         fields.push(format!("object={}", object.unwrap_or_default()));
     }
     (!fields.is_empty()).then(|| fields.join("\x1f"))
-}
-
-fn cl_debug_path_inputs(parsed: &CcArgs) -> Option<Vec<String>> {
-    if !cl_debug_present(parsed) {
-        return None;
-    }
-    let mut out = Vec::new();
-    // Paths are encoded lossily; on Windows (where clang-cl runs) paths
-    // are always valid UTF-16 → UTF-8, so no two distinct paths collapse.
-    for src in &parsed.sources {
-        out.push(format!("src={}", src.to_string_lossy()));
-    }
-    if let Some(o) = &parsed.output {
-        out.push(format!("out={}", o.to_string_lossy()));
-    }
-    // NOTE (#312 follow-up): the compilation-dir spellings below are
-    // NOT yet modeled in CC_FLAGS, so a clang-cl debug compile that
-    // passes one EXPLICITLY currently hits the unmodeled-flag refusal
-    // (passthrough — safe, not a miscache) before reaching this fold.
-    // The common case (clang auto-injects -fdebug-compilation-dir at
-    // -cc1, not on the driver line) is unaffected. Modeling these flags
-    // to also cache the explicit-dir case is a deferred follow-up.
-    let dir = parsed
-        .rest
-        .iter()
-        .find_map(|a| {
-            [
-                "-fdebug-compilation-dir=",
-                "-ffile-compilation-dir=",
-                "/fdebug-compilation-dir=",
-                "/ffile-compilation-dir=",
-            ]
-            .iter()
-            .find_map(|p| a.strip_prefix(p))
-            .map(str::to_string)
-        })
-        .or_else(|| {
-            parsed
-                .invocation_env
-                .cwd()
-                .map(|p| p.to_string_lossy().into_owned())
-        });
-    if let Some(d) = dir {
-        out.push(format!("dir={d}"));
-    }
-    Some(out)
 }
 
 thread_local! {
@@ -6419,15 +5399,6 @@ fn cc_prefix_maps_cfg(
     sdk_root: Option<&Path>,
     configured_base_dirs: &[String],
 ) -> Vec<CcPrefixMap> {
-    // clang-cl ignores `-ffile-prefix-map`, so prefix-mapping the key over
-    // an object that still embeds raw paths would miscache. Until Layer 3
-    // proves a cl path-remap, cl keys stay path-literal (unnormalised
-    // `-###` abs paths make them per-machine — misses, never miscache) and
-    // `execute` injects nothing. (The MSVC dialect doesn't use
-    // `-isysroot`/`SDKROOT` anyway, on any host.)
-    if parsed.family.dialect() == Dialect::Cl {
-        return Vec::new();
-    }
     let mut maps: Vec<CcPrefixMap> = Vec::new();
 
     // User-declared base dir (ccache `CCACHE_BASEDIR` analog). An explicit
@@ -6638,8 +5609,6 @@ const CC_MEMO_KEYED_ENV: &[&str] = &[
     // MSVC.
     "INCLUDE",           // MSVC-compatible include directories.
     "EXTERNAL_INCLUDE",  // MSVC-compatible external include directories.
-    "CL",                // clang-cl prepended arguments.
-    "_CL_",              // clang-cl appended arguments.
     "VCINSTALLDIR",      // Visual C++ installation.
     "VCToolsInstallDir", // Visual C++ toolchain directory.
     "VCToolsVersion",    // Visual C++ toolchain version.
@@ -7416,17 +6385,14 @@ fn file_prefix_map_args(prefix_maps: &[CcPrefixMap]) -> Vec<String> {
 /// args with kache's `appended` flags placed *before* the `--`
 /// end-of-options separator if one is present, otherwise at the end.
 ///
-/// The clang / clang-cl driver treats every token after `--` as an
-/// input file, not a flag — and cc-rs emits `--` before the source on
-/// clang-cl invocations. Appending `-ffile-prefix-map=…` after that
-/// separator makes the driver see the flags as extra source files,
-/// producing `clang-cl: error: cannot specify '-Fo…' when compiling
-/// multiple source files` (#300). Splicing them in ahead of `--` keeps
-/// them classified as options. With no `--` present this is a plain
+/// The clang driver treats every token after `--` as an input file, not
+/// a flag. Appending `-ffile-prefix-map=…` after that separator makes the
+/// driver see the flags as extra source files (#300). Splicing them in
+/// ahead of `--` keeps them classified as options. With no `--` present this is a plain
 /// append, identical to the prior behaviour.
 ///
-/// Splices before the *first* bare `--` — the only token clang/clang-cl/
-/// gcc treat as the end-of-options marker (later `--` are inputs). It
+/// Splices before the *first* bare `--` — the only token clang/gcc
+/// treat as the end-of-options marker (later `--` are inputs). It
 /// matches `rest` literally, so a `--` that is some option's separated
 /// value, or one hidden inside an `@response-file`, is not recognised;
 /// both are out of scope for the cc-rs `-c` compiles that reach here.
@@ -7498,13 +6464,11 @@ fn cc_shadowing_names(
     let dirs = cc_user_include_dirs(parsed, cwd);
     let mut probe_dirs = dirs.clone();
     probe_dirs.extend(cc_system_include_dirs(parsed, cwd));
-    for flag in ["-idirafter", "/imsvc", "-imsvc"] {
-        probe_dirs.extend(
-            cc_flag_dir_values(&parsed.rest, flag)
-                .into_iter()
-                .map(|value| absolutize_path(cwd, Path::new(value))),
-        );
-    }
+    probe_dirs.extend(
+        cc_flag_dir_values(&parsed.rest, "-idirafter")
+            .into_iter()
+            .map(|value| absolutize_path(cwd, Path::new(value))),
+    );
     for variable in [
         "CPATH",
         "C_INCLUDE_PATH",
@@ -9698,12 +8662,11 @@ fn cc_hash_driver_policy(hasher: &mut blake3::Hasher, native_driver: bool) {
     }
 }
 
-/// Only the GNU dialect adds a private `-MD -MF`; a caller that asked for
+/// The key probe adds a private `-MD -MF`; a caller that asked for
 /// `-MMD` gets a depfile without system headers, which is not a complete
 /// read set, so it keeps the classic path.
 fn cc_direct_key_shape_ok(parsed: &CcArgs) -> bool {
-    parsed.family.dialect() == Dialect::Gnu
-        && !parsed.records_switches()
+    !parsed.records_switches()
         && !parsed.emits_llvm()
         && !parsed.emits_reports()
         && parsed.mode == CompileMode::Compile
@@ -9818,14 +8781,7 @@ fn cc_source_date_epoch_probe(parsed: &CcArgs) -> Result<CcSourceDateEpochSuppor
         std::time::UNIX_EPOCH + std::time::Duration::from_secs(978_307_200),
     )?;
     let mut command = env.command(&parsed.program)?;
-    match parsed.family.dialect() {
-        Dialect::Gnu => {
-            command.args(["-E", "-P", "epoch.c"]);
-        }
-        Dialect::Cl => {
-            command.args(["/EP", "epoch.c"]);
-        }
-    }
+    command.args(["-E", "-P", "epoch.c"]);
     let output = command
         .current_dir(dir.path())
         .env("KACHE_CC_KEY_PROBE", "1")
@@ -9991,7 +8947,6 @@ struct PendingIncludeDirDigest {
 
 fn named_tool_family(name: &str) -> Option<ToolFamily> {
     Some(match kache_shims::compiler_driver(name)? {
-        "clang-cl" => ToolFamily::ClangCl,
         "clang" | "clang++" => ToolFamily::Clang,
         _ => ToolFamily::Gnu,
     })
@@ -10043,11 +8998,6 @@ impl CcCompiler {
     }
 
 
-    /// clang-cl's `-###` dump uses Windows path tokens; GNU/clang do not.
-    fn cc_link_probe_is_windows_aware(family: ToolFamily) -> bool {
-        family.dialect() != Dialect::Cl
-    }
-
     fn cache_key_for_link(&self, parsed: &CcArgs, ctx: &KeyCtx<'_, '_>) -> Result<String> {
         let mut hasher = blake3::Hasher::new();
         hasher.update(b"cc_link_key_version:2\n");
@@ -10069,7 +9019,6 @@ impl CcCompiler {
                 args: &parsed.rest,
                 key_args: &config_args,
                 per_tu_paths: &[],
-                windows_aware: Self::cc_link_probe_is_windows_aware(parsed.family),
                 base_dirs: &[],
             },
             &parsed.invocation_env,
@@ -10613,10 +9562,6 @@ impl CcCompiler {
                 args: &probe_args,
                 key_args: &config_args,
                 per_tu_paths: &per_tu_paths,
-                // Sentinel Windows paths only for gnu/clang (objects are
-                // remapped via -ffile-prefix-map). clang-cl keeps raw
-                // native paths → key stays path-literal (#299/#312).
-                windows_aware: parsed.family.dialect() != Dialect::Cl,
                 base_dirs: &cc_declared_base_dirs(&prefix_maps),
             },
             &parsed.invocation_env,
@@ -10740,26 +9685,6 @@ impl CcCompiler {
                 "[key:{}] debug={dbg}",
                 trace_name
             );
-        }
-        // clang-cl debug objects embed per-TU path inputs the rest of
-        // the key misses: the source path/filename and output (-Fo) name
-        // (both stripped from config_args, so the memoized `-###` tokens
-        // can't be trusted for them) and the compilation dir (CWD, not in
-        // the key at all). Fold them so distinct objects never share a
-        // key — capture, not remap (clang-cl is path-literal; #299/#312).
-        if let Some(paths) = cl_debug_path_inputs(parsed) {
-            hasher.update(b"cl_debug_paths:");
-            for p in &paths {
-                hasher.update(p.as_bytes());
-                hasher.update(b"\x1f");
-                log::trace!(
-                    target: "kache::cache_key",
-                    "[key:{}] cl_debug_path={}",
-                    trace_name,
-                    p
-                );
-            }
-            hasher.update(b"\n");
         }
         // The read-set digest below hashes contents only, so two
         // byte-identical sources at different paths would share a key. Their
@@ -11680,13 +10605,10 @@ fn expand_cc_response_files_tracked(args: &[String], env: &InvocationEnv) -> Res
 }
 
 /// `args` with its response files expanded, when it has any and they can be
-/// expanded safely. GNU drivers only: clang-cl splits them the Windows way.
-/// `None` leaves the `@file` arguments in place, and they refuse.
+/// expanded safely. `None` leaves the `@file` arguments in place, and they refuse.
 fn cc_args_with_response_files(args: &[String], env: &InvocationEnv) -> Option<(Vec<String>, Vec<String>)> {
     let (program, rest) = args.split_first()?;
-    if !rest.iter().any(|arg| arg.len() > 1 && arg.starts_with('@'))
-        || ToolFamily::detect(program, rest).dialect() != Dialect::Gnu
-    {
+    if !rest.iter().any(|arg| arg.len() > 1 && arg.starts_with('@')) {
         return None;
     }
     match expand_cc_response_files_tracked(rest, env) {

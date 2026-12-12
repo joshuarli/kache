@@ -34,17 +34,8 @@ pub fn stamp_is_settled(fingerprint: &FileFingerprint, observed_ns: i64) -> bool
 /// stamp can fall where stamps keep a fraction of a second. Linux stamps
 /// files from the coarse clock that function reads there,
 /// and macOS from the wall clock, so the margin
-/// only covers stamps kept in microseconds. Elsewhere stamps can trail the
-/// wall clock by a timer tick.
-pub const FINE_STAMP_WINDOW_NS: i64 = if cfg!(any(
-    target_os = "linux",
-    target_os = "android",
-    target_vendor = "apple"
-)) {
-    1_000_000
-} else {
-    20_000_000
-};
+/// only covers stamps kept in microseconds.
+pub const FINE_STAMP_WINDOW_NS: i64 = 1_000_000;
 
 /// Added to that for a stamp on a 10 ms boundary: exFAT keeps its times in
 /// 10 ms steps, and FAT its creation time.
@@ -85,7 +76,7 @@ pub fn stamp_window_ns(stamp_ns: i64) -> i64 {
 /// start that stamps are later checked against with [`stamp_written_since`]
 /// is read from it.
 pub fn stamp_clock_ns() -> i64 {
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[cfg(target_os = "linux")]
     {
         // SAFETY: an all-zero timespec is valid, and the call only fills it.
         let mut now: libc::timespec = unsafe { std::mem::zeroed() };
@@ -974,15 +965,7 @@ mod tests {
 
     #[test]
     fn a_write_counts_from_one_stamp_window_before_the_start() {
-        let fine = if cfg!(any(
-            target_os = "linux",
-            target_os = "android",
-            target_vendor = "apple"
-        )) {
-            1_000_000
-        } else {
-            20_000_000
-        };
+        let fine = 1_000_000;
         assert_eq!(FINE_STAMP_WINDOW_NS, fine);
         let both = |ns| stamp("/s.rs", ns, ns);
         let whole = 1_700_000_000_000_000_000;

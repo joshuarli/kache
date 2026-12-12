@@ -1,7 +1,7 @@
 //! The blocking control client against a real control service, and against a
 //! server that misreports its process.
 
-#![cfg(all(unix, feature = "wire-async", feature = "local-async"))]
+#![cfg(all(feature = "wire-async", feature = "local-async"))]
 
 use kache_daemon::ProcessId;
 use kache_daemon::{

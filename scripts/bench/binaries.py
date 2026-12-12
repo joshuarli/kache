@@ -13,10 +13,8 @@ def stage(metadata, source, destination, package="kache"):
         raise ValueError("the measured package declares no binaries")
     source, destination = Path(source), Path(destination)
     destination.mkdir(parents=True, exist_ok=True)
-    suffix = ".exe" if sys.platform == "win32" else ""
     for binary in binaries:
-        name = binary + suffix
-        shutil.copy2(source / name, destination / name)
+        shutil.copy2(source / binary, destination / binary)
 
 
 if __name__ == "__main__":

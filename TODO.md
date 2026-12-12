@@ -1,5 +1,15 @@
 Prefix: KACH
-Next: 95
+Next: 97
+
+### KACH-96 · P1 · Beat mr-boxington 2.0 across compiler-cache workloads
+
+- **Area:** Performance, incremental compilation, correctness, CI
+- **Where:** docs/roadmap.md (MBX-00–05), campaigns/mbx/README.md, scripts/bench-mbx-ci.py, existing bench scripts
+- **Problem:** Released mbx v2.0.0 (2026-12-04) restores compatible rustc incremental state for changed CI units and claims substantial fresh-runner wins over upstream kache 2.5.0. This heavily modified fork has not been measured against it. The release also identifies fresh registry mtimes/build-script misses and action target restores as confounders.
+- **Recommendation:** Immediate priority: qualify pinned binaries and the smoke, then run the paired real-project/local/CI matrix, isolate causes and optimize measured gaps. No stale hits, hangs, missing arms or unreported storage/cold-cost regressions. See [campaign](campaigns/mbx/README.md) for explicit goals and acceptance; KACH-95 gates reliable loaded/macOS trials. Preserve existing C/C++ correctness.
+- **Fix with:** reference-parity
+- **Effort:** L
+- **Design:** [MBX campaign](docs/roadmap.md#campaign-mr-boxington-20-shootout)
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -37,6 +47,15 @@ Next: 95
 - **Recommendation:** Give the declared-input walk the same size cap, or a byte budget per walk, and a regression test that a declared directory holding a large sparse file is not read while a write to it still moves the digest.
 - **Fix with:** root-cause
 - **Effort:** S
+
+### KACH-95 · P2 · macOS daemon stops serving wrappers, so every rustc wrapper hangs
+
+- **Area:** Daemon / wrapper protocol (macOS)
+- **Where:** kache-engine daemon run; wrapper connection handling over ~/Library/Caches/kache/daemon.sock
+- **Problem:** On 2026-12-04 on the shared macOS host (kache 2.0.0-rc.2, LaunchAgent com.joshuarli.kache), three `kache-engine daemon run` processes were alive and ~/Library/Logs/kache/kache.log held 46,222 lines of `WARN connection handler error: Invalid argument (os error 22)`. Twelve `kache rustc` wrapper processes from several cargo builds (crate gitcore from git-build's libgitcore, plus stuff, voxl and xtask crates) sat 8+ minutes at 0.01 s CPU with no child rustc; the builds never progressed. `kache daemon status` still reported the daemon as running.
+- **Recommendation:** Reproduce with concurrent cargo builds against one daemon (and with a second daemon started while one is serving), find the EINVAL source in the connection handler, and make the wrapper time out and fall back to running rustc directly when the daemon cannot serve it, with a test that a stalled or erroring daemon does not block a compile. Also refuse to run a second daemon on the same socket.
+- **Fix with:** root-cause
+- **Effort:** M
 
 ### KACH-22 · P3 · Changed-line mutation testing runs in no gate
 
@@ -132,7 +151,7 @@ Next: 95
 
 - **Area:** Docs · tests
 - **Where:** docs/commands/reference.mdx, .cargo/mutants.toml lines 1-250
-- **Problem:** No test compares kache --help with the command reference (it documented a removed completions command), and the mutants.toml header still describes removed Windows and TUI exclusions.
+- **Problem:** No test compares kache --help with the command reference (it documented a removed completions command), and the mutants.toml header still describes removed TUI exclusions.
 - **Recommendation:** Add a test that diffs --help output against the reference, and rewrite the mutants.toml header.
 - **Fix with:** single-source-of-truth
 - **Effort:** S
@@ -144,15 +163,6 @@ Next: 95
 - **Problem:** No workflow runs the client-crates graph, resource-guard self-check, or documentation checks, so regressions detected by those local gates can reach main.
 - **Recommendation:** Decide whether to run these checks in the CI workflow.
 - **Fix with:** none
-- **Effort:** S
-
-### KACH-60 · P3 · kache-fs builds a Windows branch no repository build can reach (was DSLP-106)
-
-- **Area:** Needs owner · kache-fs
-- **Where:** crates/kache-fs/src/home.rs (#[cfg(windows)] mod imp, 130 lines, five unsafe blocks)
-- **Problem:** home.rs carries a 130-line #[cfg(windows)] module with five unsafe blocks, but the crate takes std::os::unix unconditionally, CI has no Windows job, and no other cfg(windows) exists in the crate, so no build the repository runs can reach it.
-- **Recommendation:** Owner decision on platform support: delete the Windows branch, or restore Windows support across the crate and add a Windows job.
-- **Fix with:** dead-code-archaeology
 - **Effort:** S
 
 ### KACH-61 · P3 · Nine scripts/ entry points have no caller in the repository (was DSLP-108)
@@ -263,11 +273,11 @@ Next: 95
 - **Fix with:** architect
 - **Effort:** L
 
-### KACH-94 · P3 · Repeated daemon identity mismatches bypass the compiler cache on Linux
+### KACH-94 · P3 · Repeated daemon identity mismatches bypass the compiler cache on Linux and macOS
 
 - **Area:** Daemon startup and compiler handoff
-- **Where:** crates/kache-daemon/src/client.rs and crates/kache-daemon/src/peer.rs; Threadripper x86-64 musl compiler wrappers
-- **Problem:** A single-job Stuff release-profile build with the November 9 Rust nightly logged at least 59 daemon handoff warnings and compiled locally. The control socket repeatedly reported peer PID 6541 while startup expected 12363 or 1856. Both 6541 and 12363 were live processes running the same installed kache-engine. The kache 2.0.0-rc.2 frontend SHA-256 was 2b4fe8aaf7f0a1428efdb39d49d8906e156f0eb634960613c000858624ebeb55 and the engine SHA-256 was dcb2a722aceaf5c3ab862a1a4cbf0aad2295b3b1dbe40b0b9ad66eaf5854211e. The cause of the disagreement is unknown.
+- **Where:** crates/kache-daemon/src/client.rs and crates/kache-daemon/src/peer.rs; Threadripper x86-64 musl compiler wrappers; m1-max macOS arm64 compiler wrappers
+- **Problem:** A single-job Stuff release-profile build with the November 9 Rust nightly logged at least 59 daemon handoff warnings and compiled locally. The control socket repeatedly reported peer PID 6541 while startup expected 12363 or 1856. Both 6541 and 12363 were live processes running the same installed kache-engine. The kache 2.0.0-rc.2 frontend SHA-256 was 2b4fe8aaf7f0a1428efdb39d49d8906e156f0eb634960613c000858624ebeb55 and the engine SHA-256 was dcb2a722aceaf5c3ab862a1a4cbf0aad2295b3b1dbe40b0b9ad66eaf5854211e. The cause of the disagreement is unknown. On 2026-12-05 the same mismatch appeared on macOS arm64 (m1-max) during an xsh `cargo dev test macos --ci` build with the same nightly: release 4fa9cb64a488 of kache 2.0.0-rc.2 (frontend SHA-256 abf9ab29d293dedba8d9bc7656713248bce2e25a159b0ba75f01a496ef6314fb, engine SHA-256 756b6312555aa2088b9446efc742917231c7cc29f976d37fc6f21fbbb8b7a636) logged 2,145 handoff warnings in the first ten minutes, 804 of them "daemon did not accept compiler execution after startup" and the rest "control peer refused: peer PID 71588 is not the expected PID 27972", and compiled locally.
 - **Recommendation:** Trace which process owns each runtime endpoint and publishes its state during concurrent normal starts in an isolated cache. Preserve peer identity validation. Verify successive ordinary compiler invocations use the same authenticated live daemon and return a cache hit on a repeated compile.
 - **Fix with:** root-cause
 - **Effort:** M
@@ -441,15 +451,6 @@ Next: 95
 - **Problem:** The cross configuration has no repository caller and the root package declares an empty default feature. External consumers of the configuration and published feature contract are unknown.
 - **Recommendation:** Confirm external consumers before removing either unused configuration.
 - **Fix with:** dead-code-archaeology
-- **Effort:** S
-
-### KACH-74 · P4 · Fix README links to missing issue templates (was DSLP-101)
-
-- **Area:** Documentation
-- **Where:** README.md:132, .github/ISSUE_TEMPLATE
-- **Problem:** The README links to bug and feature request templates that are absent from the repository.
-- **Recommendation:** Point the links to the supported issue creation flow.
-- **Fix with:** technical-writing
 - **Effort:** S
 
 ### KACH-90 · P4 · A hit served by killing rustc can leave its temp directories in a legacy-layout deps/

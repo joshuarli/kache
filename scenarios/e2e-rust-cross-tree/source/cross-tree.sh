@@ -61,10 +61,9 @@ fi
 # across tree B's restore just as Wild does. Linux hosts with reflink may set
 # KACHE_E2E_SKIP_HARDLINK_CHECK=1.
 shares_store_blob() {
-    probe_artifact_id=$(stat -Lc '%d:%i' "$1")
     for probe_blob in "$KACHE_CACHE_DIR"/store/blobs/*/*; do
         [ -f "$probe_blob" ] || continue
-        if [ "$(stat -Lc '%d:%i' "$probe_blob")" = "$probe_artifact_id" ]; then
+        if [ "$1" -ef "$probe_blob" ]; then
             return 0
         fi
     done
@@ -85,7 +84,9 @@ if [ "$(uname -s)" = "Linux" ] && [ -z "${KACHE_E2E_SKIP_HARDLINK_CHECK:-}" ]; t
         exit 1
     fi
     exec 3<"$carrier"
-    held_before=$(stat -Lc '%s:%y' "/proc/$$/fd/3")
+    held_size_before=$(wc -c <"/proc/$$/fd/3")
+    held_reference=ta/.held-reference
+    : >"$held_reference"
     event_log="$KACHE_CACHE_DIR/events.jsonl"
     event_lines_before=$(wc -l < "$event_log")
     # Cross even coarse one-second filesystem timestamp resolution.
@@ -105,9 +106,9 @@ if [ -n "$carrier" ]; then
         exit 1
     fi
 
-    held_after=$(stat -Lc '%s:%y' "/proc/$$/fd/3")
-    if [ "$held_after" != "$held_before" ]; then
-        echo "cross-tree: tree B changed tree A's open rlib metadata ($held_before -> $held_after)"
+    held_size_after=$(wc -c <"/proc/$$/fd/3")
+    if [ "$held_size_after" != "$held_size_before" ] || [ "/proc/$$/fd/3" -nt "$held_reference" ]; then
+        echo "cross-tree: tree B changed tree A's open rlib metadata (size $held_size_before -> $held_size_after, or modified after tree B started)"
         exit 1
     fi
 
@@ -117,11 +118,12 @@ if [ -n "$carrier" ]; then
         echo "cross-tree: tree B did not restore matching carrier $carrier_name"
         exit 1
     fi
-    if [ "$(stat -Lc '%d:%i' "/proc/$$/fd/3")" = "$(stat -Lc '%d:%i' "$tree_b_carrier")" ]; then
+    if [ "/proc/$$/fd/3" -ef "$tree_b_carrier" ]; then
         echo "cross-tree: trees A and B share the active rlib inode"
         exit 1
     fi
     exec 3<&-
+    rm -f "$held_reference"
 fi
 
 # Both the restored tree and the previously-active tree must be immediate

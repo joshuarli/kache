@@ -880,8 +880,7 @@ fn cc_output_path_requires_passthrough(path: &Path) -> bool {
 /// same `CC`/`CXX` environment variable the cc crate read — it still
 /// holds `kache <compiler>` — via
 /// [`resolve_probe_compiler`](crate::compiler::cc::resolve_probe_compiler).
-/// That gives the genuine family on every platform, including the
-/// Windows `clang-cl` case where no `cc` exists on PATH. Only when no
+/// That gives the genuine family on every platform. Only when no
 /// kache-wrapped compiler variable is present do we fall back to the
 /// system `cc` (the original unix behaviour).
 ///
@@ -2382,8 +2381,6 @@ fn finalize_cc_restore(
             std::fs::set_permissions(&output, permissions)
                 .with_context(|| format!("cc restore: chmod +x {}", output.display()))?;
         }
-        #[cfg(not(unix))]
-        let _ = parsed;
         Ok(())
     };
     finish().context(PartialCcRestore)
@@ -4411,8 +4408,6 @@ fn set_depinfo_staging_mode(path: &Path) -> Result<()> {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644))
             .with_context(|| format!("setting dep-info staging mode on {}", path.display()))?;
     }
-    #[cfg(not(unix))]
-    let _ = path;
     Ok(())
 }
 

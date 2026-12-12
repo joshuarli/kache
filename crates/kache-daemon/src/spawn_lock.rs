@@ -18,9 +18,9 @@ pub(crate) fn spawning() -> MutexGuard<'static, ()> {
 
 /// Run `create` while no spawn by this crate is under way. Linux creates the
 /// socket close-on-exec in one step, so nothing is held there.
-#[cfg(all(unix, feature = "local"))]
+#[cfg(feature = "local")]
 pub(crate) fn without_spawns<T>(create: impl FnOnce() -> T) -> T {
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    #[cfg(not(target_os = "linux"))]
     let _spawn = spawning();
     create()
 }

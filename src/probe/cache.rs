@@ -264,7 +264,6 @@ fn probe_key_isolated_with_env(prober_id: &str, program: &str, env: &InvocationE
             args: &[],
             key_args: &[],
             per_tu_paths: &[],
-            windows_aware: true,
             base_dirs: &[],
         },
         env,
@@ -553,7 +552,6 @@ mod tests {
             args: &[],
             key_args: &[],
             per_tu_paths: &[],
-            windows_aware: true,
             base_dirs: &[],
         }
     }
@@ -844,7 +842,6 @@ mod tests {
                 args: &[],
                 key_args: &flags,
                 per_tu_paths: &[],
-                windows_aware: true,
                 base_dirs: &[],
             },
             env.iter().cloned(),

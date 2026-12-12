@@ -11,10 +11,7 @@ fn identity(id: u8, profile: &str, instance: &str) -> ServiceIdentity {
 /// A root short enough for a Unix socket address. The platform temp directory
 /// is not: on macOS it alone is about 50 bytes.
 fn short_root() -> tempfile::TempDir {
-    #[cfg(unix)]
-    return tempfile::Builder::new().tempdir_in("/tmp").unwrap();
-    #[cfg(not(unix))]
-    return tempfile::tempdir().unwrap();
+    tempfile::Builder::new().tempdir_in("/tmp").unwrap()
 }
 
 #[test]

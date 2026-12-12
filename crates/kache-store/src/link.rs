@@ -1161,19 +1161,6 @@ fn clear_target(target_path: &Path) -> Result<()> {
     match fs::remove_file(target_path) {
         Ok(()) => Ok(()),
         Err(ref error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        #[cfg(windows)]
-        Err(ref error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
-            if let Ok(metadata) = target_path.metadata() {
-                let mut permissions = metadata.permissions();
-                if permissions.readonly() {
-                    permissions.set_readonly(false);
-                    let _ = fs::set_permissions(target_path, permissions);
-                    return fs::remove_file(target_path)
-                        .with_context(|| format!("removing existing file at {}", target_path.display()));
-                }
-            }
-            Err(error).with_context(|| format!("removing existing file at {}", target_path.display()))
-        }
         Err(error) => Err(error).with_context(|| format!("removing existing file at {}", target_path.display())),
     }
 }
@@ -3465,10 +3452,10 @@ __kache_target_rule__/debug/build/serde_core-fe75/out/private.rs\n"
     #[test]
     fn test_env_dep_grammar_rejects_orphan_escape() {
         assert!(cargo_env_dep_value_parses(
-            r"C:\\proj\\obj\\x86_64-pc-windows-msvc"
+            r"C:\\proj\\obj\\x86_64-unknown-linux-musl"
         ));
         assert!(!cargo_env_dep_value_parses(
-            r"__kache_root__/obj\x86_64-pc-windows-msvc"
+            r"__kache_root__/obj\x86_64-unknown-linux-musl"
         ));
         assert!(!cargo_env_dep_value_parses(r"C:\proj\obj"));
     }
@@ -3480,7 +3467,7 @@ __kache_target_rule__/debug/build/serde_core-fe75/out/private.rs\n"
     #[test]
     fn test_depinfo_env_dep_relativize_matches_escaped_prefix() {
         let input = "target\\debug\\deps\\demo.d: C:\\proj\\src\\lib.rs\n\
-                     # env-dep:OUT_DIR=C:\\\\proj\\\\obj\\\\x86_64-pc-windows-msvc\\\\out\n";
+                     # env-dep:OUT_DIR=C:\\\\proj\\\\obj\\\\x86_64-unknown-linux-musl\\\\out\n";
         let prefixes = ["C:\\proj/".to_string(), "C:\\proj\\".to_string()];
 
         let rewritten =
@@ -3531,7 +3518,7 @@ __kache_target_rule__/debug/build/serde_core-fe75/out/private.rs\n"
     #[test]
     fn test_depinfo_env_dep_expand_inserts_escaped_prefix() {
         let stored = "target/debug/deps/demo.d: __kache_root__/src/lib.rs\n\
-                      # env-dep:OUT_DIR=__kache_root__/obj-kache-bench\\\\x86_64-pc-windows-msvc\\\\out\n";
+                      # env-dep:OUT_DIR=__kache_root__/obj-kache-bench\\\\x86_64-unknown-linux-musl\\\\out\n";
         let prefixes = [
             "C:\\other\\clone-b/".to_string(),
             "C:\\other\\clone-b\\".to_string(),

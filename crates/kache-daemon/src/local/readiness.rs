@@ -9,12 +9,10 @@ impl Notifier {
     ///
     /// The variable is removed from the environment, so a later call, and any
     /// program the daemon starts, sees no channel. The channel's end is not
-    /// inherited by those programs: close-on-exec on Unix, and opened not
-    /// inheritable on Windows.
+    /// inherited by those programs: it is close-on-exec.
     ///
     /// A value that does not name a channel fails without touching what it
-    /// names: on Unix anything but the write end of a pipe above stderr, on
-    /// Windows anything but a readiness pipe name.
+    /// names: anything but the write end of a pipe above stderr.
     ///
     /// # Safety
     ///
@@ -22,15 +20,12 @@ impl Notifier {
     /// read or change the environment: removing the variable while they do is
     /// undefined behaviour, as for [`std::env::remove_var`].
     ///
-    /// On Unix the process must have been started by
+    /// The process must have been started by
     /// `launch::DaemonCommand::readiness_channel`, and nothing else in it may
     /// own or close the descriptor the variable names. The returned notifier
     /// takes that descriptor over and closes it when dropped; a stale or
     /// foreign value would make it a second owner of some other descriptor.
     /// This is the contract of systemd's `LISTEN_FDS`.
-    ///
-    /// On Windows the daemon opens the pipe by name and adopts no handle, so
-    /// only the first rule applies.
     ///
     /// ```no_run
     /// use kache_daemon::readiness::channel::Notifier;
@@ -68,14 +63,11 @@ impl Notifier {
                 "the readiness channel variable is not text",
             )
         })?;
-        #[cfg(unix)]
         let pipe = {
             // SAFETY: the caller guarantees that a descriptor named by the
             // variable is this process's channel end, owned by nothing else.
             unsafe { crate::local::unix::take_ready_descriptor(value)? }
         };
-        #[cfg(windows)]
-        let pipe = crate::local::windows::open_ready_pipe(value)?;
         Ok(Some(Self::from_pipe(pipe)))
     }
 }

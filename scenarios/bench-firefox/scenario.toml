@@ -39,10 +39,10 @@ ac_add_options --enable-optimize
 ac_add_options --disable-debug
 ac_add_options --disable-tests
 
-# GNU config identifies Linux as x86_64-pc-linux-gnu. Modern rustc exposes
-# several Linux GNU targets (plain, ASan, MSan, TSan), so Firefox cannot infer
-# which Rust target matches that alias. Use rustc's exact native triple for
-# both configure dimensions.
+# GNU config identifies Linux by its own alias. Modern rustc exposes several
+# Linux targets of one architecture (plain, ASan, MSan, TSan), so Firefox cannot
+# infer which Rust target matches that alias. Use rustc's exact native triple
+# for both configure dimensions.
 rust_target="$(rustc -vV | sed -n 's/^host: //p')"
 ac_add_options --host="$rust_target"
 ac_add_options --target="$rust_target"

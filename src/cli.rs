@@ -3908,10 +3908,8 @@ fn native_linker_check(env: &crate::invocation::InvocationEnv) -> Check {
             .map(str::to_string),
     );
     let placed = crate::args::RustcArgs::parse_for(&argv, env).and_then(|args| {
-        let rustc_version =
-            crate::cache_key::get_rustc_version_for(&args.rustc, env).unwrap_or_default();
         let driver = std::path::Path::new(args.get_codegen_opt("linker").unwrap_or("cc"));
-        crate::cache_key::native_linker_for(&args, &rustc_version, driver, None, env)
+        crate::cache_key::native_linker_for(&args, driver, None, env)
     });
     match placed {
         Ok(linker) => Check {
@@ -6073,11 +6071,6 @@ pub fn init(yes: bool, no_service: bool, no_shell: bool, check: bool) -> Result<
         compiler.step(),
         existing_paths(compiler.changed_paths()),
     );
-    #[cfg(not(unix))]
-    let shell_facts = {
-        let _ = (no_shell, existing_paths);
-        (None, Vec::new())
-    };
     let (shell, shell_changes) = shell_facts;
     // Asking runs the service manager, which --no-service must not touch.
     let service_available = !no_service && crate::service::login_service_available();
@@ -6114,8 +6107,6 @@ pub fn init(yes: bool, no_service: bool, no_shell: bool, check: bool) -> Result<
         compiler.supported(),
         compiler.activation_required(),
     );
-    #[cfg(not(unix))]
-    let (shell_supported, shell_activation) = (false, false);
     let changes = steps.iter().any(|step| step_changes(step.action));
 
     if !check {
@@ -6220,11 +6211,6 @@ pub fn init(yes: bool, no_service: bool, no_shell: bool, check: bool) -> Result<
 
     #[cfg(unix)]
     let shell_pending = init_compiler_setup(compiler, check, &mut created)?;
-    #[cfg(not(unix))]
-    let shell_pending = {
-        let _ = &mut created;
-        false
-    };
 
     // ── Step 2: daemon service ───────────────────────────────────
     let mut service_action_taken = false;

@@ -792,10 +792,6 @@ fn peak_child_rss_bytes() -> Option<u64> {
         let rc = unsafe { libc::getrusage(libc::RUSAGE_CHILDREN, &mut usage) };
         rss_from_getrusage(rc, usage.ru_maxrss)
     }
-    #[cfg(not(unix))]
-    {
-        None
-    }
 }
 
 /// Convert `rusage.ru_maxrss` to bytes. Linux and other Unix report

@@ -37,7 +37,7 @@ expected_stdout_contains = ["cc-parallel ok: 66"]
 
 # No `[diff]`: the link step is a passthrough and, under `-g`, the linked
 # binary embeds path-dependent DWARF, so it is NOT byte-identical across a
-# relocated build (same reason e2e-cc-cl-debug omits `[diff]`). The cached
+# relocated build. The cached
 # OBJECTS are path-portable — the warm/relocate hit assertions below are the
 # real concurrency contract; the binary's bytes are a link-step concern.
 

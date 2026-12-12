@@ -3579,6 +3579,17 @@ fn run_mbx_bench(
     Ok(())
 }
 
+/// A fresh CI runner restores the cache store without the workspace's live
+/// incremental sessions, so a changed unit must fetch the packed state a
+/// previous job published instead of reusing a session in place. `mbx clean`
+/// drops exactly that state and leaves the shared store objects in place.
+fn drop_live_incremental_state(mbx: &Path, cache: &Path, checkout: &Path) -> Result<()> {
+    run(Command::new(mbx)
+        .arg("clean")
+        .arg(checkout)
+        .env("MBX_CACHE_DIR", cache))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_mbx_pull_bench(
     profile: &BenchProfile,
@@ -3604,6 +3615,7 @@ fn run_mbx_pull_bench(
         .arg("-C")
         .arg(checkout)
         .args(["checkout", "--detach", child]))?;
+    drop_live_incremental_state(mbx, cache, checkout)?;
     profile.apply_files(checkout, mbx)?;
     prepare_clone(profile, checkout, "pull", mbx, work, sh)?;
     let pull = measure_mbx_phase(profile, checkout, "pull", cache, mbx, work, sh)?;

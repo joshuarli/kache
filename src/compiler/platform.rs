@@ -253,8 +253,6 @@ impl Platform for MacOsPlatform {
     fn verified_loadable_dir(&self) -> Option<PathBuf> {
         #[cfg(unix)]
         let release = kernel_release;
-        #[cfg(not(unix))]
-        let release = || None;
         macos_verified_loadable_dir(
             std::env::consts::ARCH,
             std::env::consts::OS,
@@ -745,11 +743,7 @@ pub(crate) mod tests {
     fn debug_env(root: &Path) -> InvocationEnv {
         let bin = root.join("tools");
         std::fs::create_dir_all(&bin).unwrap();
-        let program = bin.join(if cfg!(windows) {
-            "dsymutil.exe"
-        } else {
-            "dsymutil"
-        });
+        let program = bin.join("dsymutil");
         std::fs::write(&program, b"command fixture").unwrap();
         #[cfg(unix)]
         {
@@ -757,7 +751,7 @@ pub(crate) mod tests {
             std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         InvocationEnv::from_parts(
-            [("PATH", bin.into_os_string()), ("PATHEXT", ".EXE".into())],
+            [("PATH", bin.into_os_string())],
             Some(root.to_owned()),
             None,
             root.to_owned(),
@@ -1044,11 +1038,7 @@ pub(crate) mod tests {
         std::fs::create_dir_all(bundle.join("Contents")).unwrap();
         std::fs::write(bundle.join("Contents/Info.plist"), b"plist").unwrap();
         let env = debug_env(dir.path());
-        let dsymutil = dir.path().join("tools").join(if cfg!(windows) {
-            "dsymutil.exe"
-        } else {
-            "dsymutil"
-        });
+        let dsymutil = dir.path().join("tools").join("dsymutil");
         std::fs::write(&dsymutil, b"#!/bin/sh\nexit 1\n").unwrap();
         let staging = tempfile::tempdir().unwrap();
 

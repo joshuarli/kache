@@ -1,0 +1,87 @@
+{
+  "shape": "pull-cargo-supplement",
+  "project": "hk",
+  "records": [
+    {
+      "sample": 0,
+      "position": 0,
+      "arm": "cargo",
+      "backend": "cargo",
+      "started_monotonic_s": 518151.858112247,
+      "ended_monotonic_s": 518236.058671779,
+      "cold_reused": false,
+      "result": {
+        "project": "bench-hk-pull-cargo",
+        "git_ref": "27bb615768b85c9ac88e2abf8895219b44462871",
+        "ref_next": "fc29ead1456ba7c1f62826c284126410a4014b00",
+        "cache_backend": "cargo",
+        "cache_tool_version": "cargo 1.102.0-nightly (c07ac2c4d 2026-11-06)",
+        "cold": {
+          "wall_ms": 39182,
+          "wall_s": 39
+        },
+        "pull": {
+          "wall_ms": 40844,
+          "wall_s": 40
+        },
+        "verdict": {
+          "ok": true
+        }
+      }
+    },
+    {
+      "sample": 1,
+      "position": 0,
+      "arm": "cargo",
+      "backend": "cargo",
+      "started_monotonic_s": 518236.192269648,
+      "ended_monotonic_s": 518318.410435921,
+      "cold_reused": false,
+      "result": {
+        "project": "bench-hk-pull-cargo",
+        "git_ref": "27bb615768b85c9ac88e2abf8895219b44462871",
+        "ref_next": "fc29ead1456ba7c1f62826c284126410a4014b00",
+        "cache_backend": "cargo",
+        "cache_tool_version": "cargo 1.102.0-nightly (c07ac2c4d 2026-11-06)",
+        "cold": {
+          "wall_ms": 40474,
+          "wall_s": 40
+        },
+        "pull": {
+          "wall_ms": 41356,
+          "wall_s": 41
+        },
+        "verdict": {
+          "ok": true
+        }
+      }
+    },
+    {
+      "sample": 2,
+      "position": 0,
+      "arm": "cargo",
+      "backend": "cargo",
+      "started_monotonic_s": 518318.542910923,
+      "ended_monotonic_s": 518407.134977102,
+      "cold_reused": false,
+      "result": {
+        "project": "bench-hk-pull-cargo",
+        "git_ref": "27bb615768b85c9ac88e2abf8895219b44462871",
+        "ref_next": "fc29ead1456ba7c1f62826c284126410a4014b00",
+        "cache_backend": "cargo",
+        "cache_tool_version": "cargo 1.102.0-nightly (c07ac2c4d 2026-11-06)",
+        "cold": {
+          "wall_ms": 41380,
+          "wall_s": 41
+        },
+        "pull": {
+          "wall_ms": 46836,
+          "wall_s": 46
+        },
+        "verdict": {
+          "ok": true
+        }
+      }
+    }
+  ]
+}

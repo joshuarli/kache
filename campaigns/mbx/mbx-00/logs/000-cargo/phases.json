@@ -1,0 +1,56 @@
+{
+  "cold": {
+    "wall_s": 0.5808884279686026,
+    "semantic_output": "8128",
+    "store_allocated_bytes": 0,
+    "target_allocated_bytes": 5079040,
+    "filesystem_free_bytes": 56737890304,
+    "log": "000-cargo/cold.log",
+    "stats": null
+  },
+  "same_source_fresh_target": {
+    "wall_s": 0.5229994599940255,
+    "semantic_output": "8128",
+    "store_allocated_bytes": 0,
+    "target_allocated_bytes": 5079040,
+    "filesystem_free_bytes": 56737792000,
+    "log": "000-cargo/same_source_fresh_target.log",
+    "stats": null
+  },
+  "app_edit_fresh_target": {
+    "wall_s": 0.4980527150328271,
+    "semantic_output": "8129",
+    "store_allocated_bytes": 0,
+    "target_allocated_bytes": 5079040,
+    "filesystem_free_bytes": 56735174656,
+    "log": "000-cargo/app_edit_fresh_target.log",
+    "stats": null
+  },
+  "library_edit_fresh_target": {
+    "wall_s": 0.4417545250034891,
+    "semantic_output": "8136",
+    "store_allocated_bytes": 0,
+    "target_allocated_bytes": 5079040,
+    "filesystem_free_bytes": 56732979200,
+    "log": "000-cargo/library_edit_fresh_target.log",
+    "stats": null
+  },
+  "revert_fresh_target": {
+    "wall_s": 0.4405130119994283,
+    "semantic_output": "8128",
+    "store_allocated_bytes": 0,
+    "target_allocated_bytes": 5079040,
+    "filesystem_free_bytes": 56724463616,
+    "log": "000-cargo/revert_fresh_target.log",
+    "stats": null
+  },
+  "noop": {
+    "wall_s": 0.030541944957803935,
+    "semantic_output": "8128",
+    "store_allocated_bytes": 0,
+    "target_allocated_bytes": 5079040,
+    "filesystem_free_bytes": 56724459520,
+    "log": "000-cargo/noop.log",
+    "stats": null
+  }
+}

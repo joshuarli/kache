@@ -5,7 +5,6 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use crate::fixture;
-use crate::portable_path;
 use crate::result::{FixtureResult, RunResults, SkipReason};
 use crate::runner;
 use crate::scenario::Selectors;
@@ -22,12 +21,10 @@ pub struct FixtureRunConfig {
 }
 
 pub fn run(config: FixtureRunConfig) -> Result<()> {
-    let kache_path = portable_path(
-        &config
-            .kache
-            .canonicalize()
-            .with_context(|| format!("kache binary not found at {}", config.kache.display()))?,
-    );
+    let kache_path = config
+        .kache
+        .canonicalize()
+        .with_context(|| format!("kache binary not found at {}", config.kache.display()))?;
 
     let kache_version_out = Command::new(&kache_path)
         .arg("--version")
@@ -41,17 +38,17 @@ pub fn run(config: FixtureRunConfig) -> Result<()> {
     eprintln!("Binary:  {}", kache_path.display());
     eprintln!("Version: {kache_version}");
 
-    let scenarios_dir =
-        portable_path(&config.scenarios.canonicalize().with_context(|| {
-            format!("scenarios dir not found at {}", config.scenarios.display())
-        })?);
+    let scenarios_dir = config
+        .scenarios
+        .canonicalize()
+        .with_context(|| format!("scenarios dir not found at {}", config.scenarios.display()))?;
 
     let fallback_path = {
         let exe = std::env::current_exe().context("locating the scenario runner binary")?;
         let dir = exe
             .parent()
             .context("scenario runner binary has no parent directory")?;
-        portable_path(&dir.join(format!("e2e-fallback{}", std::env::consts::EXE_SUFFIX)))
+        dir.join("e2e-fallback")
     };
 
     let selectors = Selectors::parse_many(&config.select)?;
@@ -278,7 +275,7 @@ mod tests {
         assert!(!os_token_matches("musl", "linux", Some("gnu")));
         assert!(!os_token_matches("glibc", "macos", None));
         assert!(!os_token_matches("musl", "macos", None));
-        assert!(!os_token_matches("windows", "linux", Some("gnu")));
+        assert!(!os_token_matches("macos", "linux", Some("gnu")));
     }
 
     fn result(status: &str) -> FixtureResult {

@@ -89,8 +89,8 @@ libc = "0.2"
 mutants = "0.0.4"
 memchr = "2"
 tempfile = "3"
-# Used by `src/compiler/flags.rs` (the cc / future Swift / future MSVC
-# flag classifier) and the header-probe paste matcher in
+# Used by `src/compiler/flags.rs` (the cc / future Swift flag
+# classifier) and the header-probe paste matcher in
 # `src/compiler/cc.rs`. `regex-lite` covers the used surface
 # (`Regex::new` + `is_match`, `escape`) with no backtracking or
 # lookarounds — matters because the wrapper runs the classifier on

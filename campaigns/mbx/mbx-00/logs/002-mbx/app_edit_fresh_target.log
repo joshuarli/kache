@@ -1,0 +1,7 @@
+   Compiling middle v0.1.0 (/var/tmp/mbx-ci-smoke/002-mbx/workspace/middle)
+   Compiling shootout v0.1.0 (/var/tmp/mbx-ci-smoke/002-mbx/workspace)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.15s
+mbx[cache]: object cache: 1 hits, 1 misses; 0 B downloaded, 0 B uploaded, 4.7 MiB stored locally
+mbx[cache]: 181.9ms session; 108.7ms estimated compiler time avoided (summed across compilations)
+mbx[cache]: incremental state: 1 compilations started from fetched state (61.5 KiB fetched in 50µs, 144.5 KiB unpacked in 530µs); 1 units packed (73.7 KiB in 1.1ms)
+mbx[cache]: Cargo artifact reuse and CI cache archive transfers are not included above

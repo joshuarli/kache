@@ -13,7 +13,7 @@ fetch() { # url file sha
   if [ ! -f "$2" ]; then
     if command -v curl >/dev/null 2>&1; then curl -fsSLo "$2" "$1"; else wget -q -O "$2" "$1"; fi
   fi
-  got=$( (sha256sum "$2" 2>/dev/null || shasum -a 256 "$2") | cut -d' ' -f1)
+  got=$(sha256sum "$2" | cut -d' ' -f1)
   [ "$got" = "$3" ] || { echo "$2: digest $got does not match the lock ($3)" >&2; exit 1; }
 }
 fetch https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.gz "$inputs/zlib-1.3.2.tar.gz" \

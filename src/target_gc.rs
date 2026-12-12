@@ -318,11 +318,11 @@ mod tests {
         touch(&root.join("debug/.cargo-lock"), now);
         touch(&root.join("debug/.fingerprint/alpha-0123456789abcdef/lib-alpha"), now);
         touch(&root.join("debug/build/beta/fedcba9876543210/fingerprint/bin-beta"), now);
-        touch(&root.join("aarch64-unknown-linux-gnu/release/.cargo-build-lock"), now);
-        touch(&root.join("aarch64-unknown-linux-gnu/release/build/gamma/1234567890abcdef/fingerprint/lib-gamma"), now);
+        touch(&root.join("aarch64-unknown-linux-musl/release/.cargo-build-lock"), now);
+        touch(&root.join("aarch64-unknown-linux-musl/release/build/gamma/1234567890abcdef/fingerprint/lib-gamma"), now);
         let report = scan(root).unwrap();
         assert_eq!(report.profiles.len(), 2);
-        assert_eq!(report.profiles[0].path, "aarch64-unknown-linux-gnu/release");
+        assert_eq!(report.profiles[0].path, "aarch64-unknown-linux-musl/release");
         assert_eq!(report.profiles[0].layouts, ["per_unit"]);
         assert_eq!(report.profiles[1].layouts, ["legacy", "per_unit"]);
         assert_eq!(report.profiles[1].units, 2);
