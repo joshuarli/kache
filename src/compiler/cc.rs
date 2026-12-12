@@ -2382,6 +2382,9 @@ struct PreprocessHash {
 /// then text the compiler copies into the object verbatim, such as a `-D`
 /// value or a string in a generated header.
 fn key_preprocess_args(parsed: &CcArgs, prefix_maps: &[CcPrefixMap]) -> Vec<String> {
+    if cc_caller_root(parsed).is_some() {
+        return build_preprocess_args(parsed);
+    }
     compose_cc_args(
         &build_preprocess_args(parsed),
         file_prefix_map_args(prefix_maps),
@@ -6265,6 +6268,9 @@ fn cc_prefix_maps(parsed: &CcArgs, configured_base_dirs: &[String]) -> Vec<CcPre
 }
 
 fn cc_prefix_maps_uncached(parsed: &CcArgs, configured_base_dirs: &[String]) -> Vec<CcPrefixMap> {
+    if parsed.invocation_env.var("KACHE_CC_PATH_NORMALIZE").ok().as_deref() == Some("caller") {
+        return cc_caller_root(parsed).into_iter().map(|from| CcPrefixMap { from, to: "/kache/base-dir-0".into() }).collect();
+    }
     // `KACHE_CC_PATH_NORMALIZE=0` disables cc path normalization entirely:
     // no maps → the key hashes raw paths AND `execute` injects no
     // `-ffile-prefix-map`. The conservative escape hatch — cc keys become
@@ -6311,6 +6317,48 @@ fn cc_prefix_maps_uncached(parsed: &CcArgs, configured_base_dirs: &[String]) -> 
         maps.sort_by_key(|m| std::cmp::Reverse(m.from.len()));
     }
     maps
+}
+
+fn cc_caller_root(parsed: &CcArgs) -> Option<String> {
+    let env = &parsed.invocation_env;
+    if env.var("KACHE_CC_PATH_NORMALIZE").ok().as_deref() != Some("caller")
+        || parsed.family != ToolFamily::Clang
+        || parsed.mode != CompileMode::Compile
+        || !parsed.response_file_digests.is_empty()
+        || parsed.include_pch.is_some()
+        || !parsed.sidecar_outputs().is_empty()
+        || parsed.coverage_instrumented()
+        || parsed.records_switches()
+        || parsed.emits_llvm()
+        || parsed.is_universal()
+        || env.var_os("SOURCE_DATE_EPOCH").is_none()
+    {
+        return None;
+    }
+    let root = env.var("KACHE_BASE_DIR").ok()?;
+    let root_path = Path::new(&root);
+    if !root_path.is_absolute()
+        || !root_path.components().any(|part| matches!(part, std::path::Component::Normal(_)))
+        || !env.cwd()?.starts_with(root_path)
+        || root_path.canonicalize().ok()?.as_os_str() != root_path.as_os_str()
+    {
+        return None;
+    }
+    let mut roots = std::collections::HashSet::new();
+    for arg in &parsed.rest {
+        if arg.contains("/kache/base-dir-0") || ["-fdebug-prefix-map", "-fmacro-prefix-map", "-Xclang", "-Xpreprocessor", "-ffile-compilation-dir", "-fdebug-compilation-dir", "-include", "-fmodule", "-fprebuilt", "--config", "-fprofile", "-fplugin", "-ivfsoverlay"]
+            .into_iter().any(|prefix| arg.starts_with(prefix))
+        {
+            return None;
+        }
+        if let Some(mapping) = arg.strip_prefix("-ffile-prefix-map=") {
+            let (from, to) = mapping.split_once('=')?;
+            if !Path::new(from).is_absolute() || to.is_empty() || to.contains('=') || !roots.insert(from) {
+                return None;
+            }
+        }
+    }
+    roots.contains(root.as_str()).then_some(root)
 }
 
 /// Map the build-script output directories of the other crates this compile
@@ -10625,6 +10673,11 @@ impl CcCompiler {
         if resolved.resolved_tokens.is_none() && cc_flags_need_resolved_invocation(parsed) {
             anyhow::bail!("cc: resolved invocation unavailable for probe-captured flags");
         }
+        let caller_root = cc_caller_root(parsed);
+        if caller_root.is_some() {
+            anyhow::ensure!(resolved.native_driver && resolved.resolved_tokens.is_some(), "cc: caller prefix maps require a native resolved compiler");
+            hasher.update(b"caller_prefix_map:v1\n");
+        }
         hasher.update(b"compiler_version:");
         hasher.update(resolved.version_line.as_bytes());
         hasher.update(b"\n");
@@ -11010,14 +11063,14 @@ impl CcCompiler {
         // text (see `split_line_markers`); SOURCE_DATE_EPOCH pins
         // __DATE__/__TIME__ (stable across builds).
         let trace_memo_key = crate::phase_trace::phase("cc_memo_key");
-        let memo_key = ctx
+        let memo_key = caller_root.is_none().then(|| ctx
             .file_hasher
             .supports_cc_preprocess_memo()
             .then(|| cc_preprocess_memo_key_for_driver(
                 CC_PREPROCESS_MEMO_SCHEMA, parsed, &prefix_maps, &resolved.version_line, resolved.native_driver,
             ))
             .filter(|_| !parsed.is_universal())
-            .flatten();
+            .flatten()).flatten();
         drop(trace_memo_key);
         // A content-matching read set is not enough: a formerly absent
         // header, or a new shadowing header, changes what preprocessing reads.
@@ -11170,7 +11223,15 @@ impl CcCompiler {
                         })
                     })
             });
-            let digest = cc_direct_inputs_digest(fingerprints);
+            let digest = if caller_root.is_some() {
+                let mut literal = fingerprints.clone();
+                for input in &mut literal {
+                    input.mapped.clone_from(&input.content);
+                }
+                cc_direct_inputs_digest(&literal)
+            } else {
+                cc_direct_inputs_digest(fingerprints)
+            };
             let hash = if memo_key.is_some() {
                 digest
             } else {
@@ -11499,7 +11560,7 @@ impl CcCompiler {
         let _trace = crate::phase_trace::phase("cc_compile");
         let mut command = parsed.invocation_env.command(&parsed.program)?;
         let prefix_maps = cc_prefix_maps(parsed, &self.base_dirs);
-        let mut appended = file_prefix_map_args(&prefix_maps);
+        let mut appended = if cc_caller_root(parsed).is_some() { Vec::new() } else { file_prefix_map_args(&prefix_maps) };
         appended.extend(extra);
         let args = compose_cc_args(&parsed.rest, appended);
         let _args_snapshot = match cc_response_file_snapshot(parsed, &args)? {

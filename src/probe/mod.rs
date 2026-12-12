@@ -453,14 +453,7 @@ fn resolve_invocation_for(
     per_tu_paths: &[String],
     env: &InvocationEnv,
 ) -> Option<(Vec<String>, Option<std::path::PathBuf>)> {
-    let output = env
-        .command(compiler)
-        .ok()?
-        .env("LC_ALL", "C")
-        .arg("-###")
-        .args(args)
-        .invocation_output()
-        .ok()?;
+    let output = resolve_invocation_output(compiler, args, env).ok()?;
     if !output.status.success() {
         return None;
     }
@@ -487,6 +480,25 @@ fn resolve_invocation_for(
         .and_then(|path| env.resolve(Path::new(&path)))
         .and_then(|path| path.canonicalize().ok());
     resolved.map(|tokens| (tokens, executable))
+}
+
+fn resolve_invocation_output(
+    compiler: &str,
+    args: &[String],
+    env: &InvocationEnv,
+) -> Result<std::process::Output> {
+    Ok(env.command(compiler)?.env("LC_ALL", "C").arg("-###").args(args).invocation_output()?)
+}
+
+pub(crate) fn clang_literal_invocation_for(
+    compiler: &str,
+    args: &[String],
+    env: &InvocationEnv,
+) -> Result<Vec<String>> {
+    let output = resolve_invocation_output(compiler, args, env)?;
+    anyhow::ensure!(output.status.success(), "clang -### exited {}", output.status);
+    let stderr = std::str::from_utf8(&output.stderr).context("clang -### output is not UTF-8")?;
+    resolve::literal_clang_invocation(stderr).context("clang -### did not resolve exactly one cc1 command")
 }
 
 /// A bounded, log-safe head of `-###` stderr.

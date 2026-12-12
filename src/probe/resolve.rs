@@ -89,6 +89,16 @@ fn tokenize(line: &str) -> Vec<String> {
     out
 }
 
+pub(super) fn literal_clang_invocation(stderr: &str) -> Option<Vec<String>> {
+    let mut commands = stderr.lines().map(str::trim).filter(|line| line.starts_with('"'));
+    let mut tokens = tokenize(commands.next()?);
+    if commands.next().is_some() || tokens.get(1).map(String::as_str) != Some("-cc1") {
+        return None;
+    }
+    tokens.extend(driver_diagnostics(stderr).map(|line| format!("driver-diagnostic={line}")));
+    Some(tokens)
+}
+
 /// Whether `s` begins with an absolute path.
 ///
 /// POSIX `/…` is always recognised. When `windows_aware`, also recognise
