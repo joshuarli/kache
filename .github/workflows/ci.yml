@@ -31,12 +31,12 @@ jobs:
       run:
         shell: bash -euo pipefail {0}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Install Rust toolchain
         run: rustup show active-toolchain
-      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: swatinem/rust-cache@v2.9.3
         with:
           key: macos-26
       - name: Test
@@ -53,15 +53,15 @@ jobs:
       run:
         shell: bash -euo pipefail {0}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Install Rust toolchain
         run: rustup show active-toolchain
-      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: swatinem/rust-cache@v2.9.3
         with:
           key: macos-26-e2e
-      - uses: laputa-systems/buildlib/setup@33193d4e6de02cd035fd4f8aff99b87e2f82eb86 # v0.14.0
+      - uses: laputa-systems/buildlib/setup@v0.15.0
         with:
           tools: cmake gluon
           lock: .github/tools.lock.json
@@ -73,7 +73,7 @@ jobs:
         run: make cc-oracle
       - name: Upload oracle reports
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: cc-oracle-macos-${{ github.run_id }}
           path: .work/tmp/cc-oracle/*/report.*
@@ -92,19 +92,19 @@ jobs:
       matrix:
         control: [stale-output, omit-sidecar, disabled-invalidation, cache-disabled, reference-failure, wrong-effective-args]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Install Rust toolchain
         run: rustup show active-toolchain
-      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: swatinem/rust-cache@v2.9.3
         with:
           key: cc-oracle-negative-macos
       - name: C/C++ oracle negative control
         run: make cc-oracle-negative-control CC_ORACLE_CONTROLS=${{ matrix.control }}
       - name: Upload oracle reports
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: cc-oracle-negative-macos-${{ matrix.control }}-${{ github.run_id }}
           path: .work/tmp/cc-oracle/*/report.*
@@ -133,12 +133,12 @@ jobs:
       run:
         shell: bash -euo pipefail {0}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/setup-buildx-action@v4.4.1
       - name: Build Linux image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        uses: docker/build-push-action@v7.4.0
         with:
           context: .
           file: Dockerfile
@@ -164,7 +164,7 @@ jobs:
             '
       - name: Upload fixture results on failure
         if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: e2e-results-musl-${{ matrix.arch }}-${{ github.run_id }}
           path: tmp/e2e/
@@ -220,12 +220,12 @@ jobs:
       run:
         shell: bash -euo pipefail {0}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/setup-buildx-action@v4.4.1
       - name: Build Linux image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        uses: docker/build-push-action@v7.4.0
         with:
           context: .
           file: Dockerfile
@@ -250,7 +250,7 @@ jobs:
             '
       - name: Upload oracle reports
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: cc-oracle-musl-${{ matrix.arch }}-${{ matrix.shard }}-${{ github.run_id }}
           path: .work/tmp/cc-oracle/*/report.*
@@ -292,12 +292,12 @@ jobs:
             shard: controls-b
             controls: "cache-disabled reference-failure wrong-effective-args"
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Install Rust toolchain
         run: rustup show active-toolchain
-      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: swatinem/rust-cache@v2.9.3
         with:
           key: cc-oracle-linux-glibc-${{ matrix.arch }}-${{ matrix.shard }}
       - name: Install compilers
@@ -314,7 +314,7 @@ jobs:
           fi
       - name: Upload oracle reports
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: cc-oracle-glibc-${{ matrix.arch }}-${{ matrix.shard }}-${{ github.run_id }}
           path: .work/tmp/cc-oracle/*/report.*
@@ -339,12 +339,12 @@ jobs:
       run:
         shell: bash -euo pipefail {0}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Install Rust toolchain
         run: rustup show active-toolchain
-      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: swatinem/rust-cache@v2.9.3
         with:
           key: e2e-linux-glibc-${{ matrix.arch }}
       - name: Install fixture tools
@@ -354,7 +354,7 @@ jobs:
             build-essential \
             gcc-riscv64-linux-gnu \
             gcc-arm-linux-gnueabihf
-      - uses: laputa-systems/buildlib/setup@33193d4e6de02cd035fd4f8aff99b87e2f82eb86 # v0.14.0
+      - uses: laputa-systems/buildlib/setup@v0.15.0
         with:
           tools: cmake gluon
           lock: .github/tools.lock.json
@@ -374,7 +374,7 @@ jobs:
           TMPDIR: ${{ github.workspace }}/tmp
       - name: Upload fixture results on failure
         if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: e2e-results-glibc-${{ matrix.arch }}-${{ github.run_id }}
           path: tmp/e2e/
