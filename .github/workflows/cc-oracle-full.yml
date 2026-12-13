@@ -23,12 +23,12 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Install Rust toolchain
         run: rustup show active-toolchain
-      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: swatinem/rust-cache@v2.9.3
         with:
           key: cc-oracle-full-macos
       - name: Full oracle corpus
@@ -38,7 +38,7 @@ jobs:
         run: cat .work/tmp/cc-oracle/*/report.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo "no report was written" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload the report
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: cc-oracle-full-macos-${{ github.run_id }}
           path: .work/tmp/cc-oracle/*/report.*
@@ -60,12 +60,12 @@ jobs:
           - arch: ARM64
             runner: ubuntu-26.04-arm
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Install Rust toolchain
         run: rustup show active-toolchain
-      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: swatinem/rust-cache@v2.9.3
         with:
           key: cc-oracle-full-linux-glibc-${{ matrix.arch }}
       - name: Install compilers
@@ -80,7 +80,7 @@ jobs:
         run: cat .work/tmp/cc-oracle/*/report.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo "no report was written" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload the report
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: cc-oracle-full-glibc-${{ matrix.arch }}-${{ github.run_id }}
           path: .work/tmp/cc-oracle/*/report.*
