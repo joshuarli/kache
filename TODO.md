@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 97
+Next: 99
 
 ### KACH-96 · P1 · Beat mr-boxington 2.0 across compiler-cache workloads
 
@@ -281,6 +281,24 @@ Next: 97
 - **Recommendation:** Trace which process owns each runtime endpoint and publishes its state during concurrent normal starts in an isolated cache. Preserve peer identity validation. Verify successive ordinary compiler invocations use the same authenticated live daemon and return a cache hit on a repeated compile.
 - **Fix with:** root-cause
 - **Effort:** M
+
+### KACH-97 · P3 · make check fails on macOS with Homebrew cargo 1.100.1: the Legacy-layout GC test
+
+- **Area:** Tests · target GC
+- **Where:** tests/target_gc_kache_auto_test.rs (the_old_units_state_goes_and_the_current_units_stays_and_is_reused_legacy_layout)
+- **Problem:** On origin/main 2a10d88 with Homebrew cargo 1.100.1 and rustc 1.100.1 on aarch64-apple-darwin, `cargo test --locked -p kache --test target_gc_kache_auto_test` fails at line 191 with `Cargo did not use the Legacy layout` (3 passed, 1 failed), so `make check` cannot pass on that toolchain.
+- **Recommendation:** Select the legacy layout in a way the running Cargo honors, or detect the layout Cargo produced and report the case as unsupported. Acceptance: the test binary passes with that toolchain and still covers the legacy layout where Cargo offers it.
+- **Fix with:** root-cause
+- **Effort:** S
+
+### KACH-98 · P3 · A build-directory hold test fails intermittently under the full library suite
+
+- **Area:** Tests · target GC
+- **Where:** src/target_gc/state.rs:520 (a_command_that_holds_its_build_directory_keeps_collectors_out_of_every_profile_in_it)
+- **Problem:** One of seven full library-suite runs on macOS arm64 (RUST_TEST_THREADS=6, busy host, 2026-12-14) failed `hold_in_use(&build_dir, Duration::ZERO, || false).unwrap().is_some()`. Six further full runs, three on origin/main 2a10d88, and three filtered runs passed. The cause is not established; a lock descriptor inherited by a concurrently forked test child is a candidate.
+- **Recommendation:** Reproduce by running the library suite in a loop, find what still holds the lock at the failing acquisition, and fix the ownership rather than lengthening the wait. Acceptance: 100 consecutive filtered-under-load runs pass.
+- **Fix with:** root-cause
+- **Effort:** S
 
 ### KACH-35 · P4 · No read-only store mode for shared or CI caches
 
