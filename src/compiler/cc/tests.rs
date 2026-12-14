@@ -5287,6 +5287,26 @@ fn timestamp_key_tracks_invocation_and_header_mtimes() {
 }
 
 #[test]
+fn redefining_the_timestamp_builtin_releases_input_mtimes() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("unit.c");
+    fs::write(&source, "const char *stamp = __TIMESTAMP__;\n").unwrap();
+    let inputs = [source];
+    let key = |flags: &[&str]| {
+        let mut args = vec!["clang", "-c", "unit.c"];
+        args.extend_from_slice(flags);
+        let env = InvocationEnv::from_parts([("SOURCE_DATE_EPOCH", "0")], Some(dir.path().to_owned()), None, dir.path().to_owned());
+        cc_timestamp_key(&CcArgs::parse_for(&s(&args), &env).unwrap(), &inputs, &[], None).unwrap()
+    };
+    for flags in [&["-D__TIMESTAMP__="][..], &["-D__TIMESTAMP__"], &["-D", "__TIMESTAMP__=\"fixed\""], &["-D__TIMESTAMP__=", "-DSTAMP=__TIMESTAMP__"]] {
+        assert_eq!(key(flags), None, "{flags:?}");
+    }
+    for flags in [&[][..], &["-DSTAMP=__TIMESTAMP__"], &["-D__TIMESTAMP__(x)="], &["-Xassembler", "-D__TIMESTAMP__="], &["-D__TIMESTAMP__X="]] {
+        assert!(key(flags).is_some(), "{flags:?}");
+    }
+}
+
+#[test]
 fn timestamp_detector_preserves_filtered_spelling_semantics() {
     fn previous(bytes: &[u8]) -> bool {
         let spelling: Vec<u8> = bytes.iter().copied()

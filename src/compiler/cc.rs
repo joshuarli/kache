@@ -8456,6 +8456,26 @@ fn cc_timestamp_may_expand(bytes: &[u8]) -> bool {
     })
 }
 
+/// Whether the command line redefines `__TIMESTAMP__`. The builtin is then
+/// gone, so no file's modification time can reach the output.
+fn cc_replaces_timestamp_builtin(rest: &[String]) -> bool {
+    let mut args = rest.iter();
+    while let Some(arg) = args.next() {
+        if arg == "-Xassembler" {
+            args.next();
+            continue;
+        }
+        let definition = match arg.strip_prefix("-D") {
+            Some("") => args.next().map(String::as_str),
+            definition => definition,
+        };
+        if definition.is_some_and(|text| text.split_once('=').map_or(text, |(name, _)| name) == "__TIMESTAMP__") {
+            return true;
+        }
+    }
+    false
+}
+
 fn cc_timestamp_scan_record(content: &str, sensitive: bool) -> String {
     let value = if sensitive { "1" } else { "0" };
     let mut hash = blake3::Hasher::new();
@@ -8516,6 +8536,9 @@ fn cc_timestamp_key_for(
     file_hasher: Option<&crate::cache_key::FileHasher<'_>>,
     force: bool,
 ) -> Result<Option<String>> {
+    if cc_replaces_timestamp_builtin(&parsed.rest) {
+        return Ok(None);
+    }
     let sensitive = force || parsed.rest.iter().any(|arg| cc_timestamp_may_expand(arg.as_bytes()))
         || cc_timestamp_inputs_sensitive(inputs, file_hasher)?;
     if !sensitive {
