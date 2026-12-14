@@ -1,24 +1,26 @@
 #!/bin/sh
 # Run one mr-boxington shootout pull lane: paired next-commit rebuilds of a
-# pinned real project, kache (base) against mbx (head), with the mbx
-# state-off ablation as a context arm. Usage:
+# pinned real project, kache (base) against mbx (head), with the mbx state-off
+# ablation and plain Cargo as context arms. Usage:
 #
 #   sh campaigns/mbx/run-pull-lane.sh PROJECT OUTPUT [SAMPLES]
 #
-# e.g. sh campaigns/mbx/run-pull-lane.sh hk /var/tmp/mbx-lanes/hk-pull/run-01 5
-#
 # Environment controls (campaigns/mbx/pins.md): CI-shaped builds, mbx off its
 # famine floor on this host, local stores only, the fork's host config
-# neutralized, and no cargo config leakage — lane scratch must live outside
-# /home/josh because the host cargo config there injects a rustc wrapper that
-# would corrupt every non-kache arm. The musl static zlib Alpine splits into
-# zlib-static is fetched unprivileged and put on LIBRARY_PATH for every arm.
+# neutralized, and no cargo config leakage, so lane scratch must live outside
+# /home. MBX_TOOLS holds the pinned binaries (bin/) and an empty-config Cargo
+# home (cargo-home/). Every arm shares MBX_CPUS and MBX_JOBS.
 set -eu
 
 project=$1
 output=$2
-samples=${3:-5}
+samples=${3:-7}
 repo=$(cd "$(dirname "$0")/../.." && pwd)
+tools=${MBX_TOOLS:-/var/tmp/mbx-lanes/tools}
+cpus=${MBX_CPUS:-8-15}
+jobs=${MBX_JOBS:-8}
+lock=${MBX_LOCK:-/tmp/stuff-build-slot-8.lock}
+scenarios=${MBX_SCENARIOS:-$repo/scenarios}
 syslib=/var/tmp/mbx-lanes/syslib/usr/lib
 
 if [ ! -f "$syslib/libz.a" ]; then
@@ -41,29 +43,39 @@ if [ ! -f "$ssl/lib/libssl.a" ]; then
         && cp -r /usr/include/openssl include/ && cp "$syslib/libz.a" lib/)
 fi
 
-mkdir -p /var/tmp/mbx-lanes
+mkdir -p /var/tmp/mbx-lanes "$output"
 : > /var/tmp/mbx-lanes/kache-empty.toml
+gate() {
+    if perf-gate-ready "$@" >/dev/null 2>&1; then echo ready; else echo busy; fi
+}
+printf '%s before=%s load=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(gate)" "$(cut -d' ' -f1-3 /proc/loadavg)" >> "$output/gate.txt"
 
-PATH="$repo/.work/mbx/bin:$PATH" \
-CI=1 \
-MBX_GC_MIN_FREE_SIZE=1GiB \
-MBX_REMOTE_URL= \
-LIBRARY_PATH="$syslib${LIBRARY_PATH:+:$LIBRARY_PATH}" \
-OPENSSL_DIR="$ssl" \
-OPENSSL_STATIC=1 \
-CARGO_HOME="$repo/.work/mbx/cargo-home" \
-KACHE_CONFIG=/var/tmp/mbx-lanes/kache-empty.toml \
-KACHE_HOST_CONFIG="" \
-KACHE_LOCAL_ONLY=1 \
-RUSTC_WRAPPER= RUSTC_WORKSPACE_WRAPPER= RUSTUP_TOOLCHAIN= \
-TMPDIR="$repo/.work/tmp" \
-python3 "$repo/scripts/bench-pull.py" \
-    --project "$project" \
-    --samples "$samples" \
-    --engine "$repo/target/release/kache-scenario" \
-    --kache "$repo/.work/mbx/bin/kache" \
-    --mbx "$repo/.work/mbx/bin/mbx" \
-    --mbx-stateoff \
-    --cargo-control \
-    --scenarios "$repo/scenarios" \
-    --output "$output"
+status=0
+flock "$lock" taskset -c "$cpus" env \
+    PATH="$tools/bin:$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin" \
+    CI=1 \
+    CARGO_BUILD_JOBS="$jobs" \
+    MBX_GC_MIN_FREE_SIZE=1GiB \
+    MBX_REMOTE_URL= \
+    LIBRARY_PATH="$syslib${LIBRARY_PATH:+:$LIBRARY_PATH}" \
+    OPENSSL_DIR="$ssl" \
+    OPENSSL_STATIC=1 \
+    CARGO_HOME="$tools/cargo-home" \
+    KACHE_CONFIG=/var/tmp/mbx-lanes/kache-empty.toml \
+    KACHE_HOST_CONFIG="" \
+    KACHE_LOCAL_ONLY=1 \
+    RUSTC_WRAPPER= RUSTC_WORKSPACE_WRAPPER= RUSTUP_TOOLCHAIN= \
+    TMPDIR=/var/tmp/mbx-lanes/tmp \
+    python3 "$repo/scripts/bench-pull.py" \
+        --project "$project" \
+        --samples "$samples" \
+        --engine "$repo/target/release/kache-scenario" \
+        --kache "$tools/bin/kache" \
+        --mbx "$tools/bin/mbx" \
+        --mbx-stateoff \
+        --cargo-control \
+        --scenarios "$scenarios" \
+        --output "$output" || status=$?
+
+printf '%s after=%s load=%s rc=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(gate -1)" "$(cut -d' ' -f1-3 /proc/loadavg)" "$status" >> "$output/gate.txt"
+exit "$status"

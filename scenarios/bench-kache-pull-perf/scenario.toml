@@ -1,0 +1,41 @@
+# The fork itself as a subject: cold at the parent, then its child, which
+# edits src/compiler/cc.rs of the main crate. The repository's own pinned
+# toolchain builds it, so no rust-toolchain file is written.
+name = "bench-kache-pull-perf"
+tags = ["suite:bench", "project:kache", "backend:kache", "lang:rust", "lang:cc", "scenario:pull"]
+requires = ["cargo", "rustc", "cc"]
+
+# Untimed: a download inside a timed build is network time, not cache
+# time, and the engine refuses it.
+prepare = "cargo fetch --locked"
+
+build = """
+export KACHE_INPUT_PREDICTIONS=1
+export KACHE_VERIFY_INPUT_PREDICTIONS=0
+
+repo="$(pwd -P)"
+prefix_map="-ffile-prefix-map=$repo=. -fdebug-prefix-map=$repo=. -fmacro-prefix-map=$repo=."
+export CFLAGS="${CFLAGS:-} $prefix_map"
+export CXXFLAGS="${CXXFLAGS:-} $prefix_map"
+export SOURCE_DATE_EPOCH=1735689600
+export ZERO_AR_DATE=1
+export KACHE_BASE_DIR="$repo"
+
+${BENCH_PHASE_CPU:-} cargo build --locked
+"""
+
+[env]
+HOST_CC = "{kache} cc"
+HOST_CXX = "{kache} c++"
+CC_KNOWN_WRAPPER_CUSTOM = "kache"
+
+[source]
+kind     = "clone"
+repo     = "https://github.com/joshuarli/kache.git"
+ref      = "1757c99e3ca8a3b1c0adda7d9cf1d9df11f9fb67"
+ref_next = "5f6ad1ed4620856974a22ce227295a98afa87077"
+objdir   = "target"
+
+[checks.assert.pull]
+max_errors = 0
+min_hits = 200

@@ -15,7 +15,7 @@ export CXXFLAGS="${CXXFLAGS:-} $prefix_map"
 
 export ZERO_AR_DATE=1
 
-cargo build --locked
+${BENCH_PHASE_CPU:-} cargo build --locked
 """
 
 [source]

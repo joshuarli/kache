@@ -42,9 +42,15 @@ Upstream PR #1086 pins, resolved:
 - top-crate edit tree: `14e5fd38fd2209a1e675a98f2b9889f4ffb20f32` (child of the seed)
 - aube-resolver edit tree: `cb71429c23379da80694443890a1a2af9e808d1d` (child of the seed)
 
-### fork (joshuarli/kache itself) and one C-heavy consumer
+### fork (joshuarli/kache itself)
 
-Deferred to the second MBX-01 pass; `scenarios/bench-llvm` exists for the C-heavy lane.
+- seed `1757c99e3ca8a3b1c0adda7d9cf1d9df11f9fb67`, child `5f6ad1ed4620856974a22ce227295a98afa87077`, its direct child: `fix(cc): cache Bun Darwin compiler invocations`, touching `src/compiler/cc.rs` and its tests in the main crate.
+- Built with the repository's own pinned toolchain (`nightly-2026-11-09`); no toolchain file is written. The checkout's `.cargo/config.toml` points crates.io at the fleet mirror, the same for every arm.
+
+### eza — the C-heavy consumer
+
+- seed `33a6626dcb1a0c8a022c0d55afdea07370da7afe`, child `08152f891c680f890afa384c2d4012c0eacc025c`, its direct child: `fix: color code parsing in theme.yml`, touching `src/options/config.rs`.
+- Bundled libgit2 and zlib make C objects the majority of its cacheable units. Dev profile, like the other lanes; eza's fat-LTO release profile is a negative control for MBX-02.
 
 ## Method facts mined from upstream PR #1086 (the reproduction target)
 
@@ -54,6 +60,13 @@ Deferred to the second MBX-01 pass; `scenarios/bench-llvm` exists for the C-heav
 - Their measured effect sizes for orientation, not acceptance: hk after-commit crate compiled in 2.80 s from fetched state against 5.16 s without (238 MiB unpacked); aube after-commit 6-7 compilations started from 548-618 MiB unpacked state; mise after-commit one crate from 705 MiB.
 - Most of mbx's end-to-end CI advantage in their rows is the restore phase and the action restoring target directories, source mtimes, and generated files. Pure compiler-cache comparison and target-restore comparison are separate lanes (MBX-02); do not mix them.
 - First-build cost: their cold builds through mbx stored more and took longer than rust-cache's but roughly matched or beat upstream kache 2.5.0's; this fork's cold overhead acceptance is <=5% of plain Cargo where resolvable.
+
+## Second-pass host controls (2026-12-14)
+
+- Every build and lane runs under `flock /tmp/stuff-build-slot-8.lock` and `taskset -c 8-15` with `CARGO_BUILD_JOBS=8`, the same for every arm. CPUs 0-7 belong to other lanes on this shared host; 8-15 are separate physical cores whose SMT siblings are not reserved.
+- Tools live in `/var/tmp/mbx-lanes/tools` (`MBX_TOOLS`): the pinned binaries above and a Cargo home with an empty `config.toml`. `run-pull-lane.sh` uses the scenario engine built from the checkout it lives in.
+- Each phase records client process-tree CPU and the CPU of any daemon serving the arm (`scripts/bench/phase_cpu.py`), and each pass records allocated, apparent and `tar | zstd -3` sizes of the arm and its cache.
+- The host was busy for this pass (`perf-gate-ready` exit 75): results are paired ratios, and absolute walls are not claims.
 
 ## Environment controls every lane must pin
 

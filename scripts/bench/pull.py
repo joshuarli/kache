@@ -25,6 +25,7 @@ import os
 import platform
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -34,10 +35,12 @@ from pathlib import Path
 from .design import ordered, plan
 from .engine import run_measurement, tool_path
 from .inference import minimum_blocks
+from .phase_cpu import ancestors, serving
 from .stats import summarize
 
 PASS_TIMEOUT = 5400
 PULL_PHASES = ("cold", "pull")
+PHASE_CPU_LOG = "phase-cpu.jsonl"
 
 SCENARIOS = {
     "kache": "bench-{project}-pull-perf",
@@ -94,7 +97,7 @@ def run_cargo_pass(scenario_path, scratch, env, logs):
         target = checkout / entry["path"]
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(entry["content"])
-    build_env = dict(env, CARGO_INCREMENTAL="0")
+    build_env = dict(env, CARGO_INCREMENTAL="0", **phase_cpu_command(scratch))
     prepare = scenario.get("prepare")
     if prepare:
         with (logs / "prepare.log").open("w") as stream:
@@ -123,7 +126,8 @@ def run_cargo_pass(scenario_path, scratch, env, logs):
     shutil.rmtree(checkout / source.get("objdir", "target"), ignore_errors=True)
     pull_ms = build("pull")
     version = subprocess.run(
-        ["cargo", "--version"], capture_output=True, text=True, check=True, env=build_env
+        ["cargo", "--version"], cwd=checkout, capture_output=True, text=True,
+        check=True, env=build_env,
     ).stdout.strip()
     result = {
         "project": scenario["name"],
@@ -135,6 +139,7 @@ def run_cargo_pass(scenario_path, scratch, env, logs):
         "pull": {"wall_ms": pull_ms, "wall_s": pull_ms // 1000},
         "verdict": {"ok": True},
     }
+    attach_phase_cpu(result, scratch)
     (scratch / f"{scenario['name']}.json").write_text(json.dumps(result, indent=2) + "\n")
     return result
 
@@ -183,6 +188,79 @@ def tree_bytes(path):
             except OSError:
                 continue
     return total
+
+
+def phase_cpu_command(scratch: Path) -> dict[str, str]:
+    """CPU accounting reads /proc; elsewhere it is missing, never zero."""
+    if sys.platform != "linux":
+        return {}
+    helper = Path(__file__).with_name("phase_cpu.py")
+    words = [sys.executable, "-I", helper, "--out", scratch / PHASE_CPU_LOG, "--scratch", scratch, "--"]
+    if any(any(c.isspace() for c in str(word)) for word in words):
+        raise ValueError("phase CPU accounting needs paths without whitespace")
+    return {"BENCH_PHASE_CPU": " ".join(map(str, words))}
+
+
+def attach_phase_cpu(result: dict, scratch: Path) -> None:
+    log = scratch / PHASE_CPU_LOG
+    if sys.platform != "linux":
+        return
+    records = [json.loads(line) for line in log.read_text().splitlines()]
+    if len(records) != len(PULL_PHASES):
+        raise ValueError(f"expected one CPU record per phase, found {len(records)}")
+    for phase, record in zip(PULL_PHASES, records, strict=True):
+        result[phase]["cpu"] = record
+
+
+def allocated_bytes(path: Path) -> int:
+    """Blocks on disk under path, each inode once however often it is linked."""
+    seen: set[tuple[int, int]] = set()
+    total = 0
+    for root, dirs, files in os.walk(path):
+        for name in (*dirs, *files):
+            entry = os.lstat(os.path.join(root, name))
+            identity = (entry.st_dev, entry.st_ino)
+            if identity not in seen:
+                seen.add(identity)
+                total += entry.st_blocks * 512
+    return total
+
+
+def archive_bytes(path: Path) -> int:
+    """What a CI cache step would upload: the tree as a zstd-compressed tar."""
+    with subprocess.Popen(["tar", "-C", path, "-cf", "-", "."], stdout=subprocess.PIPE) as tar:
+        with subprocess.Popen(
+            ["zstd", "-q", "-3", "-c"], stdin=tar.stdout, stdout=subprocess.PIPE
+        ) as zstd:
+            total = sum(len(chunk) for chunk in iter(lambda: zstd.stdout.read(1 << 20), b""))
+    if tar.returncode or zstd.returncode:
+        raise ValueError(f"archiving {path} failed: tar {tar.returncode}, zstd {zstd.returncode}")
+    return total
+
+
+def footprint(scratch: Path) -> dict[str, int]:
+    cache = scratch / "cache"
+    sizes = {"arm_allocated_bytes": allocated_bytes(scratch)}
+    if cache.exists():
+        sizes |= {
+            "cache_apparent_bytes": tree_bytes(cache),
+            "cache_allocated_bytes": allocated_bytes(cache),
+            "cache_archive_zstd_bytes": archive_bytes(cache),
+        }
+    return sizes
+
+
+def stop_leftovers(scratch: Path) -> list[str]:
+    """A pass must leave nothing running; what it did leave is stopped and named."""
+    if sys.platform != "linux":
+        return []
+    leftovers = serving(scratch, ancestors())
+    for pid in leftovers:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    return [f"{process.comm}:{pid}" for pid, process in leftovers.items()]
 
 
 def measurement_env(extra):
@@ -264,6 +342,8 @@ def main():
                         measurement_env(extra_env),
                         logs,
                     )
+                    result["footprint"] = footprint(scratch)
+                    result["leftover_processes"] = stop_leftovers(scratch)
                     records.append(
                         {
                             "sample": sample,
@@ -305,7 +385,7 @@ def main():
                         run_measurement(
                             command,
                             timeout=args.timeout,
-                            env=measurement_env(extra_env),
+                            env=measurement_env(extra_env | phase_cpu_command(scratch)),
                             stdout=stream,
                             stderr=subprocess.STDOUT,
                         )
@@ -320,10 +400,9 @@ def main():
                 result = json.loads((scratch / f"{scenario}.json").read_text())
                 if not result.get("verdict", {}).get("ok"):
                     raise ValueError(f"sample {sample} {arm}: engine verdict not ok")
-                cache_bytes = tree_bytes(scratch / "cache")
-                result["cache_bytes_after_pull"] = cache_bytes
-                with open(logs / "cache-bytes.txt", "w") as stream:
-                    stream.write(f"{cache_bytes}\n")
+                attach_phase_cpu(result, scratch)
+                result["footprint"] = footprint(scratch)
+                result["leftover_processes"] = stop_leftovers(scratch)
                 records.append(
                     {
                         "sample": sample,
@@ -349,6 +428,11 @@ def main():
         payload["summary_error"] = str(error)
         save()
         return 1
+    summary["failures"] += [
+        f"sample {r['sample']} {r['arm']}: left running {', '.join(r['result']['leftover_processes'])}"
+        for r in records
+        if r["result"]["leftover_processes"]
+    ]
     (root / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     save()
     return int(bool(summary["failures"]))
