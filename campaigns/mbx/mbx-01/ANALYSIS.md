@@ -1,63 +1,78 @@
-# MBX-01 open analysis questions
+# MBX-01 analysis
 
-Recorded mid-measurement so the analysis pass does not rediscover them.
-Evidence so far: `hk/` complete (5 paired samples x 3 arms + 3-pass cargo
-supplement); mise/aube/aube-mid matrices chained overnight.
+Pull lanes: a cold build at a seed commit, then a fresh-target rebuild at the
+child commit with the store kept. `base` is kache, `head` is mbx 2.0.0,
+`mbx-stateoff` is mbx with `MBX_SHARED_INCREMENTAL=0`, `cargo` has no cache.
+Pins are in [pins.md](../pins.md). Each lane directory holds `samples.json`,
+`summary.json`, `report.txt`, `gate.txt` and `logs.tgz`.
 
-## Statistical machinery
+The host was shared and busy for the second pass, so results are paired ratios
+within one sample. Absolute walls are not claims.
 
-- `summarize` with `phases=("cold", "pull")` yields `interval95 [None, None]`
-  at n=5: the exact order-randomization inference in `bench/inference.py` was
-  designed for two-arm cold/warm bench-short shapes. With 3-4 arms per sample
-  the `order[0] == "base"` coding degenerates. Decide: extend the design to
-  multi-arm, or restrict inference to the base/head pairing that the acceptance
-  matrix actually compares. The pairing itself (per-sample log ratios) is sound
-  and does not depend on this machinery.
-- Upstream PR #1086 is corroborating evidence only, never the oracle.
+## What the statistics can say
 
-## Signal already visible (preliminary, n small, noisy host)
+The `[None, None]` intervals in the first pass were not a multi-arm problem.
+With five blocks the smallest two-sided p is 2/32, and a family of three
+adjusted it past 0.05 at any effect size. The lanes now compare the two phases
+they measure (`cold`, `pull`) as a family of two and default to seven pairs,
+the fewest that can reject.
 
-hk: mbx medians 68.8% under kache cold, 52.4% under on pull. kache cold
-183-228s against cargo 39.2s and mbx 47-66s — the cold-overhead acceptance
-leg (<=5% over cargo) looks blown on hk; check whether this is store-write
-cost, per-invocation overhead, or noise before concluding.
+At seven pairs the 97.5% interval spans the smallest and largest paired ratio,
+so an `improvement` or `regression` needs every pair to agree. Treat
+`inconclusive` as "not shown", never as parity.
 
-mise s0: cargo 320.7/312.7 (pull ~= cold, the upstream shape corroborated),
-mbx pull 60.8 (upstream oracle 63.4/101.7 — matches), kache pull 109.6.
-kache cold +39% over cargo, mbx cold +20% over cargo.
+The `hk` lane ran before this change: five pairs, so it has ratios and no
+interval.
 
-## Mechanism questions the report must answer
+## hk cold overhead
 
-- mise state-on pull 60.8s vs state-off 72.6s: only 12s apart although the
-  changed crate is the giant mise binary. Hypothesis: the final link of the
-  binary dominates and incremental state cannot remove it. Verify against the
-  wrapper logs (what did the state-on compile actually redo?).
-- Cache volumes: kache 9416 MiB vs mbx 11505 MiB on mise; 1569 vs 1994 on hk.
-  mbx carries packed incremental state (~2 GiB of the mise total). For the
-  disk/transfer acceptance leg, separate: (a) at-rest store volume, (b) what a
-  fresh CI job actually transfers per arm (fetch bytes are in the engine logs),
-  (c) compression — mbx compresses its CAS, kache stores uncompressed. du
-  comparisons must state which semantics they use.
-- The mbx head scratch on du looked anomalously small mid-lane (~1 GiB):
-  hardlink+compression dedup within one du invocation. Not a leak; do not
-  misread it as one.
+kache cold took 183-228 s against 39 s for plain Cargo. The time is daemon CPU
+in the header availability-probe analysis on cold `cc` misses, not store writes
+or process startup. Evidence and the candidate fix are in
+[hk-cold-overhead/ATTRIBUTION.md](hk-cold-overhead/ATTRIBUTION.md). Production
+code is unchanged; the fix belongs to MBX-04.
+
+## Disk and transfer
+
+Three different quantities were being compared:
+
+- At rest. Neither tool compresses its store: mbx's content store holds raw
+  rlibs, rmetas and JSON. `du` sizes are comparable as allocated bytes.
+- Transfer. Each pass records `tar | zstd -3` of its cache, which is what a CI
+  cache step would upload.
+- State. mbx's shared incremental state is in the first two. With it off, mbx's
+  cache is about the size of kache's.
+
+kache offers no shared incremental state, so the smaller kache cache is not a
+like-for-like win against state-on mbx.
+
+## Mise restart
+
+The first mise matrix was restarted from nothing. One kache sample recorded a
+summed key time of 22 minutes, which marked the host as overloaded, and pooling
+those runs with later ones would mix load levels. The partial records stay in
+[mise-partial/](mise-partial/) as history.
 
 ## Correctness gate posture
 
-Lanes enforce compile completion + hit-rate assertions (min 200 hits, >=90%
-hit rate on pull) + content-addressed exact-restore semantics. Built binaries
-are never smoke-executed. Consider a cheap supplement: run `binary --version`
-per arm once per project, or argue in the report why exact-restore makes it
-unnecessary.
+Every pass requires the build to succeed. The kache arm also requires no cache
+errors, plus a hit floor on `hk` (200), `eza` (150) and the fork (100). `aube`,
+`aube-mid` and `mise` have no hit floor, so read their hit counts from the
+report. The 90% hit-rate line is advisory. mbx arms assert nothing beyond
+success; their hit and miss counts are recorded. Built binaries are not run,
+so these lanes do not show that restored outputs behave correctly.
 
-## Harness facts to carry forward
+## Harness facts
 
-- mbx stores its CAS read-only; scratch wipes must chmod first (fixed in
-  bench/pull.py `writable_rmtree`). The hk driver died to this after its last
-  record; summarize was run post-hoc.
-- Lane scratch must stay outside /home/josh (host cargo config injects a
-  rustc wrapper); controlled CARGO_HOME with direct crates-io.
-- mise needs the staged static openssl prefix + zlib-static on LIBRARY_PATH
-  (musl); runner handles both.
-- mise scratch footprint ~20 GiB/arm/pass at peak, ~50 GiB concurrent across
-  arms; /var/tmp needs >=100 GiB free for comfort.
+- mbx stores its content store read-only; scratch removal must chmod first.
+- Lane scratch must stay outside `/home`, where the host Cargo config injects a
+  rustc wrapper.
+- mise needs the staged static OpenSSL prefix and `zlib-static` on
+  `LIBRARY_PATH`.
+- aube builds a `cdylib`, which musl's static CRT default cannot produce; its
+  arms set `-C target-feature=-crt-static`.
+- A pass leaves up to about 20 GiB of scratch. Each is removed once recorded,
+  and a pass waits while free space is below the floor.
+- The hk cargo supplement reports `cargo 1.102.0-nightly`. The driver read the
+  version outside the checkout; the builds ran in it, under its 1.100.1
+  toolchain file.
