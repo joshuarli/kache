@@ -109,7 +109,7 @@ The source can be C, C++, Objective-C, Objective-C++, or assembly that goes thro
 
 A dependency file (`-MD`, `-MMD`) whose only target is the object is restored naming the object the current invocation writes, so one source compiled into two object directories shares an entry. Other `-MT` and `-MQ` targets are part of the key.
 
-The key includes the content of the source and of every header the compile reads, the compiler identity, modeled code-generation options, and normalized paths. Header changes therefore invalidate the entry.
+The key includes the content of the source and of every header the compile reads, the compiler's version line and the content of the compiler program, modeled code-generation options, and normalized paths. Header changes therefore invalidate the entry, and so does a compiler rebuilt at the same version.
 
 Kache can learn a GCC or Clang compile's read set without a separate preprocessor run. The first time it sees an invocation it compiles right away and asks the compiler for a dependency file alongside the object. A caller's own `-MD` file serves when present. Kache then fingerprints the files the compile read and keys from their digest. Peers compiling the same unit in other build directories wait for that record instead of compiling too.
 

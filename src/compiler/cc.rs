@@ -8679,6 +8679,26 @@ fn cc_validate_captured_expansion(
     Ok(())
 }
 
+/// A rebuilt compiler can keep its version line and `-###` tokens, so the
+/// program's content is what tells two builds apart.
+fn cc_hash_compiler_program(
+    hasher: &mut blake3::Hasher,
+    parsed: &CcArgs,
+    file_hasher: &crate::cache_key::FileHasher<'_>,
+) -> Result<()> {
+    let program = parsed
+        .invocation_env
+        .resolve_program(Path::new(&parsed.program))
+        .with_context(|| format!("cc: compiler {} not found", parsed.program))?;
+    let digest = file_hasher
+        .hash(&program)
+        .with_context(|| format!("cc: hashing compiler {}", program.display()))?;
+    hasher.update(b"compiler_program:");
+    hasher.update(digest.as_bytes());
+    hasher.update(b"\n");
+    Ok(())
+}
+
 fn cc_hash_driver_policy(hasher: &mut blake3::Hasher, native_driver: bool) {
     if !native_driver {
         hasher.update(b"opaque_driver.v1\n");
@@ -9049,6 +9069,7 @@ impl CcCompiler {
         hasher.update(b"compiler_version:");
         hasher.update(resolved.version_line.as_bytes());
         hasher.update(b"\n");
+        cc_hash_compiler_program(&mut hasher, parsed, ctx.file_hasher)?;
 
         let expanded = expand_cc_response_files(&parsed.rest, &parsed.invocation_env)?;
         hasher.update(b"argv:");
@@ -9596,6 +9617,7 @@ impl CcCompiler {
         hasher.update(b"compiler_version:");
         hasher.update(resolved.version_line.as_bytes());
         hasher.update(b"\n");
+        cc_hash_compiler_program(&mut hasher, parsed, ctx.file_hasher)?;
         cc_hash_driver_policy(&mut hasher, resolved.native_driver);
         log::trace!(
             target: "kache::cache_key",
