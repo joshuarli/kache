@@ -1,15 +1,5 @@
 Prefix: KACH
-Next: 101
-
-### KACH-96 · P1 · Beat mr-boxington 2.0 across compiler-cache workloads
-
-- **Area:** Performance, incremental compilation, correctness, CI
-- **Where:** docs/roadmap.md (MBX-00–05), campaigns/mbx/README.md, scripts/bench-mbx-ci.py, existing bench scripts
-- **Problem:** Released mbx v2.0.0 (2026-12-04) restores compatible rustc incremental state for changed CI units and claims substantial fresh-runner wins over upstream kache 2.5.0. This heavily modified fork has not been measured against it. The release also identifies fresh registry mtimes/build-script misses and action target restores as confounders.
-- **Recommendation:** Immediate priority: qualify pinned binaries and the smoke, then run the paired real-project/local/CI matrix, isolate causes and optimize measured gaps. No stale hits, hangs, missing arms or unreported storage/cold-cost regressions. See [campaign](campaigns/mbx/README.md) for explicit goals and acceptance; KACH-95 gates reliable loaded/macOS trials. Preserve existing C/C++ correctness.
-- **Fix with:** reference-parity
-- **Effort:** L
-- **Design:** [MBX campaign](docs/roadmap.md#campaign-mr-boxington-20-shootout)
+Next: 102
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -29,6 +19,16 @@ Next: 101
 - **Recommendation:** Classify `-mcpu=` as CapturedByProbe like `-march=`: `cc -###` resolves it into `-target-cpu` plus features on clang (Apple clang 21: apple-m1 → apple-a14, apple-m2 → apple-a15, native → the host core) and gcc's driver expands `native` into cc1's `-mcpu=`. Acceptance: `cc -c foo.c -o foo.o -mcpu=apple-m1` does not refuse; resolved tokens differ between no `-mcpu`, apple-m1 and apple-m2; a node-build dependency rebuild in a second worktree hits.
 - **Fix with:** root-cause
 - **Effort:** S
+
+### KACH-96 · P1 · Beat mr-boxington 2.0 across compiler-cache workloads
+
+- **Area:** Performance, incremental compilation, correctness, CI
+- **Where:** docs/roadmap.md (MBX-00–05), campaigns/mbx/README.md, scripts/bench-mbx-ci.py, existing bench scripts
+- **Problem:** Released mbx v2.0.0 (2026-12-04) restores compatible rustc incremental state for changed CI units and claims substantial fresh-runner wins over upstream kache 2.5.0. This heavily modified fork has not been measured against it. The release also identifies fresh registry mtimes/build-script misses and action target restores as confounders.
+- **Recommendation:** Immediate priority: qualify pinned binaries and the smoke, then run the paired real-project/local/CI matrix, isolate causes and optimize measured gaps. No stale hits, hangs, missing arms or unreported storage/cold-cost regressions. See [campaign](campaigns/mbx/README.md) for explicit goals and acceptance; KACH-95 gates reliable loaded/macOS trials. Preserve existing C/C++ correctness.
+- **Fix with:** reference-parity
+- **Effort:** L
+- **Design:** [MBX campaign](docs/roadmap.md#campaign-mr-boxington-20-shootout)
 
 ### KACH-85 · P2 · The cached cc driver probe ignores clang config file contents
 
@@ -308,6 +308,15 @@ Next: 101
 - **Recommendation:** Find which memo key field differs between two output directories whose command lines are identical, and prove a fresh-directory hit with preprocessor_runs=0.
 - **Fix with:** make-it-fast
 - **Effort:** M
+
+### KACH-101 · P3 · C/C++ compiles that build or use explicit Clang modules are never cached
+
+- **Area:** Compiler compatibility, C/C++ modules
+- **Where:** src/compiler/cc.rs:1111 (the -fmodules refusal), :3675 (-fmodule-file= is already parser-handled)
+- **Problem:** Every compile with -fmodules passes through, including explicit modules (-fno-implicit-module-maps -fmodule-map-file= -fmodule-file=, and the -emit-module compiles that build each .pcm). Chromium 156.0.8078.47 on macOS builds 46,265 of its 46,511 C/C++/ObjC commands this way, so with its retained profile no cache handles its C++: on third_party/boringssl only the .S units are cached (laputa-systems/chromium-build docs/qualification/2026-12-14-kache-macos, measured 2026-12-14). ccache 4.14.3 reports could_not_use_modules for the same compiles.
+- **Recommendation:** Add explicit-module support: key the module map, every consumed module file and the module build inputs, cache the .pcm as an output, and keep implicit modules refused. Acceptance: a module-emitting compile and its consumers miss then hit with objects and .pcm files identical to an uncached build, and miss after a header inside a module changes, including from a relocated checkout.
+- **Fix with:** reference-parity
+- **Effort:** L
 
 ### KACH-35 · P4 · No read-only store mode for shared or CI caches
 
