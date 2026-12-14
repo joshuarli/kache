@@ -91,6 +91,18 @@ rebuild is slower than kache's on `eza`, `aube` and the fork, and faster on
 about 0.2 GiB of cache on `eza`, 0.5 GiB on the fork and 1.1 GiB on the aube
 lanes.
 
+## mise: what state sharing saves
+
+The rebuild misses exactly one unit, the `mise` crate, with state on or off.
+In the partial first matrix mbx compiled it in 41 and 44 s with state (210 MiB
+fetched, 673 MiB unpacked, 208 MiB repacked) and in 58 to 60 s without, and the
+rebuild took 61 and 65 s against 73 to 78 s. So the state saves about 15 s of a
+roughly 60 s compile, and nothing else in the rebuild moves. A third state-on
+pass took 105 s to compile on a loaded host and is left out of that comparison.
+
+The hypothesis that the final link is what state cannot remove is not tested by
+these logs; `run-mise-passes-linux.sh` times rustc's passes to test it.
+
 ## hk cold overhead
 
 kache cold took 183-228 s against a 40 s median for plain Cargo. The time is daemon CPU
