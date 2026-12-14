@@ -893,8 +893,10 @@ pub(crate) fn run_cc_probe_for(
     shim_stem: &str,
 ) -> Result<i32> {
     let program = probe_forward_compiler_for(env, shim_stem);
-    let status =
-        crate::invocation::io::status(env.command(&program)?.args(args)).with_context(|| {
+    let status = crate::invocation::CompilerCommand::new(env, &program)?
+        .args(args)
+        .status()
+        .with_context(|| {
             format!("spawning `{program}` to forward cc-crate compiler-family probe")
         })?;
     Ok(crate::platform::exit_code_of(&status))
@@ -1925,13 +1927,10 @@ fn cc_passthrough(
     // existing output path (#645).
     refuse_legacy_cc_blob_outputs(config, parsed)?;
     crate::opcounts::record_compiler_run();
-    let status = crate::invocation::io::status(
-        parsed
-            .invocation_env
-            .command(&parsed.program)?
-            .args(parsed.execution_args()),
-    )
-    .with_context(|| format!("executing {}", parsed.program))?;
+    let status = crate::invocation::CompilerCommand::new(&parsed.invocation_env, &parsed.program)?
+        .args(parsed.execution_args())
+        .status()
+        .with_context(|| format!("executing {}", parsed.program))?;
     Ok(PassthroughOutput {
         exit_code: crate::platform::exit_code_of(&status),
         fallback: false,
