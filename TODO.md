@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 101
+Next: 102
 
 ### KACH-96 · P1 · Beat mr-boxington 2.0 across compiler-cache workloads
 
@@ -308,6 +308,15 @@ Next: 101
 - **Recommendation:** Find which memo key field differs between two output directories whose command lines are identical, and prove a fresh-directory hit with preprocessor_runs=0.
 - **Fix with:** make-it-fast
 - **Effort:** M
+
+### KACH-101 · P3 · C/C++ compiles that build or use explicit Clang modules are never cached
+
+- **Area:** Compiler compatibility, C/C++ modules
+- **Where:** src/compiler/cc.rs:1111 (the -fmodules refusal), :3675 (-fmodule-file= is already parser-handled)
+- **Problem:** Every compile with -fmodules passes through, including explicit modules (-fno-implicit-module-maps -fmodule-map-file= -fmodule-file=, and the -emit-module compiles that build each .pcm). Chromium 156.0.8078.47 on macOS builds 46,265 of its 46,511 C/C++/ObjC commands this way, so with its retained profile no cache handles its C++: on third_party/boringssl only the .S units are cached (laputa-systems/chromium-build docs/qualification/2026-12-14-kache-macos, measured 2026-12-14). ccache 4.14.3 reports could_not_use_modules for the same compiles.
+- **Recommendation:** Add explicit-module support: key the module map, every consumed module file and the module build inputs, cache the .pcm as an output, and keep implicit modules refused. Acceptance: a module-emitting compile and its consumers miss then hit with objects and .pcm files identical to an uncached build, and miss after a header inside a module changes, including from a relocated checkout.
+- **Fix with:** reference-parity
+- **Effort:** L
 
 ### KACH-35 · P4 · No read-only store mode for shared or CI caches
 
