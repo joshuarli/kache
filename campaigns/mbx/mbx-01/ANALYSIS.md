@@ -32,6 +32,17 @@ or process startup. Evidence and the candidate fix are in
 [hk-cold-overhead/ATTRIBUTION.md](hk-cold-overhead/ATTRIBUTION.md). Production
 code is unchanged; the fix belongs to MBX-04.
 
+## Dropped cache entries under load
+
+In one of the seven `aube-mid` kache cold builds, seven entries were not stored:
+`publication failed after 5 retries: database is locked`. The build succeeded,
+and those seven units missed on the rebuild (14 misses against 7 in the other
+passes). No kache pass in `eza`, `aube`, `hk` or the partial mise matrix logged
+it. The engine's `max_errors` assertion does not count store errors, so the
+lane reported no failure. The error and the lost hits are in that lane's
+`logs.tgz` under `02-base`. This is a reliability gap for MBX-04, not only a
+speed one.
+
 ## Disk and transfer
 
 Three different quantities were being compared:
