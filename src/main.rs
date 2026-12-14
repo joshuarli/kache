@@ -1126,7 +1126,10 @@ fn run_wrapper_mode(args: &[String]) -> Result<()> {
         }
         // A held run lock can belong to the release we just upgraded from.
         // The coordinator checks its version and drains it before replacing it.
-        if !cfg!(test) && !config.disabled {
+        if !cfg!(test)
+            && !config.disabled
+            && fallback::daemon_could_accept_this_process(config.trust_daemon_execution)
+        {
             match daemon::start(&config) {
                 Ok(_) => {
                     if let Some(exit) = invocation::execution::try_execute_with_trust(
