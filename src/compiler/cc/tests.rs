@@ -3359,6 +3359,44 @@ fn classifier_accepts_firefox_debug_info_and_wrapper_flags() {
     }
 }
 
+#[test]
+fn classifier_accepts_chromium_apple_flags() {
+    for (flag, class) in [
+        ("-gdwarf-aranges", FlagClass::CapturedByProbe),
+        ("-fvisibility-global-new-delete=force-hidden", FlagClass::CapturedByProbe),
+        ("-fno-objc-arc-exceptions", FlagClass::CapturedByProbe),
+        ("-Wa,-fdebug-compilation-dir,.", FlagClass::RawKeyed),
+    ] {
+        assert_eq!(classify_cc_flag(flag), Some(class), "{flag}");
+        let descs = refuse_descriptions(&["clang", "-c", "foo.S", "-o", "foo.o", flag]);
+        assert!(descs.is_empty(), "{flag} must be cacheable, got: {descs:?}");
+    }
+}
+
+#[test]
+fn assembler_debug_compilation_dir_is_keyed_from_the_raw_flag() {
+    let key = |flags: &[&str]| {
+        let mut args = vec!["clang", "-c", "foo.S", "-o", "foo.o"];
+        args.extend_from_slice(flags);
+        cc_raw_flags_for_key(&CcArgs::parse(&s(&args)).unwrap(), &[])
+    };
+    assert_ne!(key(&["-Wa,-fdebug-compilation-dir,."]), key(&["-Wa,-fdebug-compilation-dir,/other"]));
+    assert_ne!(key(&["-Wa,-fdebug-compilation-dir,."]), key(&[]));
+}
+
+#[test]
+fn chromium_apple_flags_do_not_open_neighbouring_spellings() {
+    for flag in [
+        "-Wa,-fdebug-compilation-dir",
+        "-Wa,-fdebug-compilation-dir,.,--fatal-warnings",
+        "-fvisibility-global-new-delete=force-protected",
+        "-fobjc-arc-exceptions",
+    ] {
+        let descs = refuse_descriptions(&["clang", "-c", "foo.S", "-o", "foo.o", flag]);
+        assert!(descs.iter().any(|d| d.contains("unsupported flag")), "{flag} must still refuse, got: {descs:?}");
+    }
+}
+
 /// cc-rs passes `-gdwarf-2` on every Apple target with debug info
 /// enabled. Like `-gdwarf-4` it is
 /// `CapturedByProbe`: the resolved `-###` cc1 line carries

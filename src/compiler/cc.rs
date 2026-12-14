@@ -3994,6 +3994,29 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         class: FlagClass::CapturedByProbe,
         source: "Issue #117 — clang template-name compression in debug info.",
     },
+    // Chromium's Apple toolchain passes these on every compile it applies to.
+    // Each shows in the hashed `-cc1` line, or, for the `-fno-` spelling of an
+    // off-by-default mode, leaves the compiler invocation unchanged.
+    FlagSpec {
+        matcher: Matcher::Exact("-gdwarf-aranges"),
+        class: FlagClass::CapturedByProbe,
+        source: "Chromium macOS; resolves to -mllvm -generate-arange-section on the cc1 line.",
+    },
+    FlagSpec {
+        matcher: Matcher::Exact("-fvisibility-global-new-delete=force-hidden"),
+        class: FlagClass::CapturedByProbe,
+        source: "Chromium macOS; forwarded verbatim to the cc1 line. Other modes stay refused.",
+    },
+    FlagSpec {
+        matcher: Matcher::Exact("-fno-objc-arc-exceptions"),
+        class: FlagClass::CapturedByProbe,
+        source: "Chromium macOS ObjC++; the default, so no cc1 token.",
+    },
+    FlagSpec {
+        matcher: Matcher::Regex(r"-Wa,-fdebug-compilation-dir,[^,]+"),
+        class: FlagClass::RawKeyed,
+        source: "Chromium macOS assembly; changes only the cc1as job, which the cc1 probe does not hash. One operand only so other assembler options still refuse.",
+    },
     FlagSpec {
         // `-mllvm=` passes through to LLVM. Different `-mllvm`
         // values can do arbitrary codegen things, so a `Prefix("-mllvm=")`
