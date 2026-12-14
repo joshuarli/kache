@@ -21,7 +21,11 @@ cpus=${MBX_CPUS:-8-15}
 jobs=${MBX_JOBS:-8}
 lock=${MBX_LOCK:-/tmp/stuff-build-slot-8.lock}
 scenarios=${MBX_SCENARIOS:-$repo/scenarios}
-min_free=${MBX_MIN_FREE_GIB:-170}
+case $project in
+    mise) arm_gib=20 ;;
+    *) arm_gib=10 ;;
+esac
+min_free=${MBX_MIN_FREE_GIB:-$((150 + arm_gib))}
 syslib=/var/tmp/mbx-lanes/syslib/usr/lib
 
 if [ ! -f "$syslib/libz.a" ]; then
