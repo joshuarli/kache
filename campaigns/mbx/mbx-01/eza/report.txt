@@ -13,15 +13,19 @@ paired ratios, same sample (head/base = mbx against kache):
   cold wall head/base: median +9.4% pair range -80.2..+21.7% interval -80.2..+21.7% outcome inconclusive
   cold wall base/cargo: median +6.5% pair range -24.1..+435.9% interval none outcome inconclusive
   cold wall head/cargo: median +6.2% pair range -16.9..+67.0% interval none outcome inconclusive
+  cold wall head/mbx-stateoff: median +9.4% pair range -4.0..+68.0% interval none outcome inconclusive
   cold cpu head/base: median +7.9% pair range -10.3..+128.9% interval -10.3..+128.9% outcome inconclusive
   cold cpu base/cargo: median -1.8% pair range -54.8..+39.4% interval none outcome inconclusive
   cold cpu head/cargo: median +3.5% pair range -12.7..+50.5% interval none outcome inconclusive
+  cold cpu head/mbx-stateoff: median +7.2% pair range -5.7..+53.2% interval none outcome inconclusive
   pull wall head/base: median -47.0% pair range -56.7..+5.5% interval -56.7..+5.5% outcome inconclusive
   pull wall base/cargo: median -69.0% pair range -79.9..-54.2% interval none outcome inconclusive
   pull wall head/cargo: median -82.5% pair range -89.7..-66.9% interval none outcome inconclusive
+  pull wall head/mbx-stateoff: median -49.9% pair range -60.8..+7.1% interval none outcome inconclusive
   pull cpu head/base: median -53.3% pair range -56.5..-0.8% interval -56.5..-0.8% outcome improvement
   pull cpu base/cargo: median -89.8% pair range -94.7..-87.6% interval none outcome inconclusive
   pull cpu head/cargo: median -94.8% pair range -96.9..-93.3% interval none outcome inconclusive
+  pull cpu head/mbx-stateoff: median -53.6% pair range -60.8..-32.3% interval none outcome inconclusive
 
   s0 base         pos0 cold   31.0s pull   11.1s cpu  124.3s   14.6s
   s0 head         pos1 cold   34.0s pull    4.8s cpu  143.9s    6.6s

@@ -83,7 +83,7 @@ def main():
                 for r in records
                 if (v := measure(r["result"][phase])) is not None
             }
-            for top, bottom in (("head", "base"), ("base", "cargo"), ("head", "cargo")):
+            for top, bottom in (("head", "base"), ("base", "cargo"), ("head", "cargo"), ("head", "mbx-stateoff")):
                 indices = sorted(s for arm, s in values if arm == top and (bottom, s) in values)
                 if not indices:
                     continue

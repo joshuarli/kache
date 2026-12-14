@@ -24,9 +24,75 @@ so an `improvement` or `regression` needs every pair to agree. Treat
 The `hk` lane ran before this change: five pairs, so it has ratios and no
 interval.
 
+## Results
+
+Medians over pairs. Wall in seconds, CPU in seconds of the build's process tree
+plus its cache daemon, sizes in MiB.
+
+| lane | arm | cold wall | cold CPU | rebuild wall | rebuild CPU | cache | archive |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| hk (5) | kache | 200.8 | - | 16.9 | - | - | - |
+| | mbx | 60.3 | - | 9.1 | - | - | - |
+| | mbx state off | 53.3 | - | 19.0 | - | - | - |
+| | cargo (3 passes) | 40.5 | - | 41.4 | - | - | - |
+| eza (7) | kache | 49.9 | 197 | 12.2 | 19 | 640 | 156 |
+| | mbx | 48.6 | 218 | 7.4 | 11 | 865 | 276 |
+| | mbx state off | 42.6 | 192 | 14.1 | 22 | 665 | 162 |
+| | cargo | 43.0 | 202 | 44.6 | 212 | - | - |
+| aube (7) | kache | 251.6 | 1016 | 50.2 | 113 | 6015 | 1127 |
+| | mbx | 208.0 | 992 | 44.1 | 112 | 7217 | 1827 |
+| | mbx state off | 186.3 | 784 | 62.2 | 151 | 6077 | 1141 |
+| | cargo | 177.4 | 867 | 163.9 | 877 | - | - |
+| aube-mid (7) | kache | 256.3 | 1145 | 83.1 | 126 | 6042 | 1131 |
+| | mbx | 242.8 | 868 | 54.1 | 100 | 7213 | 1825 |
+| | mbx state off | 232.0 | 876 | 67.5 | 156 | 6104 | 1145 |
+| | cargo | 187.6 | 749 | 220.5 | 869 | - | - |
+| fork (7) | kache | 75.9 | 234 | 42.8 | 68 | 357 | 73 |
+| | mbx | 84.2 | 247 | 16.9 | 23 | 873 | 417 |
+| | mbx state off | 71.5 | 204 | 48.2 | 85 | 369 | 75 |
+| | cargo | 87.0 | 257 | 81.8 | 225 | - | - |
+
+mbx against kache, median of the paired changes and their range. At seven pairs
+the range is also the 97.5% interval. Negative favours mbx. Bold marks the
+results the exact test accepts.
+
+| lane | rebuild wall | rebuild CPU | cold wall | cold CPU |
+| --- | --- | --- | --- | --- |
+| eza | -47% (-57..+5) | **-53% (-57..-1)** | +9% (-80..+22) | +8% (-10..+129) |
+| aube | -18% (-58..+24) | +9% (-51..+90) | -14% (-45..+74) | -19% (-39..+68) |
+| aube-mid | -18% (-56..+44) | -31% (-54..+11) | -9% (-51..+52) | **-27% (-50..-14)** |
+| fork | **-58% (-70..-47)** | **-72% (-77..-55)** | -3% (-27..+42) | +8% (-27..+31) |
+| hk | -52% (no interval) | - | -69% (no interval) | - |
+
+kache cold build against plain Cargo, the overhead the acceptance matrix caps at
+5% (descriptive, no interval):
+
+| lane | wall | CPU |
+| --- | --- | --- |
+| eza | +7% (-24..+436) | -2% (-55..+39) |
+| aube | +82% (-34..+159) | +16% (-27..+188) |
+| aube-mid | +37% (-5..+245) | +50% (+7..+111) |
+| fork | -7% (-44..+46) | 0% (-22..+44) |
+| hk | about 5 times (not paired) | - |
+
+Only `hk` and `aube-mid` show a cold overhead in every pair. `hk`'s is
+explained below. `aube-mid`'s and `aube`'s are not attributed here; both build
+`aws-lc-sys` through the same `cc` path, which makes the `hk` cause the first
+thing to check, not a conclusion.
+
+## Shared incremental state
+
+mbx's rebuild lead over kache comes mostly with its state sharing. Against its
+own state-off arm, mbx rebuilt with less wall by a median 58% on the fork (every
+pair, 54 to 71%), 50% on `eza`, 29% on `aube` and 22% on `aube-mid`. The last
+three include pairs where state off was faster. With state off, mbx's rebuild
+is close to kache's or slower. The cost is at rest and in transfer: state adds
+about 0.2 GiB of cache on `eza`, 0.5 GiB on the fork and 1.1 GiB on the aube
+lanes.
+
 ## hk cold overhead
 
-kache cold took 183-228 s against 39 s for plain Cargo. The time is daemon CPU
+kache cold took 183-228 s against a 40 s median for plain Cargo. The time is daemon CPU
 in the header availability-probe analysis on cold `cc` misses, not store writes
 or process startup. Evidence and the candidate fix are in
 [hk-cold-overhead/ATTRIBUTION.md](hk-cold-overhead/ATTRIBUTION.md). Production
@@ -55,7 +121,8 @@ Three different quantities were being compared:
   cache is about the size of kache's.
 
 kache offers no shared incremental state, so the smaller kache cache is not a
-like-for-like win against state-on mbx.
+like-for-like win against state-on mbx. kache's archive was 38 to 82% smaller
+than state-on mbx's and within 4% of state-off mbx's.
 
 ## Mise restart
 

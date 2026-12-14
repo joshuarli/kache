@@ -1,7 +1,7 @@
 # hk kache cold overhead: where it goes
 
-The MBX-01 hk lane measured kache cold at 183-228 s against 39 s for plain
-Cargo. The cost is CPU in the kache daemon, spent on each cold `cc` miss in the
+The MBX-01 hk lane measured kache cold at 183-228 s against a 40 s median
+for plain Cargo. The cost is CPU in the kache daemon, spent on each cold `cc` miss in the
 header availability-probe analysis: `cc_header_probe_pastes_are_resolved`,
 reached from `cc_shadowing`. It is not store writes and not process startup.
 
