@@ -24,6 +24,7 @@ import json
 import os
 import platform
 import secrets
+import select
 import shutil
 import signal
 import subprocess
@@ -41,6 +42,7 @@ from .stats import summarize
 PASS_TIMEOUT = 5400
 PULL_PHASES = ("cold", "pull")
 PHASE_CPU_LOG = "phase-cpu.jsonl"
+LEFTOVER_GRACE_S = 10.0
 
 SCENARIOS = {
     "kache": "bench-{project}-pull-perf",
@@ -191,7 +193,6 @@ def tree_bytes(path):
 
 
 def phase_cpu_command(scratch: Path) -> dict[str, str]:
-    """CPU accounting reads /proc; elsewhere it is missing, never zero."""
     if sys.platform != "linux":
         return {}
     helper = Path(__file__).with_name("phase_cpu.py")
@@ -213,10 +214,13 @@ def attach_phase_cpu(result: dict, scratch: Path) -> None:
 
 
 def allocated_bytes(path: Path) -> int:
-    """Blocks on disk under path, each inode once however often it is linked."""
     seen: set[tuple[int, int]] = set()
     total = 0
-    for root, dirs, files in os.walk(path):
+
+    def fail(error: OSError) -> None:
+        raise error
+
+    for root, dirs, files in os.walk(path, onerror=fail):
         for name in (*dirs, *files):
             entry = os.lstat(os.path.join(root, name))
             identity = (entry.st_dev, entry.st_ino)
@@ -227,7 +231,6 @@ def allocated_bytes(path: Path) -> int:
 
 
 def archive_bytes(path: Path) -> int:
-    """What a CI cache step would upload: the tree as a zstd-compressed tar."""
     with subprocess.Popen(["tar", "-C", path, "-cf", "-", "."], stdout=subprocess.PIPE) as tar:
         with subprocess.Popen(
             ["zstd", "-q", "-3", "-c"], stdin=tar.stdout, stdout=subprocess.PIPE
@@ -250,16 +253,30 @@ def footprint(scratch: Path) -> dict[str, int]:
     return sizes
 
 
-def stop_leftovers(scratch: Path) -> list[str]:
-    """A pass must leave nothing running; what it did leave is stopped and named."""
+def stop_leftovers(scratch: Path, grace_s: float = LEFTOVER_GRACE_S) -> list[str] | None:
     if sys.platform != "linux":
-        return []
+        return None
     leftovers = serving(scratch, ancestors())
-    for pid in leftovers:
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
+    handles: list[int] = []
+    try:
+        for pid in leftovers:
+            try:
+                handles.append(os.pidfd_open(pid))
+            except ProcessLookupError:
+                pass
+        running = set(handles)
+        for signum in (signal.SIGTERM, signal.SIGKILL):
+            for handle in running:
+                try:
+                    signal.pidfd_send_signal(handle, signum)
+                except ProcessLookupError:
+                    pass
+            deadline = time.monotonic() + grace_s
+            while running and (left := deadline - time.monotonic()) > 0:
+                running -= set(select.select(list(running), [], [], left)[0])
+    finally:
+        for handle in handles:
+            os.close(handle)
     return [f"{process.comm}:{pid}" for pid, process in leftovers.items()]
 
 
@@ -342,8 +359,8 @@ def main():
                         measurement_env(extra_env),
                         logs,
                     )
-                    result["footprint"] = footprint(scratch)
                     result["leftover_processes"] = stop_leftovers(scratch)
+                    result["footprint"] = footprint(scratch)
                     records.append(
                         {
                             "sample": sample,
@@ -357,6 +374,7 @@ def main():
                         }
                     )
                     save()
+                    writable_rmtree(scratch)
                     continue
                 command = [
                     str(args.engine.resolve()),
@@ -401,8 +419,8 @@ def main():
                 if not result.get("verdict", {}).get("ok"):
                     raise ValueError(f"sample {sample} {arm}: engine verdict not ok")
                 attach_phase_cpu(result, scratch)
-                result["footprint"] = footprint(scratch)
                 result["leftover_processes"] = stop_leftovers(scratch)
+                result["footprint"] = footprint(scratch)
                 records.append(
                     {
                         "sample": sample,
@@ -416,6 +434,7 @@ def main():
                     }
                 )
                 save()
+                writable_rmtree(scratch)
     except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
         payload["error"] = str(error)
         save()

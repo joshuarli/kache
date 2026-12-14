@@ -1,12 +1,14 @@
-"""A measured phase owns the CPU of its process tree and of its arm's daemons."""
-
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+
+from bench.pull import stop_leftovers
 
 HELPER = Path(__file__).resolve().parent.parent / "phase_cpu.py"
 BURN = "import time\nend = time.process_time() + {seconds}\nwhile time.process_time() < end:\n    pass\n"
@@ -69,6 +71,26 @@ class PhaseCpuTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             done = self.measure(Path(temporary), [sys.executable, "-c", "raise SystemExit(7)"])
             self.assertEqual(done.returncode, 7)
+
+    def test_a_leftover_that_ignores_termination_is_gone_and_named(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            scratch = Path(temporary) / "arm"
+            ready = Path(temporary) / "ready"
+            stubborn = subprocess.Popen(
+                [sys.executable, "-c",
+                 "import signal, sys, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                 "open(sys.argv[1], 'w').close()\ntime.sleep(60)\n", str(ready)],
+                env=dict(os.environ, CACHE_DIR=str(scratch / "cache")),
+            )
+            try:
+                while not ready.exists():
+                    time.sleep(0.01)
+                named = stop_leftovers(scratch.resolve(), grace_s=0.2)
+                self.assertEqual(stubborn.wait(timeout=5), -signal.SIGKILL)
+            finally:
+                stubborn.kill()
+                stubborn.wait()
+            self.assertEqual([entry.rsplit(":", 1)[1] for entry in named or []], [str(stubborn.pid)])
 
 
 if __name__ == "__main__":
