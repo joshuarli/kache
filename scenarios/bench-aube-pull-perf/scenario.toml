@@ -19,6 +19,8 @@ export CFLAGS="${CFLAGS:-} $prefix_map"
 export CXXFLAGS="${CXXFLAGS:-} $prefix_map"
 export SOURCE_DATE_EPOCH=1735689600
 export ZERO_AR_DATE=1
+# aube builds a cdylib, which the musl default static CRT cannot produce.
+export RUSTFLAGS="-C target-feature=-crt-static"
 export KACHE_BASE_DIR="$repo"
 
 ${BENCH_PHASE_CPU:-} cargo build --locked

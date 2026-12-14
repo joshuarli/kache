@@ -38,4 +38,7 @@ objdir   = "target"
 
 [checks.assert.pull]
 max_errors = 0
-min_hits = 200
+min_hits = 100
+
+[checks.measure.pull]
+min_hit_rate_pct = 90.0

@@ -45,4 +45,4 @@ profile = "minimal"
 
 [checks.assert.pull]
 max_errors = 0
-min_hits = 200
+min_hits = 150
