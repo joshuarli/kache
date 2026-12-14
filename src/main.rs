@@ -1006,7 +1006,9 @@ fn run_compiler_process_directly_for(
     let rustc_invocation =
         configured_rustc || rustc_args_for_direct_preclean_for(args, env).is_some();
     if !rustc_invocation {
-        let status = invocation::io::status(env.command(&args[0])?.args(&args[1..]))?;
+        let status = invocation::CompilerCommand::new(env, &args[0])?
+            .args(&args[1..])
+            .status()?;
         return Ok(platform::exit_code_of(&status));
     }
 
@@ -1050,10 +1052,11 @@ fn run_compiler_process_directly_for(
     let program = env
         .resolve_program(std::path::Path::new(&args[0]))
         .unwrap_or_else(|| std::path::PathBuf::from(&args[0]));
-    let mut command = env.command(&program)?;
-    toolchain_dylib::apply_for(&mut command, &program, env);
-    command.args(&args[1..]);
-    let status = invocation::io::status(&mut command)?;
+    let mut command = invocation::CompilerCommand::new(env, &args[0])?;
+    if let Some((name, value)) = toolchain_dylib::fallback_env_for(&program, env) {
+        command.env(name, value);
+    }
+    let status = command.args(&args[1..]).status()?;
     Ok(platform::exit_code_of(&status))
 }
 

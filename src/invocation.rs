@@ -1,3 +1,4 @@
+mod compiler;
 pub(crate) mod execution;
 pub(crate) mod io;
 pub(crate) mod process;
@@ -25,6 +26,7 @@ pub(crate) fn wait_for_committed(
     store.wait_for_committed_with(key, timeout, || Ok(process::check()?))
 }
 
+pub(crate) use compiler::CompilerCommand;
 pub(crate) use kache_config::InvocationEnv;
 
 /// Variables a shell or build driver rewrites for each command it runs. None

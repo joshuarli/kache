@@ -11659,3 +11659,42 @@ fn header_probe_variadic_paste_with_a_fixed_prefix_keeps_header_invalidation() {
         assert_eq!(cc_header_probes(text.as_bytes()), None, "{text}");
     }
 }
+
+/// Both capability probes compile in a temporary directory, where a relative
+/// spelling names whatever file sits at that path below the temporary root.
+#[cfg(unix)]
+#[test]
+fn capability_probes_never_resolve_a_relative_compiler_from_their_own_directory() {
+    let root = tempfile::tempdir().unwrap();
+    let create = |name: &str| {
+        let path = root.path().join(name);
+        fs::create_dir_all(&path).unwrap();
+        path
+    };
+    let toolchain = create("work/toolchain");
+    let out = create("work/out");
+    let temp = create("tmp");
+    let decoy_ran = root.path().join("decoy-ran");
+    kache_fs::testutil::write_executable(
+        &create("tmp/toolchain").join("clang"),
+        format!("#!/bin/sh\n: > '{}'\nexit 1\n", decoy_ran.display()),
+    );
+    kache_fs::testutil::write_executable(&toolchain.join("clang"), "#!/bin/sh\nexec cc \"$@\"\n");
+    let env = InvocationEnv::from_parts(
+        [
+            ("PATH", std::env::var_os("PATH").unwrap()),
+            ("KACHE_CACHE_DIR", root.path().join("cache").into_os_string()),
+            ("KACHE_CONFIG", root.path().join("kache.toml").into_os_string()),
+            ("KACHE_HOST_CONFIG", "".into()),
+        ],
+        Some(out),
+        None,
+        temp,
+    );
+    let parsed = CcArgs::parse_for(&s(&["../toolchain/clang", "-c", "unit.c"]), &env).unwrap();
+    let memo_dir = crate::config::probe_memo_dir_for(&env).unwrap();
+
+    assert!(cc_driver_captures_dependencies_for(&parsed.program, &memo_dir, &env));
+    assert_ne!(cc_driver_source_date_epoch_support(&parsed), CcSourceDateEpochSupport::None);
+    assert!(!decoy_ran.exists(), "a probe ran the compiler below its temporary directory");
+}

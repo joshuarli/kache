@@ -47,6 +47,7 @@ mod resolve;
 pub(crate) use cache::prune as prune_records;
 pub(crate) use resolve::is_prefix_map_flag;
 
+use crate::invocation::CompilerCommand;
 use crate::invocation::InvocationEnv;
 use crate::invocation::process::CommandExt as _;
 use anyhow::{Context, Result};
@@ -443,13 +444,12 @@ fn resolve_invocation_for(
     per_tu_paths: &[String],
     env: &InvocationEnv,
 ) -> Option<(Vec<String>, Option<std::path::PathBuf>)> {
-    let output = env
-        .command(compiler)
+    let output = CompilerCommand::new(env, compiler)
         .ok()?
         .env("LC_ALL", "C")
         .arg("-###")
         .args(args)
-        .invocation_output()
+        .output()
         .ok()?;
     if !output.status.success() {
         return None;

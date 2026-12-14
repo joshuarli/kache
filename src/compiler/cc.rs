@@ -56,6 +56,7 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use crate::invocation::CompilerCommand;
 use crate::invocation::InvocationEnv;
 
 use super::flags::{FlagClass, FlagSpec, Matcher};
@@ -3236,7 +3237,7 @@ fn preprocess_hash(
     });
     let run = |args: &[String]| {
         crate::opcounts::record_preprocessor_run();
-        let mut command = parsed.invocation_env.command(&parsed.program)?;
+        let mut command = CompilerCommand::new(&parsed.invocation_env, &parsed.program)?;
         command.args(args);
         // If `program` is a kache shim, this probe must not re-enter the
         // cache (it would try to key another -E to stdout). The wrapper
@@ -3248,7 +3249,7 @@ fn preprocess_hash(
             command.env("SOURCE_DATE_EPOCH", epoch);
         }
         command
-            .invocation_output()
+            .output()
             .with_context(|| format!("running preprocessor `{}`", parsed.program))
     };
     let mut output = run(&pp_args)?;
@@ -8803,7 +8804,8 @@ enum CcSourceDateEpochSupport {
 
 /// v2: distinguishes DATE/TIME pinning from TIMESTAMP pinning.
 /// v3: probe material keys the whole nonvolatile invocation environment.
-const CC_SOURCE_DATE_EPOCH_PROBE_SCHEMA: &str = "cc-source-date-epoch-v3";
+/// v4: v3 may hold the failure of a probe that could not launch a relative compiler.
+const CC_SOURCE_DATE_EPOCH_PROBE_SCHEMA: &str = "cc-source-date-epoch-v4";
 
 fn cc_driver_honors_source_date_epoch(parsed: &CcArgs) -> bool {
     cc_driver_source_date_epoch_support(parsed) != CcSourceDateEpochSupport::None
@@ -8876,7 +8878,7 @@ fn cc_direct_probe_material(program: &str, env: &InvocationEnv) -> Option<String
     let resolved = env.resolve_program(Path::new(program))?;
     let canonical = std::fs::canonicalize(&resolved).ok()?;
     let metadata = std::fs::metadata(&canonical).ok()?;
-    let mut material = crate::probe_memo::Material::new("cc-direct-capture-v4");
+    let mut material = crate::probe_memo::Material::new("cc-direct-capture-v5");
     material.push(program.as_bytes());
     material.push(canonical.as_os_str().as_encoded_bytes());
     material.push(&metadata.len().to_le_bytes());
@@ -10490,7 +10492,7 @@ impl CcCompiler {
         // user-supplied map for the same prefix.
         crate::opcounts::record_compiler_run();
         let _trace = crate::phase_trace::phase("cc_compile");
-        let mut command = parsed.invocation_env.command(&parsed.program)?;
+        let mut command = CompilerCommand::new(&parsed.invocation_env, &parsed.program)?;
         let prefix_maps = cc_prefix_maps(parsed, &self.base_dirs);
         let mut appended = file_prefix_map_args(&prefix_maps);
         appended.extend(extra);
@@ -10516,7 +10518,7 @@ impl CcCompiler {
         }
         let sidecars_before = snapshot_cc_sidecars(parsed);
         let output = command
-            .invocation_output()
+            .output()
             .with_context(|| format!("executing {}", parsed.program))?;
         let exit_code = crate::platform::exit_code_of(&output.status);
 

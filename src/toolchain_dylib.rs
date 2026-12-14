@@ -32,13 +32,20 @@ pub(crate) fn apply(cmd: &mut Command, rustc: &Path) {
 
 /// Restore the toolchain library path using only this invocation's inputs.
 pub(crate) fn apply_for(cmd: &mut Command, rustc: &Path, env: &crate::invocation::InvocationEnv) {
-    let Some(lib) = toolchain_lib_dir_for(rustc, env) else {
-        return;
-    };
-    let current = env.var(FALLBACK_VAR).ok();
-    if let Some(value) = fallback_with(&lib, current.as_deref()) {
-        cmd.env(FALLBACK_VAR, value);
+    if let Some((name, value)) = fallback_env_for(rustc, env) {
+        cmd.env(name, value);
     }
+}
+
+/// The variable [`apply_for`] would set, for a command that is not a [`Command`].
+pub(crate) fn fallback_env_for(
+    rustc: &Path,
+    env: &crate::invocation::InvocationEnv,
+) -> Option<(&'static str, String)> {
+    let lib = toolchain_lib_dir_for(rustc, env)?;
+    let current = env.var(FALLBACK_VAR).ok();
+    let value = fallback_with(&lib, current.as_deref())?;
+    Some((FALLBACK_VAR, value))
 }
 
 /// The `lib/` of the toolchain whose `bin/` holds `rustc`, following
