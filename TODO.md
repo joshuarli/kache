@@ -1,16 +1,6 @@
 Prefix: KACH
 Next: 102
 
-### KACH-96 · P1 · Beat mr-boxington 2.0 across compiler-cache workloads
-
-- **Area:** Performance, incremental compilation, correctness, CI
-- **Where:** docs/roadmap.md (MBX-00–05), campaigns/mbx/README.md, scripts/bench-mbx-ci.py, existing bench scripts
-- **Problem:** Released mbx v2.0.0 (2026-12-04) restores compatible rustc incremental state for changed CI units and claims substantial fresh-runner wins over upstream kache 2.5.0. This heavily modified fork has not been measured against it. The release also identifies fresh registry mtimes/build-script misses and action target restores as confounders.
-- **Recommendation:** Immediate priority: qualify pinned binaries and the smoke, then run the paired real-project/local/CI matrix, isolate causes and optimize measured gaps. No stale hits, hangs, missing arms or unreported storage/cold-cost regressions. See [campaign](campaigns/mbx/README.md) for explicit goals and acceptance; KACH-95 gates reliable loaded/macOS trials. Preserve existing C/C++ correctness.
-- **Fix with:** reference-parity
-- **Effort:** L
-- **Design:** [MBX campaign](docs/roadmap.md#campaign-mr-boxington-20-shootout)
-
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
 - **Area:** Compiler compatibility, correctness, tests
@@ -29,6 +19,16 @@ Next: 102
 - **Recommendation:** Classify `-mcpu=` as CapturedByProbe like `-march=`: `cc -###` resolves it into `-target-cpu` plus features on clang (Apple clang 21: apple-m1 → apple-a14, apple-m2 → apple-a15, native → the host core) and gcc's driver expands `native` into cc1's `-mcpu=`. Acceptance: `cc -c foo.c -o foo.o -mcpu=apple-m1` does not refuse; resolved tokens differ between no `-mcpu`, apple-m1 and apple-m2; a node-build dependency rebuild in a second worktree hits.
 - **Fix with:** root-cause
 - **Effort:** S
+
+### KACH-96 · P1 · Beat mr-boxington 2.0 across compiler-cache workloads
+
+- **Area:** Performance, incremental compilation, correctness, CI
+- **Where:** docs/roadmap.md (MBX-00–05), campaigns/mbx/README.md, scripts/bench-mbx-ci.py, existing bench scripts
+- **Problem:** Released mbx v2.0.0 (2026-12-04) restores compatible rustc incremental state for changed CI units and claims substantial fresh-runner wins over upstream kache 2.5.0. This heavily modified fork has not been measured against it. The release also identifies fresh registry mtimes/build-script misses and action target restores as confounders.
+- **Recommendation:** Immediate priority: qualify pinned binaries and the smoke, then run the paired real-project/local/CI matrix, isolate causes and optimize measured gaps. No stale hits, hangs, missing arms or unreported storage/cold-cost regressions. See [campaign](campaigns/mbx/README.md) for explicit goals and acceptance; KACH-95 gates reliable loaded/macOS trials. Preserve existing C/C++ correctness.
+- **Fix with:** reference-parity
+- **Effort:** L
+- **Design:** [MBX campaign](docs/roadmap.md#campaign-mr-boxington-20-shootout)
 
 ### KACH-85 · P2 · The cached cc driver probe ignores clang config file contents
 
