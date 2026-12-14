@@ -1,0 +1,55 @@
+project: kache  host: threadripper  samples: 7
+randomization: independent seed 11247121011864814163
+arms: base=kache head=mbx mbx-stateoff=mbx without shared incremental cargo=no cache
+
+| arm | cold wall s | cold CPU s | pull wall s | pull CPU s | cache MiB | archive MiB | pull hits | pull misses |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| base | 75.9 (n=7) | 233.6 | 42.8 (n=7) | 68.2 | 357 | 73 | 108 | 2 |
+| head | 84.2 (n=7) | 246.6 | 16.9 (n=7) | 22.6 | 873 | 417 | 108 | 3 |
+| mbx-stateoff | 71.5 (n=7) | 204.0 | 48.2 (n=7) | 84.5 | 369 | 75 | 108 | 3 |
+| cargo | 87.0 (n=7) | 257.1 | 81.8 (n=7) | 224.7 | - | - | - | - |
+
+paired ratios, same sample (head/base = mbx against kache):
+  cold wall head/base: median -2.9% pair range -26.7..+42.4% interval -26.7..+42.4% outcome inconclusive
+  cold wall base/cargo: median -7.2% pair range -43.9..+46.0% interval none outcome inconclusive
+  cold wall head/cargo: median -3.2% pair range -24.2..+18.2% interval none outcome inconclusive
+  cold cpu head/base: median +7.9% pair range -26.8..+31.4% interval -26.8..+31.4% outcome inconclusive
+  cold cpu base/cargo: median +0.4% pair range -21.9..+43.8% interval none outcome inconclusive
+  cold cpu head/cargo: median +2.6% pair range -6.0..+16.1% interval none outcome inconclusive
+  pull wall head/base: median -58.4% pair range -70.2..-47.4% interval -70.2..-47.4% outcome improvement
+  pull wall base/cargo: median -49.3% pair range -63.2..+1.8% interval none outcome inconclusive
+  pull wall head/cargo: median -79.6% pair range -81.9..-67.0% interval none outcome inconclusive
+  pull cpu head/base: median -71.8% pair range -76.5..-54.5% interval -76.5..-54.5% outcome improvement
+  pull cpu base/cargo: median -69.1% pair range -78.3..-53.6% interval none outcome inconclusive
+  pull cpu head/cargo: median -90.1% pair range -92.5..-87.1% interval none outcome inconclusive
+
+  s0 base         pos0 cold   69.8s pull   42.8s cpu  193.4s   68.2s
+  s0 head         pos1 cold   71.5s pull   15.3s cpu  208.7s   19.2s
+  s0 mbx-stateoff pos2 cold   68.6s pull   35.8s cpu  190.4s   52.6s
+  s0 cargo        pos3 cold   76.4s pull   84.4s cpu  206.8s  242.8s
+  s1 base         pos0 cold   75.9s pull   31.5s cpu  233.6s   52.6s
+  s1 head         pos1 cold   55.7s pull   13.4s cpu  170.9s   16.0s
+  s1 mbx-stateoff pos2 cold   52.3s pull   29.2s cpu  167.9s   48.6s
+  s1 cargo        pos3 cold   52.0s pull   65.8s cpu  162.5s  195.7s
+  s2 head         pos0 cold   85.3s pull   19.3s cpu  265.9s   26.2s
+  s2 base         pos1 cold   63.2s pull   36.7s cpu  202.3s   57.7s
+  s2 mbx-stateoff pos2 cold   85.1s pull   48.2s cpu  168.0s   84.5s
+  s2 cargo        pos3 cold  112.6s pull   99.6s cpu  259.2s  266.2s
+  s3 head         pos0 cold   66.3s pull   16.9s cpu  206.4s   16.5s
+  s3 base         pos1 cold   68.3s pull   40.6s cpu  189.3s   67.5s
+  s3 mbx-stateoff pos2 cold   71.5s pull   37.3s cpu  205.4s   60.7s
+  s3 cargo        pos3 cold   59.2s pull   81.8s cpu  183.6s  218.6s
+  s4 base         pos0 cold   98.7s pull   54.6s cpu  272.0s   95.9s
+  s4 head         pos1 cold   84.2s pull   16.3s cpu  246.6s   22.6s
+  s4 mbx-stateoff pos2 cold   71.3s pull   51.3s cpu  204.0s   87.8s
+  s4 cargo        pos3 cold   87.0s pull   89.2s cpu  257.1s  219.5s
+  s5 head         pos0 cold  124.4s pull   23.7s cpu  311.6s   30.2s
+  s5 base         pos1 cold   87.4s pull   50.7s cpu  262.3s   89.7s
+  s5 mbx-stateoff pos2 cold   83.9s pull   56.5s cpu  248.1s   91.5s
+  s5 cargo        pos3 cold  105.2s pull   80.7s cpu  268.5s  243.7s
+  s6 head         pos0 cold   89.9s pull   23.3s cpu  267.3s   29.0s
+  s6 base         pos1 cold  109.9s pull   71.9s cpu  285.4s  104.3s
+  s6 mbx-stateoff pos2 cold  129.3s pull   81.0s cpu  300.0s  105.2s
+  s6 cargo        pos3 cold  118.4s pull   70.6s cpu  284.4s  224.7s
+
+qualification failures: ['sample 3 head: left running mbx:2877, rustc:3873']

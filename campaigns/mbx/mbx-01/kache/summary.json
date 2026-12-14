@@ -1,0 +1,141 @@
+{
+  "statistics": [
+    {
+      "arm": "base",
+      "phase": "cold",
+      "n": 7,
+      "mean_ms": 81876.71428571429,
+      "median_ms": 75938,
+      "min_ms": 63171,
+      "max_ms": 109895
+    },
+    {
+      "arm": "base",
+      "phase": "pull",
+      "n": 7,
+      "mean_ms": 46953.42857142857,
+      "median_ms": 42813,
+      "min_ms": 31489,
+      "max_ms": 71856
+    },
+    {
+      "arm": "head",
+      "phase": "cold",
+      "n": 7,
+      "mean_ms": 82467,
+      "median_ms": 84164,
+      "min_ms": 55679,
+      "max_ms": 124427
+    },
+    {
+      "arm": "head",
+      "phase": "pull",
+      "n": 7,
+      "mean_ms": 18312.428571428572,
+      "median_ms": 16877,
+      "min_ms": 13419,
+      "max_ms": 23736
+    },
+    {
+      "arm": "mbx-stateoff",
+      "phase": "cold",
+      "n": 7,
+      "mean_ms": 80272.42857142857,
+      "median_ms": 71460,
+      "min_ms": 52323,
+      "max_ms": 129291
+    },
+    {
+      "arm": "mbx-stateoff",
+      "phase": "pull",
+      "n": 7,
+      "mean_ms": 48477,
+      "median_ms": 48162,
+      "min_ms": 29201,
+      "max_ms": 81019
+    },
+    {
+      "arm": "cargo",
+      "phase": "cold",
+      "n": 7,
+      "mean_ms": 87264.14285714286,
+      "median_ms": 86987,
+      "min_ms": 52009,
+      "max_ms": 118396
+    },
+    {
+      "arm": "cargo",
+      "phase": "pull",
+      "n": 7,
+      "mean_ms": 81737.42857142857,
+      "median_ms": 81756,
+      "min_ms": 65792,
+      "max_ms": 99627
+    }
+  ],
+  "comparisons": [
+    {
+      "phase": "cold",
+      "n": 7,
+      "median_pct": -2.8962789334895933,
+      "geometric_pct": -0.3101486591051676,
+      "pair_range_pct": [
+        -26.67834285864784,
+        42.35847329641664
+      ],
+      "median_delta_ms": -1977,
+      "interval_95_pct": null,
+      "interval_pct": [
+        -26.678342858647746,
+        42.35847329641677
+      ],
+      "p_value": 0.953125,
+      "p_adjusted": 1.0,
+      "blocks": 7,
+      "method": "exact_order_randomization",
+      "outcome": "inconclusive",
+      "reason": "test against zero change; inconclusive does not establish parity",
+      "randomization_kind": "independent",
+      "assignments": 128,
+      "family_size": 2,
+      "confidence": 0.975,
+      "p_slowdown": 0.53125,
+      "min_p_adjusted": 0.03125,
+      "resolvable": true,
+      "scope": "conditional on this run; constant effect model for interval"
+    },
+    {
+      "phase": "pull",
+      "n": 7,
+      "median_pct": -58.39414258948822,
+      "geometric_pct": -60.4666651784083,
+      "pair_range_pct": [
+        -70.16535130285108,
+        -47.43705158632731
+      ],
+      "median_delta_ms": -26948,
+      "interval_95_pct": null,
+      "interval_pct": [
+        -70.1653513028511,
+        -47.437051586327314
+      ],
+      "p_value": 0.015625,
+      "p_adjusted": 0.03125,
+      "blocks": 7,
+      "method": "exact_order_randomization",
+      "outcome": "improvement",
+      "reason": "test against zero change; inconclusive does not establish parity",
+      "randomization_kind": "independent",
+      "assignments": 128,
+      "family_size": 2,
+      "confidence": 0.975,
+      "p_slowdown": 1.0,
+      "min_p_adjusted": 0.03125,
+      "resolvable": true,
+      "scope": "conditional on this run; constant effect model for interval"
+    }
+  ],
+  "failures": [
+    "sample 3 head: left running mbx:2877, rustc:3873"
+  ]
+}

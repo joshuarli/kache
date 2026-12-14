@@ -1,0 +1,4939 @@
+{
+  "schema_version": 1,
+  "shape": "pull",
+  "project": "kache",
+  "host": "threadripper",
+  "platform": "Linux 7.2.9-2-stable x86_64",
+  "samples_requested": 7,
+  "cold_every": 1,
+  "randomization": {
+    "version": 1,
+    "unit": "cold_seed",
+    "kind": "independent",
+    "seed": 11247121011864814163,
+    "samples": 7,
+    "cold_every": 1,
+    "family_size": 2,
+    "blocks": [
+      {
+        "samples": [
+          0
+        ],
+        "order": [
+          "base",
+          "head"
+        ]
+      },
+      {
+        "samples": [
+          1
+        ],
+        "order": [
+          "base",
+          "head"
+        ]
+      },
+      {
+        "samples": [
+          2
+        ],
+        "order": [
+          "head",
+          "base"
+        ]
+      },
+      {
+        "samples": [
+          3
+        ],
+        "order": [
+          "head",
+          "base"
+        ]
+      },
+      {
+        "samples": [
+          4
+        ],
+        "order": [
+          "base",
+          "head"
+        ]
+      },
+      {
+        "samples": [
+          5
+        ],
+        "order": [
+          "head",
+          "base"
+        ]
+      },
+      {
+        "samples": [
+          6
+        ],
+        "order": [
+          "head",
+          "base"
+        ]
+      }
+    ]
+  },
+  "records": [
+    {
+      "sample": 0,
+      "position": 0,
+      "arm": "base",
+      "backend": "kache",
+      "started_monotonic_s": 1367967.376435186,
+      "ended_monotonic_s": 1368088.087189952,
+      "cold_reused": false,
+      "result": {
+        "project": "bench-kache-pull-perf",
+        "git_ref": "1757c99e3ca8a3b1c0adda7d9cf1d9df11f9fb67",
+        "ref_next": "5f6ad1ed4620856974a22ce227295a98afa87077",
+        "platform": "linux-x86_64",
+        "run_id": "20261214T164704Z-kache-17035",
+        "artifact_dir": "/var/tmp/mbx-lanes/kache-pull/run-01/scratch/base/runs/20261214T164704Z-kache-17035",
+        "cache_tool_version": "kache 2.0.0-rc.2\nhttps://github.com/joshuarli/kache",
+        "host": {
+          "logical_cpus": 32,
+          "cpu_model": "AMD Ryzen 9 9950X 16-Core Processor",
+          "memory_bytes": 64899153920,
+          "os": "linux",
+          "kernel_release": "7.2.9-2-stable",
+          "work_dir_fs": "ext4",
+          "cgroup_cpu_max": null,
+          "runner_name": null,
+          "node_name": null,
+          "github_run_id": null,
+          "github_run_attempt": null
+        },
+        "cold": {
+          "wall_s": 69,
+          "wall_ms": 69797,
+          "total_crates": 153,
+          "hits": 0,
+          "dups": 0,
+          "misses": 153,
+          "errors": 0,
+          "hit_rate_pct": 0.0,
+          "weighted_hit_rate_pct": 0.0,
+          "time_saved_s": 0,
+          "top_misses": [
+            {
+              "crate_name": "kache",
+              "compile_time_s": 35,
+              "compile_time_ms": 35192
+            },
+            {
+              "crate_name": "build_script_run",
+              "compile_time_s": 12,
+              "compile_time_ms": 12999
+            },
+            {
+              "crate_name": "deser_core",
+              "compile_time_s": 11,
+              "compile_time_ms": 11466
+            },
+            {
+              "crate_name": "sqlite3.c",
+              "compile_time_s": 11,
+              "compile_time_ms": 11056
+            },
+            {
+              "crate_name": "build_script_run",
+              "compile_time_s": 8,
+              "compile_time_ms": 8496
+            },
+            {
+              "crate_name": "syn",
+              "compile_time_s": 6,
+              "compile_time_ms": 6013
+            },
+            {
+              "crate_name": "deser_derive",
+              "compile_time_s": 5,
+              "compile_time_ms": 5653
+            },
+            {
+              "crate_name": "kache_protocol",
+              "compile_time_s": 4,
+              "compile_time_ms": 4922
+            },
+            {
+              "crate_name": "rustix",
+              "compile_time_s": 4,
+              "compile_time_ms": 4165
+            },
+            {
+              "crate_name": "kache_store",
+              "compile_time_s": 3,
+              "compile_time_ms": 3723
+            }
+          ],
+          "event_log": {
+            "total": 164,
+            "cached": 153,
+            "passed_through": 3,
+            "probed": 7,
+            "errored": 0,
+            "top_passthrough": [
+              {
+                "action": "reject",
+                "reason": "not-a-compile|query / probe (--print, -vV)",
+                "count": 7,
+                "elapsed_ms": 2275
+              },
+              {
+                "action": "reject",
+                "reason": "unsupported|rustc build-script probe \u2014 not yet",
+                "count": 3,
+                "elapsed_ms": 2118
+              }
+            ],
+            "passthrough_reasons": [
+              {
+                "action": "reject",
+                "reason": "not-a-compile|query / probe (--print, -vV)",
+                "count": 7,
+                "elapsed_ms": 2275
+              },
+              {
+                "action": "reject",
+                "reason": "unsupported|rustc build-script probe \u2014 not yet",
+                "count": 3,
+                "elapsed_ms": 2118
+              }
+            ],
+            "hit_bytes": 0,
+            "miss_bytes": 258973615,
+            "store_errors": 0,
+            "lookup_rejections": 0,
+            "fallbacks": 0
+          },
+          "leak_warnings": 0,
+          "storage": {
+            "reflinked_bytes": 0,
+            "hardlinked_bytes": 0,
+            "copied_bytes": 0,
+            "restored_bytes": 0,
+            "zero_copy_pct": 0.0,
+            "store_reflinked_bytes": 0,
+            "store_hardlinked_bytes": 144806442,
+            "store_copied_bytes": 107649847,
+            "store_blobs": 336,
+            "logical_bytes": 258918453,
+            "blob_bytes": 252456289,
+            "dedup_saved_bytes": 6462164
+          },
+          "phases": {
+            "startup_ms": 218,
+            "key_ms": 10905,
+            "dep_info_ms": 0,
+            "dep_info_runs": 0,
+            "prediction_mismatches": 0,
+            "lookup_ms": 0,
+            "wait_ms": 13211,
+            "restore_ms": 0,
+            "store_ms": 5631,
+            "unattributed_ms": 7573
+          },
+          "prepare": {
+            "command": "cargo fetch --locked",
+            "wall_ms": 1744
+          },
+          "invalid_reasons": [],
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              58.08,
+              57.08,
+              48.32
+            ],
+            "loadavg_end": [
+              61.29,
+              58.39,
+              49.42
+            ]
+          },
+          "cpu": {
+            "wall_s": 69.688,
+            "client_cpu_s": 186.93,
+            "daemon_cpu_s": 6.43,
+            "client_largest_rss_kib": 1416648,
+            "daemons": [
+              {
+                "pid": 17545,
+                "comm": "kache-engine",
+                "cpu_s": 6.43,
+                "peak_rss_kib": 204964
+              }
+            ],
+            "daemons_lost": 0,
+            "load_1m": 61.29052734375
+          }
+        },
+        "pull": {
+          "wall_s": 42,
+          "wall_ms": 42813,
+          "total_crates": 111,
+          "hits": 108,
+          "dups": 1,
+          "misses": 2,
+          "errors": 0,
+          "hit_rate_pct": 97.3,
+          "weighted_hit_rate_pct": 76.9,
+          "time_saved_s": 137,
+          "top_misses": [
+            {
+              "crate_name": "kache",
+              "compile_time_s": 38,
+              "compile_time_ms": 38123
+            },
+            {
+              "crate_name": "kache_engine",
+              "compile_time_s": 2,
+              "compile_time_ms": 2426
+            },
+            {
+              "crate_name": "kache",
+              "compile_time_s": 0,
+              "compile_time_ms": 680
+            }
+          ],
+          "event_log": {
+            "total": 115,
+            "cached": 110,
+            "passed_through": 0,
+            "probed": 3,
+            "errored": 0,
+            "top_passthrough": [
+              {
+                "action": "reject",
+                "reason": "not-a-compile|query / probe (--print, -vV)",
+                "count": 3,
+                "elapsed_ms": 86
+              }
+            ],
+            "passthrough_reasons": [
+              {
+                "action": "reject",
+                "reason": "not-a-compile|query / probe (--print, -vV)",
+                "count": 3,
+                "elapsed_ms": 86
+              }
+            ],
+            "hit_bytes": 137164000,
+            "miss_bytes": 110828466,
+            "store_errors": 0,
+            "lookup_rejections": 0,
+            "fallbacks": 0
+          },
+          "leak_warnings": 0,
+          "storage": {
+            "reflinked_bytes": 0,
+            "hardlinked_bytes": 87567374,
+            "copied_bytes": 49270257,
+            "restored_bytes": 136837631,
+            "zero_copy_pct": 64.0,
+            "store_reflinked_bytes": 0,
+            "store_hardlinked_bytes": 75766502,
+            "store_copied_bytes": 35050774,
+            "store_blobs": 339,
+            "logical_bytes": 374187691,
+            "blob_bytes": 363273565,
+            "dedup_saved_bytes": 10914126
+          },
+          "phases": {
+            "startup_ms": 213,
+            "key_ms": 1416,
+            "dep_info_ms": 1584,
+            "dep_info_runs": 15,
+            "prediction_mismatches": 0,
+            "lookup_ms": 393,
+            "wait_ms": 90,
+            "restore_ms": 265,
+            "store_ms": 209,
+            "unattributed_ms": 2972
+          },
+          "prepare": {
+            "command": "cargo fetch --locked",
+            "wall_ms": 180
+          },
+          "invalid_reasons": [],
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              61.29,
+              58.39,
+              49.42
+            ],
+            "loadavg_end": [
+              62.78,
+              59.21,
+              50.13
+            ]
+          },
+          "cpu": {
+            "wall_s": 42.697,
+            "client_cpu_s": 65.31,
+            "daemon_cpu_s": 2.94,
+            "client_largest_rss_kib": 1420524,
+            "daemons": [
+              {
+                "pid": 1116,
+                "comm": "kache-engine",
+                "cpu_s": 2.94,
+                "peak_rss_kib": 20912
+              }
+            ],
+            "daemons_lost": 0,
+            "load_1m": 62.775390625
+          }
+        },
+        "cache_size_mb": 357.0,
+        "cold_objdir_bytes": 278614016,
+        "pull_objdir_bytes": 278614016,
+        "disk_footprint_bytes": 489398272,
+        "verdict": {
+          "ok": true,
+          "issues": [],
+          "checks": [
+            {
+              "name": "min_hits",
+              "expected": ">= 100",
+              "actual": "108",
+              "passed": true
+            },
+            {
+              "name": "max_errors",
+              "expected": "0 kache cache faults",
+              "actual": "0 cache faults (0 tolerated wrapped-compile failure(s))",
+              "passed": true
+            }
+          ]
+        },
+        "measure_warnings": [],
+        "reports": [
+          "report-cold.json",
+          "report-cold.md",
+          "report-pull.json",
+          "report-pull.md",
+          "build-cold.log",
+          "build-pull.log",
+          "wrapper-cold.log",
+          "wrapper-pull.log"
+        ],
+        "leftover_processes": [],
+        "footprint": {
+          "arm_allocated_bytes": 787558400,
+          "cache_apparent_bytes": 369159380,
+          "cache_allocated_bytes": 374341632,
+          "cache_archive_zstd_bytes": 76454833
+        }
+      }
+    },
+    {
+      "sample": 0,
+      "position": 1,
+      "arm": "head",
+      "backend": "mbx",
+      "started_monotonic_s": 1368088.279153621,
+      "ended_monotonic_s": 1368190.216604646,
+      "cold_reused": false,
+      "result": {
+        "project": "bench-kache-pull-mbx",
+        "git_ref": "1757c99e3ca8a3b1c0adda7d9cf1d9df11f9fb67",
+        "ref_next": "5f6ad1ed4620856974a22ce227295a98afa87077",
+        "cache_backend": "mbx",
+        "cache_tool_version": "mbx 2.0.0",
+        "host": {
+          "logical_cpus": 32,
+          "cpu_model": "AMD Ryzen 9 9950X 16-Core Processor",
+          "memory_bytes": 64899153920,
+          "os": "linux",
+          "kernel_release": "7.2.9-2-stable",
+          "work_dir_fs": "ext4",
+          "cgroup_cpu_max": null,
+          "runner_name": null,
+          "node_name": null,
+          "github_run_id": null,
+          "github_run_attempt": null
+        },
+        "cold": {
+          "wall_s": 71,
+          "wall_ms": 71507,
+          "report_version": 6,
+          "lookups": 0,
+          "hits": 0,
+          "misses": 0,
+          "unconsulted": 157,
+          "bypasses": {
+            "standard-input": 3,
+            "cc-compiler-query": 5,
+            "cc-missing-output": 5,
+            "compiler-query": 4,
+            "build-script-declarations-pending": 3
+          },
+          "bypassed": 20,
+          "compiler_invocations_avoided": 0,
+          "time_saved_s": 0,
+          "hit_rate_pct": 0.0,
+          "restored_output_files": 0,
+          "restored_output_bytes": 0,
+          "reflinked_output_bytes": 0,
+          "copied_output_bytes": 0,
+          "stored_bytes": 415148459,
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              60.47,
+              58.79,
+              50.04
+            ],
+            "loadavg_end": [
+              60.86,
+              59.23,
+              50.83
+            ]
+          },
+          "cpu": {
+            "wall_s": 71.385,
+            "client_cpu_s": 208.68,
+            "daemon_cpu_s": 0.0,
+            "client_largest_rss_kib": 1328708,
+            "daemons": [
+              {
+                "pid": 16834,
+                "comm": "mbx",
+                "cpu_s": 0.0,
+                "peak_rss_kib": 4852
+              }
+            ],
+            "daemons_lost": 0,
+            "load_1m": 60.85888671875
+          }
+        },
+        "pull": {
+          "wall_s": 15,
+          "wall_ms": 15320,
+          "report_version": 6,
+          "lookups": 111,
+          "hits": 108,
+          "misses": 3,
+          "unconsulted": 0,
+          "bypasses": {
+            "standard-input": 1,
+            "compiler-query": 2
+          },
+          "bypassed": 3,
+          "compiler_invocations_avoided": 108,
+          "time_saved_s": 101,
+          "hit_rate_pct": 97.3,
+          "restored_output_files": 316,
+          "restored_output_bytes": 139643586,
+          "reflinked_output_bytes": 0,
+          "copied_output_bytes": 13709007,
+          "stored_bytes": 213534922,
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              60.89,
+              59.29,
+              50.94
+            ],
+            "loadavg_end": [
+              63.39,
+              59.94,
+              51.28
+            ]
+          },
+          "cpu": {
+            "wall_s": 15.086,
+            "client_cpu_s": 19.23,
+            "daemon_cpu_s": 0,
+            "client_largest_rss_kib": 1015816,
+            "daemons": [],
+            "daemons_lost": 2,
+            "load_1m": 63.39404296875
+          }
+        },
+        "artifact_dir": "/var/tmp/mbx-lanes/kache-pull/run-01/scratch/head/runs/20261214T164904Z-mbx-8732",
+        "verdict": {
+          "ok": true
+        },
+        "leftover_processes": [],
+        "footprint": {
+          "arm_allocated_bytes": 1878044672,
+          "cache_apparent_bytes": 908782667,
+          "cache_allocated_bytes": 915578880,
+          "cache_archive_zstd_bytes": 436777709
+        }
+      }
+    },
+    {
+      "sample": 0,
+      "position": 2,
+      "arm": "mbx-stateoff",
+      "backend": "mbx",
+      "started_monotonic_s": 1368190.586573814,
+      "ended_monotonic_s": 1368302.890324543,
+      "cold_reused": false,
+      "result": {
+        "project": "bench-kache-pull-mbx",
+        "git_ref": "1757c99e3ca8a3b1c0adda7d9cf1d9df11f9fb67",
+        "ref_next": "5f6ad1ed4620856974a22ce227295a98afa87077",
+        "cache_backend": "mbx",
+        "cache_tool_version": "mbx 2.0.0",
+        "host": {
+          "logical_cpus": 32,
+          "cpu_model": "AMD Ryzen 9 9950X 16-Core Processor",
+          "memory_bytes": 64899153920,
+          "os": "linux",
+          "kernel_release": "7.2.9-2-stable",
+          "work_dir_fs": "ext4",
+          "cgroup_cpu_max": null,
+          "runner_name": null,
+          "node_name": null,
+          "github_run_id": null,
+          "github_run_attempt": null
+        },
+        "cold": {
+          "wall_s": 68,
+          "wall_ms": 68595,
+          "report_version": 6,
+          "lookups": 0,
+          "hits": 0,
+          "misses": 0,
+          "unconsulted": 157,
+          "bypasses": {
+            "standard-input": 3,
+            "cc-compiler-query": 5,
+            "cc-missing-output": 5,
+            "compiler-query": 4,
+            "build-script-declarations-pending": 3
+          },
+          "bypassed": 20,
+          "compiler_invocations_avoided": 0,
+          "time_saved_s": 0,
+          "hit_rate_pct": 0.0,
+          "restored_output_files": 0,
+          "restored_output_bytes": 0,
+          "reflinked_output_bytes": 0,
+          "copied_output_bytes": 0,
+          "stored_bytes": 253768034,
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              62.4,
+              59.79,
+              51.28
+            ],
+            "loadavg_end": [
+              79.97,
+              64.27,
+              53.38
+            ]
+          },
+          "cpu": {
+            "wall_s": 68.343,
+            "client_cpu_s": 190.37,
+            "daemon_cpu_s": 0.0,
+            "client_largest_rss_kib": 1398312,
+            "daemons": [
+              {
+                "pid": 24514,
+                "comm": "mbx",
+                "cpu_s": 0.0,
+                "peak_rss_kib": 4896
+              }
+            ],
+            "daemons_lost": 0,
+            "load_1m": 79.97265625
+          }
+        },
+        "pull": {
+          "wall_s": 35,
+          "wall_ms": 35809,
+          "report_version": 6,
+          "lookups": 111,
+          "hits": 108,
+          "misses": 3,
+          "unconsulted": 0,
+          "bypasses": {
+            "standard-input": 1,
+            "compiler-query": 2
+          },
+          "bypassed": 3,
+          "compiler_invocations_avoided": 108,
+          "time_saved_s": 91,
+          "hit_rate_pct": 97.3,
+          "restored_output_files": 316,
+          "restored_output_bytes": 137331255,
+          "reflinked_output_bytes": 0,
+          "copied_output_bytes": 13711207,
+          "stored_bytes": 110976783,
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              78.13,
+              64.15,
+              53.4
+            ],
+            "loadavg_end": [
+              72.02,
+              64.35,
+              53.88
+            ]
+          },
+          "cpu": {
+            "wall_s": 35.623,
+            "client_cpu_s": 52.62,
+            "daemon_cpu_s": 0,
+            "client_largest_rss_kib": 1426044,
+            "daemons": [],
+            "daemons_lost": 2,
+            "load_1m": 72.01708984375
+          }
+        },
+        "artifact_dir": "/var/tmp/mbx-lanes/kache-pull/run-01/scratch/mbx-stateoff/runs/20261214T165047Z-mbx-19055",
+        "verdict": {
+          "ok": true
+        },
+        "leftover_processes": [],
+        "footprint": {
+          "arm_allocated_bytes": 776335360,
+          "cache_apparent_bytes": 381124879,
+          "cache_allocated_bytes": 387084288,
+          "cache_archive_zstd_bytes": 79131068
+        }
+      }
+    },
+    {
+      "sample": 0,
+      "position": 3,
+      "arm": "cargo",
+      "backend": "cargo",
+      "started_monotonic_s": 1368303.121571274,
+      "ended_monotonic_s": 1368472.033120455,
+      "cold_reused": false,
+      "result": {
+        "project": "bench-kache-pull-cargo",
+        "git_ref": "1757c99e3ca8a3b1c0adda7d9cf1d9df11f9fb67",
+        "ref_next": "5f6ad1ed4620856974a22ce227295a98afa87077",
+        "cache_backend": "cargo",
+        "cache_tool_version": "cargo 1.102.0-nightly (c07ac2c4d 2026-11-06)",
+        "cold": {
+          "wall_ms": 76413,
+          "wall_s": 76,
+          "cpu": {
+            "wall_s": 76.214,
+            "client_cpu_s": 206.76,
+            "daemon_cpu_s": 0,
+            "client_largest_rss_kib": 1449096,
+            "daemons": [],
+            "daemons_lost": 0,
+            "load_1m": 68.1591796875
+          }
+        },
+        "pull": {
+          "wall_ms": 84449,
+          "wall_s": 84,
+          "cpu": {
+            "wall_s": 84.147,
+            "client_cpu_s": 242.81,
+            "daemon_cpu_s": 0,
+            "client_largest_rss_kib": 1428588,
+            "daemons": [],
+            "daemons_lost": 0,
+            "load_1m": 61.4453125
+          }
+        },
+        "verdict": {
+          "ok": true
+        },
+        "leftover_processes": [],
+        "footprint": {
+          "arm_allocated_bytes": 342462464
+        }
+      }
+    },
+    {
+      "sample": 1,
+      "position": 0,
+      "arm": "base",
+      "backend": "kache",
+      "started_monotonic_s": 1368472.209362701,
+      "ended_monotonic_s": 1368584.94423745,
+      "cold_reused": false,
+      "result": {
+        "project": "bench-kache-pull-perf",
+        "git_ref": "1757c99e3ca8a3b1c0adda7d9cf1d9df11f9fb67",
+        "ref_next": "5f6ad1ed4620856974a22ce227295a98afa87077",
+        "platform": "linux-x86_64",
+        "run_id": "20261214T165528Z-kache-19308",
+        "artifact_dir": "/var/tmp/mbx-lanes/kache-pull/run-01/scratch/base/runs/20261214T165528Z-kache-19308",
+        "cache_tool_version": "kache 2.0.0-rc.2\nhttps://github.com/joshuarli/kache",
+        "host": {
+          "logical_cpus": 32,
+          "cpu_model": "AMD Ryzen 9 9950X 16-Core Processor",
+          "memory_bytes": 64899153920,
+          "os": "linux",
+          "kernel_release": "7.2.9-2-stable",
+          "work_dir_fs": "ext4",
+          "cgroup_cpu_max": null,
+          "runner_name": null,
+          "node_name": null,
+          "github_run_id": null,
+          "github_run_attempt": null
+        },
+        "cold": {
+          "wall_s": 75,
+          "wall_ms": 75938,
+          "total_crates": 153,
+          "hits": 0,
+          "dups": 0,
+          "misses": 153,
+          "errors": 0,
+          "hit_rate_pct": 0.0,
+          "weighted_hit_rate_pct": 0.0,
+          "time_saved_s": 0,
+          "top_misses": [
+            {
+              "crate_name": "kache",
+              "compile_time_s": 38,
+              "compile_time_ms": 38468
+            },
+            {
+              "crate_name": "build_script_run",
+              "compile_time_s": 17,
+              "compile_time_ms": 17133
+            },
+            {
+              "crate_name": "sqlite3.c",
+              "compile_time_s": 14,
+              "compile_time_ms": 14711
+            },
+            {
+              "crate_name": "deser_core",
+              "compile_time_s": 13,
+              "compile_time_ms": 13679
+            },
+            {
+              "crate_name": "deser_derive",
+              "compile_time_s": 8,
+              "compile_time_ms": 8681
+            },
+            {
+              "crate_name": "build_script_run",
+              "compile_time_s": 8,
+              "compile_time_ms": 8474
+            },
+            {
+              "crate_name": "kache_protocol",
+              "compile_time_s": 7,
+              "compile_time_ms": 7751
+            },
+            {
+              "crate_name": "syn",
+              "compile_time_s": 6,
+              "compile_time_ms": 6287
+            },
+            {
+              "crate_name": "rustix",
+              "compile_time_s": 4,
+              "compile_time_ms": 4980
+            },
+            {
+              "crate_name": "cc",
+              "compile_time_s": 4,
+              "compile_time_ms": 4871
+            }
+          ],
+          "event_log": {
+            "total": 164,
+            "cached": 153,
+            "passed_through": 3,
+            "probed": 7,
+            "errored": 0,
+            "top_passthrough": [
+              {
+                "action": "reject",
+                "reason": "not-a-compile|query / probe (--print, -vV)",
+                "count": 7,
+                "elapsed_ms": 448
+              },
+              {
+                "action": "reject",
+                "reason": "unsupported|rustc build-script probe \u2014 not yet",
+                "count": 3,
+                "elapsed_ms": 263
+              }
+            ],
+            "passthrough_reasons": [
+              {
+                "action": "reject",
+                "reason": "not-a-compile|query / probe (--print, -vV)",
+                "count": 7,
+                "elapsed_ms": 448
+              },
+              {
+                "action": "reject",
+                "reason": "unsupported|rustc build-script probe \u2014 not yet",
+                "count": 3,
+                "elapsed_ms": 263
+              }
+            ],
+            "hit_bytes": 0,
+            "miss_bytes": 258973615,
+            "store_errors": 0,
+            "lookup_rejections": 0,
+            "fallbacks": 0
+          },
+          "leak_warnings": 0,
+          "storage": {
+            "reflinked_bytes": 0,
+            "hardlinked_bytes": 0,
+            "copied_bytes": 0,
+            "restored_bytes": 0,
+            "zero_copy_pct": 0.0,
+            "store_reflinked_bytes": 0,
+            "store_hardlinked_bytes": 144806442,
+            "store_copied_bytes": 107649847,
+            "store_blobs": 336,
+            "logical_bytes": 258918453,
+            "blob_bytes": 252456289,
+            "dedup_saved_bytes": 6462164
+          },
+          "phases": {
+            "startup_ms": 319,
+            "key_ms": 8896,
+            "dep_info_ms": 0,
+            "dep_info_runs": 0,
+            "prediction_mismatches": 0,
+            "lookup_ms": 0,
+            "wait_ms": 8939,
+            "restore_ms": 0,
+            "store_ms": 884,
+            "unattributed_ms": 4294
+          },
+          "prepare": {
+            "command": "cargo fetch --locked",
+            "wall_ms": 371
+          },
+          "invalid_reasons": [],
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              60.77,
+              63.65,
+              55.47
+            ],
+            "loadavg_end": [
+              57.35,
+              62.06,
+              55.55
+            ]
+          },
+          "cpu": {
+            "wall_s": 75.766,
+            "client_cpu_s": 225.42,
+            "daemon_cpu_s": 8.23,
+            "client_largest_rss_kib": 1416684,
+            "daemons": [
+              {
+                "pid": 20215,
+                "comm": "kache-engine",
+                "cpu_s": 8.23,
+                "peak_rss_kib": 202728
+              }
+            ],
+            "daemons_lost": 0,
+            "load_1m": 57.34912109375
+          }
+        },
+        "pull": {
+          "wall_s": 31,
+          "wall_ms": 31489,
+          "total_crates": 111,
+          "hits": 108,
+          "dups": 1,
+          "misses": 2,
+          "errors": 0,
+          "hit_rate_pct": 97.3,
+          "weighted_hit_rate_pct": 83.4,
+          "time_saved_s": 150,
+          "top_misses": [
+            {
+              "crate_name": "kache",
+              "compile_time_s": 26,
+              "compile_time_ms": 26348
+            },
+            {
+              "crate_name": "kache_engine",
+              "compile_time_s": 2,
+              "compile_time_ms": 2913
+            },
+            {
+              "crate_name": "kache",
+              "compile_time_s": 0,
+              "compile_time_ms": 661
+            }
+          ],
+          "event_log": {
+            "total": 114,
+            "cached": 110,
+            "passed_through": 0,
+            "probed": 3,
+            "errored": 0,
+            "top_passthrough": [
+              {
+                "action": "reject",
+                "reason": "not-a-compile|query / probe (--print, -vV)",
+                "count": 3,
+                "elapsed_ms": 66
+              }
+            ],
+            "passthrough_reasons": [
+              {
+                "action": "reject",
+                "reason": "not-a-compile|query / probe (--print, -vV)",
+                "count": 3,
+                "elapsed_ms": 66
+              }
+            ],
+            "hit_bytes": 137164000,
+            "miss_bytes": 110828466,
+            "store_errors": 0,
+            "lookup_rejections": 0,
+            "fallbacks": 0
+          },
+          "leak_warnings": 0,
+          "storage": {
+            "reflinked_bytes": 0,
+            "hardlinked_bytes": 87567374,
+            "copied_bytes": 49270257,
+            "restored_bytes": 136837631,
+            "zero_copy_pct": 64.0,
+            "store_reflinked_bytes": 0,
+            "store_hardlinked_bytes": 75766502,
+            "store_copied_bytes": 35050774,
+            "store_blobs": 339,
+            "logical_bytes": 374187691,
+            "blob_bytes": 363273565,
+            "dedup_saved_bytes": 10914126
+          },
+          "phases": {
+            "startup_ms": 362,
+            "key_ms": 2327,
+            "dep_info_ms": 1759,
+            "dep_info_runs": 15,
+            "prediction_mismatches": 0,
+            "lookup_ms": 44,
+            "wait_ms": 87,
+            "restore_ms": 299,
+            "store_ms": 42,
+            "unattributed_ms": 3247
+          },
+          "prepare": {
+            "command": "cargo fetch --locked",
+            "wall_ms": 385
+          },
+          "invalid_reasons": [],
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              57.35,
+              62.06,
+              55.55
+            ],
+            "loadavg_end": [
+              55.42,
+              61.07,
+              55.42
+            ]
+          },
+          "cpu": {
+            "wall_s": 31.31,
+            "client_cpu_s": 50.53,
+            "daemon_cpu_s": 2.08,
+            "client_largest_rss_kib": 1425840,
+            "daemons": [
+              {
+                "pid": 2173,
+                "comm": "kache-engine",
+                "cpu_s": 2.08,
+                "peak_rss_kib": 21860
+              }
+            ],
+            "daemons_lost": 0,
+            "load_1m": 55.42041015625
+          }
+        },
+        "cache_size_mb": 357.0,
+        "cold_objdir_bytes": 278638592,
+        "pull_objdir_bytes": 278638592,
+        "disk_footprint_bytes": 489406464,
+        "verdict": {
+          "ok": true,
+          "issues": [],
+          "checks": [
+            {
+              "name": "min_hits",
+              "expected": ">= 100",
+              "actual": "108",
+              "passed": true
+            },
+            {
+              "name": "max_errors",
+              "expected": "0 kache cache faults",
+              "actual": "0 cache faults (0 tolerated wrapped-compile failure(s))",
+              "passed": true
+            }
+          ]
+        },
+        "measure_warnings": [],
+        "reports": [
+          "report-cold.json",
+          "report-cold.md",
+          "report-pull.json",
+          "report-pull.md",
+          "build-cold.log",
+          "build-pull.log",
+          "wrapper-cold.log",
+          "wrapper-pull.log"
+        ],
+        "leftover_processes": [],
+        "footprint": {
+          "arm_allocated_bytes": 787546112,
+          "cache_apparent_bytes": 369122208,
+          "cache_allocated_bytes": 374349824,
+          "cache_archive_zstd_bytes": 76448056
+        }
+      }
+    },
+    {
+      "sample": 1,
+      "position": 1,
+      "arm": "head",
+      "backend": "mbx",
+      "started_monotonic_s": 1368585.157605823,
+      "ended_monotonic_s": 1368661.954437651,
+      "cold_reused": false,
+      "result": {
+        "project": "bench-kache-pull-mbx",
+        "git_ref": "1757c99e3ca8a3b1c0adda7d9cf1d9df11f9fb67",
+        "ref_next": "5f6ad1ed4620856974a22ce227295a98afa87077",
+        "cache_backend": "mbx",
+        "cache_tool_version": "mbx 2.0.0",
+        "host": {
+          "logical_cpus": 32,
+          "cpu_model": "AMD Ryzen 9 9950X 16-Core Processor",
+          "memory_bytes": 64899153920,
+          "os": "linux",
+          "kernel_release": "7.2.9-2-stable",
+          "work_dir_fs": "ext4",
+          "cgroup_cpu_max": null,
+          "runner_name": null,
+          "node_name": null,
+          "github_run_id": null,
+          "github_run_attempt": null
+        },
+        "cold": {
+          "wall_s": 55,
+          "wall_ms": 55679,
+          "report_version": 6,
+          "lookups": 0,
+          "hits": 0,
+          "misses": 0,
+          "unconsulted": 157,
+          "bypasses": {
+            "standard-input": 3,
+            "cc-compiler-query": 5,
+            "cc-missing-output": 5,
+            "compiler-query": 4,
+            "build-script-declarations-pending": 3
+          },
+          "bypassed": 20,
+          "compiler_invocations_avoided": 0,
+          "time_saved_s": 0,
+          "hit_rate_pct": 0.0,
+          "restored_output_files": 0,
+          "restored_output_bytes": 0,
+          "reflinked_output_bytes": 0,
+          "copied_output_bytes": 0,
+          "stored_bytes": 415169561,
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              55.87,
+              61.06,
+              55.45
+            ],
+            "loadavg_end": [
+              54.92,
+              60.04,
+              55.43
+            ]
+          },
+          "cpu": {
+            "wall_s": 55.589,
+            "client_cpu_s": 170.94,
+            "daemon_cpu_s": 0.0,
+            "client_largest_rss_kib": 1330852,
+            "daemons": [
+              {
+                "pid": 15479,
+                "comm": "mbx",
+                "cpu_s": 0.0,
+                "peak_rss_kib": 5016
+              }
+            ],
+            "daemons_lost": 0,
+            "load_1m": 54.92138671875
+          }
+        },
+        "pull": {
+          "wall_s": 13,
+          "wall_ms": 13419,
+          "report_version": 6,
+          "lookups": 111,
+          "hits": 108,
+          "misses": 3,
+          "unconsulted": 0,
+          "bypasses": {
+            "standard-input": 1,
+            "compiler-query": 2
+          },
+          "bypassed": 3,
+          "compiler_invocations_avoided": 108,
+          "time_saved_s": 85,
+          "hit_rate_pct": 97.3,
+          "restored_output_files": 316,
+          "restored_output_bytes": 139643586,
+          "reflinked_output_bytes": 0,
+          "copied_output_bytes": 13709007,
+          "stored_bytes": 213538051,
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              57.57,
+              60.51,
+              55.61
+            ],
+            "loadavg_end": [
+              58.15,
+              60.53,
+              55.67
+            ]
+          },
+          "cpu": {
+            "wall_s": 13.32,
+            "client_cpu_s": 15.97,
+            "daemon_cpu_s": 0,
+            "client_largest_rss_kib": 1026064,
+            "daemons": [],
+            "daemons_lost": 2,
+            "load_1m": 58.14892578125
+          }
+        },
+        "artifact_dir": "/var/tmp/mbx-lanes/kache-pull/run-01/scratch/head/runs/20261214T165721Z-mbx-4718",
+        "verdict": {
+          "ok": true
+        },
+        "leftover_processes": [],
+        "footprint": {
+          "arm_allocated_bytes": 1878315008,
+          "cache_apparent_bytes": 908816911,
+          "cache_allocated_bytes": 915685376,
+          "cache_archive_zstd_bytes": 437118363
+        }
+      }
+    },
+    {
+      "sample": 1,
+      "position": 2,
+      "arm": "mbx-stateoff",
+      "backend": "mbx",
+      "started_monotonic_s": 1368662.229095113,
+      "ended_monotonic_s": 1368748.118669877,
+      "cold_reused": false,
+      "result": {
+        "project": "bench-kache-pull-mbx",
+        "git_ref": "1757c99e3ca8a3b1c0adda7d9cf1d9df11f9fb67",
+        "ref_next": "5f6ad1ed4620856974a22ce227295a98afa87077",
+        "cache_backend": "mbx",
+        "cache_tool_version": "mbx 2.0.0",
+        "host": {
+          "logical_cpus": 32,
+          "cpu_model": "AMD Ryzen 9 9950X 16-Core Processor",
+          "memory_bytes": 64899153920,
+          "os": "linux",
+          "kernel_release": "7.2.9-2-stable",
+          "work_dir_fs": "ext4",
+          "cgroup_cpu_max": null,
+          "runner_name": null,
+          "node_name": null,
+          "github_run_id": null,
+          "github_run_attempt": null
+        },
+        "cold": {
+          "wall_s": 52,
+          "wall_ms": 52323,
+          "report_version": 6,
+          "lookups": 0,
+          "hits": 0,
+          "misses": 0,
+          "unconsulted": 157,
+          "bypasses": {
+            "standard-input": 3,
+            "cc-compiler-query": 5,
+            "cc-missing-output": 5,
+            "compiler-query": 4,
+            "build-script-declarations-pending": 3
+          },
+          "bypassed": 20,
+          "compiler_invocations_avoided": 0,
+          "time_saved_s": 0,
+          "hit_rate_pct": 0.0,
+          "restored_output_files": 0,
+          "restored_output_bytes": 0,
+          "reflinked_output_bytes": 0,
+          "copied_output_bytes": 0,
+          "stored_bytes": 253768034,
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              62.27,
+              61.37,
+              56.0
+            ],
+            "loadavg_end": [
+              57.73,
+              60.4,
+              55.96
+            ]
+          },
+          "cpu": {
+            "wall_s": 52.145,
+            "client_cpu_s": 167.9,
+            "daemon_cpu_s": 0.0,
+            "client_largest_rss_kib": 1414180,
+            "daemons": [
+              {
+                "pid": 23090,
+                "comm": "mbx",
+                "cpu_s": 0.0,
+                "peak_rss_kib": 4904
+              }
+            ],
+            "daemons_lost": 0,
+            "load_1m": 57.73095703125
+          }
+        },
+        "pull": {
+          "wall_s": 29,
+          "wall_ms": 29201,
+          "report_version": 6,
+          "lookups": 111,
+          "hits": 108,
+          "misses": 3,
+          "unconsulted": 0,
+          "bypasses": {
+            "standard-input": 1,
+            "compiler-query": 2
+          },
+          "bypassed": 3,
+          "compiler_invocations_avoided": 108,
+          "time_saved_s": 83,
+          "hit_rate_pct": 97.3,
+          "restored_output_files": 316,
+          "restored_output_bytes": 137331255,
+          "reflinked_output_bytes": 0,
+          "copied_output_bytes": 13711207,
+          "stored_bytes": 110976783,
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              57.73,
+              60.4,
+              55.96
+            ],
+            "loadavg_end": [
+              56.41,
+              59.85,
+              55.92
+            ]
+          },
+          "cpu": {
+            "wall_s": 29.038,
+            "client_cpu_s": 48.63,
+            "daemon_cpu_s": 0,
+            "client_largest_rss_kib": 1413364,
+            "daemons": [],
+            "daemons_lost": 2,
+            "load_1m": 56.4072265625
+          }
+        },
+        "artifact_dir": "/var/tmp/mbx-lanes/kache-pull/run-01/scratch/mbx-stateoff/runs/20261214T165838Z-mbx-17763",
+        "verdict": {
+          "ok": true
+        },
+        "leftover_processes": [],
+        "footprint": {
+          "arm_allocated_bytes": 776306688,
+          "cache_apparent_bytes": 381110646,
+          "cache_allocated_bytes": 387059712,
+          "cache_archive_zstd_bytes": 79133938
+        }
+      }
+    },
+    {
+      "sample": 1,
+      "position": 3,
+      "arm": "cargo",
+      "backend": "cargo",
+      "started_monotonic_s": 1368748.371105667,
+      "ended_monotonic_s": 1368867.337612144,
+      "cold_reused": false,
+      "result": {
+        "project": "bench-kache-pull-cargo",
+        "git_ref": "1757c99e3ca8a3b1c0adda7d9cf1d9df11f9fb67",
+        "ref_next": "5f6ad1ed4620856974a22ce227295a98afa87077",
+        "cache_backend": "cargo",
+        "cache_tool_version": "cargo 1.102.0-nightly (c07ac2c4d 2026-11-06)",
+        "cold": {
+          "wall_ms": 52009,
+          "wall_s": 52,
+          "cpu": {
+            "wall_s": 51.867,
+            "client_cpu_s": 162.47,
+            "daemon_cpu_s": 0,
+            "client_largest_rss_kib": 1406732,
+            "daemons": [],
+            "daemons_lost": 0,
+            "load_1m": 54.9599609375
+          }
+        },
+        "pull": {
+          "wall_ms": 65792,
+          "wall_s": 65,
+          "cpu": {
+            "wall_s": 65.608,
+            "client_cpu_s": 195.69,
+            "daemon_cpu_s": 0,
+            "client_largest_rss_kib": 1437972,
+            "daemons": [],
+            "daemons_lost": 0,
+            "load_1m": 55.4853515625
+          }
+        },
+        "verdict": {
+          "ok": true
+        },
+        "leftover_processes": [],
+        "footprint": {
+          "arm_allocated_bytes": 342470656
+        }
+      }
+    },
+    {
+      "sample": 2,
+      "position": 0,
+      "arm": "head",
+      "backend": "mbx",
+      "started_monotonic_s": 1368867.492936493,
+      "ended_monotonic_s": 1368978.927928807,
+      "cold_reused": false,
+      "result": {
+        "project": "bench-kache-pull-mbx",
+        "git_ref": "1757c99e3ca8a3b1c0adda7d9cf1d9df11f9fb67",
+        "ref_next": "5f6ad1ed4620856974a22ce227295a98afa87077",
+        "cache_backend": "mbx",
+        "cache_tool_version": "mbx 2.0.0",
+        "host": {
+          "logical_cpus": 32,
+          "cpu_model": "AMD Ryzen 9 9950X 16-Core Processor",
+          "memory_bytes": 64899153920,
+          "os": "linux",
+          "kernel_release": "7.2.9-2-stable",
+          "work_dir_fs": "ext4",
+          "cgroup_cpu_max": null,
+          "runner_name": null,
+          "node_name": null,
+          "github_run_id": null,
+          "github_run_attempt": null
+        },
+        "cold": {
+          "wall_s": 85,
+          "wall_ms": 85317,
+          "report_version": 6,
+          "lookups": 0,
+          "hits": 0,
+          "misses": 0,
+          "unconsulted": 157,
+          "bypasses": {
+            "standard-input": 3,
+            "cc-compiler-query": 5,
+            "cc-missing-output": 5,
+            "compiler-query": 4,
+            "build-script-declarations-pending": 3
+          },
+          "bypassed": 20,
+          "compiler_invocations_avoided": 0,
+          "time_saved_s": 0,
+          "hit_rate_pct": 0.0,
+          "restored_output_files": 0,
+          "restored_output_bytes": 0,
+          "reflinked_output_bytes": 0,
+          "copied_output_bytes": 0,
+          "stored_bytes": 415149433,
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              54.89,
+              58.31,
+              55.86
+            ],
+            "loadavg_end": [
+              46.86,
+              54.86,
+              54.85
+            ]
+          },
+          "cpu": {
+            "wall_s": 85.104,
+            "client_cpu_s": 265.89,
+            "daemon_cpu_s": 0.0,
+            "client_largest_rss_kib": 1347528,
+            "daemons": [
+              {
+                "pid": 8190,
+                "comm": "mbx",
+                "cpu_s": 0.0,
+                "peak_rss_kib": 5152
+              }
+            ],
+            "daemons_lost": 0,
+            "load_1m": 46.85595703125
+          }
+        },
+        "pull": {
+          "wall_s": 19,
+          "wall_ms": 19268,
+          "report_version": 6,
+          "lookups": 111,
+          "hits": 108,
+          "misses": 3,
+          "unconsulted": 0,
+          "bypasses": {
+            "standard-input": 1,
+            "compiler-query": 2
+          },
+          "bypassed": 3,
+          "compiler_invocations_avoided": 108,
+          "time_saved_s": 130,
+          "hit_rate_pct": 97.3,
+          "restored_output_files": 316,
+          "restored_output_bytes": 139643586,
+          "reflinked_output_bytes": 0,
+          "copied_output_bytes": 13709007,
+          "stored_bytes": 213536506,
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              46.86,
+              54.86,
+              54.85
+            ],
+            "loadavg_end": [
+              42.18,
+              53.32,
+              54.35
+            ]
+          },
+          "cpu": {
+            "wall_s": 19.078,
+            "client_cpu_s": 26.23,
+            "daemon_cpu_s": 0,
+            "client_largest_rss_kib": 1032880,
+            "daemons": [],
+            "daemons_lost": 2,
+            "load_1m": 42.17822265625
+          }
+        },
+        "artifact_dir": "/var/tmp/mbx-lanes/kache-pull/run-01/scratch/head/runs/20261214T170204Z-mbx-32581",
+        "verdict": {
+          "ok": true
+        },
+        "leftover_processes": [],
+        "footprint": {
+          "arm_allocated_bytes": 1878147072,
+          "cache_apparent_bytes": 908786691,
+          "cache_allocated_bytes": 915636224,
+          "cache_archive_zstd_bytes": 437178936
+        }
+      }
+    },
+    {
+      "sample": 2,
+      "position": 1,
+      "arm": "base",
+      "backend": "kache",
+      "started_monotonic_s": 1368979.415828331,
+      "ended_monotonic_s": 1369083.835048325,
+      "cold_reused": false,
+      "result": {
+        "project": "bench-kache-pull-perf",
+        "git_ref": "1757c99e3ca8a3b1c0adda7d9cf1d9df11f9fb67",
+        "ref_next": "5f6ad1ed4620856974a22ce227295a98afa87077",
+        "platform": "linux-x86_64",
+        "run_id": "20261214T170356Z-kache-12073",
+        "artifact_dir": "/var/tmp/mbx-lanes/kache-pull/run-01/scratch/base/runs/20261214T170356Z-kache-12073",
+        "cache_tool_version": "kache 2.0.0-rc.2\nhttps://github.com/joshuarli/kache",
+        "host": {
+          "logical_cpus": 32,
+          "cpu_model": "AMD Ryzen 9 9950X 16-Core Processor",
+          "memory_bytes": 64899153920,
+          "os": "linux",
+          "kernel_release": "7.2.9-2-stable",
+          "work_dir_fs": "ext4",
+          "cgroup_cpu_max": null,
+          "runner_name": null,
+          "node_name": null,
+          "github_run_id": null,
+          "github_run_attempt": null
+        },
+        "cold": {
+          "wall_s": 63,
+          "wall_ms": 63171,
+          "total_crates": 153,
+          "hits": 0,
+          "dups": 0,
+          "misses": 153,
+          "errors": 0,
+          "hit_rate_pct": 0.0,
+          "weighted_hit_rate_pct": 0.0,
+          "time_saved_s": 0,
+          "top_misses": [
+            {
+              "crate_name": "kache",
+              "compile_time_s": 34,
+              "compile_time_ms": 34092
+            },
+            {
+              "crate_name": "build_script_run",
+              "compile_time_s": 12,
+              "compile_time_ms": 12855
+            },
+            {
+              "crate_name": "deser_core",
+              "compile_time_s": 11,
+              "compile_time_ms": 11864
+            },
+            {
+              "crate_name": "sqlite3.c",
+              "compile_time_s": 11,
+              "compile_time_ms": 11195
+            },
+            {
+              "crate_name": "build_script_run",
+              "compile_time_s": 7,
+              "compile_time_ms": 7984
+            },
+            {
+              "crate_name": "deser_derive",
+              "compile_time_s": 6,
+              "compile_time_ms": 6286
+            },
+            {
+              "crate_name": "kache_protocol",
+              "compile_time_s": 5,
+              "compile_time_ms": 5077
+            },
+            {
+              "crate_name": "kache_store",
+              "compile_time_s": 4,
+              "compile_time_ms": 4220
+            },
+            {
+              "crate_name": "syn",
+              "compile_time_s": 3,
+              "compile_time_ms": 3985
+            },
+            {
+              "crate_name": "cc",
+              "compile_time_s": 3,
+              "compile_time_ms": 3299
+            }
+          ],
+          "event_log": {
+            "total": 164,
+            "cached": 153,
+            "passed_through": 3,
+            "probed": 7,
+            "errored": 0,
+            "top_passthrough": [
+              {
+                "action": "reject",
+                "reason": "not-a-compile|query / probe (--print, -vV)",
+                "count": 7,
+                "elapsed_ms": 362
+              },
+              {
+                "action": "reject",
+                "reason": "unsupported|rustc build-script probe \u2014 not yet",
+                "count": 3,
+                "elapsed_ms": 275
+              }
+            ],
+            "passthrough_reasons": [
+              {
+                "action": "reject",
+                "reason": "not-a-compile|query / probe (--print, -vV)",
+                "count": 7,
+                "elapsed_ms": 362
+              },
+              {
+                "action": "reject",
+                "reason": "unsupported|rustc build-script probe \u2014 not yet",
+                "count": 3,
+                "elapsed_ms": 275
+              }
+            ],
+            "hit_bytes": 0,
+            "miss_bytes": 258973615,
+            "store_errors": 0,
+            "lookup_rejections": 0,
+            "fallbacks": 0
+          },
+          "leak_warnings": 0,
+          "storage": {
+            "reflinked_bytes": 0,
+            "hardlinked_bytes": 0,
+            "copied_bytes": 0,
+            "restored_bytes": 0,
+            "zero_copy_pct": 0.0,
+            "store_reflinked_bytes": 0,
+            "store_hardlinked_bytes": 144806442,
+            "store_copied_bytes": 107649847,
+            "store_blobs": 336,
+            "logical_bytes": 258918453,
+            "blob_bytes": 252456289,
+            "dedup_saved_bytes": 6462164
+          },
+          "phases": {
+            "startup_ms": 254,
+            "key_ms": 7123,
+            "dep_info_ms": 0,
+            "dep_info_runs": 0,
+            "prediction_mismatches": 0,
+            "lookup_ms": 0,
+            "wait_ms": 7948,
+            "restore_ms": 0,
+            "store_ms": 638,
+            "unattributed_ms": 3614
+          },
+          "prepare": {
+            "command": "cargo fetch --locked",
+            "wall_ms": 310
+          },
+          "invalid_reasons": [],
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              40.88,
+              52.86,
+              54.2
+            ],
+            "loadavg_end": [
+              31.87,
+              47.95,
+              52.41
+            ]
+          },
+          "cpu": {
+            "wall_s": 63.0,
+            "client_cpu_s": 195.32,
+            "daemon_cpu_s": 7.03,
+            "client_largest_rss_kib": 1419284,
+            "daemons": [
+              {
+                "pid": 12157,
+                "comm": "kache-engine",
+                "cpu_s": 7.03,
+                "peak_rss_kib": 203968
+              }
+            ],
+            "daemons_lost": 0,
+            "load_1m": 31.8740234375
+          }
+        },
+        "pull": {
+          "wall_s": 36,
+          "wall_ms": 36657,
+          "total_crates": 111,
+          "hits": 108,
+          "dups": 1,
+          "misses": 2,
+          "errors": 0,
+          "hit_rate_pct": 97.3,
+          "weighted_hit_rate_pct": 77.8,
+          "time_saved_s": 121,
+          "top_misses": [
+            {
+              "crate_name": "kache",
+              "compile_time_s": 31,
+              "compile_time_ms": 31641
+            },
+            {
+              "crate_name": "kache_engine",
+              "compile_time_s": 2,
+              "compile_time_ms": 2347
+            },
+            {
+              "crate_name": "kache",
+              "compile_time_s": 0,
+              "compile_time_ms": 744
+            }
+          ],
+          "event_log": {
+            "total": 115,
+            "cached": 110,
+            "passed_through": 0,
+            "probed": 3,
+            "errored": 0,
+            "top_passthrough": [
+              {
+                "action": "reject",
+                "reason": "not-a-compile|query / probe (--print, -vV)",
+                "count": 3,
+                "elapsed_ms": 99
+              }
+            ],
+            "passthrough_reasons": [
+              {
+                "action": "reject",
+                "reason": "not-a-compile|query / probe (--print, -vV)",
+                "count": 3,
+                "elapsed_ms": 99
+              }
+            ],
+            "hit_bytes": 137164000,
+            "miss_bytes": 110828466,
+            "store_errors": 0,
+            "lookup_rejections": 0,
+            "fallbacks": 0
+          },
+          "leak_warnings": 0,
+          "storage": {
+            "reflinked_bytes": 0,
+            "hardlinked_bytes": 87567374,
+            "copied_bytes": 49270257,
+            "restored_bytes": 136837631,
+            "zero_copy_pct": 64.0,
+            "store_reflinked_bytes": 0,
+            "store_hardlinked_bytes": 75766502,
+            "store_copied_bytes": 35050774,
+            "store_blobs": 339,
+            "logical_bytes": 374187691,
+            "blob_bytes": 363273565,
+            "dedup_saved_bytes": 10914126
+          },
+          "phases": {
+            "startup_ms": 144,
+            "key_ms": 717,
+            "dep_info_ms": 1612,
+            "dep_info_runs": 15,
+            "prediction_mismatches": 0,
+            "lookup_ms": 5,
+            "wait_ms": 2027,
+            "restore_ms": 1930,
+            "store_ms": 41,
+            "unattributed_ms": 2592
+          },
+          "prepare": {
+            "command": "cargo fetch --locked",
+            "wall_ms": 234
+          },
+          "invalid_reasons": [],
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              31.87,
+              47.95,
+              52.41
+            ],
+            "loadavg_end": [
+              27.41,
+              45.0,
+              51.25
+            ]
+          },
+          "cpu": {
+            "wall_s": 36.544,
+            "client_cpu_s": 55.48,
+            "daemon_cpu_s": 2.19,
+            "client_largest_rss_kib": 1408932,
+            "daemons": [
+              {
+                "pid": 27138,
+                "comm": "kache-engine",
+                "cpu_s": 2.19,
+                "peak_rss_kib": 19324
+              }
+            ],
+            "daemons_lost": 0,
+            "load_1m": 27.40966796875
+          }
+        },
+        "cache_size_mb": 357.0,
+        "cold_objdir_bytes": 278605824,
+        "pull_objdir_bytes": 278605824,
+        "disk_footprint_bytes": 489381888,
+        "verdict": {
+          "ok": true,
+          "issues": [],
+          "checks": [
+            {
+              "name": "min_hits",
+              "expected": ">= 100",
+              "actual": "108",
+              "passed": true
+            },
+            {
+              "name": "max_errors",
+              "expected": "0 kache cache faults",
+              "actual": "0 cache faults (0 tolerated wrapped-compile failure(s))",
+              "passed": true
+            }
+          ]
+        },
+        "measure_warnings": [],
+        "reports": [
+          "report-cold.json",
+          "report-cold.md",
+          "report-pull.json",
+          "report-pull.md",
+          "build-cold.log",
+          "build-pull.log",
+          "wrapper-cold.log",
+          "wrapper-pull.log"
+        ],
+        "leftover_processes": [],
+        "footprint": {
+          "arm_allocated_bytes": 787509248,
+          "cache_apparent_bytes": 369155021,
+          "cache_allocated_bytes": 374333440,
+          "cache_archive_zstd_bytes": 76453028
+        }
+      }
+    },
+    {
+      "sample": 2,
+      "position": 2,
+      "arm": "mbx-stateoff",
+      "backend": "mbx",
+      "started_monotonic_s": 1369084.040988916,
+      "ended_monotonic_s": 1369274.233385637,
+      "cold_reused": false,
+      "result": {
+        "project": "bench-kache-pull-mbx",
+        "git_ref": "1757c99e3ca8a3b1c0adda7d9cf1d9df11f9fb67",
+        "ref_next": "5f6ad1ed4620856974a22ce227295a98afa87077",
+        "cache_backend": "mbx",
+        "cache_tool_version": "mbx 2.0.0",
+        "host": {
+          "logical_cpus": 32,
+          "cpu_model": "AMD Ryzen 9 9950X 16-Core Processor",
+          "memory_bytes": 64899153920,
+          "os": "linux",
+          "kernel_release": "7.2.9-2-stable",
+          "work_dir_fs": "ext4",
+          "cgroup_cpu_max": null,
+          "runner_name": null,
+          "node_name": null,
+          "github_run_id": null,
+          "github_run_attempt": null
+        },
+        "cold": {
+          "wall_s": 85,
+          "wall_ms": 85068,
+          "report_version": 6,
+          "lookups": 0,
+          "hits": 0,
+          "misses": 0,
+          "unconsulted": 157,
+          "bypasses": {
+            "standard-input": 3,
+            "cc-compiler-query": 5,
+            "cc-missing-output": 5,
+            "compiler-query": 4,
+            "build-script-declarations-pending": 3
+          },
+          "bypassed": 20,
+          "compiler_invocations_avoided": 0,
+          "time_saved_s": 0,
+          "hit_rate_pct": 0.0,
+          "restored_output_files": 0,
+          "restored_output_bytes": 0,
+          "reflinked_output_bytes": 0,
+          "copied_output_bytes": 0,
+          "stored_bytes": 253768034,
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              27.3,
+              44.68,
+              51.12
+            ],
+            "loadavg_end": [
+              37.37,
+              43.03,
+              49.93
+            ]
+          },
+          "cpu": {
+            "wall_s": 84.977,
+            "client_cpu_s": 167.97,
+            "daemon_cpu_s": 0.0,
+            "client_largest_rss_kib": 1408260,
+            "daemons": [
+              {
+                "pid": 17055,
+                "comm": "mbx",
+                "cpu_s": 0.0,
+                "peak_rss_kib": 4900
+              }
+            ],
+            "daemons_lost": 0,
+            "load_1m": 37.37060546875
+          }
+        },
+        "pull": {
+          "wall_s": 48,
+          "wall_ms": 48162,
+          "report_version": 6,
+          "lookups": 111,
+          "hits": 108,
+          "misses": 3,
+          "unconsulted": 0,
+          "bypasses": {
+            "standard-input": 1,
+            "compiler-query": 2
+          },
+          "bypassed": 3,
+          "compiler_invocations_avoided": 108,
+          "time_saved_s": 84,
+          "hit_rate_pct": 97.3,
+          "restored_output_files": 316,
+          "restored_output_bytes": 137331255,
+          "reflinked_output_bytes": 0,
+          "copied_output_bytes": 13711207,
+          "stored_bytes": 110976783,
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              45.66,
+              44.31,
+              49.97
+            ],
+            "loadavg_end": [
+              48.19,
+              45.04,
+              49.94
+            ]
+          },
+          "cpu": {
+            "wall_s": 47.965,
+            "client_cpu_s": 84.49,
+            "daemon_cpu_s": 0,
+            "client_largest_rss_kib": 1461692,
+            "daemons": [],
+            "daemons_lost": 0,
+            "load_1m": 48.19482421875
+          }
+        },
+        "artifact_dir": "/var/tmp/mbx-lanes/kache-pull/run-01/scratch/mbx-stateoff/runs/20261214T170540Z-mbx-2723",
+        "verdict": {
+          "ok": true
+        },
+        "leftover_processes": [],
+        "footprint": {
+          "arm_allocated_bytes": 776179712,
+          "cache_apparent_bytes": 381112266,
+          "cache_allocated_bytes": 387026944,
+          "cache_archive_zstd_bytes": 79144283
+        }
+      }
+    },
+    {
+      "sample": 2,
+      "position": 3,
+      "arm": "cargo",
+      "backend": "cargo",
+      "started_monotonic_s": 1369274.546065035,
+      "ended_monotonic_s": 1369488.880666327,
+      "cold_reused": false,
+      "result": {
+        "project": "bench-kache-pull-cargo",
+        "git_ref": "1757c99e3ca8a3b1c0adda7d9cf1d9df11f9fb67",
+        "ref_next": "5f6ad1ed4620856974a22ce227295a98afa87077",
+        "cache_backend": "cargo",
+        "cache_tool_version": "cargo 1.102.0-nightly (c07ac2c4d 2026-11-06)",
+        "cold": {
+          "wall_ms": 112571,
+          "wall_s": 112,
+          "cpu": {
+            "wall_s": 112.335,
+            "client_cpu_s": 259.18,
+            "daemon_cpu_s": 0,
+            "client_largest_rss_kib": 1407484,
+            "daemons": [],
+            "daemons_lost": 0,
+            "load_1m": 67.310546875
+          }
+        },
+        "pull": {
+          "wall_ms": 99627,
+          "wall_s": 99,
+          "cpu": {
+            "wall_s": 99.358,
+            "client_cpu_s": 266.19,
+            "daemon_cpu_s": 0,
+            "client_largest_rss_kib": 1458656,
+            "daemons": [],
+            "daemons_lost": 0,
+            "load_1m": 71.8369140625
+          }
+        },
+        "verdict": {
+          "ok": true
+        },
+        "leftover_processes": [],
+        "footprint": {
+          "arm_allocated_bytes": 342478848
+        }
+      }
+    },
+    {
+      "sample": 3,
+      "position": 0,
+      "arm": "head",
+      "backend": "mbx",
+      "started_monotonic_s": 1369489.002682449,
+      "ended_monotonic_s": 1369579.298841925,
+      "cold_reused": false,
+      "result": {
+        "project": "bench-kache-pull-mbx",
+        "git_ref": "1757c99e3ca8a3b1c0adda7d9cf1d9df11f9fb67",
+        "ref_next": "5f6ad1ed4620856974a22ce227295a98afa87077",
+        "cache_backend": "mbx",
+        "cache_tool_version": "mbx 2.0.0",
+        "host": {
+          "logical_cpus": 32,
+          "cpu_model": "AMD Ryzen 9 9950X 16-Core Processor",
+          "memory_bytes": 64899153920,
+          "os": "linux",
+          "kernel_release": "7.2.9-2-stable",
+          "work_dir_fs": "ext4",
+          "cgroup_cpu_max": null,
+          "runner_name": null,
+          "node_name": null,
+          "github_run_id": null,
+          "github_run_attempt": null
+        },
+        "cold": {
+          "wall_s": 66,
+          "wall_ms": 66283,
+          "report_version": 6,
+          "lookups": 0,
+          "hits": 0,
+          "misses": 0,
+          "unconsulted": 157,
+          "bypasses": {
+            "standard-input": 3,
+            "cc-compiler-query": 5,
+            "cc-missing-output": 5,
+            "compiler-query": 4,
+            "build-script-declarations-pending": 3
+          },
+          "bypassed": 20,
+          "compiler_invocations_avoided": 0,
+          "time_saved_s": 0,
+          "hit_rate_pct": 0.0,
+          "restored_output_files": 0,
+          "restored_output_bytes": 0,
+          "reflinked_output_bytes": 0,
+          "copied_output_bytes": 0,
+          "stored_bytes": 415146472,
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              69.77,
+              58.76,
+              54.32
+            ],
+            "loadavg_end": [
+              53.39,
+              56.2,
+              53.74
+            ]
+          },
+          "cpu": {
+            "wall_s": 66.156,
+            "client_cpu_s": 206.38,
+            "daemon_cpu_s": 0.0,
+            "client_largest_rss_kib": 1339180,
+            "daemons": [
+              {
+                "pid": 2877,
+                "comm": "mbx",
+                "cpu_s": 0.0,
+                "peak_rss_kib": 5060
+              }
+            ],
+            "daemons_lost": 0,
+            "load_1m": 53.39306640625
+          }
+        },
+        "pull": {
+          "wall_s": 16,
+          "wall_ms": 16877,
+          "report_version": 6,
+          "lookups": 111,
+          "hits": 108,
+          "misses": 3,
+          "unconsulted": 0,
+          "bypasses": {
+            "standard-input": 1,
+            "compiler-query": 2
+          },
+          "bypassed": 3,
+          "compiler_invocations_avoided": 108,
+          "time_saved_s": 100,
+          "hit_rate_pct": 97.3,
+          "restored_output_files": 316,
+          "restored_output_bytes": 139643586,
+          "reflinked_output_bytes": 0,
+          "copied_output_bytes": 13709007,
+          "stored_bytes": 213534626,
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              52.72,
+              56.01,
+              53.69
+            ],
+            "loadavg_end": [
+              50.41,
+              55.33,
+              53.51
+            ]
+          },
+          "cpu": {
+            "wall_s": 16.224,
+            "client_cpu_s": 16.24,
+            "daemon_cpu_s": 0.25,
+            "client_largest_rss_kib": 1020480,
+            "daemons": [
+              {
+                "pid": 2877,
+                "comm": "mbx",
+                "cpu_s": 0.24,
+                "peak_rss_kib": 5268
+              },
+              {
+                "pid": 3873,
+                "comm": "rustc",
+                "cpu_s": 0.01,
+                "peak_rss_kib": 18792
+              }
+            ],
+            "daemons_lost": 1,
+            "load_1m": 50.41162109375
+          }
+        },
+        "artifact_dir": "/var/tmp/mbx-lanes/kache-pull/run-01/scratch/head/runs/20261214T171225Z-mbx-27793",
+        "verdict": {
+          "ok": true
+        },
+        "leftover_processes": [
+          "mbx:2877",
+          "rustc:3873"
+        ],
+        "footprint": {
+          "arm_allocated_bytes": 1878151168,
+          "cache_apparent_bytes": 908776541,
+          "cache_allocated_bytes": 915648512,
+          "cache_archive_zstd_bytes": 436997320
+        }
+      }
+    },
+    {
+      "sample": 3,
+      "position": 1,
+      "arm": "base",
+      "backend": "kache",
+      "started_monotonic_s": 1369579.764432322,
+      "ended_monotonic_s": 1369696.16452043,
+      "cold_reused": false,
+      "result": {
+        "project": "bench-kache-pull-perf",
+        "git_ref": "1757c99e3ca8a3b1c0adda7d9cf1d9df11f9fb67",
+        "ref_next": "5f6ad1ed4620856974a22ce227295a98afa87077",
+        "platform": "linux-x86_64",
+        "run_id": "20261214T171356Z-kache-4412",
+        "artifact_dir": "/var/tmp/mbx-lanes/kache-pull/run-01/scratch/base/runs/20261214T171356Z-kache-4412",
+        "cache_tool_version": "kache 2.0.0-rc.2\nhttps://github.com/joshuarli/kache",
+        "host": {
+          "logical_cpus": 32,
+          "cpu_model": "AMD Ryzen 9 9950X 16-Core Processor",
+          "memory_bytes": 64899153920,
+          "os": "linux",
+          "kernel_release": "7.2.9-2-stable",
+          "work_dir_fs": "ext4",
+          "cgroup_cpu_max": null,
+          "runner_name": null,
+          "node_name": null,
+          "github_run_id": null,
+          "github_run_attempt": null
+        },
+        "cold": {
+          "wall_s": 68,
+          "wall_ms": 68260,
+          "total_crates": 153,
+          "hits": 0,
+          "dups": 0,
+          "misses": 153,
+          "errors": 0,
+          "hit_rate_pct": 0.0,
+          "weighted_hit_rate_pct": 0.0,
+          "time_saved_s": 0,
+          "top_misses": [
+            {
+              "crate_name": "kache",
+              "compile_time_s": 36,
+              "compile_time_ms": 36213
+            },
+            {
+              "crate_name": "build_script_run",
+              "compile_time_s": 15,
+              "compile_time_ms": 15213
+            },
+            {
+              "crate_name": "sqlite3.c",
+              "compile_time_s": 10,
+              "compile_time_ms": 10999
+            },
+            {
+              "crate_name": "deser_core",
+              "compile_time_s": 9,
+              "compile_time_ms": 9667
+            },
+            {
+              "crate_name": "build_script_run",
+              "compile_time_s": 6,
+              "compile_time_ms": 6590
+            },
+            {
+              "crate_name": "deser_derive",
+              "compile_time_s": 5,
+              "compile_time_ms": 5467
+            },
+            {
+              "crate_name": "kache_protocol",
+              "compile_time_s": 5,
+              "compile_time_ms": 5379
+            },
+            {
+              "crate_name": "syn",
+              "compile_time_s": 4,
+              "compile_time_ms": 4167
+            },
+            {
+              "crate_name": "kache_store",
+              "compile_time_s": 3,
+              "compile_time_ms": 3693
+            },
+            {
+              "crate_name": "rustix",
+              "compile_time_s": 3,
+              "compile_time_ms": 3307
+            }
+          ],
+          "event_log": {
+            "total": 164,
+            "cached": 153,
+            "passed_through": 3,
+            "probed": 7,
+            "errored": 0,
+            "top_passthrough": [
+              {
+                "action": "reject",
+                "reason": "not-a-compile|query / probe (--print, -vV)",
+                "count": 7,
+                "elapsed_ms": 402
+              },
+              {
+                "action": "reject",
+                "reason": "unsupported|rustc build-script probe \u2014 not yet",
+                "count": 3,
+                "elapsed_ms": 230
+              }
+            ],
+            "passthrough_reasons": [
+              {
+                "action": "reject",
+                "reason": "not-a-compile|query / probe (--print, -vV)",
+                "count": 7,
+                "elapsed_ms": 402
+              },
+              {
+                "action": "reject",
+                "reason": "unsupported|rustc build-script probe \u2014 not yet",
+                "count": 3,
+                "elapsed_ms": 230
+              }
+            ],
+            "hit_bytes": 0,
+            "miss_bytes": 258973615,
+            "store_errors": 0,
+            "lookup_rejections": 0,
+            "fallbacks": 0
+          },
+          "leak_warnings": 0,
+          "storage": {
+            "reflinked_bytes": 0,
+            "hardlinked_bytes": 0,
+            "copied_bytes": 0,
+            "restored_bytes": 0,
+            "zero_copy_pct": 0.0,
+            "store_reflinked_bytes": 0,
+            "store_hardlinked_bytes": 144806442,
+            "store_copied_bytes": 107649847,
+            "store_blobs": 336,
+            "logical_bytes": 258918453,
+            "blob_bytes": 252456289,
+            "dedup_saved_bytes": 6462164
+          },
+          "phases": {
+            "startup_ms": 197,
+            "key_ms": 7025,
+            "dep_info_ms": 0,
+            "dep_info_runs": 0,
+            "prediction_mismatches": 0,
+            "lookup_ms": 0,
+            "wait_ms": 6880,
+            "restore_ms": 0,
+            "store_ms": 1055,
+            "unattributed_ms": 3630
+          },
+          "prepare": {
+            "command": "cargo fetch --locked",
+            "wall_ms": 416
+          },
+          "invalid_reasons": [],
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              50.78,
+              55.32,
+              53.51
+            ],
+            "loadavg_end": [
+              43.18,
+              52.2,
+              52.57
+            ]
+          },
+          "cpu": {
+            "wall_s": 68.138,
+            "client_cpu_s": 183.13,
+            "daemon_cpu_s": 6.13,
+            "client_largest_rss_kib": 1417124,
+            "daemons": [
+              {
+                "pid": 4959,
+                "comm": "kache-engine",
+                "cpu_s": 6.13,
+                "peak_rss_kib": 203400
+              }
+            ],
+            "daemons_lost": 0,
+            "load_1m": 43.17578125
+          }
+        },
+        "pull": {
+          "wall_s": 40,
+          "wall_ms": 40564,
+          "total_crates": 111,
+          "hits": 108,
+          "dups": 1,
+          "misses": 2,
+          "errors": 0,
+          "hit_rate_pct": 97.3,
+          "weighted_hit_rate_pct": 74.4,
+          "time_saved_s": 111,
+          "top_misses": [
+            {
+              "crate_name": "kache",
+              "compile_time_s": 34,
+              "compile_time_ms": 34909
+            },
+            {
+              "crate_name": "kache_engine",
+              "compile_time_s": 2,
+              "compile_time_ms": 2677
+            },
+            {
+              "crate_name": "kache",
+              "compile_time_s": 0,
+              "compile_time_ms": 766
+            }
+          ],
+          "event_log": {
+            "total": 115,
+            "cached": 110,
+            "passed_through": 0,
+            "probed": 3,
+            "errored": 0,
+            "top_passthrough": [
+              {
+                "action": "reject",
+                "reason": "not-a-compile|query / probe (--print, -vV)",
+                "count": 3,
+                "elapsed_ms": 120
+              }
+            ],
+            "passthrough_reasons": [
+              {
+                "action": "reject",
+                "reason": "not-a-compile|query / probe (--print, -vV)",
+                "count": 3,
+                "elapsed_ms": 120
+              }
+            ],
+            "hit_bytes": 137164000,
+            "miss_bytes": 110828466,
+            "store_errors": 0,
+            "lookup_rejections": 0,
+            "fallbacks": 0
+          },
+          "leak_warnings": 0,
+          "storage": {
+            "reflinked_bytes": 0,
+            "hardlinked_bytes": 87567374,
+            "copied_bytes": 49270257,
+            "restored_bytes": 136837631,
+            "zero_copy_pct": 64.0,
+            "store_reflinked_bytes": 0,
+            "store_hardlinked_bytes": 75766502,
+            "store_copied_bytes": 35050774,
+            "store_blobs": 339,
+            "logical_bytes": 374187691,
+            "blob_bytes": 363273565,
+            "dedup_saved_bytes": 10914126
+          },
+          "phases": {
+            "startup_ms": 173,
+            "key_ms": 1669,
+            "dep_info_ms": 2391,
+            "dep_info_runs": 15,
+            "prediction_mismatches": 0,
+            "lookup_ms": 303,
+            "wait_ms": 0,
+            "restore_ms": 597,
+            "store_ms": 56,
+            "unattributed_ms": 3888
+          },
+          "prepare": {
+            "command": "cargo fetch --locked",
+            "wall_ms": 577
+          },
+          "invalid_reasons": [],
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              42.04,
+              51.81,
+              52.44
+            ],
+            "loadavg_end": [
+              41.25,
+              50.37,
+              51.92
+            ]
+          },
+          "cpu": {
+            "wall_s": 40.169,
+            "client_cpu_s": 64.76,
+            "daemon_cpu_s": 2.73,
+            "client_largest_rss_kib": 1428556,
+            "daemons": [
+              {
+                "pid": 13319,
+                "comm": "kache-engine",
+                "cpu_s": 2.73,
+                "peak_rss_kib": 19756
+              }
+            ],
+            "daemons_lost": 0,
+            "load_1m": 41.25
+          }
+        },
+        "cache_size_mb": 357.0,
+        "cold_objdir_bytes": 278618112,
+        "pull_objdir_bytes": 278618112,
+        "disk_footprint_bytes": 489373696,
+        "verdict": {
+          "ok": true,
+          "issues": [],
+          "checks": [
+            {
+              "name": "min_hits",
+              "expected": ">= 100",
+              "actual": "108",
+              "passed": true
+            },
+            {
+              "name": "max_errors",
+              "expected": "0 kache cache faults",
+              "actual": "0 cache faults (0 tolerated wrapped-compile failure(s))",
+              "passed": true
+            }
+          ]
+        },
+        "measure_warnings": [],
+        "reports": [
+          "report-cold.json",
+          "report-cold.md",
+          "report-pull.json",
+          "report-pull.md",
+          "build-cold.log",
+          "build-pull.log",
+          "wrapper-cold.log",
+          "wrapper-pull.log"
+        ],
+        "leftover_processes": [],
+        "footprint": {
+          "arm_allocated_bytes": 787550208,
+          "cache_apparent_bytes": 369125856,
+          "cache_allocated_bytes": 374321152,
+          "cache_archive_zstd_bytes": 76446605
+        }
+      }
+    },
+    {
+      "sample": 3,
+      "position": 2,
+      "arm": "mbx-stateoff",
+      "backend": "mbx",
+      "started_monotonic_s": 1369696.494033404,
+      "ended_monotonic_s": 1369809.264404156,
+      "cold_reused": false,
+      "result": {
+        "project": "bench-kache-pull-mbx",
+        "git_ref": "1757c99e3ca8a3b1c0adda7d9cf1d9df11f9fb67",
+        "ref_next": "5f6ad1ed4620856974a22ce227295a98afa87077",
+        "cache_backend": "mbx",
+        "cache_tool_version": "mbx 2.0.0",
+        "host": {
+          "logical_cpus": 32,
+          "cpu_model": "AMD Ryzen 9 9950X 16-Core Processor",
+          "memory_bytes": 64899153920,
+          "os": "linux",
+          "kernel_release": "7.2.9-2-stable",
+          "work_dir_fs": "ext4",
+          "cgroup_cpu_max": null,
+          "runner_name": null,
+          "node_name": null,
+          "github_run_id": null,
+          "github_run_attempt": null
+        },
+        "cold": {
+          "wall_s": 71,
+          "wall_ms": 71460,
+          "report_version": 6,
+          "lookups": 0,
+          "hits": 0,
+          "misses": 0,
+          "unconsulted": 157,
+          "bypasses": {
+            "standard-input": 3,
+            "cc-compiler-query": 5,
+            "cc-missing-output": 5,
+            "compiler-query": 4,
+            "build-script-declarations-pending": 3
+          },
+          "bypassed": 20,
+          "compiler_invocations_avoided": 0,
+          "time_saved_s": 0,
+          "hit_rate_pct": 0.0,
+          "restored_output_files": 0,
+          "restored_output_bytes": 0,
+          "reflinked_output_bytes": 0,
+          "copied_output_bytes": 0,
+          "stored_bytes": 253768034,
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              41.25,
+              50.37,
+              51.92
+            ],
+            "loadavg_end": [
+              41.42,
+              48.55,
+              51.17
+            ]
+          },
+          "cpu": {
+            "wall_s": 71.338,
+            "client_cpu_s": 205.43,
+            "daemon_cpu_s": 0.0,
+            "client_largest_rss_kib": 1415020,
+            "daemons": [
+              {
+                "pid": 24916,
+                "comm": "mbx",
+                "cpu_s": 0.0,
+                "peak_rss_kib": 5224
+              }
+            ],
+            "daemons_lost": 0,
+            "load_1m": 41.41943359375
+          }
+        },
+        "pull": {
+          "wall_s": 37,
+          "wall_ms": 37327,
+          "report_version": 6,
+          "lookups": 111,
+          "hits": 108,
+          "misses": 3,
+          "unconsulted": 0,
+          "bypasses": {
+            "standard-input": 1,
+            "compiler-query": 2
+          },
+          "bypassed": 3,
+          "compiler_invocations_avoided": 108,
+          "time_saved_s": 107,
+          "hit_rate_pct": 97.3,
+          "restored_output_files": 316,
+          "restored_output_bytes": 137331255,
+          "reflinked_output_bytes": 0,
+          "copied_output_bytes": 13711207,
+          "stored_bytes": 110976783,
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              41.42,
+              48.55,
+              51.17
+            ],
+            "loadavg_end": [
+              39.41,
+              47.21,
+              50.63
+            ]
+          },
+          "cpu": {
+            "wall_s": 37.209,
+            "client_cpu_s": 60.66,
+            "daemon_cpu_s": 0,
+            "client_largest_rss_kib": 1420392,
+            "daemons": [],
+            "daemons_lost": 2,
+            "load_1m": 39.41015625
+          }
+        },
+        "artifact_dir": "/var/tmp/mbx-lanes/kache-pull/run-01/scratch/mbx-stateoff/runs/20261214T171553Z-mbx-18318",
+        "verdict": {
+          "ok": true
+        },
+        "leftover_processes": [],
+        "footprint": {
+          "arm_allocated_bytes": 776310784,
+          "cache_apparent_bytes": 381111659,
+          "cache_allocated_bytes": 387080192,
+          "cache_archive_zstd_bytes": 79144231
+        }
+      }
+    },
+    {
+      "sample": 3,
+      "position": 3,
+      "arm": "cargo",
+      "backend": "cargo",
+      "started_monotonic_s": 1369809.463328913,
+      "ended_monotonic_s": 1369951.332630888,
+      "cold_reused": false,
+      "result": {
+        "project": "bench-kache-pull-cargo",
+        "git_ref": "1757c99e3ca8a3b1c0adda7d9cf1d9df11f9fb67",
+        "ref_next": "5f6ad1ed4620856974a22ce227295a98afa87077",
+        "cache_backend": "cargo",
+        "cache_tool_version": "cargo 1.102.0-nightly (c07ac2c4d 2026-11-06)",
+        "cold": {
+          "wall_ms": 59245,
+          "wall_s": 59,
+          "cpu": {
+            "wall_s": 59.128,
+            "client_cpu_s": 183.61,
+            "daemon_cpu_s": 0,
+            "client_largest_rss_kib": 1406368,
+            "daemons": [],
+            "daemons_lost": 0,
+            "load_1m": 38.44921875
+          }
+        },
+        "pull": {
+          "wall_ms": 81756,
+          "wall_s": 81,
+          "cpu": {
+            "wall_s": 81.616,
+            "client_cpu_s": 218.61,
+            "daemon_cpu_s": 0,
+            "client_largest_rss_kib": 1445896,
+            "daemons": [],
+            "daemons_lost": 0,
+            "load_1m": 37.14208984375
+          }
+        },
+        "verdict": {
+          "ok": true
+        },
+        "leftover_processes": [],
+        "footprint": {
+          "arm_allocated_bytes": 342441984
+        }
+      }
+    },
+    {
+      "sample": 4,
+      "position": 0,
+      "arm": "base",
+      "backend": "kache",
+      "started_monotonic_s": 1369951.453867379,
+      "ended_monotonic_s": 1370110.751848354,
+      "cold_reused": false,
+      "result": {
+        "project": "bench-kache-pull-perf",
+        "git_ref": "1757c99e3ca8a3b1c0adda7d9cf1d9df11f9fb67",
+        "ref_next": "5f6ad1ed4620856974a22ce227295a98afa87077",
+        "platform": "linux-x86_64",
+        "run_id": "20261214T172008Z-kache-32138",
+        "artifact_dir": "/var/tmp/mbx-lanes/kache-pull/run-01/scratch/base/runs/20261214T172008Z-kache-32138",
+        "cache_tool_version": "kache 2.0.0-rc.2\nhttps://github.com/joshuarli/kache",
+        "host": {
+          "logical_cpus": 32,
+          "cpu_model": "AMD Ryzen 9 9950X 16-Core Processor",
+          "memory_bytes": 64899153920,
+          "os": "linux",
+          "kernel_release": "7.2.9-2-stable",
+          "work_dir_fs": "ext4",
+          "cgroup_cpu_max": null,
+          "runner_name": null,
+          "node_name": null,
+          "github_run_id": null,
+          "github_run_attempt": null
+        },
+        "cold": {
+          "wall_s": 98,
+          "wall_ms": 98672,
+          "total_crates": 153,
+          "hits": 0,
+          "dups": 0,
+          "misses": 153,
+          "errors": 0,
+          "hit_rate_pct": 0.0,
+          "weighted_hit_rate_pct": 0.0,
+          "time_saved_s": 0,
+          "top_misses": [
+            {
+              "crate_name": "kache",
+              "compile_time_s": 55,
+              "compile_time_ms": 55024
+            },
+            {
+              "crate_name": "build_script_run",
+              "compile_time_s": 18,
+              "compile_time_ms": 18823
+            },
+            {
+              "crate_name": "sqlite3.c",
+              "compile_time_s": 16,
+              "compile_time_ms": 16276
+            },
+            {
+              "crate_name": "deser_core",
+              "compile_time_s": 13,
+              "compile_time_ms": 13240
+            },
+            {
+              "crate_name": "build_script_run",
+              "compile_time_s": 9,
+              "compile_time_ms": 9799
+            },
+            {
+              "crate_name": "deser_derive",
+              "compile_time_s": 8,
+              "compile_time_ms": 8279
+            },
+            {
+              "crate_name": "kache_protocol",
+              "compile_time_s": 7,
+              "compile_time_ms": 7204
+            },
+            {
+              "crate_name": "syn",
+              "compile_time_s": 6,
+              "compile_time_ms": 6204
+            },
+            {
+              "crate_name": "kache_store",
+              "compile_time_s": 6,
+              "compile_time_ms": 6201
+            },
+            {
+              "crate_name": "rustix",
+              "compile_time_s": 5,
+              "compile_time_ms": 5504
+            }
+          ],
+          "event_log": {
+            "total": 164,
+            "cached": 153,
+            "passed_through": 3,
+            "probed": 7,
+            "errored": 0,
+            "top_passthrough": [
+              {
+                "action": "reject",
+                "reason": "not-a-compile|query / probe (--print, -vV)",
+                "count": 7,
+                "elapsed_ms": 348
+              },
+              {
+                "action": "reject",
+                "reason": "unsupported|rustc build-script probe \u2014 not yet",
+                "count": 3,
+                "elapsed_ms": 301
+              }
+            ],
+            "passthrough_reasons": [
+              {
+                "action": "reject",
+                "reason": "not-a-compile|query / probe (--print, -vV)",
+                "count": 7,
+                "elapsed_ms": 348
+              },
+              {
+                "action": "reject",
+                "reason": "unsupported|rustc build-script probe \u2014 not yet",
+                "count": 3,
+                "elapsed_ms": 301
+              }
+            ],
+            "hit_bytes": 0,
+            "miss_bytes": 258973615,
+            "store_errors": 0,
+            "lookup_rejections": 0,
+            "fallbacks": 0
+          },
+          "leak_warnings": 0,
+          "storage": {
+            "reflinked_bytes": 0,
+            "hardlinked_bytes": 0,
+            "copied_bytes": 0,
+            "restored_bytes": 0,
+            "zero_copy_pct": 0.0,
+            "store_reflinked_bytes": 0,
+            "store_hardlinked_bytes": 144806442,
+            "store_copied_bytes": 107649847,
+            "store_blobs": 336,
+            "logical_bytes": 258918453,
+            "blob_bytes": 252456289,
+            "dedup_saved_bytes": 6462164
+          },
+          "phases": {
+            "startup_ms": 323,
+            "key_ms": 9670,
+            "dep_info_ms": 0,
+            "dep_info_runs": 0,
+            "prediction_mismatches": 0,
+            "lookup_ms": 0,
+            "wait_ms": 8607,
+            "restore_ms": 0,
+            "store_ms": 1458,
+            "unattributed_ms": 5073
+          },
+          "prepare": {
+            "command": "cargo fetch --locked",
+            "wall_ms": 536
+          },
+          "invalid_reasons": [],
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              36.57,
+              43.53,
+              48.76
+            ],
+            "loadavg_end": [
+              43.35,
+              43.36,
+              48.15
+            ]
+          },
+          "cpu": {
+            "wall_s": 98.34,
+            "client_cpu_s": 262.85,
+            "daemon_cpu_s": 9.11,
+            "client_largest_rss_kib": 1422836,
+            "daemons": [
+              {
+                "pid": 32253,
+                "comm": "kache-engine",
+                "cpu_s": 9.11,
+                "peak_rss_kib": 203604
+              }
+            ],
+            "daemons_lost": 0,
+            "load_1m": 43.35205078125
+          }
+        },
+        "pull": {
+          "wall_s": 54,
+          "wall_ms": 54611,
+          "total_crates": 111,
+          "hits": 108,
+          "dups": 1,
+          "misses": 2,
+          "errors": 0,
+          "hit_rate_pct": 97.3,
+          "weighted_hit_rate_pct": 75.4,
+          "time_saved_s": 160,
+          "top_misses": [
+            {
+              "crate_name": "kache",
+              "compile_time_s": 48,
+              "compile_time_ms": 48229
+            },
+            {
+              "crate_name": "kache_engine",
+              "compile_time_s": 3,
+              "compile_time_ms": 3202
+            },
+            {
+              "crate_name": "kache",
+              "compile_time_s": 1,
+              "compile_time_ms": 1162
+            }
+          ],
+          "event_log": {
+            "total": 115,
+            "cached": 110,
+            "passed_through": 0,
+            "probed": 3,
+            "errored": 0,
+            "top_passthrough": [
+              {
+                "action": "reject",
+                "reason": "not-a-compile|query / probe (--print, -vV)",
+                "count": 3,
+                "elapsed_ms": 147
+              }
+            ],
+            "passthrough_reasons": [
+              {
+                "action": "reject",
+                "reason": "not-a-compile|query / probe (--print, -vV)",
+                "count": 3,
+                "elapsed_ms": 147
+              }
+            ],
+            "hit_bytes": 137164000,
+            "miss_bytes": 110828466,
+            "store_errors": 0,
+            "lookup_rejections": 0,
+            "fallbacks": 0
+          },
+          "leak_warnings": 0,
+          "storage": {
+            "reflinked_bytes": 0,
+            "hardlinked_bytes": 87567374,
+            "copied_bytes": 49270257,
+            "restored_bytes": 136837631,
+            "zero_copy_pct": 64.0,
+            "store_reflinked_bytes": 0,
+            "store_hardlinked_bytes": 75766502,
+            "store_copied_bytes": 35050774,
+            "store_blobs": 339,
+            "logical_bytes": 374187691,
+            "blob_bytes": 363273565,
+            "dedup_saved_bytes": 10914126
+          },
+          "phases": {
+            "startup_ms": 343,
+            "key_ms": 1964,
+            "dep_info_ms": 2579,
+            "dep_info_runs": 15,
+            "prediction_mismatches": 0,
+            "lookup_ms": 82,
+            "wait_ms": 0,
+            "restore_ms": 506,
+            "store_ms": 61,
+            "unattributed_ms": 5127
+          },
+          "prepare": {
+            "command": "cargo fetch --locked",
+            "wall_ms": 376
+          },
+          "invalid_reasons": [],
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              43.08,
+              43.31,
+              48.11
+            ],
+            "loadavg_end": [
+              33.88,
+              40.67,
+              46.93
+            ]
+          },
+          "cpu": {
+            "wall_s": 54.4,
+            "client_cpu_s": 91.89,
+            "daemon_cpu_s": 3.98,
+            "client_largest_rss_kib": 1465176,
+            "daemons": [
+              {
+                "pid": 11501,
+                "comm": "kache-engine",
+                "cpu_s": 3.98,
+                "peak_rss_kib": 19908
+              }
+            ],
+            "daemons_lost": 0,
+            "load_1m": 33.87744140625
+          }
+        },
+        "cache_size_mb": 357.0,
+        "cold_objdir_bytes": 278634496,
+        "pull_objdir_bytes": 278634496,
+        "disk_footprint_bytes": 489439232,
+        "verdict": {
+          "ok": true,
+          "issues": [],
+          "checks": [
+            {
+              "name": "min_hits",
+              "expected": ">= 100",
+              "actual": "108",
+              "passed": true
+            },
+            {
+              "name": "max_errors",
+              "expected": "0 kache cache faults",
+              "actual": "0 cache faults (0 tolerated wrapped-compile failure(s))",
+              "passed": true
+            }
+          ]
+        },
+        "measure_warnings": [],
+        "reports": [
+          "report-cold.json",
+          "report-cold.md",
+          "report-pull.json",
+          "report-pull.md",
+          "build-cold.log",
+          "build-pull.log",
+          "wrapper-cold.log",
+          "wrapper-pull.log"
+        ],
+        "leftover_processes": [],
+        "footprint": {
+          "arm_allocated_bytes": 787648512,
+          "cache_apparent_bytes": 369159199,
+          "cache_allocated_bytes": 374390784,
+          "cache_archive_zstd_bytes": 76456798
+        }
+      }
+    },
+    {
+      "sample": 4,
+      "position": 1,
+      "arm": "head",
+      "backend": "mbx",
+      "started_monotonic_s": 1370111.085526123,
+      "ended_monotonic_s": 1370217.823539775,
+      "cold_reused": false,
+      "result": {
+        "project": "bench-kache-pull-mbx",
+        "git_ref": "1757c99e3ca8a3b1c0adda7d9cf1d9df11f9fb67",
+        "ref_next": "5f6ad1ed4620856974a22ce227295a98afa87077",
+        "cache_backend": "mbx",
+        "cache_tool_version": "mbx 2.0.0",
+        "host": {
+          "logical_cpus": 32,
+          "cpu_model": "AMD Ryzen 9 9950X 16-Core Processor",
+          "memory_bytes": 64899153920,
+          "os": "linux",
+          "kernel_release": "7.2.9-2-stable",
+          "work_dir_fs": "ext4",
+          "cgroup_cpu_max": null,
+          "runner_name": null,
+          "node_name": null,
+          "github_run_id": null,
+          "github_run_attempt": null
+        },
+        "cold": {
+          "wall_s": 84,
+          "wall_ms": 84164,
+          "report_version": 6,
+          "lookups": 0,
+          "hits": 0,
+          "misses": 0,
+          "unconsulted": 157,
+          "bypasses": {
+            "standard-input": 3,
+            "cc-compiler-query": 5,
+            "cc-missing-output": 5,
+            "compiler-query": 4,
+            "build-script-declarations-pending": 3
+          },
+          "bypassed": 20,
+          "compiler_invocations_avoided": 0,
+          "time_saved_s": 0,
+          "hit_rate_pct": 0.0,
+          "restored_output_files": 0,
+          "restored_output_bytes": 0,
+          "reflinked_output_bytes": 0,
+          "copied_output_bytes": 0,
+          "stored_bytes": 415144113,
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              33.88,
+              40.67,
+              46.93
+            ],
+            "loadavg_end": [
+              36.53,
+              39.62,
+              45.99
+            ]
+          },
+          "cpu": {
+            "wall_s": 83.981,
+            "client_cpu_s": 246.62,
+            "daemon_cpu_s": 0.0,
+            "client_largest_rss_kib": 1337640,
+            "daemons": [
+              {
+                "pid": 24050,
+                "comm": "mbx",
+                "cpu_s": 0.0,
+                "peak_rss_kib": 5020
+              }
+            ],
+            "daemons_lost": 0,
+            "load_1m": 36.529296875
+          }
+        },
+        "pull": {
+          "wall_s": 16,
+          "wall_ms": 16293,
+          "report_version": 6,
+          "lookups": 111,
+          "hits": 108,
+          "misses": 3,
+          "unconsulted": 0,
+          "bypasses": {
+            "standard-input": 1,
+            "compiler-query": 2
+          },
+          "bypassed": 3,
+          "compiler_invocations_avoided": 108,
+          "time_saved_s": 115,
+          "hit_rate_pct": 97.3,
+          "restored_output_files": 316,
+          "restored_output_bytes": 139643586,
+          "reflinked_output_bytes": 0,
+          "copied_output_bytes": 13709007,
+          "stored_bytes": 213532065,
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              36.49,
+              39.56,
+              45.94
+            ],
+            "loadavg_end": [
+              36.11,
+              39.34,
+              45.76
+            ]
+          },
+          "cpu": {
+            "wall_s": 16.115,
+            "client_cpu_s": 22.55,
+            "daemon_cpu_s": 0,
+            "client_largest_rss_kib": 1032348,
+            "daemons": [],
+            "daemons_lost": 2,
+            "load_1m": 36.107421875
+          }
+        },
+        "artifact_dir": "/var/tmp/mbx-lanes/kache-pull/run-01/scratch/head/runs/20261214T172247Z-mbx-14094",
+        "verdict": {
+          "ok": true
+        },
+        "leftover_processes": [],
+        "footprint": {
+          "arm_allocated_bytes": 1877995520,
+          "cache_apparent_bytes": 908788859,
+          "cache_allocated_bytes": 915632128,
+          "cache_archive_zstd_bytes": 436923131
+        }
+      }
+    },
+    {
+      "sample": 4,
+      "position": 2,
+      "arm": "mbx-stateoff",
+      "backend": "mbx",
+      "started_monotonic_s": 1370218.195366627,
+      "ended_monotonic_s": 1370346.016292352,
+      "cold_reused": false,
+      "result": {
+        "project": "bench-kache-pull-mbx",
+        "git_ref": "1757c99e3ca8a3b1c0adda7d9cf1d9df11f9fb67",
+        "ref_next": "5f6ad1ed4620856974a22ce227295a98afa87077",
+        "cache_backend": "mbx",
+        "cache_tool_version": "mbx 2.0.0",
+        "host": {
+          "logical_cpus": 32,
+          "cpu_model": "AMD Ryzen 9 9950X 16-Core Processor",
+          "memory_bytes": 64899153920,
+          "os": "linux",
+          "kernel_release": "7.2.9-2-stable",
+          "work_dir_fs": "ext4",
+          "cgroup_cpu_max": null,
+          "runner_name": null,
+          "node_name": null,
+          "github_run_id": null,
+          "github_run_attempt": null
+        },
+        "cold": {
+          "wall_s": 71,
+          "wall_ms": 71294,
+          "report_version": 6,
+          "lookups": 0,
+          "hits": 0,
+          "misses": 0,
+          "unconsulted": 157,
+          "bypasses": {
+            "standard-input": 3,
+            "cc-compiler-query": 5,
+            "cc-missing-output": 5,
+            "compiler-query": 4,
+            "build-script-declarations-pending": 3
+          },
+          "bypassed": 20,
+          "compiler_invocations_avoided": 0,
+          "time_saved_s": 0,
+          "hit_rate_pct": 0.0,
+          "restored_output_files": 0,
+          "restored_output_bytes": 0,
+          "reflinked_output_bytes": 0,
+          "copied_output_bytes": 0,
+          "stored_bytes": 253768034,
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              35.3,
+              39.11,
+              45.66
+            ],
+            "loadavg_end": [
+              35.23,
+              38.03,
+              44.79
+            ]
+          },
+          "cpu": {
+            "wall_s": 71.143,
+            "client_cpu_s": 204.01,
+            "daemon_cpu_s": 0.0,
+            "client_largest_rss_kib": 1423284,
+            "daemons": [
+              {
+                "pid": 13795,
+                "comm": "mbx",
+                "cpu_s": 0.0,
+                "peak_rss_kib": 5216
+              }
+            ],
+            "daemons_lost": 0,
+            "load_1m": 35.23193359375
+          }
+        },
+        "pull": {
+          "wall_s": 51,
+          "wall_ms": 51299,
+          "report_version": 6,
+          "lookups": 111,
+          "hits": 108,
+          "misses": 3,
+          "unconsulted": 0,
+          "bypasses": {
+            "standard-input": 1,
+            "compiler-query": 2
+          },
+          "bypassed": 3,
+          "compiler_invocations_avoided": 108,
+          "time_saved_s": 96,
+          "hit_rate_pct": 97.3,
+          "restored_output_files": 316,
+          "restored_output_bytes": 137331255,
+          "reflinked_output_bytes": 0,
+          "copied_output_bytes": 13711207,
+          "stored_bytes": 110976783,
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              35.23,
+              38.03,
+              44.79
+            ],
+            "loadavg_end": [
+              35.96,
+              37.85,
+              44.34
+            ]
+          },
+          "cpu": {
+            "wall_s": 51.07,
+            "client_cpu_s": 87.77,
+            "daemon_cpu_s": 0,
+            "client_largest_rss_kib": 1462324,
+            "daemons": [],
+            "daemons_lost": 2,
+            "load_1m": 35.95556640625
+          }
+        },
+        "artifact_dir": "/var/tmp/mbx-lanes/kache-pull/run-01/scratch/mbx-stateoff/runs/20261214T172434Z-mbx-3507",
+        "verdict": {
+          "ok": true
+        },
+        "leftover_processes": [],
+        "footprint": {
+          "arm_allocated_bytes": 776265728,
+          "cache_apparent_bytes": 381112388,
+          "cache_allocated_bytes": 387084288,
+          "cache_archive_zstd_bytes": 79131171
+        }
+      }
+    },
+    {
+      "sample": 4,
+      "position": 3,
+      "arm": "cargo",
+      "backend": "cargo",
+      "started_monotonic_s": 1370346.346243721,
+      "ended_monotonic_s": 1370523.940664804,
+      "cold_reused": false,
+      "result": {
+        "project": "bench-kache-pull-cargo",
+        "git_ref": "1757c99e3ca8a3b1c0adda7d9cf1d9df11f9fb67",
+        "ref_next": "5f6ad1ed4620856974a22ce227295a98afa87077",
+        "cache_backend": "cargo",
+        "cache_tool_version": "cargo 1.102.0-nightly (c07ac2c4d 2026-11-06)",
+        "cold": {
+          "wall_ms": 86987,
+          "wall_s": 86,
+          "cpu": {
+            "wall_s": 86.77,
+            "client_cpu_s": 257.08,
+            "daemon_cpu_s": 0,
+            "client_largest_rss_kib": 1435400,
+            "daemons": [],
+            "daemons_lost": 0,
+            "load_1m": 39.1162109375
+          }
+        },
+        "pull": {
+          "wall_ms": 89203,
+          "wall_s": 89,
+          "cpu": {
+            "wall_s": 88.948,
+            "client_cpu_s": 219.47,
+            "daemon_cpu_s": 0,
+            "client_largest_rss_kib": 1413684,
+            "daemons": [],
+            "daemons_lost": 0,
+            "load_1m": 68.69873046875
+          }
+        },
+        "verdict": {
+          "ok": true
+        },
+        "leftover_processes": [],
+        "footprint": {
+          "arm_allocated_bytes": 342474752
+        }
+      }
+    },
+    {
+      "sample": 5,
+      "position": 0,
+      "arm": "head",
+      "backend": "mbx",
+      "started_monotonic_s": 1370524.122898734,
+      "ended_monotonic_s": 1370681.694285788,
+      "cold_reused": false,
+      "result": {
+        "project": "bench-kache-pull-mbx",
+        "git_ref": "1757c99e3ca8a3b1c0adda7d9cf1d9df11f9fb67",
+        "ref_next": "5f6ad1ed4620856974a22ce227295a98afa87077",
+        "cache_backend": "mbx",
+        "cache_tool_version": "mbx 2.0.0",
+        "host": {
+          "logical_cpus": 32,
+          "cpu_model": "AMD Ryzen 9 9950X 16-Core Processor",
+          "memory_bytes": 64899153920,
+          "os": "linux",
+          "kernel_release": "7.2.9-2-stable",
+          "work_dir_fs": "ext4",
+          "cgroup_cpu_max": null,
+          "runner_name": null,
+          "node_name": null,
+          "github_run_id": null,
+          "github_run_attempt": null
+        },
+        "cold": {
+          "wall_s": 124,
+          "wall_ms": 124427,
+          "report_version": 6,
+          "lookups": 0,
+          "hits": 0,
+          "misses": 0,
+          "unconsulted": 157,
+          "bypasses": {
+            "standard-input": 3,
+            "cc-compiler-query": 5,
+            "cc-missing-output": 5,
+            "compiler-query": 4,
+            "build-script-declarations-pending": 3
+          },
+          "bypassed": 20,
+          "compiler_invocations_avoided": 0,
+          "time_saved_s": 0,
+          "hit_rate_pct": 0.0,
+          "restored_output_files": 0,
+          "restored_output_bytes": 0,
+          "reflinked_output_bytes": 0,
+          "copied_output_bytes": 0,
+          "stored_bytes": 415149304,
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              73.05,
+              47.03,
+              46.31
+            ],
+            "loadavg_end": [
+              92.14,
+              64.2,
+              52.79
+            ]
+          },
+          "cpu": {
+            "wall_s": 124.229,
+            "client_cpu_s": 311.6,
+            "daemon_cpu_s": 0.01,
+            "client_largest_rss_kib": 1333212,
+            "daemons": [
+              {
+                "pid": 23077,
+                "comm": "mbx",
+                "cpu_s": 0.01,
+                "peak_rss_kib": 5244
+              }
+            ],
+            "daemons_lost": 0,
+            "load_1m": 92.14208984375
+          }
+        },
+        "pull": {
+          "wall_s": 23,
+          "wall_ms": 23736,
+          "report_version": 6,
+          "lookups": 111,
+          "hits": 108,
+          "misses": 3,
+          "unconsulted": 0,
+          "bypasses": {
+            "standard-input": 1,
+            "compiler-query": 2
+          },
+          "bypassed": 3,
+          "compiler_invocations_avoided": 108,
+          "time_saved_s": 187,
+          "hit_rate_pct": 97.3,
+          "restored_output_files": 316,
+          "restored_output_bytes": 139643586,
+          "reflinked_output_bytes": 0,
+          "copied_output_bytes": 13709007,
+          "stored_bytes": 213534136,
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              92.14,
+              64.2,
+              52.79
+            ],
+            "loadavg_end": [
+              94.96,
+              67.08,
+              54.05
+            ]
+          },
+          "cpu": {
+            "wall_s": 23.478,
+            "client_cpu_s": 30.19,
+            "daemon_cpu_s": 0,
+            "client_largest_rss_kib": 1029364,
+            "daemons": [],
+            "daemons_lost": 1,
+            "load_1m": 94.95556640625
+          }
+        },
+        "artifact_dir": "/var/tmp/mbx-lanes/kache-pull/run-01/scratch/head/runs/20261214T172940Z-mbx-12255",
+        "verdict": {
+          "ok": true
+        },
+        "leftover_processes": [],
+        "footprint": {
+          "arm_allocated_bytes": 1877843968,
+          "cache_apparent_bytes": 908786503,
+          "cache_allocated_bytes": 915591168,
+          "cache_archive_zstd_bytes": 436940427
+        }
+      }
+    },
+    {
+      "sample": 5,
+      "position": 1,
+      "arm": "base",
+      "backend": "kache",
+      "started_monotonic_s": 1370682.225529587,
+      "ended_monotonic_s": 1370825.439389349,
+      "cold_reused": false,
+      "result": {
+        "project": "bench-kache-pull-perf",
+        "git_ref": "1757c99e3ca8a3b1c0adda7d9cf1d9df11f9fb67",
+        "ref_next": "5f6ad1ed4620856974a22ce227295a98afa87077",
+        "platform": "linux-x86_64",
+        "run_id": "20261214T173218Z-kache-25461",
+        "artifact_dir": "/var/tmp/mbx-lanes/kache-pull/run-01/scratch/base/runs/20261214T173218Z-kache-25461",
+        "cache_tool_version": "kache 2.0.0-rc.2\nhttps://github.com/joshuarli/kache",
+        "host": {
+          "logical_cpus": 32,
+          "cpu_model": "AMD Ryzen 9 9950X 16-Core Processor",
+          "memory_bytes": 64899153920,
+          "os": "linux",
+          "kernel_release": "7.2.9-2-stable",
+          "work_dir_fs": "ext4",
+          "cgroup_cpu_max": null,
+          "runner_name": null,
+          "node_name": null,
+          "github_run_id": null,
+          "github_run_attempt": null
+        },
+        "cold": {
+          "wall_s": 87,
+          "wall_ms": 87404,
+          "total_crates": 153,
+          "hits": 0,
+          "dups": 0,
+          "misses": 153,
+          "errors": 0,
+          "hit_rate_pct": 0.0,
+          "weighted_hit_rate_pct": 0.0,
+          "time_saved_s": 0,
+          "top_misses": [
+            {
+              "crate_name": "kache",
+              "compile_time_s": 40,
+              "compile_time_ms": 40665
+            },
+            {
+              "crate_name": "build_script_run",
+              "compile_time_s": 21,
+              "compile_time_ms": 21646
+            },
+            {
+              "crate_name": "sqlite3.c",
+              "compile_time_s": 18,
+              "compile_time_ms": 18814
+            },
+            {
+              "crate_name": "deser_core",
+              "compile_time_s": 17,
+              "compile_time_ms": 17059
+            },
+            {
+              "crate_name": "build_script_run",
+              "compile_time_s": 12,
+              "compile_time_ms": 12085
+            },
+            {
+              "crate_name": "kache_protocol",
+              "compile_time_s": 10,
+              "compile_time_ms": 10014
+            },
+            {
+              "crate_name": "deser_derive",
+              "compile_time_s": 9,
+              "compile_time_ms": 9444
+            },
+            {
+              "crate_name": "kache_store",
+              "compile_time_s": 7,
+              "compile_time_ms": 7207
+            },
+            {
+              "crate_name": "syn",
+              "compile_time_s": 6,
+              "compile_time_ms": 6791
+            },
+            {
+              "crate_name": "cc",
+              "compile_time_s": 6,
+              "compile_time_ms": 6363
+            }
+          ],
+          "event_log": {
+            "total": 164,
+            "cached": 153,
+            "passed_through": 3,
+            "probed": 7,
+            "errored": 0,
+            "top_passthrough": [
+              {
+                "action": "reject",
+                "reason": "not-a-compile|query / probe (--print, -vV)",
+                "count": 7,
+                "elapsed_ms": 490
+              },
+              {
+                "action": "reject",
+                "reason": "unsupported|rustc build-script probe \u2014 not yet",
+                "count": 3,
+                "elapsed_ms": 415
+              }
+            ],
+            "passthrough_reasons": [
+              {
+                "action": "reject",
+                "reason": "not-a-compile|query / probe (--print, -vV)",
+                "count": 7,
+                "elapsed_ms": 490
+              },
+              {
+                "action": "reject",
+                "reason": "unsupported|rustc build-script probe \u2014 not yet",
+                "count": 3,
+                "elapsed_ms": 415
+              }
+            ],
+            "hit_bytes": 0,
+            "miss_bytes": 258973615,
+            "store_errors": 0,
+            "lookup_rejections": 0,
+            "fallbacks": 0
+          },
+          "leak_warnings": 0,
+          "storage": {
+            "reflinked_bytes": 0,
+            "hardlinked_bytes": 0,
+            "copied_bytes": 0,
+            "restored_bytes": 0,
+            "zero_copy_pct": 0.0,
+            "store_reflinked_bytes": 0,
+            "store_hardlinked_bytes": 144806442,
+            "store_copied_bytes": 107649847,
+            "store_blobs": 336,
+            "logical_bytes": 258918453,
+            "blob_bytes": 252456289,
+            "dedup_saved_bytes": 6462164
+          },
+          "phases": {
+            "startup_ms": 431,
+            "key_ms": 10592,
+            "dep_info_ms": 0,
+            "dep_info_runs": 0,
+            "prediction_mismatches": 0,
+            "lookup_ms": 0,
+            "wait_ms": 11801,
+            "restore_ms": 0,
+            "store_ms": 1893,
+            "unattributed_ms": 5219
+          },
+          "prepare": {
+            "command": "cargo fetch --locked",
+            "wall_ms": 359
+          },
+          "invalid_reasons": [],
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              96.53,
+              68.33,
+              54.6
+            ],
+            "loadavg_end": [
+              68.91,
+              68.56,
+              56.02
+            ]
+          },
+          "cpu": {
+            "wall_s": 87.22,
+            "client_cpu_s": 253.43,
+            "daemon_cpu_s": 8.89,
+            "client_largest_rss_kib": 1423524,
+            "daemons": [
+              {
+                "pid": 25623,
+                "comm": "kache-engine",
+                "cpu_s": 8.89,
+                "peak_rss_kib": 202564
+              }
+            ],
+            "daemons_lost": 0,
+            "load_1m": 68.9130859375
+          }
+        },
+        "pull": {
+          "wall_s": 50,
+          "wall_ms": 50684,
+          "total_crates": 111,
+          "hits": 108,
+          "dups": 1,
+          "misses": 2,
+          "errors": 0,
+          "hit_rate_pct": 97.3,
+          "weighted_hit_rate_pct": 79.0,
+          "time_saved_s": 186,
+          "top_misses": [
+            {
+              "crate_name": "kache",
+              "compile_time_s": 44,
+              "compile_time_ms": 44964
+            },
+            {
+              "crate_name": "kache_engine",
+              "compile_time_s": 3,
+              "compile_time_ms": 3443
+            },
+            {
+              "crate_name": "kache",
+              "compile_time_s": 1,
+              "compile_time_ms": 1165
+            }
+          ],
+          "event_log": {
+            "total": 115,
+            "cached": 110,
+            "passed_through": 0,
+            "probed": 3,
+            "errored": 0,
+            "top_passthrough": [
+              {
+                "action": "reject",
+                "reason": "not-a-compile|query / probe (--print, -vV)",
+                "count": 3,
+                "elapsed_ms": 99
+              }
+            ],
+            "passthrough_reasons": [
+              {
+                "action": "reject",
+                "reason": "not-a-compile|query / probe (--print, -vV)",
+                "count": 3,
+                "elapsed_ms": 99
+              }
+            ],
+            "hit_bytes": 137164000,
+            "miss_bytes": 110828466,
+            "store_errors": 0,
+            "lookup_rejections": 0,
+            "fallbacks": 0
+          },
+          "leak_warnings": 0,
+          "storage": {
+            "reflinked_bytes": 0,
+            "hardlinked_bytes": 87567374,
+            "copied_bytes": 49270257,
+            "restored_bytes": 136837631,
+            "zero_copy_pct": 64.0,
+            "store_reflinked_bytes": 0,
+            "store_hardlinked_bytes": 75766502,
+            "store_copied_bytes": 35050774,
+            "store_blobs": 339,
+            "logical_bytes": 374187691,
+            "blob_bytes": 363273565,
+            "dedup_saved_bytes": 10914126
+          },
+          "phases": {
+            "startup_ms": 265,
+            "key_ms": 1476,
+            "dep_info_ms": 1861,
+            "dep_info_runs": 15,
+            "prediction_mismatches": 0,
+            "lookup_ms": 14,
+            "wait_ms": 0,
+            "restore_ms": 252,
+            "store_ms": 61,
+            "unattributed_ms": 3425
+          },
+          "prepare": {
+            "command": "cargo fetch --locked",
+            "wall_ms": 207
+          },
+          "invalid_reasons": [],
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              68.91,
+              68.56,
+              56.02
+            ],
+            "loadavg_end": [
+              52.34,
+              64.03,
+              55.13
+            ]
+          },
+          "cpu": {
+            "wall_s": 50.547,
+            "client_cpu_s": 86.0,
+            "daemon_cpu_s": 3.74,
+            "client_largest_rss_kib": 1449216,
+            "daemons": [
+              {
+                "pid": 6230,
+                "comm": "kache-engine",
+                "cpu_s": 3.74,
+                "peak_rss_kib": 21088
+              }
+            ],
+            "daemons_lost": 0,
+            "load_1m": 52.33544921875
+          }
+        },
+        "cache_size_mb": 357.0,
+        "cold_objdir_bytes": 278638592,
+        "pull_objdir_bytes": 278638592,
+        "disk_footprint_bytes": 489414656,
+        "verdict": {
+          "ok": true,
+          "issues": [],
+          "checks": [
+            {
+              "name": "min_hits",
+              "expected": ">= 100",
+              "actual": "108",
+              "passed": true
+            },
+            {
+              "name": "max_errors",
+              "expected": "0 kache cache faults",
+              "actual": "0 cache faults (0 tolerated wrapped-compile failure(s))",
+              "passed": true
+            }
+          ]
+        },
+        "measure_warnings": [],
+        "reports": [
+          "report-cold.json",
+          "report-cold.md",
+          "report-pull.json",
+          "report-pull.md",
+          "build-cold.log",
+          "build-pull.log",
+          "wrapper-cold.log",
+          "wrapper-pull.log"
+        ],
+        "leftover_processes": [],
+        "footprint": {
+          "arm_allocated_bytes": 787628032,
+          "cache_apparent_bytes": 369134698,
+          "cache_allocated_bytes": 374358016,
+          "cache_archive_zstd_bytes": 76447976
+        }
+      }
+    },
+    {
+      "sample": 5,
+      "position": 2,
+      "arm": "mbx-stateoff",
+      "backend": "mbx",
+      "started_monotonic_s": 1370825.741269683,
+      "ended_monotonic_s": 1370971.498772227,
+      "cold_reused": false,
+      "result": {
+        "project": "bench-kache-pull-mbx",
+        "git_ref": "1757c99e3ca8a3b1c0adda7d9cf1d9df11f9fb67",
+        "ref_next": "5f6ad1ed4620856974a22ce227295a98afa87077",
+        "cache_backend": "mbx",
+        "cache_tool_version": "mbx 2.0.0",
+        "host": {
+          "logical_cpus": 32,
+          "cpu_model": "AMD Ryzen 9 9950X 16-Core Processor",
+          "memory_bytes": 64899153920,
+          "os": "linux",
+          "kernel_release": "7.2.9-2-stable",
+          "work_dir_fs": "ext4",
+          "cgroup_cpu_max": null,
+          "runner_name": null,
+          "node_name": null,
+          "github_run_id": null,
+          "github_run_attempt": null
+        },
+        "cold": {
+          "wall_s": 83,
+          "wall_ms": 83876,
+          "report_version": 6,
+          "lookups": 0,
+          "hits": 0,
+          "misses": 0,
+          "unconsulted": 157,
+          "bypasses": {
+            "standard-input": 3,
+            "cc-compiler-query": 5,
+            "cc-missing-output": 5,
+            "compiler-query": 4,
+            "build-script-declarations-pending": 3
+          },
+          "bypassed": 20,
+          "compiler_invocations_avoided": 0,
+          "time_saved_s": 0,
+          "hit_rate_pct": 0.0,
+          "restored_output_files": 0,
+          "restored_output_bytes": 0,
+          "reflinked_output_bytes": 0,
+          "copied_output_bytes": 0,
+          "stored_bytes": 253768034,
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              51.03,
+              63.57,
+              55.03
+            ],
+            "loadavg_end": [
+              42.65,
+              57.72,
+              53.71
+            ]
+          },
+          "cpu": {
+            "wall_s": 83.678,
+            "client_cpu_s": 248.08,
+            "daemon_cpu_s": 0.0,
+            "client_largest_rss_kib": 1426600,
+            "daemons": [
+              {
+                "pid": 25039,
+                "comm": "mbx",
+                "cpu_s": 0.0,
+                "peak_rss_kib": 5216
+              }
+            ],
+            "daemons_lost": 0,
+            "load_1m": 42.65478515625
+          }
+        },
+        "pull": {
+          "wall_s": 56,
+          "wall_ms": 56522,
+          "report_version": 6,
+          "lookups": 111,
+          "hits": 108,
+          "misses": 3,
+          "unconsulted": 0,
+          "bypasses": {
+            "standard-input": 1,
+            "compiler-query": 2
+          },
+          "bypassed": 3,
+          "compiler_invocations_avoided": 108,
+          "time_saved_s": 128,
+          "hit_rate_pct": 97.3,
+          "restored_output_files": 316,
+          "restored_output_bytes": 137331255,
+          "reflinked_output_bytes": 0,
+          "copied_output_bytes": 13711207,
+          "stored_bytes": 110976783,
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              42.65,
+              57.72,
+              53.71
+            ],
+            "loadavg_end": [
+              43.87,
+              55.11,
+              53.05
+            ]
+          },
+          "cpu": {
+            "wall_s": 56.292,
+            "client_cpu_s": 91.5,
+            "daemon_cpu_s": 0,
+            "client_largest_rss_kib": 1470800,
+            "daemons": [],
+            "daemons_lost": 2,
+            "load_1m": 43.873046875
+          }
+        },
+        "artifact_dir": "/var/tmp/mbx-lanes/kache-pull/run-01/scratch/mbx-stateoff/runs/20261214T173442Z-mbx-13695",
+        "verdict": {
+          "ok": true
+        },
+        "leftover_processes": [],
+        "footprint": {
+          "arm_allocated_bytes": 776310784,
+          "cache_apparent_bytes": 381113394,
+          "cache_allocated_bytes": 387080192,
+          "cache_archive_zstd_bytes": 79133508
+        }
+      }
+    },
+    {
+      "sample": 5,
+      "position": 3,
+      "arm": "cargo",
+      "backend": "cargo",
+      "started_monotonic_s": 1370971.810681082,
+      "ended_monotonic_s": 1371159.163870617,
+      "cold_reused": false,
+      "result": {
+        "project": "bench-kache-pull-cargo",
+        "git_ref": "1757c99e3ca8a3b1c0adda7d9cf1d9df11f9fb67",
+        "ref_next": "5f6ad1ed4620856974a22ce227295a98afa87077",
+        "cache_backend": "cargo",
+        "cache_tool_version": "cargo 1.102.0-nightly (c07ac2c4d 2026-11-06)",
+        "cold": {
+          "wall_ms": 105228,
+          "wall_s": 105,
+          "cpu": {
+            "wall_s": 105.014,
+            "client_cpu_s": 268.5,
+            "daemon_cpu_s": 0,
+            "client_largest_rss_kib": 1381516,
+            "daemons": [],
+            "daemons_lost": 0,
+            "load_1m": 47.3193359375
+          }
+        },
+        "pull": {
+          "wall_ms": 80731,
+          "wall_s": 80,
+          "cpu": {
+            "wall_s": 80.475,
+            "client_cpu_s": 243.69,
+            "daemon_cpu_s": 0,
+            "client_largest_rss_kib": 1432936,
+            "daemons": [],
+            "daemons_lost": 0,
+            "load_1m": 43.0
+          }
+        },
+        "verdict": {
+          "ok": true
+        },
+        "leftover_processes": [],
+        "footprint": {
+          "arm_allocated_bytes": 342511616
+        }
+      }
+    },
+    {
+      "sample": 6,
+      "position": 0,
+      "arm": "head",
+      "backend": "mbx",
+      "started_monotonic_s": 1371159.321535595,
+      "ended_monotonic_s": 1371281.717253018,
+      "cold_reused": false,
+      "result": {
+        "project": "bench-kache-pull-mbx",
+        "git_ref": "1757c99e3ca8a3b1c0adda7d9cf1d9df11f9fb67",
+        "ref_next": "5f6ad1ed4620856974a22ce227295a98afa87077",
+        "cache_backend": "mbx",
+        "cache_tool_version": "mbx 2.0.0",
+        "host": {
+          "logical_cpus": 32,
+          "cpu_model": "AMD Ryzen 9 9950X 16-Core Processor",
+          "memory_bytes": 64899153920,
+          "os": "linux",
+          "kernel_release": "7.2.9-2-stable",
+          "work_dir_fs": "ext4",
+          "cgroup_cpu_max": null,
+          "runner_name": null,
+          "node_name": null,
+          "github_run_id": null,
+          "github_run_attempt": null
+        },
+        "cold": {
+          "wall_s": 89,
+          "wall_ms": 89892,
+          "report_version": 6,
+          "lookups": 0,
+          "hits": 0,
+          "misses": 0,
+          "unconsulted": 157,
+          "bypasses": {
+            "standard-input": 3,
+            "cc-compiler-query": 5,
+            "cc-missing-output": 5,
+            "compiler-query": 4,
+            "build-script-declarations-pending": 3
+          },
+          "bypassed": 20,
+          "compiler_invocations_avoided": 0,
+          "time_saved_s": 0,
+          "hit_rate_pct": 0.0,
+          "restored_output_files": 0,
+          "restored_output_bytes": 0,
+          "reflinked_output_bytes": 0,
+          "copied_output_bytes": 0,
+          "stored_bytes": 415140896,
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              42.44,
+              50.29,
+              51.59
+            ],
+            "loadavg_end": [
+              48.3,
+              49.83,
+              51.29
+            ]
+          },
+          "cpu": {
+            "wall_s": 89.653,
+            "client_cpu_s": 267.26,
+            "daemon_cpu_s": 0.01,
+            "client_largest_rss_kib": 1344096,
+            "daemons": [
+              {
+                "pid": 10600,
+                "comm": "mbx",
+                "cpu_s": 0.01,
+                "peak_rss_kib": 5176
+              }
+            ],
+            "daemons_lost": 0,
+            "load_1m": 48.296875
+          }
+        },
+        "pull": {
+          "wall_s": 23,
+          "wall_ms": 23274,
+          "report_version": 6,
+          "lookups": 111,
+          "hits": 108,
+          "misses": 3,
+          "unconsulted": 0,
+          "bypasses": {
+            "standard-input": 1,
+            "compiler-query": 2
+          },
+          "bypassed": 3,
+          "compiler_invocations_avoided": 108,
+          "time_saved_s": 132,
+          "hit_rate_pct": 97.3,
+          "restored_output_files": 316,
+          "restored_output_bytes": 139643586,
+          "reflinked_output_bytes": 0,
+          "copied_output_bytes": 13709007,
+          "stored_bytes": 213531292,
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              47.55,
+              49.65,
+              51.23
+            ],
+            "loadavg_end": [
+              52.32,
+              50.6,
+              51.5
+            ]
+          },
+          "cpu": {
+            "wall_s": 23.079,
+            "client_cpu_s": 29.04,
+            "daemon_cpu_s": 0,
+            "client_largest_rss_kib": 1030628,
+            "daemons": [],
+            "daemons_lost": 2,
+            "load_1m": 52.31591796875
+          }
+        },
+        "artifact_dir": "/var/tmp/mbx-lanes/kache-pull/run-01/scratch/head/runs/20261214T174015Z-mbx-28047",
+        "verdict": {
+          "ok": true
+        },
+        "leftover_processes": [],
+        "footprint": {
+          "arm_allocated_bytes": 1878044672,
+          "cache_apparent_bytes": 908771898,
+          "cache_allocated_bytes": 915628032,
+          "cache_archive_zstd_bytes": 436860999
+        }
+      }
+    },
+    {
+      "sample": 6,
+      "position": 1,
+      "arm": "base",
+      "backend": "kache",
+      "started_monotonic_s": 1371282.188246399,
+      "ended_monotonic_s": 1371470.740104259,
+      "cold_reused": false,
+      "result": {
+        "project": "bench-kache-pull-perf",
+        "git_ref": "1757c99e3ca8a3b1c0adda7d9cf1d9df11f9fb67",
+        "ref_next": "5f6ad1ed4620856974a22ce227295a98afa87077",
+        "platform": "linux-x86_64",
+        "run_id": "20261214T174218Z-kache-21657",
+        "artifact_dir": "/var/tmp/mbx-lanes/kache-pull/run-01/scratch/base/runs/20261214T174218Z-kache-21657",
+        "cache_tool_version": "kache 2.0.0-rc.2\nhttps://github.com/joshuarli/kache",
+        "host": {
+          "logical_cpus": 32,
+          "cpu_model": "AMD Ryzen 9 9950X 16-Core Processor",
+          "memory_bytes": 64899153920,
+          "os": "linux",
+          "kernel_release": "7.2.9-2-stable",
+          "work_dir_fs": "ext4",
+          "cgroup_cpu_max": null,
+          "runner_name": null,
+          "node_name": null,
+          "github_run_id": null,
+          "github_run_attempt": null
+        },
+        "cold": {
+          "wall_s": 109,
+          "wall_ms": 109895,
+          "total_crates": 153,
+          "hits": 0,
+          "dups": 0,
+          "misses": 153,
+          "errors": 0,
+          "hit_rate_pct": 0.0,
+          "weighted_hit_rate_pct": 0.0,
+          "time_saved_s": 0,
+          "top_misses": [
+            {
+              "crate_name": "kache",
+              "compile_time_s": 61,
+              "compile_time_ms": 61601
+            },
+            {
+              "crate_name": "build_script_run",
+              "compile_time_s": 21,
+              "compile_time_ms": 21239
+            },
+            {
+              "crate_name": "sqlite3.c",
+              "compile_time_s": 18,
+              "compile_time_ms": 18395
+            },
+            {
+              "crate_name": "deser_core",
+              "compile_time_s": 15,
+              "compile_time_ms": 15366
+            },
+            {
+              "crate_name": "build_script_run",
+              "compile_time_s": 11,
+              "compile_time_ms": 11910
+            },
+            {
+              "crate_name": "deser_derive",
+              "compile_time_s": 9,
+              "compile_time_ms": 9505
+            },
+            {
+              "crate_name": "kache_protocol",
+              "compile_time_s": 8,
+              "compile_time_ms": 8722
+            },
+            {
+              "crate_name": "syn",
+              "compile_time_s": 7,
+              "compile_time_ms": 7657
+            },
+            {
+              "crate_name": "kache_store",
+              "compile_time_s": 7,
+              "compile_time_ms": 7256
+            },
+            {
+              "crate_name": "cc",
+              "compile_time_s": 6,
+              "compile_time_ms": 6273
+            }
+          ],
+          "event_log": {
+            "total": 165,
+            "cached": 153,
+            "passed_through": 3,
+            "probed": 7,
+            "errored": 0,
+            "top_passthrough": [
+              {
+                "action": "reject",
+                "reason": "not-a-compile|query / probe (--print, -vV)",
+                "count": 7,
+                "elapsed_ms": 518
+              },
+              {
+                "action": "reject",
+                "reason": "unsupported|rustc build-script probe \u2014 not yet",
+                "count": 3,
+                "elapsed_ms": 340
+              }
+            ],
+            "passthrough_reasons": [
+              {
+                "action": "reject",
+                "reason": "not-a-compile|query / probe (--print, -vV)",
+                "count": 7,
+                "elapsed_ms": 518
+              },
+              {
+                "action": "reject",
+                "reason": "unsupported|rustc build-script probe \u2014 not yet",
+                "count": 3,
+                "elapsed_ms": 340
+              }
+            ],
+            "hit_bytes": 0,
+            "miss_bytes": 258973615,
+            "store_errors": 0,
+            "lookup_rejections": 0,
+            "fallbacks": 0
+          },
+          "leak_warnings": 0,
+          "storage": {
+            "reflinked_bytes": 0,
+            "hardlinked_bytes": 0,
+            "copied_bytes": 0,
+            "restored_bytes": 0,
+            "zero_copy_pct": 0.0,
+            "store_reflinked_bytes": 0,
+            "store_hardlinked_bytes": 144806442,
+            "store_copied_bytes": 107649847,
+            "store_blobs": 336,
+            "logical_bytes": 258918453,
+            "blob_bytes": 252456289,
+            "dedup_saved_bytes": 6462164
+          },
+          "phases": {
+            "startup_ms": 457,
+            "key_ms": 12005,
+            "dep_info_ms": 0,
+            "dep_info_runs": 0,
+            "prediction_mismatches": 0,
+            "lookup_ms": 0,
+            "wait_ms": 8294,
+            "restore_ms": 0,
+            "store_ms": 2394,
+            "unattributed_ms": 5838
+          },
+          "prepare": {
+            "command": "cargo fetch --locked",
+            "wall_ms": 701
+          },
+          "invalid_reasons": [],
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              52.54,
+              50.71,
+              51.53
+            ],
+            "loadavg_end": [
+              48.05,
+              50.22,
+              51.3
+            ]
+          },
+          "cpu": {
+            "wall_s": 109.403,
+            "client_cpu_s": 276.13,
+            "daemon_cpu_s": 9.23,
+            "client_largest_rss_kib": 1411084,
+            "daemons": [
+              {
+                "pid": 22558,
+                "comm": "kache-engine",
+                "cpu_s": 9.23,
+                "peak_rss_kib": 202856
+              }
+            ],
+            "daemons_lost": 0,
+            "load_1m": 48.048828125
+          }
+        },
+        "pull": {
+          "wall_s": 71,
+          "wall_ms": 71856,
+          "total_crates": 111,
+          "hits": 108,
+          "dups": 1,
+          "misses": 2,
+          "errors": 0,
+          "hit_rate_pct": 97.3,
+          "weighted_hit_rate_pct": 72.5,
+          "time_saved_s": 184,
+          "top_misses": [
+            {
+              "crate_name": "kache",
+              "compile_time_s": 63,
+              "compile_time_ms": 63631
+            },
+            {
+              "crate_name": "kache_engine",
+              "compile_time_s": 4,
+              "compile_time_ms": 4825
+            },
+            {
+              "crate_name": "kache",
+              "compile_time_s": 1,
+              "compile_time_ms": 1501
+            }
+          ],
+          "event_log": {
+            "total": 116,
+            "cached": 110,
+            "passed_through": 0,
+            "probed": 3,
+            "errored": 0,
+            "top_passthrough": [
+              {
+                "action": "reject",
+                "reason": "not-a-compile|query / probe (--print, -vV)",
+                "count": 3,
+                "elapsed_ms": 152
+              }
+            ],
+            "passthrough_reasons": [
+              {
+                "action": "reject",
+                "reason": "not-a-compile|query / probe (--print, -vV)",
+                "count": 3,
+                "elapsed_ms": 152
+              }
+            ],
+            "hit_bytes": 137164000,
+            "miss_bytes": 110828466,
+            "store_errors": 0,
+            "lookup_rejections": 0,
+            "fallbacks": 0
+          },
+          "leak_warnings": 0,
+          "storage": {
+            "reflinked_bytes": 0,
+            "hardlinked_bytes": 87567374,
+            "copied_bytes": 49270257,
+            "restored_bytes": 136837631,
+            "zero_copy_pct": 64.0,
+            "store_reflinked_bytes": 0,
+            "store_hardlinked_bytes": 75766502,
+            "store_copied_bytes": 35050774,
+            "store_blobs": 339,
+            "logical_bytes": 374187691,
+            "blob_bytes": 363273565,
+            "dedup_saved_bytes": 10914126
+          },
+          "phases": {
+            "startup_ms": 381,
+            "key_ms": 2074,
+            "dep_info_ms": 2769,
+            "dep_info_runs": 15,
+            "prediction_mismatches": 0,
+            "lookup_ms": 59,
+            "wait_ms": 0,
+            "restore_ms": 446,
+            "store_ms": 108,
+            "unattributed_ms": 4956
+          },
+          "prepare": {
+            "command": "cargo fetch --locked",
+            "wall_ms": 429
+          },
+          "invalid_reasons": [],
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              48.05,
+              50.22,
+              51.3
+            ],
+            "loadavg_end": [
+              45.12,
+              48.55,
+              50.62
+            ]
+          },
+          "cpu": {
+            "wall_s": 71.608,
+            "client_cpu_s": 100.29,
+            "daemon_cpu_s": 4.03,
+            "client_largest_rss_kib": 1404128,
+            "daemons": [
+              {
+                "pid": 19002,
+                "comm": "kache-engine",
+                "cpu_s": 4.03,
+                "peak_rss_kib": 21828
+              }
+            ],
+            "daemons_lost": 0,
+            "load_1m": 45.119140625
+          }
+        },
+        "cache_size_mb": 357.1,
+        "cold_objdir_bytes": 278650880,
+        "pull_objdir_bytes": 278650880,
+        "disk_footprint_bytes": 489451520,
+        "verdict": {
+          "ok": true,
+          "issues": [],
+          "checks": [
+            {
+              "name": "min_hits",
+              "expected": ">= 100",
+              "actual": "108",
+              "passed": true
+            },
+            {
+              "name": "max_errors",
+              "expected": "0 kache cache faults",
+              "actual": "0 cache faults (0 tolerated wrapped-compile failure(s))",
+              "passed": true
+            }
+          ]
+        },
+        "measure_warnings": [],
+        "reports": [
+          "report-cold.json",
+          "report-cold.md",
+          "report-pull.json",
+          "report-pull.md",
+          "build-cold.log",
+          "build-pull.log",
+          "wrapper-cold.log",
+          "wrapper-pull.log"
+        ],
+        "leftover_processes": [],
+        "footprint": {
+          "arm_allocated_bytes": 787722240,
+          "cache_apparent_bytes": 369155557,
+          "cache_allocated_bytes": 374398976,
+          "cache_archive_zstd_bytes": 76457482
+        }
+      }
+    },
+    {
+      "sample": 6,
+      "position": 2,
+      "arm": "mbx-stateoff",
+      "backend": "mbx",
+      "started_monotonic_s": 1371471.096501305,
+      "ended_monotonic_s": 1371690.123965612,
+      "cold_reused": false,
+      "result": {
+        "project": "bench-kache-pull-mbx",
+        "git_ref": "1757c99e3ca8a3b1c0adda7d9cf1d9df11f9fb67",
+        "ref_next": "5f6ad1ed4620856974a22ce227295a98afa87077",
+        "cache_backend": "mbx",
+        "cache_tool_version": "mbx 2.0.0",
+        "host": {
+          "logical_cpus": 32,
+          "cpu_model": "AMD Ryzen 9 9950X 16-Core Processor",
+          "memory_bytes": 64899153920,
+          "os": "linux",
+          "kernel_release": "7.2.9-2-stable",
+          "work_dir_fs": "ext4",
+          "cgroup_cpu_max": null,
+          "runner_name": null,
+          "node_name": null,
+          "github_run_id": null,
+          "github_run_attempt": null
+        },
+        "cold": {
+          "wall_s": 129,
+          "wall_ms": 129291,
+          "report_version": 6,
+          "lookups": 0,
+          "hits": 0,
+          "misses": 0,
+          "unconsulted": 157,
+          "bypasses": {
+            "standard-input": 3,
+            "cc-compiler-query": 5,
+            "cc-missing-output": 5,
+            "compiler-query": 4,
+            "build-script-declarations-pending": 3
+          },
+          "bypassed": 20,
+          "compiler_invocations_avoided": 0,
+          "time_saved_s": 0,
+          "hit_rate_pct": 0.0,
+          "restored_output_files": 0,
+          "restored_output_bytes": 0,
+          "reflinked_output_bytes": 0,
+          "copied_output_bytes": 0,
+          "stored_bytes": 253768034,
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              46.07,
+              48.69,
+              50.66
+            ],
+            "loadavg_end": [
+              52.95,
+              50.81,
+              51.21
+            ]
+          },
+          "cpu": {
+            "wall_s": 129.016,
+            "client_cpu_s": 299.99,
+            "daemon_cpu_s": 0.0,
+            "client_largest_rss_kib": 1407856,
+            "daemons": [
+              {
+                "pid": 23688,
+                "comm": "mbx",
+                "cpu_s": 0.0,
+                "peak_rss_kib": 5216
+              }
+            ],
+            "daemons_lost": 0,
+            "load_1m": 52.951171875
+          }
+        },
+        "pull": {
+          "wall_s": 81,
+          "wall_ms": 81019,
+          "report_version": 6,
+          "lookups": 111,
+          "hits": 108,
+          "misses": 3,
+          "unconsulted": 0,
+          "bypasses": {
+            "standard-input": 1,
+            "compiler-query": 2
+          },
+          "bypassed": 3,
+          "compiler_invocations_avoided": 108,
+          "time_saved_s": 196,
+          "hit_rate_pct": 97.3,
+          "restored_output_files": 316,
+          "restored_output_bytes": 137331255,
+          "reflinked_output_bytes": 0,
+          "copied_output_bytes": 13711207,
+          "stored_bytes": 110976783,
+          "load": {
+            "cpu_pressure_some_us": null,
+            "io_pressure_some_us": null,
+            "memory_pressure_some_us": null,
+            "loadavg_start": [
+              54.0,
+              51.07,
+              51.29
+            ],
+            "loadavg_end": [
+              55.32,
+              52.38,
+              51.75
+            ]
+          },
+          "cpu": {
+            "wall_s": 80.803,
+            "client_cpu_s": 105.25,
+            "daemon_cpu_s": 0,
+            "client_largest_rss_kib": 1395700,
+            "daemons": [],
+            "daemons_lost": 1,
+            "load_1m": 55.3173828125
+          }
+        },
+        "artifact_dir": "/var/tmp/mbx-lanes/kache-pull/run-01/scratch/mbx-stateoff/runs/20261214T174527Z-mbx-28881",
+        "verdict": {
+          "ok": true
+        },
+        "leftover_processes": [],
+        "footprint": {
+          "arm_allocated_bytes": 776364032,
+          "cache_apparent_bytes": 381117370,
+          "cache_allocated_bytes": 387104768,
+          "cache_archive_zstd_bytes": 79133380
+        }
+      }
+    },
+    {
+      "sample": 6,
+      "position": 3,
+      "arm": "cargo",
+      "backend": "cargo",
+      "started_monotonic_s": 1371690.55768095,
+      "ended_monotonic_s": 1371882.346591379,
+      "cold_reused": false,
+      "result": {
+        "project": "bench-kache-pull-cargo",
+        "git_ref": "1757c99e3ca8a3b1c0adda7d9cf1d9df11f9fb67",
+        "ref_next": "5f6ad1ed4620856974a22ce227295a98afa87077",
+        "cache_backend": "cargo",
+        "cache_tool_version": "cargo 1.102.0-nightly (c07ac2c4d 2026-11-06)",
+        "cold": {
+          "wall_ms": 118396,
+          "wall_s": 118,
+          "cpu": {
+            "wall_s": 117.875,
+            "client_cpu_s": 284.35,
+            "daemon_cpu_s": 0,
+            "client_largest_rss_kib": 1412668,
+            "daemons": [],
+            "daemons_lost": 0,
+            "load_1m": 52.62744140625
+          }
+        },
+        "pull": {
+          "wall_ms": 70604,
+          "wall_s": 70,
+          "cpu": {
+            "wall_s": 70.425,
+            "client_cpu_s": 224.69,
+            "daemon_cpu_s": 0,
+            "client_largest_rss_kib": 1434404,
+            "daemons": [],
+            "daemons_lost": 0,
+            "load_1m": 37.20703125
+          }
+        },
+        "verdict": {
+          "ok": true
+        },
+        "leftover_processes": [],
+        "footprint": {
+          "arm_allocated_bytes": 342474752
+        }
+      }
+    }
+  ],
+  "elapsed_s": 3915.189815469086
+}
