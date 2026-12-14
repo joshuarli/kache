@@ -52,8 +52,10 @@ def main():
             print(
                 f"  {comparison['phase']}: head/base median {comparison['median_pct']:+.1f}% "
                 f"geometric {comparison['geometric_pct']:+.1f}% "
+                f"pair range {comparison.get('pair_range_pct')} "
                 f"interval95 {comparison.get('interval_pct')} outcome {comparison['outcome']} n={comparison['n']}"
             )
+            print(f"    {comparison['reason']}")
         if summary.get("failures"):
             print("failures:", summary["failures"])
 

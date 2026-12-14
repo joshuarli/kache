@@ -7,6 +7,20 @@ import statistics
 ALPHA = 0.05
 
 
+def smallest_adjusted_p(assignments: int, family: int) -> float:
+    """The observed assignment and its mirror always tie, whatever the data."""
+    return min(1.0, family * 2 / assignments)
+
+
+def minimum_blocks(family: int, limit: int = 20) -> int | None:
+    """Fewest blocks whose design can reject at all; None past the supported size."""
+    for blocks in range(1, limit + 1):
+        assignments = math.comb(blocks, blocks // 2) if blocks % 2 == 0 else 2**blocks
+        if smallest_adjusted_p(assignments, family) <= ALPHA:
+            return blocks
+    return None
+
+
 def coefficients(effects, orders, kind):
     """Slot differences under the observed assignment, and all allowed assignments."""
     n = len(effects)
@@ -102,6 +116,7 @@ def analyze(effects, design):
     family = design["family_size"]
     adjusted = min(1.0, family * p_change)
     bounds = interval(coeffs, observed, ALPHA / family)
+    floor = smallest_adjusted_p(len(coeffs), family)
     outcome = "inconclusive"
     if adjusted <= ALPHA:
         if observed > 0:
@@ -120,6 +135,8 @@ def analyze(effects, design):
         "p_slowdown": p_slow,
         "p_value": p_change,
         "p_adjusted": adjusted,
+        "min_p_adjusted": floor,
+        "resolvable": floor <= ALPHA,
         "outcome": outcome,
         "scope": "conditional on this run; constant effect model for interval",
     }

@@ -33,9 +33,11 @@ from pathlib import Path
 
 from .design import ordered, plan
 from .engine import run_measurement, tool_path
+from .inference import minimum_blocks
 from .stats import summarize
 
 PASS_TIMEOUT = 5400
+PULL_PHASES = ("cold", "pull")
 
 SCENARIOS = {
     "kache": "bench-{project}-pull-perf",
@@ -200,7 +202,7 @@ def measurement_env(extra):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--project", required=True)
-    parser.add_argument("--samples", type=int, default=5)
+    parser.add_argument("--samples", type=int, default=minimum_blocks(len(PULL_PHASES)))
     parser.add_argument("--engine", type=Path, required=True)
     parser.add_argument("--kache", default="kache")
     parser.add_argument("--mbx")
@@ -220,7 +222,7 @@ def main():
     if len(arms) < 2:
         raise ValueError("pull lanes need both the kache and mbx arms")
     seed = args.order_seed if args.order_seed is not None else secrets.randbits(64)
-    design = plan(args.samples, 1, seed, 3)
+    design = plan(args.samples, 1, seed, len(PULL_PHASES))
     records = []
     started = time.monotonic()
     payload = {
@@ -342,7 +344,7 @@ def main():
     finally:
         writable_rmtree(root / "scratch")
     try:
-        summary = summarize(records, design, phases=("cold", "pull"))
+        summary = summarize(records, design, phases=PULL_PHASES)
     except ValueError as error:
         payload["summary_error"] = str(error)
         save()

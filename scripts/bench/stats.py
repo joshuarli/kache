@@ -4,7 +4,7 @@ import math
 import statistics
 
 from bench.design import checked, verify_pairs
-from bench.inference import analyze
+from bench.inference import analyze, minimum_blocks
 
 PHASES = ("cold", "warm_same_tree", "warm")
 
@@ -72,6 +72,7 @@ def paired_change(base, head, design=None, indices=None):
     result = {
         "median_pct": statistics.median(changes),
         "geometric_pct": math.expm1(statistics.fmean(effects)) * 100,
+        "pair_range_pct": [min(changes), max(changes)],
         "median_delta_ms": statistics.median(h - b for b, h in zip(base, head, strict=True)),
         "interval_95_pct": None,
         "interval_pct": None,
@@ -93,7 +94,15 @@ def paired_change(base, head, design=None, indices=None):
     result["geometric_pct"] = math.expm1(inference["effect"]) * 100
     result["interval_pct"] = [None if x is None else math.expm1(x) * 100
                               for x in inference["interval"]]
-    result["reason"] = "test against zero change; inconclusive does not establish parity"
+    if inference["resolvable"]:
+        result["reason"] = "test against zero change; inconclusive does not establish parity"
+    else:
+        needed = minimum_blocks(inference["family_size"])
+        result["reason"] = (
+            f"{inference['blocks']} blocks cannot reject at any effect size "
+            f"(smallest adjusted p {inference['min_p_adjusted']:.3f}); "
+            + (f"needs at least {needed} blocks" if needed else "family too large for the supported designs")
+        )
     return result
 
 
@@ -112,8 +121,8 @@ def indexed(records, arm, phase=None):
 def summarize(records, design=None, allow_incomplete=False, phases=PHASES):
     if design is not None:
         checked(design)
-        if design["family_size"] < 3:
-            raise ValueError("comparison family must include all three isolated phases")
+        if design["family_size"] < len(phases):
+            raise ValueError("comparison family must include every compared phase")
     for arm in {r["arm"] for r in records}:
         indexed(records, arm)
     groups = {}

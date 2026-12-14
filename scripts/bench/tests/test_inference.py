@@ -20,6 +20,58 @@ def observations(schedule, ratios):
     return rows
 
 
+def pull_observations(schedule, ratios):
+    rows = []
+    for sample, ratio in enumerate(ratios):
+        arms = [*schedule["blocks"][sample]["order"], "mbx-stateoff", "cargo"]
+        for position, arm in enumerate(arms):
+            wall = 10000 * (ratio if arm == "head" else 1)
+            phase = {"wall_ms": wall}
+            rows.append({
+                "arm": arm,
+                "backend": arm,
+                "sample": sample,
+                "position": position,
+                "cold_reused": False,
+                "result": {"git_ref": "seed", "cache_tool_version": arm,
+                           "cold": phase, "pull": phase},
+            })
+    return rows
+
+
+def pull_summary(samples, ratios):
+    schedule = design.plan(samples, 1, 5, 2)
+    return stats.summarize(
+        pull_observations(schedule, ratios), schedule, phases=("cold", "pull"))
+
+
+class PullPairingTests(unittest.TestCase):
+    def test_the_pair_gets_a_bounded_interval_beside_context_arms(self):
+        ratios = (0.5, 0.52, 0.48, 0.51, 0.49, 0.5, 0.53)
+        comparisons = pull_summary(7, ratios)["comparisons"]
+        self.assertEqual([c["phase"] for c in comparisons], ["cold", "pull"])
+        for change in comparisons:
+            self.assertEqual(change["outcome"], "improvement")
+            low, high = change["interval_pct"]
+            self.assertTrue(-53 < low < change["geometric_pct"] < high < -47)
+            self.assertTrue(change["resolvable"])
+            self.assertEqual([round(x) for x in change["pair_range_pct"]], [-52, -47])
+
+    def test_a_design_too_small_to_reject_says_so(self):
+        for change in pull_summary(5, [0.5] * 5)["comparisons"]:
+            self.assertEqual(change["outcome"], "inconclusive")
+            self.assertEqual(change["interval_pct"], [None, None])
+            self.assertFalse(change["resolvable"])
+            self.assertEqual(change["min_p_adjusted"], 4 / 32)
+            self.assertIn("at least 7 blocks", change["reason"])
+
+    def test_the_family_must_cover_every_compared_phase(self):
+        schedule = design.plan(7, 1, 5, 1)
+        with self.assertRaisesRegex(ValueError, "every compared phase"):
+            stats.summarize(
+                pull_observations(schedule, [1] * 7), schedule, phases=("cold", "pull"))
+
+
 class RandomizationTests(unittest.TestCase):
     def test_balanced_and_independent_are_distinct_designs(self):
         balanced = design.plan(12, 1, 19, 3)
