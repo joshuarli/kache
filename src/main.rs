@@ -1050,7 +1050,7 @@ fn run_compiler_process_directly_for(
     let program = env
         .resolve_program(std::path::Path::new(&args[0]))
         .unwrap_or_else(|| std::path::PathBuf::from(&args[0]));
-    let mut command = env.command(&program)?;
+    let mut command = env.command(&args[0])?;
     toolchain_dylib::apply_for(&mut command, &program, env);
     command.args(&args[1..]);
     let status = invocation::io::status(&mut command)?;

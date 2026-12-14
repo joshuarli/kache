@@ -207,8 +207,10 @@ impl Client {
         }
         let program = PathBuf::from(spawn.program.decode().map_err(invalid)?);
         let cwd = PathBuf::from(spawn.cwd.decode().map_err(invalid)?);
-        if !program.is_absolute() || !cwd.is_absolute() {
-            return Err(invalid("native compiler paths must be absolute"));
+        // A relative program keeps the caller's spelling as argv[0]. With a
+        // separator in it the working directory alone resolves it, never PATH.
+        if program.components().count() < 2 || !cwd.is_absolute() {
+            return Err(invalid("native compiler needs a program path and an absolute working directory"));
         }
         let args = spawn
             .args

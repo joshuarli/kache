@@ -170,9 +170,14 @@ impl InvocationEnv {
                 "compiler program cannot be resolved in the invocation context",
             ));
         }
+        // A compiler may derive its resource directory from argv[0] and write it
+        // into the object, so a relative spelling must reach it unchanged. The
+        // child's working directory resolves it.
+        let relative_path = program_path.is_relative() && program_path.components().count() > 1;
         let mut command = Command::new(
             resolved
                 .as_deref()
+                .filter(|_| !relative_path)
                 .map(Path::as_os_str)
                 .unwrap_or(program.as_ref()),
         );
