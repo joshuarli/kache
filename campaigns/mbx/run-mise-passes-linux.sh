@@ -2,10 +2,11 @@
 # Rebuild mise's binary at the child commit with and without incremental state
 # and keep rustc's pass timings, using plain cargo so no cache is involved.
 #
-#   sh campaigns/mbx/run-mise-passes-linux.sh OUTPUT
+#   sh campaigns/mbx/run-mise-passes-linux.sh OUTPUT ["1 0"|"0 1"]
 set -eu
 
 output=$1
+order=${2:-1 0}
 tools=${MBX_TOOLS:-/var/tmp/mbx-lanes/tools}
 cpus=${MBX_CPUS:-8-15}
 jobs=${MBX_JOBS:-8}
@@ -29,9 +30,12 @@ build() {
 
 mkdir -p "$output"
 git clone -q https://github.com/jdx/mise.git "$checkout"
-for incremental in 1 0; do
+for incremental in $order; do
     git -C "$checkout" checkout -q --detach "$seed"
     build "$incremental" build --timings --quiet > "$output/seed-$incremental.log" 2>&1
     git -C "$checkout" checkout -q --detach "$child"
+    cat /proc/loadavg > "$output/load-$incremental.log"
     build "$incremental" rustc -- -Ztime-passes > "$output/passes-$incremental.log" 2>&1
+    cat /proc/loadavg >> "$output/load-$incremental.log"
+    rm -rf "$output/target-$incremental"
 done

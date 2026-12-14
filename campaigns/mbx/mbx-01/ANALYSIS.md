@@ -100,8 +100,21 @@ rebuild took 61 and 65 s against 73 to 78 s. So the state saves about 15 s of a
 roughly 60 s compile, and nothing else in the rebuild moves. A third state-on
 pass took 105 s to compile on a loaded host and is left out of that comparison.
 
-The hypothesis that the final link is what state cannot remove is not tested by
-these logs; `run-mise-passes-linux.sh` times rustc's passes to test it.
+rustc's own pass timings, from plain Cargo with and without incremental state,
+show where that goes. `run-mise-passes-linux.sh` rebuilt the child commit twice,
+in opposite order ([logs](mise-passes/passes.tgz)):
+
+| `mise` rebuild, two runs | with state | without |
+| --- | ---: | ---: |
+| Everything but linking | 15 s, 18 s | 38 s, 34 s |
+| Type and borrow checking | under 1 s | about 19 s |
+| Code generation | 9 s, 10 s | 12 s, 9 s |
+| Linker | 24 s, 37 s | 45 s, 22 s |
+
+State removes the front-end work. It leaves code generation where it was, and
+the linker runs in full either way. Linker time followed run order rather than
+mode, so it is host noise here, and it is the largest single cost that state
+cannot remove.
 
 ## hk cold overhead
 
