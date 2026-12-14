@@ -1,0 +1,55 @@
+project: aube  host: threadripper  samples: 7
+randomization: independent seed 15807614068409949303
+arms: base=kache head=mbx mbx-stateoff=mbx without shared incremental cargo=no cache
+
+| arm | cold wall s | cold CPU s | pull wall s | pull CPU s | cache MiB | archive MiB | pull hits | pull misses |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| head | 208.0 (n=7) | 991.8 | 44.1 (n=7) | 112.1 | 7217 | 1827 | 572 | 7 |
+| base | 251.6 (n=7) | 1015.8 | 50.2 (n=7) | 113.1 | 6015 | 1127 | 569,571,573,574 | 6 |
+| mbx-stateoff | 186.3 (n=7) | 783.7 | 62.2 (n=7) | 151.0 | 6077 | 1141 | 572 | 7 |
+| cargo | 177.4 (n=7) | 866.8 | 163.9 (n=7) | 876.7 | - | - | - | - |
+
+paired ratios, same sample (head/base = mbx against kache):
+  cold wall head/base: median -14.0% pair range -44.7..+74.1% interval -44.7..+74.1% outcome inconclusive
+  cold wall base/cargo: median +82.2% pair range -34.0..+159.1% interval none outcome inconclusive
+  cold wall head/cargo: median +14.8% pair range -11.8..+137.0% interval none outcome inconclusive
+  cold cpu head/base: median -19.1% pair range -39.1..+67.9% interval -39.1..+67.9% outcome inconclusive
+  cold cpu base/cargo: median +15.9% pair range -27.3..+187.7% interval none outcome inconclusive
+  cold cpu head/cargo: median +14.4% pair range -10.8..+132.7% interval none outcome inconclusive
+  pull wall head/base: median -18.0% pair range -58.3..+24.4% interval -58.3..+24.4% outcome inconclusive
+  pull wall base/cargo: median -69.4% pair range -79.9..-51.4% interval none outcome inconclusive
+  pull wall head/cargo: median -78.5% pair range -80.6..-42.9% interval none outcome inconclusive
+  pull cpu head/base: median +9.0% pair range -50.9..+90.2% interval -50.9..+90.2% outcome inconclusive
+  pull cpu base/cargo: median -86.5% pair range -90.9..-77.9% interval none outcome inconclusive
+  pull cpu head/cargo: median -89.1% pair range -92.9..-70.2% interval none outcome inconclusive
+
+  s0 head         pos0 cold  208.0s pull   51.0s cpu  991.8s  123.2s
+  s0 base         pos1 cold  362.9s pull   62.2s cpu 1290.2s  113.1s
+  s0 mbx-stateoff pos2 cold  658.6s pull   54.6s cpu  470.2s  135.0s
+  s0 cargo        pos3 cold  176.1s pull  217.7s cpu  866.8s 1006.3s
+  s1 head         pos0 cold  276.2s pull   39.8s cpu 1250.0s  100.7s
+  s1 base         pos1 cold  423.9s pull   37.1s cpu 1015.8s   84.0s
+  s1 mbx-stateoff pos2 cold  150.9s pull   75.0s cpu  649.0s  183.8s
+  s1 cargo        pos3 cold  205.5s pull  185.0s cpu 1051.6s  923.5s
+  s2 head         pos0 cold  166.1s pull   31.6s cpu  909.0s   68.0s
+  s2 base         pos1 cold  193.2s pull   47.2s cpu  965.7s   88.7s
+  s2 mbx-stateoff pos2 cold  172.0s pull   70.6s cpu  783.7s  165.1s
+  s2 cargo        pos3 cold  188.3s pull  163.2s cpu  952.1s  876.7s
+  s3 head         pos0 cold  178.9s pull   44.1s cpu  914.6s  112.1s
+  s3 base         pos1 cold  323.3s pull  105.7s cpu 1501.4s  228.3s
+  s3 mbx-stateoff pos2 cold  238.8s pull   62.2s cpu 1143.8s  149.2s
+  s3 cargo        pos3 cold  177.4s pull  217.3s cpu  850.7s 1032.4s
+  s4 head         pos0 cold  230.2s pull   48.3s cpu 1105.2s  144.3s
+  s4 base         pos1 cold  251.6s pull   38.8s cpu 1366.0s   75.9s
+  s4 mbx-stateoff pos2 cold   93.1s pull   42.4s cpu  490.3s   78.0s
+  s4 cargo        pos3 cold   97.1s pull   84.7s cpu  474.9s  484.6s
+  s5 base         pos0 cold  134.7s pull   57.9s cpu  687.2s  129.4s
+  s5 head         pos1 cold  234.4s pull   61.8s cpu 1153.8s  144.1s
+  s5 mbx-stateoff pos2 cold  186.3s pull   55.6s cpu  946.9s  151.0s
+  s5 cargo        pos3 cold  204.2s pull  147.7s cpu  945.6s  778.7s
+  s6 head         pos0 cold  162.0s pull   33.8s cpu  732.0s   61.1s
+  s6 base         pos1 cold  187.7s pull   50.2s cpu  951.0s  116.2s
+  s6 mbx-stateoff pos2 cold  196.3s pull   67.6s cpu  788.2s  161.1s
+  s6 cargo        pos3 cold  160.9s pull  163.9s cpu  820.8s  860.7s
+
+qualification failures: none
