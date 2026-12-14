@@ -14,7 +14,10 @@ fn a_replaced_compiler_with_the_same_version_recompiles() {
     let install = |build: &str| {
         kache_fs::testutil::write_executable(&compiler, format!("#!/bin/sh\n# {build}\nexec cc \"$@\"\n"));
     };
+    let events = || std::fs::read_to_string(cache.join("events.jsonl")).unwrap_or_default();
     let compile = || {
+        common::settle_writes(&[root.path()]);
+        let seen = events().lines().count();
         let output = common::hermetic_command(common::kache_binary(), &cache, None)
             .arg(&compiler)
             .args(["-MMD", "-c", "unit.c", "-o", "unit.o"])
@@ -24,8 +27,16 @@ fn a_replaced_compiler_with_the_same_version_recompiles() {
             .output()
             .unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        let events = std::fs::read_to_string(cache.join("events.jsonl")).unwrap();
-        let event: deser_value::Value = deser_json::from_str(events.lines().last().unwrap()).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let published = loop {
+            let published = events();
+            if published.ends_with('\n') && published.lines().count() > seen {
+                break published;
+            }
+            assert!(std::time::Instant::now() < deadline, "no event was published");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        let event: deser_value::Value = deser_json::from_str(published.lines().last().unwrap()).unwrap();
         event["result"].as_str().unwrap().to_owned()
     };
 
