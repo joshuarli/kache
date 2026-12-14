@@ -10,7 +10,7 @@ from pathlib import Path
 
 from bench.pull import stop_leftovers, wait_for_free_space
 
-HELPER = Path(__file__).resolve().parent.parent / "phase_cpu.py"
+HELPER = Path(__file__).resolve().parent.parent / "phase_cpu_linux.py"
 BURN = "import time\nend = time.process_time() + {seconds}\nwhile time.process_time() < end:\n    pass\n"
 SERVE = (
     "import sys, time\n"
@@ -71,6 +71,14 @@ class PhaseCpuTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             done = self.measure(Path(temporary), [sys.executable, "-c", "raise SystemExit(7)"])
             self.assertEqual(done.returncode, 7)
+
+    def test_a_build_killed_by_a_signal_kills_the_helper_the_same_way(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            done = self.measure(
+                Path(temporary),
+                [sys.executable, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGTERM)"],
+            )
+            self.assertEqual(done.returncode, -signal.SIGTERM)
 
     def test_a_leftover_that_ignores_termination_is_gone_and_named(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

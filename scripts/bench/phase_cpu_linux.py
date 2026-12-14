@@ -1,15 +1,8 @@
-"""Run one timed build and record the CPU it cost, daemons included.
-
-A scenario prefixes its build with `$BENCH_PHASE_CPU`. The build's own process
-tree is read from `getrusage`; a cache daemon outlives that tree, so it is
-found as a process whose command line or environment names the arm's scratch
-directory and charged for what it spent while the build ran.
-"""
-
 import argparse
 import json
 import os
 import resource
+import signal
 import subprocess
 import sys
 import time
@@ -63,11 +56,21 @@ def children_cpu_s() -> float:
     return usage.ru_utime + usage.ru_stime
 
 
+def die_by(signum: int) -> None:
+    if signum not in (signal.SIGKILL, signal.SIGSTOP):
+        signal.signal(signum, signal.SIG_DFL)
+    os.kill(os.getpid(), signum)
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--scratch", type=Path, required=True)
-    parser.add_argument("command", nargs="+")
+    parser = argparse.ArgumentParser(
+        description="Run one timed build and append the CPU it cost, cache daemons included. "
+        "A daemon is a process whose command line or environment names the scratch directory.",
+        epilog="example: phase_cpu_linux.py --out cpu.jsonl --scratch /var/tmp/arm -- cargo build --locked",
+    )
+    parser.add_argument("--out", type=Path, required=True, help="JSON-lines file to append the record to")
+    parser.add_argument("--scratch", type=Path, required=True, help="the arm's scratch directory")
+    parser.add_argument("command", nargs="+", help="the build to run; its exit status is kept")
     args = parser.parse_args()
     if sys.platform != "linux":
         parser.error("finding cache daemons needs Linux /proc")
@@ -100,8 +103,12 @@ def main() -> int:
     }
     with args.out.open("a") as stream:
         stream.write(json.dumps(record) + "\n")
-    return code if code >= 0 else 128 - code
+    if code < 0:
+        die_by(-code)
+    return code
 
 
 if __name__ == "__main__":
+    if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
     sys.exit(main())

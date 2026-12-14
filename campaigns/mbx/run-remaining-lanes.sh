@@ -1,10 +1,9 @@
 #!/bin/sh
-# Run the pull lanes one at a time so they never pollute each other, cheapest
-# first. A lane with a summary is skipped, so the chain is safe to re-enter; a
-# partial lane must be removed before it can run again.
+# Run pull lanes one at a time. A lane with a summary is skipped, so the chain is
+# safe to re-enter; remove a partial lane before running it again.
 #
 #   sh campaigns/mbx/run-remaining-lanes.sh [PROJECT ...]
-set -u
+set -eu
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 lanes=/var/tmp/mbx-lanes
 
@@ -15,7 +14,7 @@ for project in "$@"; do
     output=$lanes/$project-pull/run-01
     [ -f "$output/summary.json" ] && continue
     echo "=== chain: $project starting $(date -u +%H:%M:%S) ==="
-    if sh "$repo/campaigns/mbx/run-pull-lane.sh" "$project" "$output"; then
+    if sh "$repo/campaigns/mbx/run-pull-lane-linux.sh" "$project" "$output"; then
         echo "=== chain: $project done $(date -u +%H:%M:%S) ==="
     else
         status=1

@@ -8,12 +8,10 @@ ALPHA = 0.05
 
 
 def smallest_adjusted_p(assignments: int, family: int) -> float:
-    """The observed assignment and its mirror always tie, whatever the data."""
     return min(1.0, family * 2 / assignments)
 
 
 def minimum_blocks(family: int, limit: int = 20) -> int | None:
-    """Fewest blocks whose design can reject at all; None past the supported size."""
     for blocks in range(1, limit + 1):
         assignments = math.comb(blocks, blocks // 2) if blocks % 2 == 0 else 2**blocks
         if smallest_adjusted_p(assignments, family) <= ALPHA:

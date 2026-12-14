@@ -27,5 +27,5 @@ for registry in retained repacked; do
             { print }
         ' "$repo/scenarios/$name/scenario.toml" > "$scenarios/$name/scenario.toml"
     done
-    MBX_SCENARIOS=$scenarios sh "$repo/campaigns/mbx/run-pull-lane.sh" hk "$output/$registry/run" "$samples"
+    MBX_SCENARIOS=$scenarios sh "$repo/campaigns/mbx/run-pull-lane-linux.sh" hk "$output/$registry/run" "$samples"
 done

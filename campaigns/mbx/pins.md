@@ -64,9 +64,11 @@ Upstream PR #1086 pins, resolved:
 ## Second-pass host controls (2026-12-14)
 
 - Every build and lane runs under `flock /tmp/stuff-build-slot-8.lock` and `taskset -c 8-15` with `CARGO_BUILD_JOBS=8`, the same for every arm. CPUs 0-7 belong to other lanes on this shared host; 8-15 are separate physical cores whose SMT siblings are not reserved.
-- Tools live in `/var/tmp/mbx-lanes/tools` (`MBX_TOOLS`): the pinned binaries above and a Cargo home with an empty `config.toml`. `run-pull-lane.sh` uses the scenario engine built from the checkout it lives in.
-- Each phase records client process-tree CPU and the CPU of any daemon serving the arm (`scripts/bench/phase_cpu.py`), and each pass records allocated, apparent and `tar | zstd -3` sizes of the arm and its cache.
+- Tools live in `/var/tmp/mbx-lanes/tools` (`MBX_TOOLS`): the pinned binaries above and a Cargo home with an empty `config.toml`. `run-pull-lane-linux.sh` uses the scenario engine built from the checkout it lives in.
+- Each phase records client process-tree CPU and the CPU of any daemon serving the arm (`scripts/bench/phase_cpu_linux.py`), and each pass records allocated, apparent and `tar | zstd -3` sizes of the arm and its cache.
 - The host was busy for this pass (`perf-gate-ready` exit 75): results are paired ratios, and absolute walls are not claims.
+- aube's arms set `RUSTFLAGS=-C target-feature=-crt-static`, because the workspace builds a `cdylib` and musl links the CRT statically by default. Every arm gets the same flag.
+- A pass starts only with 150 GiB plus its scratch free on `/`: 176 GiB for mise, 165 GiB otherwise.
 
 ## Environment controls every lane must pin
 

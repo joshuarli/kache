@@ -1,15 +1,12 @@
 #!/bin/sh
-# Run one mr-boxington shootout pull lane: paired next-commit rebuilds of a
-# pinned real project, kache (base) against mbx (head), with the mbx state-off
-# ablation and plain Cargo as context arms. Usage:
+# Run one pull lane: paired next-commit rebuilds of a pinned real project, kache
+# (base) against mbx (head), with mbx state-off and plain Cargo beside them.
 #
-#   sh campaigns/mbx/run-pull-lane.sh PROJECT OUTPUT [SAMPLES]
+#   sh campaigns/mbx/run-pull-lane-linux.sh PROJECT OUTPUT [SAMPLES]
 #
-# Environment controls (campaigns/mbx/pins.md): CI-shaped builds, mbx off its
-# famine floor on this host, local stores only, the fork's host config
-# neutralized, and no cargo config leakage, so lane scratch must live outside
-# /home. MBX_TOOLS holds the pinned binaries (bin/) and an empty-config Cargo
-# home (cargo-home/). Every arm shares MBX_CPUS and MBX_JOBS.
+# MBX_TOOLS holds bin/ and an empty-config cargo-home/. MBX_CPUS, MBX_JOBS,
+# MBX_LOCK, MBX_SCENARIOS and MBX_MIN_FREE_GIB override the defaults below.
+# OUTPUT must be outside /home, whose Cargo config injects a rustc wrapper.
 set -eu
 
 project=$1
@@ -22,8 +19,8 @@ jobs=${MBX_JOBS:-8}
 lock=${MBX_LOCK:-/tmp/stuff-build-slot-8.lock}
 scenarios=${MBX_SCENARIOS:-$repo/scenarios}
 case $project in
-    mise) arm_gib=20 ;;
-    *) arm_gib=10 ;;
+    mise) arm_gib=26 ;;
+    *) arm_gib=15 ;;
 esac
 min_free=${MBX_MIN_FREE_GIB:-$((150 + arm_gib))}
 syslib=/var/tmp/mbx-lanes/syslib/usr/lib

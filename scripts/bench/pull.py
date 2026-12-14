@@ -32,11 +32,12 @@ import sys
 import time
 import tomllib
 from pathlib import Path
+from typing import Any
 
 from .design import ordered, plan
 from .engine import run_measurement, tool_path
 from .inference import minimum_blocks
-from .phase_cpu import ancestors, serving
+from .phase_cpu_linux import ancestors, serving
 from .stats import summarize
 
 PASS_TIMEOUT = 5400
@@ -195,14 +196,14 @@ def tree_bytes(path):
 def phase_cpu_command(scratch: Path) -> dict[str, str]:
     if sys.platform != "linux":
         return {}
-    helper = Path(__file__).with_name("phase_cpu.py")
+    helper = Path(__file__).with_name("phase_cpu_linux.py")
     words = [sys.executable, "-I", helper, "--out", scratch / PHASE_CPU_LOG, "--scratch", scratch, "--"]
     if any(any(c.isspace() for c in str(word)) for word in words):
         raise ValueError("phase CPU accounting needs paths without whitespace")
     return {"BENCH_PHASE_CPU": " ".join(map(str, words))}
 
 
-def attach_phase_cpu(result: dict, scratch: Path) -> None:
+def attach_phase_cpu(result: dict[str, Any], scratch: Path) -> None:
     log = scratch / PHASE_CPU_LOG
     if sys.platform != "linux":
         return
@@ -281,7 +282,7 @@ def stop_leftovers(scratch: Path, grace_s: float = LEFTOVER_GRACE_S) -> list[str
 
 
 def wait_for_free_space(
-    path: Path, floor_gib: int, patience_s: float = 7200, poll_s: float = 60
+    path: Path, floor_gib: int, patience_s: float = 21600, poll_s: float = 60
 ) -> None:
     deadline = time.monotonic() + patience_s
     while (free := shutil.disk_usage(path).free) < floor_gib << 30:
