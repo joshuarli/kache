@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 97
+Next: 101
 
 ### KACH-96 · P1 · Beat mr-boxington 2.0 across compiler-cache workloads
 
@@ -15,7 +15,7 @@ Next: 97
 
 - **Area:** Compiler compatibility, correctness, tests
 - **Where:** docs/roadmap.md (status), campaigns/cpp/cases.toml (inventory), campaigns/cpp/oracle/ (cases)
-- **Problem:** Kache does not yet match pinned ccache's local C/C++ compatibility: inventory rows remain planned or open, and some lanes are unexecuted. Pinned ccache is the compatibility and reuse oracle and raw compilers are the correctness ground truth, across response files and flags, invalidation, equivalent-preprocessing reuse, complete output sets, conditional PCH/module support, host integration and local reliability. Remote storage stays on the later roadmap. Evidence: `kache 1.0.0` rejects `kache cargo-wrapper-cxx` with "unrecognized subcommand", while `~/.cargo/config.toml` sets `HOST_CXX = "cargo-wrapper-cxx"`. Building img 0.14.0 then fails inside cc-rs on macOS ARM64; `CXX=clang++ HOST_CXX=clang++` completes the build. Reproduced 2026-11-29.
+- **Problem:** Kache does not yet match pinned ccache's local C/C++ compatibility: inventory rows remain planned or open, and some lanes are unexecuted. Pinned ccache is the compatibility and reuse oracle and raw compilers are the correctness ground truth, across response files and flags, invalidation, equivalent-preprocessing reuse, complete output sets, conditional PCH/module support, host integration and local reliability. Remote storage stays on the later roadmap. Evidence: `kache 1.0.0` rejects `kache cargo-wrapper-cxx` with "unrecognized subcommand", while `~/.cargo/config.toml` sets `HOST_CXX = "cargo-wrapper-cxx"`. Building img 0.14.0 then fails inside cc-rs on macOS ARM64; `CXX=clang++ HOST_CXX=clang++` completes the build. Reproduced 2026-11-29. Chromium 156.0.8078.47 on macOS compiles 46,265 of its 46,511 C/C++/ObjC commands with explicit Clang modules (-fmodules -fmodule-file=...), and Kache passes every one through, as ccache does: on third_party/boringssl with the retained profile only the .S units are cached (measured 2026-12-14).
 - **Recommendation:** Execute the campaign until every final acceptance criterion in the plan passes on one integrated revision; safe passthrough, missing tools and unexecuted lanes do not count as cached parity. KACH-22 (mutants in no gate) stays open alongside.
 - **Fix with:** reference-parity
 - **Effort:** L
@@ -282,6 +282,33 @@ Next: 97
 - **Fix with:** root-cause
 - **Effort:** M
 
+### KACH-97 · P3 · make check fails on macOS with Homebrew cargo 1.100.1: the Legacy-layout GC test
+
+- **Area:** Tests · target GC
+- **Where:** tests/target_gc_kache_auto_test.rs (the_old_units_state_goes_and_the_current_units_stays_and_is_reused_legacy_layout)
+- **Problem:** On origin/main 2a10d88 with Homebrew cargo 1.100.1 and rustc 1.100.1 on aarch64-apple-darwin, `cargo test --locked -p kache --test target_gc_kache_auto_test` fails at line 191 with `Cargo did not use the Legacy layout` (3 passed, 1 failed), so `make check` cannot pass on that toolchain.
+- **Recommendation:** Select the legacy layout in a way the running Cargo honors, or detect the layout Cargo produced and report the case as unsupported. Acceptance: the test binary passes with that toolchain and still covers the legacy layout where Cargo offers it.
+- **Fix with:** root-cause
+- **Effort:** S
+
+### KACH-98 · P3 · A build-directory hold test fails intermittently under the full library suite
+
+- **Area:** Tests · target GC
+- **Where:** src/target_gc/state.rs:520 (a_command_that_holds_its_build_directory_keeps_collectors_out_of_every_profile_in_it)
+- **Problem:** One of seven full library-suite runs on macOS arm64 (RUST_TEST_THREADS=6, busy host, 2026-12-14) failed `hold_in_use(&build_dir, Duration::ZERO, || false).unwrap().is_some()`. Six further full runs, three on origin/main 2a10d88, and three filtered runs passed. The cause is not established; a lock descriptor inherited by a concurrently forked test child is a candidate.
+- **Recommendation:** Reproduce by running the library suite in a loop, find what still holds the lock at the failing acquisition, and fix the ownership rather than lengthening the wait. Acceptance: 100 consecutive filtered-under-load runs pass.
+- **Fix with:** root-cause
+- **Effort:** S
+
+### KACH-99 · P3 · Every C/C++ hit in a new build directory runs the preprocessor
+
+- **Area:** Performance, C/C++ keying
+- **Where:** src/compiler/cc.rs (cc_preprocess_memo_key_for_driver, preprocess_hash)
+- **Problem:** A warm build of Chromium's base and third_party/boringssl into a fresh output directory (2,032 units, ninja -j6, M1 Max, shared host) hit 2,032 times and ran the preprocessor 2,032 times: median key_ms 163 of median elapsed_ms 170, restore 1 ms. Wall time was 87 s against 36 s for ccache 4.14.3 direct mode on the same targets (one sample each, preliminary). The preprocessor memo recorded by the first directory is not reused by the second. assumed priority.
+- **Recommendation:** Find which memo key field differs between two output directories whose command lines are identical, and prove a fresh-directory hit with preprocessor_runs=0.
+- **Fix with:** make-it-fast
+- **Effort:** M
+
 ### KACH-35 · P4 · No read-only store mode for shared or CI caches
 
 - **Area:** Store
@@ -462,3 +489,11 @@ Next: 97
 - **Fix with:** architect
 - **Effort:** S
 
+### KACH-100 · P4 · KACHE_CC_PATH_NORMALIZE=0 stops reuse across build directories even for relative paths
+
+- **Area:** C/C++ keying, path normalization
+- **Where:** src/compiler/cc.rs (cc_direct_inputs_digest, parse_preprocess_dependencies)
+- **Problem:** With KACHE_CC_PATH_NORMALIZE=0 the read-set digest names each input by the dependency path joined to the working directory, so a compile with only relative paths gets a new key in every output directory: 2,032 of 2,032 Chromium units recompiled where the default hit all of them. The documented cost of the setting is no sharing across machines. assumed priority.
+- **Recommendation:** Name read-set inputs by the spelling the compiler reported when no prefix map applies and the compile embeds no working directory, or document that the setting disables reuse between build directories.
+- **Fix with:** none
+- **Effort:** S

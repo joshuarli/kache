@@ -35,7 +35,10 @@ namespaces and security labels, with Seccomp and NoNewPrivs disabled on both
 peers. Otherwise the client uses its local engine.
 
 On macOS, both peers must be outside Seatbelt sandboxes by default. Peer identity
-is checked with the kernel audit token.
+is checked with the kernel audit token. A compiler process that is itself
+sandboxed does not start a daemon unless `trust_daemon_execution` is set: the
+daemon would inherit the sandbox and refuse it, so the engine compiles and
+caches locally without a warning.
 
 For a daemon you trust to access the workspace, enable this
 setting in both the daemon's startup configuration and the build's configuration:

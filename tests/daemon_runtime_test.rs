@@ -207,3 +207,49 @@ fn failed_bootstrap_warns_once_but_disabled_execution_is_quiet() {
     }
     assert!(runtime.join("daemon.sock").is_dir());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn seatbelt_client_starts_a_daemon_only_when_the_daemon_is_trusted() {
+    for trusted in [false, true] {
+        let root = tempfile::tempdir_in("/tmp").unwrap();
+        let cache = root.path().join("cache");
+        let runtime = root.path().join("run");
+        let config = root.path().join("config.toml");
+        std::fs::write(
+            &config,
+            format!(
+                "[cache]\nlocal_only=true\nauto_gc=false\nscheduler=false\ntrust_daemon_execution={trusted}\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(root.path().join("probe.c"), "int probe(void){return 7;}\n").unwrap();
+        let compile = || {
+            let mut command = Command::new("/usr/bin/sandbox-exec");
+            command.envs([("KACHE_CACHE_DIR", cache.as_os_str()), ("KACHE_CONFIG", config.as_os_str())]).env("KACHE_HOST_CONFIG", "").env_remove("KACHE_SOCKET_PATH").env_remove("KACHE_ACTIVE");
+            command
+                .args(["-p", "(version 1)(allow default)(deny network*)"])
+                .arg(common::kache_binary())
+                .args(["/usr/bin/clang", "-O2", "-c", "probe.c", "-o", "probe.o"])
+                .env("KACHE_RUNTIME_DIR", &runtime)
+                .env("KACHE_LOG", "off")
+                .env("HOME", root.path())
+                .current_dir(root.path());
+            let output = successful(&mut command);
+            String::from_utf8(output.stderr).unwrap()
+        };
+        let cold = compile();
+        let object = std::fs::read(root.path().join("probe.o")).unwrap();
+        std::fs::remove_file(root.path().join("probe.o")).unwrap();
+        let warm = compile();
+        assert_eq!(std::fs::read(root.path().join("probe.o")).unwrap(), object);
+        for stderr in [cold, warm] {
+            assert_eq!(
+                stderr.contains("daemon handoff failed"),
+                trusted,
+                "trusted={trusted}: {stderr}"
+            );
+        }
+        assert_eq!(runtime.join("daemon.log").exists(), trusted);
+    }
+}

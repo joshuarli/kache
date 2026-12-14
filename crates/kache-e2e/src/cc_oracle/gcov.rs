@@ -181,7 +181,7 @@ fn stamp_offset(object: &[u8], version: [u8; 4], stamp: [u8; 4]) -> Result<usize
             relocs.iter().any(|reloc| {
                 reloc.offset >= base + MERGE_AT
                     && reloc.offset < base + MERGE_AT + 8 * MERGE_SLOTS
-                    && (reloc.offset - base - MERGE_AT) % 8 == 0
+                    && (reloc.offset - base - MERGE_AT).is_multiple_of(8)
                     && symbol(reloc.symbol).and_then(|s| name(&s).map(|n| n.starts_with(b"__gcov_merge_"))) == Some(true)
             })
         };
