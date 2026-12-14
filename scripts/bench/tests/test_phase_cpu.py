@@ -8,7 +8,7 @@ import time
 import unittest
 from pathlib import Path
 
-from bench.pull import stop_leftovers
+from bench.pull import stop_leftovers, wait_for_free_space
 
 HELPER = Path(__file__).resolve().parent.parent / "phase_cpu.py"
 BURN = "import time\nend = time.process_time() + {seconds}\nwhile time.process_time() < end:\n    pass\n"
@@ -91,6 +91,12 @@ class PhaseCpuTests(unittest.TestCase):
                 stubborn.kill()
                 stubborn.wait()
             self.assertEqual([entry.rsplit(":", 1)[1] for entry in named or []], [str(stubborn.pid)])
+
+    def test_a_pass_does_not_start_below_the_free_space_floor(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            wait_for_free_space(Path(temporary), 0, patience_s=0)
+            with self.assertRaisesRegex(ValueError, "below the 1000000000 GiB floor"):
+                wait_for_free_space(Path(temporary), 10**9, patience_s=0)
 
 
 if __name__ == "__main__":

@@ -280,6 +280,17 @@ def stop_leftovers(scratch: Path, grace_s: float = LEFTOVER_GRACE_S) -> list[str
     return [f"{process.comm}:{pid}" for pid, process in leftovers.items()]
 
 
+def wait_for_free_space(
+    path: Path, floor_gib: int, patience_s: float = 7200, poll_s: float = 60
+) -> None:
+    deadline = time.monotonic() + patience_s
+    while (free := shutil.disk_usage(path).free) < floor_gib << 30:
+        if time.monotonic() >= deadline:
+            raise ValueError(f"{free >> 30} GiB free, below the {floor_gib} GiB floor")
+        print(f"waiting for free space: {free >> 30} GiB free, floor {floor_gib}", flush=True)
+        time.sleep(poll_s)
+
+
 def measurement_env(extra):
     env = dict(
         os.environ,
@@ -300,6 +311,7 @@ def main():
     parser.add_argument("--samples", type=int, default=minimum_blocks(len(PULL_PHASES)))
     parser.add_argument("--engine", type=Path, required=True)
     parser.add_argument("--kache", default="kache")
+    parser.add_argument("--min-free-gib", type=int, default=0, help="wait before a pass below this")
     parser.add_argument("--mbx")
     parser.add_argument("--mbx-stateoff", action="store_true")
     parser.add_argument("--cargo-control", action="store_true")
@@ -344,6 +356,7 @@ def main():
             ):
                 scratch = root / "scratch" / arm
                 writable_rmtree(scratch)
+                wait_for_free_space(root, args.min_free_gib)
                 scenario = SCENARIOS[backend].format(project=args.project)
                 if backend == "cargo":
                     logs = root / "logs" / f"{sample:02d}-{arm}"

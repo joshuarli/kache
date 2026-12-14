@@ -21,6 +21,7 @@ cpus=${MBX_CPUS:-8-15}
 jobs=${MBX_JOBS:-8}
 lock=${MBX_LOCK:-/tmp/stuff-build-slot-8.lock}
 scenarios=${MBX_SCENARIOS:-$repo/scenarios}
+min_free=${MBX_MIN_FREE_GIB:-170}
 syslib=/var/tmp/mbx-lanes/syslib/usr/lib
 
 if [ ! -f "$syslib/libz.a" ]; then
@@ -74,6 +75,7 @@ flock "$lock" taskset -c "$cpus" env \
         --mbx "$tools/bin/mbx" \
         --mbx-stateoff \
         --cargo-control \
+        --min-free-gib "$min_free" \
         --scenarios "$scenarios" \
         --output "$output" || status=$?
 
