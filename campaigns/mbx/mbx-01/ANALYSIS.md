@@ -75,18 +75,19 @@ kache cold build against plain Cargo, the overhead the acceptance matrix caps at
 | fork | -7% (-44..+46) | 0% (-22..+44) |
 | hk | about 5 times (not paired) | - |
 
-Only `hk` and `aube-mid` show a cold overhead in every pair. `hk`'s is
-explained below. `aube-mid`'s and `aube`'s are not attributed here; both build
-`aws-lc-sys` through the same `cc` path, which makes the `hk` cause the first
-thing to check, not a conclusion.
+`hk`'s overhead is far outside any spread seen here and is explained below.
+`aube-mid` CPU is above plain Cargo in every pair. That and the `aube` medians
+are not attributed; both lanes build `aws-lc-sys` through the same `cc` path,
+which makes the `hk` cause the first thing to check, not a conclusion.
 
 ## Shared incremental state
 
 mbx's rebuild lead over kache comes mostly with its state sharing. Against its
 own state-off arm, mbx rebuilt with less wall by a median 58% on the fork (every
 pair, 54 to 71%), 50% on `eza`, 29% on `aube` and 22% on `aube-mid`. The last
-three include pairs where state off was faster. With state off, mbx's rebuild
-is close to kache's or slower. The cost is at rest and in transfer: state adds
+three include pairs where state off was faster. With state off, mbx's median
+rebuild is slower than kache's on `eza`, `aube` and the fork, and faster on
+`aube-mid`. The cost is at rest and in transfer: state adds
 about 0.2 GiB of cache on `eza`, 0.5 GiB on the fork and 1.1 GiB on the aube
 lanes.
 
