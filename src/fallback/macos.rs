@@ -34,6 +34,13 @@ pub(super) fn compiler_peer_may_delegate(
         sandbox::permits_pipeline(peer, daemon, trusted_pipeline)
     }
 }
+pub(super) fn own_process_may_delegate(trusted_pipeline: bool) -> bool {
+    Policy::load().is_some_and(|policy| {
+        let own = unsafe { (policy.check)(libc::getpid(), std::ptr::null(), 0) };
+        sandbox::permits_pipeline(own, 0, trusted_pipeline)
+    })
+}
+
 struct Policy {
     library: *mut libc::c_void,
     check: SandboxCheck,
