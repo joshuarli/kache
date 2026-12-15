@@ -1,0 +1,139 @@
+{
+  "statistics": [
+    {
+      "arm": "base",
+      "phase": "cold",
+      "n": 2,
+      "mean_ms": 91722.5,
+      "median_ms": 91722.5,
+      "min_ms": 90229,
+      "max_ms": 93216
+    },
+    {
+      "arm": "base",
+      "phase": "pull",
+      "n": 2,
+      "mean_ms": 1279.5,
+      "median_ms": 1279.5,
+      "min_ms": 688,
+      "max_ms": 1871
+    },
+    {
+      "arm": "head",
+      "phase": "cold",
+      "n": 2,
+      "mean_ms": 57083,
+      "median_ms": 57083.0,
+      "min_ms": 56560,
+      "max_ms": 57606
+    },
+    {
+      "arm": "head",
+      "phase": "pull",
+      "n": 2,
+      "mean_ms": 896.5,
+      "median_ms": 896.5,
+      "min_ms": 834,
+      "max_ms": 959
+    },
+    {
+      "arm": "mbx-stateoff",
+      "phase": "cold",
+      "n": 2,
+      "mean_ms": 68846.5,
+      "median_ms": 68846.5,
+      "min_ms": 57190,
+      "max_ms": 80503
+    },
+    {
+      "arm": "mbx-stateoff",
+      "phase": "pull",
+      "n": 2,
+      "mean_ms": 1256,
+      "median_ms": 1256.0,
+      "min_ms": 1062,
+      "max_ms": 1450
+    },
+    {
+      "arm": "cargo",
+      "phase": "cold",
+      "n": 2,
+      "mean_ms": 53058.5,
+      "median_ms": 53058.5,
+      "min_ms": 52355,
+      "max_ms": 53762
+    },
+    {
+      "arm": "cargo",
+      "phase": "pull",
+      "n": 2,
+      "mean_ms": 52943.5,
+      "median_ms": 52943.5,
+      "min_ms": 52866,
+      "max_ms": 53021
+    }
+  ],
+  "comparisons": [
+    {
+      "phase": "cold",
+      "n": 2,
+      "median_pct": -37.75832510542263,
+      "geometric_pct": -37.75990356420557,
+      "pair_range_pct": [
+        -38.20159629248197,
+        -37.315053918363276
+      ],
+      "median_delta_ms": -34639.5,
+      "interval_95_pct": null,
+      "interval_pct": [
+        null,
+        null
+      ],
+      "p_value": 1.0,
+      "p_adjusted": 1.0,
+      "blocks": 2,
+      "method": "exact_order_randomization",
+      "outcome": "inconclusive",
+      "reason": "2 blocks cannot reject at any effect size (smallest adjusted p 1.000); needs at least 7 blocks",
+      "randomization_kind": "balanced",
+      "assignments": 2,
+      "family_size": 2,
+      "confidence": 0.975,
+      "p_slowdown": 1.0,
+      "min_p_adjusted": 1.0,
+      "resolvable": false,
+      "scope": "conditional on this run; constant effect model for interval"
+    },
+    {
+      "phase": "pull",
+      "n": 2,
+      "median_pct": -8.017685791704476,
+      "geometric_pct": -21.175501556019217,
+      "pair_range_pct": [
+        -55.42490646712987,
+        39.38953488372092
+      ],
+      "median_delta_ms": -383.0,
+      "interval_95_pct": null,
+      "interval_pct": [
+        null,
+        null
+      ],
+      "p_value": 1.0,
+      "p_adjusted": 1.0,
+      "blocks": 2,
+      "method": "exact_order_randomization",
+      "outcome": "inconclusive",
+      "reason": "2 blocks cannot reject at any effect size (smallest adjusted p 1.000); needs at least 7 blocks",
+      "randomization_kind": "balanced",
+      "assignments": 2,
+      "family_size": 2,
+      "confidence": 0.975,
+      "p_slowdown": 1.0,
+      "min_p_adjusted": 1.0,
+      "resolvable": false,
+      "scope": "conditional on this run; constant effect model for interval"
+    }
+  ],
+  "failures": []
+}

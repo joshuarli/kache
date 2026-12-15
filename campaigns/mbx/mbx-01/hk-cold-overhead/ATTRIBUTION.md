@@ -1,12 +1,16 @@
 # hk kache cold overhead: where it goes
 
 The MBX-01 hk lane measured kache cold at 183-228 s against a 40 s median
-for plain Cargo. The cost is CPU in the kache daemon, spent on each cold `cc` miss in the
+for plain Cargo. That lane was unpinned, with up to 34 units in flight. At 8
+jobs the same cold build took 90-96 s against 52-54 s
+([registry-mtime](../registry-mtime/)), so the cost grows with concurrency,
+which fits the allocator-lock contention below; no run varied only the job
+count. The cost is CPU in the kache daemon, spent on each cold `cc` miss in the
 header availability-probe analysis: `cc_header_probe_pastes_are_resolved`,
 reached from `cc_shadowing`. It is not store writes and not process startup.
 
-Fork revision `b4aeca6c`, threadripper (Alpine musl, ext4), 8 CPUs
-(`taskset -c 8-15`, 8 Cargo jobs), rustc 1.100.1, host busy
+The reproduction and the causal test ran on fork revision `b4aeca6c`,
+threadripper (Alpine musl, ext4), 8 CPUs (`taskset -c 8-15`, 8 Cargo jobs), rustc 1.100.1, host busy
 (`perf-gate-ready` exit 75 before and after; load 13-28). Busy host: paired
 ratios. Absolute walls are not claims.
 

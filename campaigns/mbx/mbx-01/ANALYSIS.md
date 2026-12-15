@@ -22,7 +22,8 @@ so an `improvement` or `regression` needs every pair to agree. Treat
 `inconclusive` as "not shown", never as parity.
 
 The `hk` lane ran before this change: five pairs, so it has ratios and no
-interval.
+interval. It also ran before the lanes were pinned to 8 CPUs and jobs, with up
+to 34 units in flight, so do not compare its row with the others.
 
 ## Results
 
@@ -31,7 +32,7 @@ plus its cache daemon, sizes in MiB.
 
 | lane | arm | cold wall | cold CPU | rebuild wall | rebuild CPU | cache | archive |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| hk (5) | kache | 200.8 | - | 16.9 | - | - | - |
+| hk (5, unpinned) | kache | 200.8 | - | 16.9 | - | - | - |
 | | mbx | 60.3 | - | 9.1 | - | - | - |
 | | mbx state off | 53.3 | - | 19.0 | - | - | - |
 | | cargo (3 passes) | 40.5 | - | 41.4 | - | - | - |
@@ -82,7 +83,8 @@ kache cold build against plain Cargo, the overhead the acceptance matrix caps at
 | aube-mid | +37% (-5..+245) | +50% (+7..+111) |
 | fork | -7% (-44..+46) | 0% (-22..+44) |
 | mise | +13% (-18..+55) | +11% (-20..+43) |
-| hk | about 5 times (not paired) | - |
+| hk, unpinned | about 5 times (not paired) | - |
+| hk, 8 jobs, four samples | +68 to +78% | +74 to +94% |
 
 `hk`'s overhead is far outside any spread seen here and is explained below.
 `aube-mid` CPU is above plain Cargo in every pair. That and the `aube` medians
@@ -175,7 +177,9 @@ cannot remove.
 
 kache cold took 183-228 s against a 40 s median for plain Cargo. The time is daemon CPU
 in the header availability-probe analysis on cold `cc` misses, not store writes
-or process startup. Evidence and the candidate fix are in
+or process startup. The size of the cost depends on concurrency: those lane
+figures had up to 34 units in flight, and at 8 jobs the same cold build took
+90 to 96 s against 52 to 54 s for Cargo and 57 to 60 s for mbx. Evidence and the candidate fix are in
 [hk-cold-overhead/ATTRIBUTION.md](hk-cold-overhead/ATTRIBUTION.md). Production
 code is unchanged; the fix belongs to MBX-04.
 
@@ -190,6 +194,25 @@ after 21 s (`03-base`). The engine's `max_errors` assertion does not count store
 errors, so neither lane reported a failure. The errors and the lost hits are in
 those lanes' `logs.tgz`. This is a reliability gap for MBX-04, not only a speed
 one.
+
+## Upstream's PR #1086 claims
+
+The `mise` and `aube` lanes build upstream's parent and child trees with
+`cargo build --locked` ([pins](../pins.md)). They do it on one host with a kept
+store and a fresh target, not on fresh runners with a cache action, so they say
+nothing about upstream's restore-phase or target-restore results.
+
+- The time-varying build script. Confirmed: whenever `mise`'s script reruns, its
+  own crate recompiles. A cache avoids that by restoring the recorded run, which
+  kache does only above the open-file limit described earlier.
+- Registry timestamps. Not reproduced in this shape. `hk` was rebuilt at its
+  seed commit with a fresh target, once with the unpacked registry retained and
+  once with `registry/src` deleted and fetched again
+  ([records](registry-mtime/), two samples each). kache and mbx missed nothing
+  in either, and rebuilt in 0.7 to 1.9 s. This Cargo gives crate files the
+  timestamps in the crate archive, so extracting again moves only directory and
+  change times. Changed file timestamps and restored target directories are
+  still untested and belong to MBX-02.
 
 ## Disk and transfer
 
@@ -234,6 +257,11 @@ so these lanes do not show that restored outputs behave correctly.
   arms set `-C target-feature=-crt-static`.
 - A pass leaves up to about 20 GiB of scratch. Each is removed once recorded,
   and a pass waits while free space is below the floor.
+- Free space on `/` fell below the 150 GiB floor during the `aube` and
+  `aube-mid` lanes, to about 121 GiB, mostly from other lanes' files. The
+  `aube-mid` driver was then paused for about 40 minutes in sample 3, after that
+  sample's kache and mbx passes had run back to back. Later passes waited for
+  free space before starting.
 - The hk cargo supplement reports `cargo 1.102.0-nightly`. The driver read the
   version outside the checkout; the builds ran in it, under its 1.100.1
   toolchain file.

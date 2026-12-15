@@ -21,7 +21,7 @@ reproducible from this file alone.
 Fleet pins (upstream did not pin hk trees in the PR):
 
 - seed `27bb615768b85c9ac88e2abf8895219b44462871`, child `fc29ead1456ba7c1f62826c284126410a4014b00` (hk 1.56.1), already wired in `scenarios/bench-hk*` as ref/parent.
-- Expected confounder per upstream: on a fresh runner the `libgit2-sys` and `aws-lc-sys` build scripts re-run because registry sources unpack with new mtimes, recompiling their C. Reproduce independently; do not assume the incremental effect until the build-script behavior is explained.
+- Expected confounder per upstream: on a fresh runner the `libgit2-sys` and `aws-lc-sys` build scripts re-run because registry sources unpack with new mtimes, recompiling their C. Reproduce independently; do not assume the incremental effect until the build-script behavior is explained. Re-extracting the registry on this host caused no miss: see [mbx-01/ANALYSIS.md](mbx-01/ANALYSIS.md).
 
 ### mise — one large top crate plus a time-varying build script
 
