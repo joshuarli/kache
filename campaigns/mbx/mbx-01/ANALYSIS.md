@@ -126,6 +126,25 @@ descriptor for each staged file, is production code and belongs to MBX-04. `eza`
 a 19 ms one with two outputs, which is not this and was not investigated. No
 other lane's rebuild missed a build script.
 
+### The same lane at 4096 open files
+
+Two further samples of the whole lane ran under `prlimit --nofile=4096:`
+([mise-nofile4096/](mise-nofile4096/)). Every kache rebuild missed only the
+binary. Two samples give no interval.
+
+| `mise` rebuild | 1024, median of 7 | 4096, sample 1 and 2 |
+| --- | ---: | ---: |
+| kache wall | 193 s (186 to 251) | 102 s, 89 s |
+| mbx wall | 63 s | 53 s, 67 s |
+| kache CPU | 264 s | 129 s, 93 s |
+| mbx CPU | 62 s | 65 s, 61 s |
+| mbx against kache, wall | -68% (-75 to -62) | -48%, -25% |
+
+The limit explains most of the gap and not all of it. What is left is in the
+one unit both tools compile, where mbx has incremental state and kache does not:
+mbx with state off rebuilt in 62 and 74 s. The samples are too few to say
+whether kache is slower than that.
+
 ## mise: what state sharing saves
 
 For mbx the rebuild misses exactly one unit, the `mise` crate, with state on or
