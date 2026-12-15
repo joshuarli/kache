@@ -30,9 +30,9 @@ jobs:
               test "$(uname -m)" = x86_64
               rustc -vV
               cargo tree --locked -e features -i rustix
-              cargo test --locked -p kache-fs runtime::tests -- --nocapture
+              cargo test --locked -p kache-fs --features testing runtime::tests -- --nocapture
               mkdir -p /kache/tmp/runtime-test /kache/tmp/cache-test
               TMPDIR=/kache/tmp/runtime-test KACHE_CACHE_DIR=/kache/tmp/cache-test \
-                cargo test --locked -p kache-fs runtime::tests -- --nocapture
+                cargo test --locked -p kache-fs --features testing runtime::tests -- --nocapture
               make check TARGET=x86_64-unknown-linux-musl
             '
