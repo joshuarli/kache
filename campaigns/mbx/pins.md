@@ -29,7 +29,7 @@ Upstream PR #1086 pins, resolved:
 
 - seed `809489d68c0f7a0c2eca0dd55d3757f6072b072b` (2026-12-01)
 - child `603ddb87b8d49e82e0284da29f2daadc251fd9dd`, its direct child: one commit changing `src/cli/install.rs` (the top crate) plus an e2e fixture file.
-- Confounder per upstream: mise's build script records the build time, so mise's own crate recompiles in every job regardless of cache; the shape measures how each tool behaves given that, not around it.
+- Confounder per upstream: mise's build script records the build time, so mise's own crate recompiles whenever the script reruns; a cache that restores the script's recorded run avoids that.
 
 ### aube — 15-crate workspace with C dependencies
 
@@ -69,6 +69,7 @@ Upstream PR #1086 pins, resolved:
 - The host was busy for this pass (`perf-gate-ready` exit 75): results are paired ratios, and absolute walls are not claims.
 - aube's arms set `RUSTFLAGS=-C target-feature=-crt-static`, because the workspace builds a `cdylib` and musl links the CRT statically by default. Every arm gets the same flag.
 - A pass starts only with 150 GiB plus its scratch free on `/`: 176 GiB for mise, 165 GiB otherwise.
+- The lanes inherited a soft open-file limit of 1024 (hard 4096). `gate.txt` records it for runs after the mise lane; the limit changes kache's result there.
 
 ## Environment controls every lane must pin
 

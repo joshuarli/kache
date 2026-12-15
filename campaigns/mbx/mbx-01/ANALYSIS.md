@@ -51,6 +51,10 @@ plus its cache daemon, sizes in MiB.
 | | mbx | 84.2 | 247 | 16.9 | 23 | 873 | 417 |
 | | mbx state off | 71.5 | 204 | 48.2 | 85 | 369 | 75 |
 | | cargo | 87.0 | 257 | 81.8 | 225 | - | - |
+| mise (7) | kache | 369.9 | 1633 | 193.1 | 264 | 10249 | 1874 |
+| | mbx | 364.2 | 1556 | 63.4 | 62 | 11566 | 3326 |
+| | mbx state off | 336.0 | 1516 | 71.3 | 88 | 9553 | 1796 |
+| | cargo | 328.1 | 1476 | 327.4 | 1449 | - | - |
 
 mbx against kache, median of the paired changes and their range. At seven pairs
 the range is also the 97.5% interval. Negative favours mbx. Bold marks the
@@ -62,7 +66,11 @@ results the exact test accepts.
 | aube | -18% (-58..+24) | +9% (-51..+90) | -14% (-45..+74) | -19% (-39..+68) |
 | aube-mid | -18% (-56..+44) | -31% (-54..+11) | -9% (-51..+52) | **-27% (-50..-14)** |
 | fork | **-58% (-70..-47)** | **-72% (-77..-55)** | -3% (-27..+42) | +8% (-27..+31) |
+| mise | **-68% (-75..-62)** | **-77% (-80..-69)** | -3% (-20..+36) | -4% (-17..+16) |
 | hk | -52% (no interval) | - | -69% (no interval) | - |
+
+The `mise` rebuild result is mostly a kache failure to restore, described
+below, and not a difference between the two designs.
 
 kache cold build against plain Cargo, the overhead the acceptance matrix caps at
 5% (descriptive, no interval):
@@ -73,6 +81,7 @@ kache cold build against plain Cargo, the overhead the acceptance matrix caps at
 | aube | +82% (-34..+159) | +16% (-27..+188) |
 | aube-mid | +37% (-5..+245) | +50% (+7..+111) |
 | fork | -7% (-44..+46) | 0% (-22..+44) |
+| mise | +13% (-18..+55) | +11% (-20..+43) |
 | hk | about 5 times (not paired) | - |
 
 `hk`'s overhead is far outside any spread seen here and is explained below.
@@ -87,13 +96,39 @@ own state-off arm, mbx rebuilt with less wall by a median 58% on the fork (every
 pair, 54 to 71%), 50% on `eza`, 29% on `aube` and 22% on `aube-mid`. The last
 three include pairs where state off was faster. With state off, mbx's median
 rebuild is slower than kache's on `eza`, `aube` and the fork, and faster on
-`aube-mid`. The cost is at rest and in transfer: state adds
-about 0.2 GiB of cache on `eza`, 0.5 GiB on the fork and 1.1 GiB on the aube
-lanes.
+`aube-mid`. On `mise` it was 11% in wall (-33 to +4) and 30% in CPU (every pair).
+The cost is at rest and in transfer: state adds about 0.2 GiB of cache on
+`eza`, 0.5 GiB on the fork, 1.1 GiB on the aube lanes and 2.0 GiB on `mise`.
+
+## mise: kache cannot restore the build script at 1024 open files
+
+In all seven samples kache reran `mise`'s build script on the rebuild, although
+the cold build had stored it under the same key (in one sample the rerun then
+also failed to record, with `database is locked`). The script writes about 2,400
+files. kache stages every file of an entry before it publishes any, holding one
+descriptor per file, so at a soft limit of 1024 the restore fails with
+`No file descriptors available (os error 24)`. kache then runs the script, and
+says so only at debug level. The script writes a build timestamp into
+`built.rs`, so the `mise` library misses too and both it (about 112 s) and the
+binary (about 55 s) compile again. mbx misses one unit.
+
+A rebuild against the same cache at a limit of 4096 restored the script in
+0.17 s, and the library hit ([evidence](mise-restore/evidence.txt)).
+`repro-build-script-restore-linux.sh` shows the same miss and hit on a
+dependency-free crate. The lanes ran at 1024, the soft limit of the shell that
+started them. The partial first matrix hit this unit in all three samples, so
+its shell must have had a higher limit; the limit was not recorded then.
+
+This is the largest gap in the matrix that has a known cause, and it is silent.
+The candidate fix, closing each staged file once it is written, is production
+code and belongs to MBX-04. `eza` also missed one build script in every sample,
+a 19 ms one with two outputs, which is not this and was not investigated. No
+other lane's rebuild missed a build script.
 
 ## mise: what state sharing saves
 
-The rebuild misses exactly one unit, the `mise` crate, with state on or off.
+For mbx the rebuild misses exactly one unit, the `mise` crate, with state on or
+off.
 In the partial first matrix mbx compiled it in 41 and 44 s with state (210 MiB
 fetched, 673 MiB unpacked, 208 MiB repacked) and in 58 to 60 s without, and the
 rebuild took 61 and 65 s against 73 to 78 s. So the state saves about 15 s of a
@@ -130,10 +165,11 @@ In one of the seven `aube-mid` kache cold builds, seven entries were not stored:
 `publication failed after 5 retries: database is locked`. The build succeeded,
 and those seven units missed on the rebuild (14 misses against 7 in the other
 passes). No kache pass in `eza`, `aube`, `hk` or the partial mise matrix logged
-it. The engine's `max_errors` assertion does not count store errors, so the
-lane reported no failure. The error and the lost hits are in that lane's
-`logs.tgz` under `02-base`. This is a reliability gap for MBX-04, not only a
-speed one.
+it. In the `mise` lane one build-script result was refused for the same reason
+after 21 s (`03-base`). The engine's `max_errors` assertion does not count store
+errors, so neither lane reported a failure. The errors and the lost hits are in
+those lanes' `logs.tgz`. This is a reliability gap for MBX-04, not only a speed
+one.
 
 ## Disk and transfer
 
@@ -148,7 +184,7 @@ Three different quantities were being compared:
 
 kache offers no shared incremental state, so the smaller kache cache is not a
 like-for-like win against state-on mbx. kache's archive was 38 to 82% smaller
-than state-on mbx's and within 4% of state-off mbx's.
+than state-on mbx's and within 5% of state-off mbx's.
 
 ## Mise restart
 
@@ -163,7 +199,8 @@ Every pass requires the build to succeed. The kache arm also requires no cache
 errors, plus a hit floor on `hk` (200), `eza` (150) and the fork (100). `aube`,
 `aube-mid` and `mise` have no hit floor, so read their hit counts from the
 report. The 90% hit-rate line is advisory. mbx arms assert nothing beyond
-success; their hit and miss counts are recorded. Built binaries are not run,
+success; their hit and miss counts are recorded. A restore that fails and
+reruns the real work passes all of these, as `mise` shows. Built binaries are not run,
 so these lanes do not show that restored outputs behave correctly.
 
 ## Harness facts
