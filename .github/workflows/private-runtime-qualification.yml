@@ -1,0 +1,38 @@
+# Disposable native pre-PR run. Do not merge this branch.
+name: Kache private runtime qualification
+on:
+  push:
+    branches: [verify/rustix-private-runtime]
+permissions:
+  contents: read
+jobs:
+  linux-musl:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - name: Materialize exact review source
+        run: |
+          git init -q .
+          git fetch --quiet --depth=1 https://github.com/joshuarli/kache.git c2ae7a90c8415164106cfd2ef6d0fdcd90723e22
+          git checkout --quiet --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = c2ae7a90c8415164106cfd2ef6d0fdcd90723e22
+      - name: Build existing Kache Linux musl image
+        run: |
+          test "$(uname -m)" = x86_64
+          docker build --platform linux/amd64 -t kache-runtime-qualify .
+      - name: Focused tests and mandatory pre-PR gate
+        run: |
+          docker run --rm --init --platform linux/amd64 -e CI -e CARGO_INCREMENTAL -e CARGO_PROFILE_DEV_DEBUG \
+            -v "$GITHUB_WORKSPACE:/kache" -w /kache kache-runtime-qualify sh -euc '
+              test "$(uname -m)" = x86_64
+              rustc -vV
+              cargo tree --locked -e features -i rustix
+              cargo test --locked -p kache-fs runtime::tests -- --nocapture
+              mkdir -p /kache/tmp/runtime-test /kache/tmp/cache-test
+              TMPDIR=/kache/tmp/runtime-test KACHE_CACHE_DIR=/kache/tmp/cache-test \
+                cargo test --locked -p kache-fs runtime::tests -- --nocapture
+              make check TARGET=x86_64-unknown-linux-musl
+            '
