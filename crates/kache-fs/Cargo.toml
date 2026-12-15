@@ -12,6 +12,7 @@ categories = ["filesystem", "development-tools::build-utils"]
 
 [dependencies]
 libc = "0.2"
+rustix = { version = "1.1", features = ["fs", "process"] }
 deser = { version = "0.10.2", features = ["derive"], optional = true }
 tempfile = { version = "3", optional = true }
 rustc-hash = "2"
