@@ -620,6 +620,7 @@ dependencies = [
  "deser-value",
  "libc",
  "rustc-hash",
+ "rustix",
  "tempfile",
 ]
 
