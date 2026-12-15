@@ -1,5 +1,7 @@
 # Agent notes
 
+Read the [Kache Charter](docs/charter.md) before design or priority decisions.
+
 `make check` is the pre-PR verification gate.
 
 User docs are the `docs/*.mdx` pages that README.md indexes; `scripts/check-docs.sh` validates them.
