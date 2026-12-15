@@ -2,8 +2,7 @@
 
 Every lane resolves abbreviated commits to immutable SHAs here before running.
 Upstream's PR #1086 parent/child trees are reproduced exactly; where upstream
-did not pin, the fleet's existing scenario pins stand. An untouched control
-clone of each subject lives in the lane output, so every edit diff is
+did not pin, the fleet's existing scenario pins stand. Every edit diff is
 reproducible from this file alone.
 
 ## Tools
