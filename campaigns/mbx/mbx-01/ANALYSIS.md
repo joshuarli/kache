@@ -116,12 +116,13 @@ A rebuild against the same cache at a limit of 4096 restored the script in
 0.17 s, and the library hit ([evidence](mise-restore/evidence.txt)).
 `repro-build-script-restore-linux.sh` shows the same miss and hit on a
 dependency-free crate. The lanes ran at 1024, the soft limit of the shell that
-started them. The partial first matrix hit this unit in all three samples, so
-its shell must have had a higher limit; the limit was not recorded then.
+started them. The partial first matrix restored this script in all three
+samples, so its shell must have had a higher limit; the limit was not recorded
+then.
 
-This is the largest gap in the matrix that has a known cause, and it is silent.
-The candidate fix, closing each staged file once it is written, is production
-code and belongs to MBX-04. `eza` also missed one build script in every sample,
+With the `hk` cold overhead below, this is one of the two large gaps with a
+known cause, and nothing in a report shows it. The candidate fix, not holding a
+descriptor for each staged file, is production code and belongs to MBX-04. `eza` also missed one build script in every sample,
 a 19 ms one with two outputs, which is not this and was not investigated. No
 other lane's rebuild missed a build script.
 
