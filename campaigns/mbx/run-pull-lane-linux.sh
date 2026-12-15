@@ -50,7 +50,8 @@ mkdir -p /var/tmp/mbx-lanes "$output"
 gate() {
     if perf-gate-ready "$@" >/dev/null 2>&1; then echo ready; else echo busy; fi
 }
-printf '%s before=%s load=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(gate)" "$(cut -d' ' -f1-3 /proc/loadavg)" >> "$output/gate.txt"
+nofile=$(prlimit --nofile --raw --noheadings --output=SOFT)
+printf '%s before=%s load=%s nofile=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(gate)" "$(cut -d' ' -f1-3 /proc/loadavg)" "$nofile" >> "$output/gate.txt"
 
 status=0
 flock "$lock" taskset -c "$cpus" env \
