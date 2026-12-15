@@ -1,8 +1,8 @@
-use std::ffi::{CStr, CString};
-use std::fs::{File, OpenOptions};
+use rustix::fs::{self, Mode, OFlags};
+use std::ffi::OsStr;
+use std::fs::File;
 use std::io;
-use std::os::fd::{AsRawFd, FromRawFd};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 pub fn validate_socket_path(path: &Path) -> io::Result<()> {
@@ -37,41 +37,43 @@ fn private_runtime_dir_in(parent: &Path, identity: &str) -> io::Result<PathBuf> 
             "invalid runtime identity",
         ));
     }
-    // SAFETY: geteuid has no preconditions.
-    let uid = unsafe { libc::geteuid() };
+    let uid = rustix::process::geteuid().as_raw();
     let parent = parent.canonicalize()?;
     let parent_handle = trusted_parent(&parent, uid)?;
-    let name = CString::new(format!("kache-{uid}-{identity}")).unwrap();
-    // SAFETY: parent_handle owns a directory fd; name is one NUL-terminated component.
-    if unsafe { libc::mkdirat(parent_handle.as_raw_fd(), name.as_ptr(), 0o700) } != 0 {
-        let error = io::Error::last_os_error();
-        if error.kind() != io::ErrorKind::AlreadyExists {
-            return Err(error);
-        }
+    let name = format!("kache-{uid}-{identity}");
+    match fs::mkdirat(&parent_handle, name.as_str(), Mode::from_raw_mode(0o700)) {
+        Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+        Err(error) => return Err(error.into()),
     }
-    let directory = open_directory_at(&parent_handle, &name)?;
+    let directory = open_directory_at(&parent_handle, OsStr::new(&name))?;
     let metadata = directory.metadata()?;
     verify_private(&metadata, uid)?;
-    let path = parent.join(name.to_str().unwrap());
-    let named = std::fs::symlink_metadata(&path)?;
+    let path = parent.join(name);
+    verify_named_directory(&path, &metadata)?;
+    Ok(path)
+}
+
+fn verify_named_directory(path: &Path, metadata: &std::fs::Metadata) -> io::Result<()> {
+    let named = std::fs::symlink_metadata(path)?;
     if !named.is_dir() || named.dev() != metadata.dev() || named.ino() != metadata.ino() {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "runtime directory was replaced",
         ));
     }
-    Ok(path)
+    Ok(())
 }
 
+const DIRECTORY_FLAGS: OFlags = OFlags::RDONLY
+    .union(OFlags::DIRECTORY)
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::CLOEXEC);
+
 fn trusted_parent(parent: &Path, uid: u32) -> io::Result<File> {
-    let mut directory = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open("/")?;
+    let mut directory = File::from(fs::open("/", DIRECTORY_FLAGS, Mode::empty())?);
     verify_parent(&directory.metadata()?, uid)?;
     for component in parent.components().skip(1) {
-        let name = CString::new(component.as_os_str().as_encoded_bytes()).unwrap();
-        directory = open_directory_at(&directory, &name)?;
+        directory = open_directory_at(&directory, component.as_os_str())?;
         verify_parent(&directory.metadata()?, uid)?;
     }
     Ok(directory)
@@ -89,20 +91,13 @@ fn verify_parent(metadata: &std::fs::Metadata, uid: u32) -> io::Result<()> {
     Ok(())
 }
 
-fn open_directory_at(parent: &File, name: &CStr) -> io::Result<File> {
-    // SAFETY: parent owns its fd; name is a live NUL-terminated component.
-    let fd = unsafe {
-        libc::openat(
-            parent.as_raw_fd(),
-            name.as_ptr(),
-            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-        )
-    };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: openat returned a new owned fd, transferred exactly once to File.
-    Ok(unsafe { File::from_raw_fd(fd) })
+fn open_directory_at(parent: &File, name: &OsStr) -> io::Result<File> {
+    Ok(File::from(fs::openat(
+        parent,
+        name,
+        DIRECTORY_FLAGS,
+        Mode::empty(),
+    )?))
 }
 
 fn verify_private(metadata: &std::fs::Metadata, uid: u32) -> io::Result<()> {
@@ -159,6 +154,36 @@ mod tests {
                 .file_type()
                 .is_symlink()
         );
+    }
+
+    #[test]
+    fn runtime_name_must_still_refer_to_the_opened_directory() {
+        let root = crate::testutil::TempDir::new("runtime-replaced");
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let path = private_runtime_dir_in(root.path(), ID).unwrap();
+        let parent = trusted_parent(&root.path().canonicalize().unwrap(), rustix::process::geteuid().as_raw()).unwrap();
+        let handle = open_directory_at(&parent, path.file_name().unwrap()).unwrap();
+        let opened = handle.metadata().unwrap();
+        verify_named_directory(&path, &opened).unwrap();
+        std::fs::rename(&path, root.path().join("old")).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(verify_named_directory(&path, &opened).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn runtime_rejects_a_regular_file_and_an_unsafe_parent() {
+        let root = crate::testutil::TempDir::new("runtime-refusals");
+        let path = private_runtime_dir_in(root.path(), ID).unwrap();
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, b"keep").unwrap();
+        assert!(private_runtime_dir_in(root.path(), ID).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"keep");
+        std::fs::remove_file(&path).unwrap();
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert_eq!(private_runtime_dir_in(root.path(), ID).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(private_runtime_dir_in(root.path(), ID).unwrap(), path);
     }
 
     #[test]
