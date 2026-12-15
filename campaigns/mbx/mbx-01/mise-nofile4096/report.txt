@@ -1,0 +1,39 @@
+project: mise  host: threadripper  samples: 2
+randomization: balanced seed 13631230112920440283
+arms: base=kache head=mbx mbx-stateoff=mbx without shared incremental cargo=no cache
+
+| arm | cold wall s | cold CPU s | pull wall s | pull CPU s | cache MiB | archive MiB | pull hits | pull misses |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| head | 431.1 (n=2) | 1739.7 | 60.4 (n=2) | 63.1 | 11566 | 3326 | 1277 | 1 |
+| base | 451.7 (n=2) | 2000.2 | 95.6 (n=2) | 110.7 | 9473 | 1785 | 1281 | 1 |
+| mbx-stateoff | 347.7 (n=2) | 1587.3 | 68.2 (n=2) | 87.2 | 9553 | 1796 | 1277 | 1 |
+| cargo | 330.8 (n=2) | 1514.4 | 334.1 (n=2) | 1508.1 | - | - | - | - |
+
+paired ratios, same sample (head/base = mbx against kache):
+  cold wall head/base: median -4.1% pair range -6.7..-1.5% interval none outcome inconclusive
+  cold wall base/cargo: median +36.4% pair range +10.6..+62.3% interval none outcome inconclusive
+  cold wall head/cargo: median +30.2% pair range +9.0..+51.5% interval none outcome inconclusive
+  cold wall head/mbx-stateoff: median +23.3% pair range +7.7..+38.9% interval none outcome inconclusive
+  cold cpu head/base: median -11.5% pair range -19.6..-3.5% interval none outcome inconclusive
+  cold cpu base/cargo: median +32.0% pair range +7.6..+56.4% interval none outcome inconclusive
+  cold cpu head/cargo: median +14.8% pair range +3.9..+25.8% interval none outcome inconclusive
+  cold cpu head/mbx-stateoff: median +9.3% pair range +3.9..+14.7% interval none outcome inconclusive
+  pull wall head/base: median -36.1% pair range -47.6..-24.6% interval none outcome inconclusive
+  pull wall base/cargo: median -71.4% pair range -72.9..-69.9% interval none outcome inconclusive
+  pull wall head/cargo: median -81.9% pair range -84.2..-79.6% interval none outcome inconclusive
+  pull wall head/mbx-stateoff: median -11.6% pair range -14.1..-9.1% interval none outcome inconclusive
+  pull cpu head/base: median -41.8% pair range -49.4..-34.2% interval none outcome inconclusive
+  pull cpu base/cargo: median -92.7% pair range -93.9..-91.4% interval none outcome inconclusive
+  pull cpu head/cargo: median -95.8% pair range -96.0..-95.7% interval none outcome inconclusive
+  pull cpu head/mbx-stateoff: median -27.7% pair range -29.0..-26.4% interval none outcome inconclusive
+
+  s0 head         pos0 cold  503.4s pull   53.4s cpu 1911.9s   65.3s
+  s0 base         pos1 cold  539.3s pull  102.0s cpu 2376.9s  128.9s
+  s0 mbx-stateoff pos2 cold  362.4s pull   62.2s cpu 1666.6s   88.7s
+  s0 cargo        pos3 cold  332.3s pull  338.7s cpu 1519.5s 1507.4s
+  s1 base         pos0 cold  364.1s pull   89.3s cpu 1623.5s   92.5s
+  s1 head         pos1 cold  358.8s pull   67.3s cpu 1567.5s   60.8s
+  s1 mbx-stateoff pos2 cold  333.1s pull   74.1s cpu 1508.0s   85.8s
+  s1 cargo        pos3 cold  329.2s pull  329.4s cpu 1509.3s 1508.7s
+
+qualification failures: none

@@ -38,15 +38,25 @@ kache_env() {
         KACHE_LOG_FILE=kache=debug KACHE_LOG_FILE_PATH="$output/wrapper-$limit.log" "$@"
 }
 
+stop_daemons() {
+    for limit in 1024 4096; do
+        [ ! -d "$output/cache-$limit" ] || kache_env "$kache" daemon stop > /dev/null
+    done
+}
+trap stop_daemons EXIT
+trap 'exit 130' INT TERM
+
 for limit in 1024 4096; do
     for phase in cold rebuild; do
         rm -rf target
         kache_env RUSTC_WRAPPER="$kache" CARGO_INCREMENTAL=0 prlimit --nofile="$limit:" \
             flock /tmp/stuff-build-slot-8.lock taskset -c 8-15 cargo build -q -j8
-        echo "limit=$limit $phase: $(jaq -r 'select(.crate_name=="build_script_run") | .result' \
-            "$output/cache-$limit/events.jsonl" | tail -n 1)"
+        results=$(jaq -r 'select(.crate_name=="build_script_run") | .result' \
+            "$output/cache-$limit/events.jsonl")
+        result=$(printf '%s\n' "$results" | tail -n 1)
+        echo "limit=$limit $phase: $result"
     done
-    rg -o "build-script result not restored.*\(os error [0-9]+\)" "$output/wrapper-$limit.log" |
-        sed "s|$output|OUTPUT|" | tail -n 1
-    kache_env "$kache" daemon stop > /dev/null
+    failures=$(sed -n "s|$output|OUTPUT|g; s/.*\(build-script result not restored.*\)/\1/p" \
+        "$output/wrapper-$limit.log")
+    [ -z "$failures" ] || printf '%s\n' "$failures" | tail -n 1
 done
