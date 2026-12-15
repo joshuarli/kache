@@ -1,0 +1,48 @@
+# The C-heavy consumer: eza's bundled libgit2 and zlib dominate its cacheable
+# units. Cold at the parent, then a child editing src/options/config.rs.
+name = "bench-eza-pull-perf"
+tags = ["suite:bench", "project:eza", "backend:kache", "lang:rust", "lang:cc", "scenario:pull"]
+requires = ["cargo", "rustc", "cc"]
+
+# Untimed: a download inside a timed build is network time, not cache
+# time, and the engine refuses it.
+prepare = "cargo fetch --locked"
+
+build = """
+export KACHE_INPUT_PREDICTIONS=1
+export KACHE_VERIFY_INPUT_PREDICTIONS=0
+
+repo="$(pwd -P)"
+prefix_map="-ffile-prefix-map=$repo=. -fdebug-prefix-map=$repo=. -fmacro-prefix-map=$repo=."
+export CFLAGS="${CFLAGS:-} $prefix_map"
+export CXXFLAGS="${CXXFLAGS:-} $prefix_map"
+export SOURCE_DATE_EPOCH=1735689600
+export ZERO_AR_DATE=1
+export KACHE_BASE_DIR="$repo"
+
+${BENCH_PHASE_CPU:-} cargo build --locked
+"""
+
+[env]
+HOST_CC = "{kache} cc"
+HOST_CXX = "{kache} c++"
+CC_KNOWN_WRAPPER_CUSTOM = "kache"
+
+[source]
+kind     = "clone"
+repo     = "https://github.com/eza-community/eza.git"
+ref      = "33a6626dcb1a0c8a022c0d55afdea07370da7afe"
+ref_next = "08152f891c680f890afa384c2d4012c0eacc025c"
+objdir   = "target"
+
+[[file]]
+path = "rust-toolchain.toml"
+content = """
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+"""
+
+[checks.assert.pull]
+max_errors = 0
+min_hits = 150

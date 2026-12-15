@@ -24,18 +24,26 @@ import json
 import os
 import platform
 import secrets
+import select
 import shutil
+import signal
 import subprocess
 import sys
 import time
 import tomllib
 from pathlib import Path
+from typing import Any
 
 from .design import ordered, plan
 from .engine import run_measurement, tool_path
+from .inference import minimum_blocks
+from .phase_cpu_linux import ancestors, serving
 from .stats import summarize
 
 PASS_TIMEOUT = 5400
+PULL_PHASES = ("cold", "pull")
+PHASE_CPU_LOG = "phase-cpu.jsonl"
+LEFTOVER_GRACE_S = 10.0
 
 SCENARIOS = {
     "kache": "bench-{project}-pull-perf",
@@ -92,7 +100,7 @@ def run_cargo_pass(scenario_path, scratch, env, logs):
         target = checkout / entry["path"]
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(entry["content"])
-    build_env = dict(env, CARGO_INCREMENTAL="0")
+    build_env = dict(env, CARGO_INCREMENTAL="0", **phase_cpu_command(scratch))
     prepare = scenario.get("prepare")
     if prepare:
         with (logs / "prepare.log").open("w") as stream:
@@ -121,7 +129,8 @@ def run_cargo_pass(scenario_path, scratch, env, logs):
     shutil.rmtree(checkout / source.get("objdir", "target"), ignore_errors=True)
     pull_ms = build("pull")
     version = subprocess.run(
-        ["cargo", "--version"], capture_output=True, text=True, check=True, env=build_env
+        ["cargo", "--version"], cwd=checkout, capture_output=True, text=True,
+        check=True, env=build_env,
     ).stdout.strip()
     result = {
         "project": scenario["name"],
@@ -133,6 +142,7 @@ def run_cargo_pass(scenario_path, scratch, env, logs):
         "pull": {"wall_ms": pull_ms, "wall_s": pull_ms // 1000},
         "verdict": {"ok": True},
     }
+    attach_phase_cpu(result, scratch)
     (scratch / f"{scenario['name']}.json").write_text(json.dumps(result, indent=2) + "\n")
     return result
 
@@ -183,6 +193,105 @@ def tree_bytes(path):
     return total
 
 
+def phase_cpu_command(scratch: Path) -> dict[str, str]:
+    if sys.platform != "linux":
+        return {}
+    helper = Path(__file__).with_name("phase_cpu_linux.py")
+    words = [sys.executable, "-I", helper, "--out", scratch / PHASE_CPU_LOG, "--scratch", scratch, "--"]
+    if any(any(c.isspace() for c in str(word)) for word in words):
+        raise ValueError("phase CPU accounting needs paths without whitespace")
+    return {"BENCH_PHASE_CPU": " ".join(map(str, words))}
+
+
+def attach_phase_cpu(result: dict[str, Any], scratch: Path) -> None:
+    log = scratch / PHASE_CPU_LOG
+    if sys.platform != "linux":
+        return
+    records = [json.loads(line) for line in log.read_text().splitlines()]
+    if len(records) != len(PULL_PHASES):
+        raise ValueError(f"expected one CPU record per phase, found {len(records)}")
+    for phase, record in zip(PULL_PHASES, records, strict=True):
+        result[phase]["cpu"] = record
+
+
+def allocated_bytes(path: Path) -> int:
+    seen: set[tuple[int, int]] = set()
+    total = 0
+
+    def fail(error: OSError) -> None:
+        raise error
+
+    for root, dirs, files in os.walk(path, onerror=fail):
+        for name in (*dirs, *files):
+            entry = os.lstat(os.path.join(root, name))
+            identity = (entry.st_dev, entry.st_ino)
+            if identity not in seen:
+                seen.add(identity)
+                total += entry.st_blocks * 512
+    return total
+
+
+def archive_bytes(path: Path) -> int:
+    with subprocess.Popen(["tar", "-C", path, "-cf", "-", "."], stdout=subprocess.PIPE) as tar:
+        with subprocess.Popen(
+            ["zstd", "-q", "-3", "-c"], stdin=tar.stdout, stdout=subprocess.PIPE
+        ) as zstd:
+            total = sum(len(chunk) for chunk in iter(lambda: zstd.stdout.read(1 << 20), b""))
+    if tar.returncode or zstd.returncode:
+        raise ValueError(f"archiving {path} failed: tar {tar.returncode}, zstd {zstd.returncode}")
+    return total
+
+
+def footprint(scratch: Path) -> dict[str, int]:
+    cache = scratch / "cache"
+    sizes = {"arm_allocated_bytes": allocated_bytes(scratch)}
+    if cache.exists():
+        sizes |= {
+            "cache_apparent_bytes": tree_bytes(cache),
+            "cache_allocated_bytes": allocated_bytes(cache),
+            "cache_archive_zstd_bytes": archive_bytes(cache),
+        }
+    return sizes
+
+
+def stop_leftovers(scratch: Path, grace_s: float = LEFTOVER_GRACE_S) -> list[str] | None:
+    if sys.platform != "linux":
+        return None
+    leftovers = serving(scratch, ancestors())
+    handles: list[int] = []
+    try:
+        for pid in leftovers:
+            try:
+                handles.append(os.pidfd_open(pid))
+            except ProcessLookupError:
+                pass
+        running = set(handles)
+        for signum in (signal.SIGTERM, signal.SIGKILL):
+            for handle in running:
+                try:
+                    signal.pidfd_send_signal(handle, signum)
+                except ProcessLookupError:
+                    pass
+            deadline = time.monotonic() + grace_s
+            while running and (left := deadline - time.monotonic()) > 0:
+                running -= set(select.select(list(running), [], [], left)[0])
+    finally:
+        for handle in handles:
+            os.close(handle)
+    return [f"{process.comm}:{pid}" for pid, process in leftovers.items()]
+
+
+def wait_for_free_space(
+    path: Path, floor_gib: int, patience_s: float = 21600, poll_s: float = 60
+) -> None:
+    deadline = time.monotonic() + patience_s
+    while (free := shutil.disk_usage(path).free) < floor_gib << 30:
+        if time.monotonic() >= deadline:
+            raise ValueError(f"{free >> 30} GiB free, below the {floor_gib} GiB floor")
+        print(f"waiting for free space: {free >> 30} GiB free, floor {floor_gib}", flush=True)
+        time.sleep(poll_s)
+
+
 def measurement_env(extra):
     env = dict(
         os.environ,
@@ -200,9 +309,10 @@ def measurement_env(extra):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--project", required=True)
-    parser.add_argument("--samples", type=int, default=5)
+    parser.add_argument("--samples", type=int, default=minimum_blocks(len(PULL_PHASES)))
     parser.add_argument("--engine", type=Path, required=True)
     parser.add_argument("--kache", default="kache")
+    parser.add_argument("--min-free-gib", type=int, default=0, help="wait before a pass below this")
     parser.add_argument("--mbx")
     parser.add_argument("--mbx-stateoff", action="store_true")
     parser.add_argument("--cargo-control", action="store_true")
@@ -220,7 +330,7 @@ def main():
     if len(arms) < 2:
         raise ValueError("pull lanes need both the kache and mbx arms")
     seed = args.order_seed if args.order_seed is not None else secrets.randbits(64)
-    design = plan(args.samples, 1, seed, 3)
+    design = plan(args.samples, 1, seed, len(PULL_PHASES))
     records = []
     started = time.monotonic()
     payload = {
@@ -247,6 +357,7 @@ def main():
             ):
                 scratch = root / "scratch" / arm
                 writable_rmtree(scratch)
+                wait_for_free_space(root, args.min_free_gib)
                 scenario = SCENARIOS[backend].format(project=args.project)
                 if backend == "cargo":
                     logs = root / "logs" / f"{sample:02d}-{arm}"
@@ -262,6 +373,8 @@ def main():
                         measurement_env(extra_env),
                         logs,
                     )
+                    result["leftover_processes"] = stop_leftovers(scratch)
+                    result["footprint"] = footprint(scratch)
                     records.append(
                         {
                             "sample": sample,
@@ -275,6 +388,7 @@ def main():
                         }
                     )
                     save()
+                    writable_rmtree(scratch)
                     continue
                 command = [
                     str(args.engine.resolve()),
@@ -303,7 +417,7 @@ def main():
                         run_measurement(
                             command,
                             timeout=args.timeout,
-                            env=measurement_env(extra_env),
+                            env=measurement_env(extra_env | phase_cpu_command(scratch)),
                             stdout=stream,
                             stderr=subprocess.STDOUT,
                         )
@@ -318,10 +432,9 @@ def main():
                 result = json.loads((scratch / f"{scenario}.json").read_text())
                 if not result.get("verdict", {}).get("ok"):
                     raise ValueError(f"sample {sample} {arm}: engine verdict not ok")
-                cache_bytes = tree_bytes(scratch / "cache")
-                result["cache_bytes_after_pull"] = cache_bytes
-                with open(logs / "cache-bytes.txt", "w") as stream:
-                    stream.write(f"{cache_bytes}\n")
+                attach_phase_cpu(result, scratch)
+                result["leftover_processes"] = stop_leftovers(scratch)
+                result["footprint"] = footprint(scratch)
                 records.append(
                     {
                         "sample": sample,
@@ -335,6 +448,7 @@ def main():
                     }
                 )
                 save()
+                writable_rmtree(scratch)
     except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
         payload["error"] = str(error)
         save()
@@ -342,11 +456,16 @@ def main():
     finally:
         writable_rmtree(root / "scratch")
     try:
-        summary = summarize(records, design, phases=("cold", "pull"))
+        summary = summarize(records, design, phases=PULL_PHASES)
     except ValueError as error:
         payload["summary_error"] = str(error)
         save()
         return 1
+    summary["failures"] += [
+        f"sample {r['sample']} {r['arm']}: left running {', '.join(r['result']['leftover_processes'])}"
+        for r in records
+        if r["result"]["leftover_processes"]
+    ]
     (root / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     save()
     return int(bool(summary["failures"]))

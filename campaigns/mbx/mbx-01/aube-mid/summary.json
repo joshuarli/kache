@@ -1,0 +1,139 @@
+{
+  "statistics": [
+    {
+      "arm": "head",
+      "phase": "cold",
+      "n": 7,
+      "mean_ms": 267962.5714285714,
+      "median_ms": 242796,
+      "min_ms": 166237,
+      "max_ms": 521754
+    },
+    {
+      "arm": "head",
+      "phase": "pull",
+      "n": 7,
+      "mean_ms": 66075,
+      "median_ms": 54130,
+      "min_ms": 34554,
+      "max_ms": 112500
+    },
+    {
+      "arm": "base",
+      "phase": "cold",
+      "n": 7,
+      "mean_ms": 306670.4285714286,
+      "median_ms": 256259,
+      "min_ms": 178524,
+      "max_ms": 624241
+    },
+    {
+      "arm": "base",
+      "phase": "pull",
+      "n": 7,
+      "mean_ms": 83380.85714285714,
+      "median_ms": 83067,
+      "min_ms": 37654,
+      "max_ms": 134188
+    },
+    {
+      "arm": "mbx-stateoff",
+      "phase": "cold",
+      "n": 7,
+      "mean_ms": 223891.14285714287,
+      "median_ms": 232030,
+      "min_ms": 141317,
+      "max_ms": 315455
+    },
+    {
+      "arm": "mbx-stateoff",
+      "phase": "pull",
+      "n": 7,
+      "mean_ms": 73527,
+      "median_ms": 67511,
+      "min_ms": 42767,
+      "max_ms": 98154
+    },
+    {
+      "arm": "cargo",
+      "phase": "cold",
+      "n": 7,
+      "mean_ms": 189352,
+      "median_ms": 187568,
+      "min_ms": 126096,
+      "max_ms": 232998
+    },
+    {
+      "arm": "cargo",
+      "phase": "pull",
+      "n": 7,
+      "mean_ms": 206858.57142857142,
+      "median_ms": 220510,
+      "min_ms": 137952,
+      "max_ms": 254594
+    }
+  ],
+  "comparisons": [
+    {
+      "phase": "cold",
+      "n": 7,
+      "median_pct": -9.360849065408349,
+      "geometric_pct": -12.731266205473046,
+      "pair_range_pct": [
+        -51.09468939079618,
+        51.62198683579617
+      ],
+      "median_delta_ms": -25075,
+      "interval_95_pct": null,
+      "interval_pct": [
+        -51.094689390796134,
+        51.621986835796086
+      ],
+      "p_value": 0.421875,
+      "p_adjusted": 0.84375,
+      "blocks": 7,
+      "method": "exact_order_randomization",
+      "outcome": "inconclusive",
+      "reason": "test against zero change; inconclusive does not establish parity",
+      "randomization_kind": "independent",
+      "assignments": 128,
+      "family_size": 2,
+      "confidence": 0.975,
+      "p_slowdown": 0.796875,
+      "min_p_adjusted": 0.03125,
+      "resolvable": true,
+      "scope": "conditional on this run; constant effect model for interval"
+    },
+    {
+      "phase": "pull",
+      "n": 7,
+      "median_pct": -18.163086469459778,
+      "geometric_pct": -19.521398050377144,
+      "pair_range_pct": [
+        -56.23826273586312,
+        43.756307430817444
+      ],
+      "median_delta_ms": -20088,
+      "interval_95_pct": null,
+      "interval_pct": [
+        -56.23826273586309,
+        43.75630743081732
+      ],
+      "p_value": 0.25,
+      "p_adjusted": 0.5,
+      "blocks": 7,
+      "method": "exact_order_randomization",
+      "outcome": "inconclusive",
+      "reason": "test against zero change; inconclusive does not establish parity",
+      "randomization_kind": "independent",
+      "assignments": 128,
+      "family_size": 2,
+      "confidence": 0.975,
+      "p_slowdown": 0.8828125,
+      "min_p_adjusted": 0.03125,
+      "resolvable": true,
+      "scope": "conditional on this run; constant effect model for interval"
+    }
+  ],
+  "failures": []
+}

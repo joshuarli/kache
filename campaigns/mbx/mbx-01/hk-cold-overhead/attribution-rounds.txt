@@ -1,0 +1,15 @@
+1 cargo wall=46.39 user=27.80 sys=10.05 daemon_cpu=0 load=21.90
+1 a wall=171.00 user=43.29 sys=21.26 daemon_cpu=461.04 load=26.68
+1 b wall=27.58 user=52.59 sys=24.82 daemon_cpu=27.92 load=24.71
+2 b wall=28.70 user=57.13 sys=27.18 daemon_cpu=28 load=28.04
+2 a wall=111.09 user=52.55 sys=24.90 daemon_cpu=557.32 load=22.76
+2 cargo wall=12.17 user=29.15 sys=10.32 daemon_cpu=0 load=18.75
+3 cargo wall=10.60 user=24.31 sys=8.89 daemon_cpu=0 load=16.58
+3 a wall=82.75 user=36.52 sys=18.08 daemon_cpu=421.95 load=16.02
+3 b wall=26.12 user=61.32 sys=28.23 daemon_cpu=29.12 load=17.09
+4 b wall=27.46 user=57.80 sys=27.12 daemon_cpu=29.84 load=18.84
+4 a wall=102.56 user=53.09 sys=24.87 daemon_cpu=477.71 load=17.91
+4 cargo wall=13.10 user=32.57 sys=11.94 daemon_cpu=0 load=15.60
+5 cargo wall=11.44 user=27.80 sys=10.40 daemon_cpu=0 load=14.38
+5 a wall=92.83 user=44.44 sys=21.55 daemon_cpu=457.52 load=13.69
+5 b wall=21.31 user=45.35 sys=22.27 daemon_cpu=22.78 load=12.98

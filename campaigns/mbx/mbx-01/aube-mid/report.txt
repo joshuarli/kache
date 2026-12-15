@@ -1,0 +1,59 @@
+project: aube-mid  host: threadripper  samples: 7
+randomization: independent seed 17357729768024419787
+arms: base=kache head=mbx mbx-stateoff=mbx without shared incremental cargo=no cache
+
+| arm | cold wall s | cold CPU s | pull wall s | pull CPU s | cache MiB | archive MiB | pull hits | pull misses |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| head | 242.8 (n=7) | 868.3 | 54.1 (n=7) | 99.8 | 7213 | 1825 | 572 | 7 |
+| base | 256.3 (n=7) | 1144.8 | 83.1 (n=7) | 126.2 | 6042 | 1131 | 563,566,569,573 | 7,14 |
+| mbx-stateoff | 232.0 (n=7) | 876.0 | 67.5 (n=7) | 155.8 | 6104 | 1145 | 572 | 7 |
+| cargo | 187.6 (n=7) | 748.5 | 220.5 (n=7) | 869.0 | - | - | - | - |
+
+paired ratios, same sample (head/base = mbx against kache):
+  cold wall head/base: median -9.4% pair range -51.1..+51.6% interval -51.1..+51.6% outcome inconclusive
+  cold wall base/cargo: median +36.9% pair range -4.8..+245.4% interval none outcome inconclusive
+  cold wall head/cargo: median +4.6% pair range -24.4..+141.8% interval none outcome inconclusive
+  cold wall head/mbx-stateoff: median +20.1% pair range -31.4..+65.4% interval none outcome inconclusive
+  cold cpu head/base: median -26.5% pair range -50.4..-13.9% interval -50.4..-13.9% outcome improvement
+  cold cpu base/cargo: median +50.2% pair range +7.4..+110.8% interval none outcome inconclusive
+  cold cpu head/cargo: median +4.5% pair range -16.8..+44.2% interval none outcome inconclusive
+  cold cpu head/mbx-stateoff: median -0.9% pair range -7.1..+28.0% interval none outcome inconclusive
+  pull wall head/base: median -18.2% pair range -56.2..+43.8% interval -56.2..+43.8% outcome inconclusive
+  pull wall base/cargo: median -60.5% pair range -80.9..-42.3% interval none outcome inconclusive
+  pull wall head/cargo: median -72.6% pair range -80.5..-50.7% interval none outcome inconclusive
+  pull wall head/mbx-stateoff: median -21.6% pair range -52.1..+140.0% interval none outcome inconclusive
+  pull cpu head/base: median -30.7% pair range -53.5..+11.0% interval -53.5..+11.0% outcome inconclusive
+  pull cpu base/cargo: median -84.8% pair range -93.5..-71.8% interval none outcome inconclusive
+  pull cpu head/cargo: median -87.1% pair range -95.5..-84.5% interval none outcome inconclusive
+  pull cpu head/mbx-stateoff: median -36.0% pair range -52.5..-12.2% interval none outcome inconclusive
+
+  s0 head         pos0 cold  166.2s pull   47.0s cpu  868.3s  107.6s
+  s0 base         pos1 cold  256.3s pull   83.1s cpu 1337.0s  126.2s
+  s0 mbx-stateoff pos2 cold  242.4s pull   98.2s cpu  934.8s  203.6s
+  s0 cargo        pos3 cold  220.0s pull  220.5s cpu  890.1s  831.9s
+  s1 base         pos0 cold  344.1s pull  122.7s cpu 1116.2s   81.0s
+  s1 head         pos1 cold  521.8s pull  102.6s cpu  553.5s   55.9s
+  s1 mbx-stateoff pos2 cold  315.5s pull   42.8s cpu  432.5s   80.3s
+  s1 cargo        pos3 cold  215.7s pull  254.6s cpu  529.4s 1250.2s
+  s2 base         pos0 cold  624.2s pull   90.1s cpu 1280.4s  168.8s
+  s2 head         pos1 cold  305.3s pull  112.5s cpu  901.9s   87.0s
+  s2 mbx-stateoff pos2 cold  232.0s pull   93.5s cpu  876.0s  183.1s
+  s2 cargo        pos3 cold  180.7s pull  228.0s cpu  802.2s  869.0s
+  s3 head         pos0 cold  288.1s pull   53.0s cpu  952.0s  114.0s
+  s3 base         pos1 cold  253.4s pull   73.7s cpu 1144.8s  131.7s
+  s3 mbx-stateoff pos2 cold  240.0s pull   67.5s cpu  892.5s  155.8s
+  s3 cargo        pos3 cold  126.1s pull  138.0s cpu  660.2s  734.3s
+  s4 base         pos0 cold  178.5s pull   37.7s cpu  804.0s   89.9s
+  s4 head         pos1 cold  181.8s pull   54.1s cpu  622.7s   99.8s
+  s4 mbx-stateoff pos2 cold  141.3s pull   57.3s cpu  652.9s  113.8s
+  s4 cargo        pos3 cold  187.6s pull  197.4s cpu  748.5s  715.9s
+  s5 base         pos0 cold  222.3s pull   42.2s cpu 1075.7s   98.1s
+  s5 head         pos1 cold  169.7s pull   34.6s cpu  790.6s   68.0s
+  s5 mbx-stateoff pos2 cold  178.3s pull   63.1s cpu  828.4s  136.4s
+  s5 cargo        pos3 cold  162.3s pull  177.0s cpu  739.5s  900.8s
+  s6 base         pos0 cold  267.9s pull  134.2s cpu 1295.8s  269.2s
+  s6 head         pos1 cold  242.8s pull   58.7s cpu 1115.2s  125.3s
+  s6 mbx-stateoff pos2 cold  217.8s pull   92.3s cpu 1125.0s  195.7s
+  s6 cargo        pos3 cold  233.0s pull  232.5s cpu 1120.0s  953.1s
+
+qualification failures: none

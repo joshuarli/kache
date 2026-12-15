@@ -1,0 +1,24 @@
+# mise build_script_run and mise units from the reproduction's events.jsonl
+# ts result cache_key elapsed_ms
+2026-12-15T00:33:15.280024253Z	miss	c81082a074cf	4653	build_script_run
+2026-12-15T00:35:56.513255046Z	miss	06781e4924e3	160750	mise
+2026-12-15T00:37:22.925052672Z	miss	e0801e72a3d9	86332	mise
+2026-12-15T00:38:25.795986957Z	miss	2bb7f163373e	4480	build_script_run
+2026-12-15T00:42:32.363813134Z	miss	394b8fd17a06	196421	mise
+2026-12-15T00:43:38.636966352Z	miss	c23e29dae470	66235	mise
+2026-12-15T00:44:05.195934622Z	miss	2bb7f163373e	2948	build_script_run
+2026-12-15T00:46:23.431995093Z	miss	9e752966c859	138226	mise
+2026-12-15T00:47:25.214324833Z	miss	e65cc898c552	61763	mise
+2026-12-15T00:47:50.330799353Z	local_hit	2bb7f163373e	172	build_script_run
+2026-12-15T00:47:50.482642059Z	local_hit	9e752966c859	142	mise
+2026-12-15T00:47:50.894731634Z	local_hit	e65cc898c552	390	mise
+
+# wrapper debug log, build-script restore failure at soft nofile 1024
+build-script result not restored, running it: opening cached cc artifact /var/tmp/mbx-lanes/repro/scratch/cache/store/blobs/17/17054051905fad1964e18e0ee12612fa9ebb42f1611c1466a6e5c1cd7e66aa13: No file descriptors available (os error 24)
+
+# standalone reproduction, repro-build-script-restore-linux.sh with 1500 outputs
+limit=1024 cold: miss
+limit=1024 rebuild: miss
+build-script result not restored, running it: creating cc restore staging file in OUTPUT/target/debug/build/many-outputs-f46655ee980aeb4c/out: No file descriptors available (os error 24)
+limit=4096 cold: miss
+limit=4096 rebuild: local_hit

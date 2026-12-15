@@ -1,0 +1,20 @@
+# kache-1: aws-lc-sys cold through pinned kache, per-phase wrapper intervals: phase count total_ms median_ms max_ms
+cc	370	399979	920	4607
+key	651	368083	497	3234
+cc_shadowing	367	336515	754	2484
+cc_compile	367	26331	50	3444
+cc_preprocess	369	17813	32	530
+compiler	12	3677	203	791
+lookup	476	1602	2	55
+cc_fingerprints	625	1310	1	25
+wall=60.73 user=30.95 sys=15.12 maxrss_kb=282068
+# kache-j1: aws-lc-sys cold through pinned kache, per-phase wrapper intervals: phase count total_ms median_ms max_ms
+cc	370	94551	226	5682
+key	651	60874	114	946
+cc_shadowing	367	42235	110	240
+cc_compile	367	30064	63	4586
+cc_preprocess	369	16348	33	636
+compiler	12	4973	265	1303
+lookup	476	1303	2	131
+build_script_main	1	1053	1053	1053
+wall=144.10 user=34.57 sys=16.71 maxrss_kb=278524

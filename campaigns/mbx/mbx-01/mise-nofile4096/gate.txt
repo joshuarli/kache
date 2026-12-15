@@ -1,0 +1,2 @@
+2026-12-15T00:49:32Z before=ready load=1.41 4.14 6.77 nofile=4096
+2026-12-15T02:08:57Z after=ready load=2.12 5.11 6.27 rc=0
