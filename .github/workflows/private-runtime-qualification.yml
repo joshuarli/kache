@@ -28,11 +28,14 @@ jobs:
           docker run --rm --init --platform linux/amd64 -e CI -e CARGO_INCREMENTAL -e CARGO_PROFILE_DEV_DEBUG \
             -v "$GITHUB_WORKSPACE:/kache" -w /kache kache-runtime-qualify sh -euc '
               test "$(uname -m)" = x86_64
+              checkout=$(mktemp -d /tmp/kache-checkout.XXXXXX)
+              cp -R /kache/. "$checkout/"
+              cd "$checkout"
               rustc -vV
               cargo tree --locked -e features -i rustix
               cargo test --locked -p kache-fs --features testing runtime::tests -- --nocapture
-              mkdir -p /kache/tmp/runtime-test /kache/tmp/cache-test
-              TMPDIR=/kache/tmp/runtime-test KACHE_CACHE_DIR=/kache/tmp/cache-test \
+              mkdir -p $PWD/tmp/runtime-test $PWD/tmp/cache-test
+              TMPDIR=$PWD/tmp/runtime-test KACHE_CACHE_DIR=$PWD/tmp/cache-test \
                 cargo test --locked -p kache-fs --features testing runtime::tests -- --nocapture
               make check TARGET=x86_64-unknown-linux-musl
             '
