@@ -6,6 +6,17 @@ Read the [Kache Charter](docs/charter.md) before design or priority decisions.
 
 User docs are the `docs/*.mdx` pages that README.md indexes; `scripts/check-docs.sh` validates them.
 
+## Releasing
+
+Every main commit whose `ci` and `lint` runs both passed is released automatically as `release-<sha>`
+by `.github/workflows/release.yml`, with that exact commit as the release commit even after main has
+moved on. The workflow has no manual step: Buildlib's `release-gate` decides, the Linux archives publish
+first, and a later job adds the Darwin archives and the completed `SHA256SUMS` to the same release, failing
+if the Linux checksums changed. A Darwin failure leaves the Linux release in place; rerun the failed jobs of
+that run to add the Darwin archives. `gh workflow run release.yml` on `main` is the exception path for the
+head of main when its release did not start automatically; it needs the same passing `ci` and `lint`
+runs and every other run of that commit passing too. Do not tag releases by hand.
+
 ## Verification
 
 `make clean` removes this checkout’s build output in `./target`. It refuses symlinks and ordinary files at those paths.
