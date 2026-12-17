@@ -13,9 +13,13 @@ less time rebuilding and less disk space storing the same bytes.
 
 ## Install
 
-Each [release](https://github.com/joshuarli/kache/releases) is a `release-<sha>` prerelease of this repository. It ships `kache-<target>.zip` and
-`kache-engine-<target>.zip` for `aarch64-apple-darwin`, `aarch64-unknown-linux-musl-static`, and
-`x86_64-unknown-linux-musl-static`, plus `SHA256SUMS`. Install both binaries from the same release
+Each [release](https://github.com/joshuarli/kache/releases) is a `release-<sha>` prerelease of this repository, cut automatically
+from each main commit whose `ci` and `lint` runs both passed. It ships `kache-<target>.tar.xz` and
+`kache-engine-<target>.tar.xz` for `aarch64-apple-darwin`, and `kache-<target>-static.tar.xz` and
+`kache-engine-<target>-static.tar.xz` for `aarch64-unknown-linux-musl` and `x86_64-unknown-linux-musl`,
+plus `SHA256SUMS`. The Linux archives publish first; the Darwin archives and the completed `SHA256SUMS`
+follow on the same release when the macOS build finishes, so check that `SHA256SUMS` lists the archives
+you need. Install both binaries from the same release
 into `~/.cargo/bin` after checking both archives against `SHA256SUMS`, then run:
 
 ```bash
