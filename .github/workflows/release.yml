@@ -290,7 +290,7 @@ jobs:
             printf '%s\n' "$actual" >&2
             exit 1
           fi
-          (cd published && sha256sum -c SHA256SUMS)
+          (cd archives && sha256sum -c ../published/SHA256SUMS)
           for file in darwin/kache-aarch64-apple-darwin darwin/kache-engine-aarch64-apple-darwin; do
             tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=0755 -cJf "archives/$(basename "$file").tar.xz" -C "$(dirname "$file")" "$(basename "$file")"
           done
