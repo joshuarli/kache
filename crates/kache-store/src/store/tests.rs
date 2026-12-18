@@ -670,24 +670,6 @@ impl ArtifactPolicy for TestPolicy {
     }
 }
 
-/// `0` and negatives mean "not recorded", not a measured zero.
-/// Load-bearing: the `size` and
-/// `compile_time_ms` columns default to 0 for rows written before their
-/// migrations, and a 0 read as a measurement would rank an un-backfilled
-/// entry as free to fetch and worthless to have.
-#[test]
-fn test_positive_or_none_treats_non_positive_as_unknown() {
-    assert_eq!(positive_or_none(0), None, "0 is unknown, not Some(0)");
-    assert_eq!(positive_or_none(-1), None, "a negative is unknown");
-    assert_eq!(
-        positive_or_none(1),
-        Some(1),
-        "the smallest real value survives"
-    );
-    assert_eq!(positive_or_none(4200), Some(4200));
-    assert_eq!(positive_or_none(i64::MAX), Some(i64::MAX as u64));
-}
-
 use super::*;
 use crate::eviction::EvictionPolicy as _;
 
@@ -8848,98 +8830,6 @@ fn verified_batch_import_rejects_symlinked_artifact() {
 }
 
 #[test]
-fn test_store_keys_for_crates_empty() {
-    let dir = tempfile::tempdir().unwrap();
-    let config = test_config(dir.path());
-    let store = Store::open(&config).unwrap();
-
-    let result = store.keys_for_crates(&[]).unwrap();
-    assert!(result.is_empty());
-}
-
-#[test]
-fn test_store_keys_for_crates_with_entries() {
-    let dir = tempfile::tempdir().unwrap();
-    let config = test_config(dir.path());
-    let store = Store::open(&config).unwrap();
-
-    let output = dir.path().join("lib.rlib");
-    std::fs::write(&output, b"content").unwrap();
-    store
-        .put(
-            "k1",
-            "serde",
-            &["lib".into()],
-            &[],
-            "",
-            "dev",
-            &[(output.clone(), "lib.rlib".into())],
-            "",
-            "",
-        )
-        .unwrap();
-
-    rewrite_source(&output, b"content2");
-    store
-        .put(
-            "k2",
-            "tokio",
-            &["lib".into()],
-            &[],
-            "",
-            "dev",
-            &[(output, "lib.rlib".into())],
-            "",
-            "",
-        )
-        .unwrap();
-
-    let result = store.keys_for_crates(&["serde".to_string()]).unwrap();
-    assert_eq!(result.len(), 1);
-    assert_eq!(result[0].crate_name, "serde");
-
-    let result = store
-        .keys_for_crates(&["serde".to_string(), "tokio".to_string()])
-        .unwrap();
-    assert_eq!(result.len(), 2);
-}
-
-#[test]
-fn test_store_keys_for_crates_nonexistent() {
-    let dir = tempfile::tempdir().unwrap();
-    let config = test_config(dir.path());
-    let store = Store::open(&config).unwrap();
-
-    let result = store.keys_for_crates(&["nonexistent".to_string()]).unwrap();
-    assert!(result.is_empty());
-}
-
-#[test]
-fn keys_for_crates_errors_on_non_text_cache_key_row() {
-    // Covers keys_for_crates row decoding error branch.
-    let dir = tempfile::tempdir().unwrap();
-    let config = test_config(dir.path());
-    let store = Store::open(&config).unwrap();
-    store
-        .db
-        .execute(
-            "INSERT INTO entries (cache_key, crate_name, size, committed) \
-                 VALUES (x'80', 'badcrate', 1, 1)",
-            [],
-        )
-        .unwrap();
-
-    let err = store
-        .keys_for_crates(&["badcrate".to_string()])
-        .unwrap_err();
-
-    assert!(
-        err.to_string().contains("Invalid column type"),
-        "expected SQLite type error, got: {err}"
-    );
-}
-
-#[test]
 fn test_store_put_records_metadata() {
     let dir = tempfile::tempdir().unwrap();
     let config = test_config(dir.path());
@@ -9050,7 +8940,7 @@ fn wait_for_committed_observes_advisory_lock_release() {
         let store = Store::open(test_config(&root)).unwrap();
         ready_tx.send(()).unwrap();
         store
-            .wait_for_committed_with_timeout(cache_key, Duration::from_secs(5))
+            .wait_for_committed_with(cache_key, Some(Duration::from_secs(5)), || Ok(()))
             .unwrap()
     });
     ready_rx.recv().unwrap();
@@ -9093,7 +8983,7 @@ fn wait_for_committed_respects_timeout_while_owned() {
 
     assert!(
         !waiter
-            .wait_for_committed_with_timeout("slow-peer", Duration::from_millis(10))
+            .wait_for_committed_with("slow-peer", Some(Duration::from_millis(10)), || Ok(()))
             .unwrap()
     );
 }
@@ -14139,28 +14029,6 @@ fn blob_refcount_drift_reads_the_store_without_the_write_lock() {
     assert_eq!(crate::blob_refcount_drift(&ro).unwrap(), expected);
 }
 
-
-#[test]
-fn lists_indexed_blobs_from_a_size_up() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(test_config(dir.path())).unwrap();
-    for (hash, size) in [("small", 99_i64), ("edge", 100), ("large", 101)] {
-        store
-            .db
-            .execute(
-                "INSERT INTO blobs (hash, size, refcount) VALUES (?1, ?2, 1)",
-                params![hash, size],
-            )
-            .unwrap();
-    }
-    let mut blobs = store.blobs_at_least(100).unwrap();
-    blobs.sort();
-    assert_eq!(
-        blobs,
-        vec![("edge".to_string(), 100), ("large".to_string(), 101)]
-    );
-    assert!(store.blobs_at_least(u64::MAX).unwrap().is_empty());
-}
 
 // ---- read-only store ------------------------------------------------------
 

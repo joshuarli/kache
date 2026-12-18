@@ -2366,27 +2366,6 @@ pub struct RebuildStats {
     pub blobs_registered: usize,
 }
 
-/// One prior build of a crate on this machine, from the local store's index.
-/// Replaces a bare `(key, crate, dir)` tuple so the
-/// planner can rank by rebuild cost and size.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CrateHistoryEntry {
-    pub cache_key: String,
-    pub crate_name: String,
-    pub entry_dir: PathBuf,
-    /// `None` when the index has no value: these columns default to 0 for rows
-    /// predating their migrations, and a 0 read as a real measurement would
-    /// rank an un-backfilled entry as worthless.
-    pub compile_time_ms: Option<u64>,
-    pub size_bytes: Option<u64>,
-}
-
-/// A non-positive SQLite column value means "not recorded", not "zero".
-#[deny(clippy::cast_sign_loss)]
-fn positive_or_none(value: i64) -> Option<u64> {
-    u64::try_from(value).ok().filter(|&value| value > 0)
-}
-
 impl<P: ArtifactPolicy> ArtifactStore<P> {
     pub fn reuse_stamp(&self) -> Result<StoreReuseStamp> {
         self.db.monitor();
@@ -2946,16 +2925,6 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
     /// Wait for a cache key to become committed (another process is building it).
     pub fn wait_for_committed(&self, cache_key: &str) -> Result<bool> {
         self.wait_for_committed_with(cache_key, None, || Ok(()))
-    }
-
-    /// [`Store::wait_for_committed`] with a caller-chosen bound. `false` when
-    /// the holder kept the key past `timeout` or released it without storing.
-    pub fn wait_for_committed_with_timeout(
-        &self,
-        cache_key: &str,
-        timeout: Duration,
-    ) -> Result<bool> {
-        self.wait_for_committed_with(cache_key, Some(timeout), || Ok(()))
     }
 
     /// Check request cancellation before waiting and on each lock poll.
@@ -4287,46 +4256,6 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
             .then_some(meta)
     }
 
-    /// Look up cache keys for the given crate names (most recent per crate).
-    pub fn keys_for_crates(&self, crate_names: &[String]) -> Result<Vec<CrateHistoryEntry>> {
-        if crate_names.is_empty() {
-            return Ok(Vec::new());
-        }
-        let placeholders: Vec<&str> = crate_names.iter().map(|_| "?").collect();
-        let sql = format!(
-            "SELECT cache_key, crate_name, compile_time_ms, size FROM entries WHERE committed = 1 AND crate_name IN ({}) ORDER BY last_accessed DESC",
-            placeholders.join(",")
-        );
-        let mut stmt = self.db.prepare(&sql)?;
-        let params: Vec<&dyn rusqlite::ToSql> = crate_names
-            .iter()
-            .map(|n| n as &dyn rusqlite::ToSql)
-            .collect();
-        let rows = stmt.query_map(params.as_slice(), |row| {
-            let key: String = row.get(0)?;
-            let cn: String = row.get(1)?;
-            let compile_time_ms: i64 = row.get(2)?;
-            let size: i64 = row.get(3)?;
-            Ok((key, cn, compile_time_ms, size))
-        })?;
-        let mut results = Vec::new();
-        for row in rows {
-            let (cache_key, crate_name, compile_time_ms, size) = row?;
-            let entry_dir = self.entry_dir(&cache_key);
-            results.push(CrateHistoryEntry {
-                cache_key,
-                crate_name,
-                entry_dir,
-                // Both columns default to 0 for rows written before their
-                // migrations, so 0 has to mean "unknown" rather than "free to
-                // fetch and worthless to have".
-                compile_time_ms: positive_or_none(compile_time_ms),
-                size_bytes: positive_or_none(size),
-            });
-        }
-        Ok(results)
-    }
-
     /// Resolve the filesystem path for a content-addressed blob.
     /// Layout: store/blobs/{first 2 hex chars}/{full hash}
     pub fn blob_path(&self, hash: &str) -> PathBuf {
@@ -5162,23 +5091,6 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
                     row.get(0)
                 })?;
         Ok(size as u64)
-    }
-
-    /// Every indexed blob of at least `min_size` bytes, as `(hash, size)`.
-    /// One query, where listing the blob directories would stat every file.
-    pub fn blobs_at_least(&self, min_size: u64) -> Result<Vec<(String, u64)>> {
-        let mut stmt = self
-            .db
-            .prepare("SELECT hash, size FROM blobs WHERE size >= ?1")?;
-        let rows = stmt.query_map([i64::try_from(min_size).unwrap_or(i64::MAX)], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-        })?;
-        let mut blobs = Vec::new();
-        for row in rows {
-            let (hash, size) = row?;
-            blobs.push((hash, u64::try_from(size).unwrap_or(0)));
-        }
-        Ok(blobs)
     }
 
     /// Get the number of entries in the store.

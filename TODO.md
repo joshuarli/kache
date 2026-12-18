@@ -222,11 +222,11 @@ Next: 107
 ### KACH-44 · P4 · Published kache-store methods and link helpers have no production caller (was DSLP-110)
 
 - **Area:** Needs owner · kache-store
-- **Where:** crates/kache-store/src/store.rs (blobs_at_least, keys_for_crates, wait_for_committed_with_timeout, reconcile_blob_index, import_verified_restored_entries), crates/kache-store/src/link.rs:1387 (rebase_depinfo_content), crates/kache-store/src/link.rs:104 (set_shared_hardlink_restores),
-- **Problem:** Five Store methods and two link.rs functions are called only from the crate's own tests; no production code, doc or other crate references them. kache-store is published, so none was removed. import_verified_restored_entries is the remote-storage import AGENTS.md defers, and [cache] shared_hardlink_restores is applied through the invocation scope rather than by calling set_shared_hardlink_restores.
-- **Recommendation:** Confirm whether an out-of-tree consumer uses any of the seven; if not, delete them with their tests, keeping import_verified_restored_entries until remote storage returns.
+- **Where:** crates/kache-store/src/store.rs (reconcile_blob_index, import_verified_restored_entries), crates/kache-store/src/link.rs (set_shared_hardlink_restores, SHARED_HARDLINK_RESTORES)
+- **Problem:** Three published items remain after blobs_at_least, keys_for_crates (with CrateHistoryEntry), wait_for_committed_with_timeout and rebase_depinfo_content were deleted. crates.io lists no dependent of kache-store outside the kache workspace (reverse dependencies: kache only, checked 2026-12-18). Remaining: import_verified_restored_entries is the remote-storage import the roadmap defers and is kept. reconcile_blob_index is the strict, non-dropping variant; its six tests are the only specification of the strict refusal that reconcile_blob_index_dropping_unverifiable relaxes, so removing it means collapsing the drop_unverifiable flag too. set_shared_hardlink_restores is called only from link.rs tests: commit e5d57abd removed the [cache] shared_hardlink_restores knob, so production can never enable shared restores, yet docs/deduplication.mdx still documents the knob and scripts/bench-contention.py still writes it into the benchmark config.
+- **Recommendation:** Delete the shared-restore mode (policy cell, static, setter, the `shared` branches in hardlink_or_copy, SHARED_TEST_LOCK and its nine test sites, the shared-policy arm of concurrent_invocations_keep_opposite_link_policies_separate) with the stale doc sentence and bench config line; decide whether the strict reconcile mode stays.
 - **Fix with:** dead-code-archaeology
-- **Effort:** S
+- **Effort:** M
 
 ### KACH-45 · P4 · cache_key test module serializes on one lock and 27 tests can pass without asserting (was DSLP-114)
 
