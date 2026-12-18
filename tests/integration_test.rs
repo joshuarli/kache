@@ -4274,25 +4274,49 @@ fn test_cc_concurrent_compiles_each_get_the_compilers_object() {
             unit_of(caller)
         );
     }
-    let results = || -> Vec<String> {
-        kache_report(cache_dir.path())["all_events"]
-            .as_seq()
-            .unwrap()
-            .iter()
-            .map(|event| event["result"].as_str().unwrap().to_owned())
-            .collect()
-    };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while results().len() < CALLERS && std::time::Instant::now() < deadline {
+    let report = loop {
+        let report = kache_report(cache_dir.path());
+        if report["traceEvents"].as_seq().unwrap().len() >= CALLERS
+            || std::time::Instant::now() > deadline
+        {
+            break report;
+        }
         std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    let raced = results();
+    };
+    let raced: Vec<(String, String, String)> = report["traceEvents"]
+        .as_seq()
+        .unwrap()
+        .iter()
+        .map(|event| {
+            let arg = |name: &str| event["args"][name].as_str().unwrap().to_owned();
+            (arg("crate_name"), arg("result"), arg("reason"))
+        })
+        .collect();
     assert_eq!(raced.len(), CALLERS, "{raced:?}");
+    let lost_publish_race = |(_, result, reason): &(String, String, String)| {
+        result == "passthrough" && reason == "peer-already-committed"
+    };
     assert!(
-        raced
-            .iter()
-            .all(|result| matches!(result.as_str(), "miss" | "dup" | "local_hit")),
-        "every racer is cached or compiled, none passed through: {raced:?}"
+        raced.iter().all(|event| lost_publish_race(event)
+            || matches!(event.1.as_str(), "miss" | "dup" | "local_hit")),
+        "every racer is cached, compiled, or compiled its own object and lost the publish race to a peer; none passed through for another reason: {raced:?}"
+    );
+    for (unit, _) in &raw {
+        let unit = format!("{unit}.c");
+        let events: Vec<_> = raced.iter().filter(|event| event.0 == unit).collect();
+        assert_eq!(events.len(), CALLERS / 2, "{unit}: {raced:?}");
+        assert!(
+            events.iter().any(|event| matches!(event.1.as_str(), "miss" | "dup")),
+            "no racer published {unit}: {raced:?}"
+        );
+    }
+    let lost = raced.iter().filter(|event| lost_publish_race(event)).count();
+    assert_eq!(report["summary"]["passthroughs"].as_u64(), Some(lost as u64), "{raced:?}");
+    assert_eq!(
+        report["all_events"].as_seq().unwrap().len() + lost,
+        CALLERS,
+        "the per-event list and the passthrough total account for every caller: {raced:?}"
     );
 
     for (unit, object) in &raw {
