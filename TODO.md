@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 104
+Next: 105
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -10,15 +10,6 @@ Next: 104
 - **Fix with:** reference-parity
 - **Effort:** L
 - **Design:** [C/C++ parity](docs/roadmap.md#campaign-cc-parity)
-
-### KACH-92 · P1 · Every -mcpu= compile passes through as an unsupported flag
-
-- **Area:** C/C++ keying · flag classification
-- **Where:** src/compiler/cc.rs (CC_FLAGS)
-- **Problem:** kache 2.0.0-rc.2 refuses `-mcpu=` as an unsupported flag, so a build that passes it to every compile caches nothing. node-build's aarch64-apple-darwin recipe passes `-mcpu=apple-m1`: building node's libuv, openssl, cares, brotli and zlib through the shims reported 1,315 compiles and 1,315 passthroughs (`unsupported flag(s): -mcpu=apple-m1`), 0 hits.
-- **Recommendation:** Classify `-mcpu=` as CapturedByProbe like `-march=`: `cc -###` resolves it into `-target-cpu` plus features on clang (Apple clang 21: apple-m1 → apple-a14, apple-m2 → apple-a15, native → the host core) and gcc's driver expands `native` into cc1's `-mcpu=`. Acceptance: `cc -c foo.c -o foo.o -mcpu=apple-m1` does not refuse; resolved tokens differ between no `-mcpu`, apple-m1 and apple-m2; a node-build dependency rebuild in a second worktree hits.
-- **Fix with:** root-cause
-- **Effort:** S
 
 ### KACH-96 · P1 · Beat mr-boxington 2.0 across compiler-cache workloads
 
@@ -48,21 +39,12 @@ Next: 104
 - **Fix with:** root-cause
 - **Effort:** S
 
-### KACH-94 · P2 · Repeated daemon identity mismatches bypass the compiler cache on Linux and macOS
+### KACH-104 · P2 · A stalled daemon delays every wrapper by 18 s before the local fallback
 
-- **Area:** Daemon startup and compiler handoff
-- **Where:** crates/kache-daemon/src/client.rs and crates/kache-daemon/src/peer.rs; Threadripper x86-64 musl compiler wrappers; m1-max macOS arm64 compiler wrappers
-- **Problem:** A single-job Stuff release-profile build with the November 9 Rust nightly logged at least 59 daemon handoff warnings and compiled locally. The control socket repeatedly reported peer PID 6541 while startup expected 12363 or 1856. Both 6541 and 12363 were live processes running the same installed kache-engine. The kache 2.0.0-rc.2 frontend SHA-256 was 2b4fe8aaf7f0a1428efdb39d49d8906e156f0eb634960613c000858624ebeb55 and the engine SHA-256 was dcb2a722aceaf5c3ab862a1a4cbf0aad2295b3b1dbe40b0b9ad66eaf5854211e. The cause of the disagreement is unknown. On 2026-12-05 the same mismatch appeared on macOS arm64 (m1-max) during an xsh `cargo dev test macos --ci` build with the same nightly: release 4fa9cb64a488 of kache 2.0.0-rc.2 (frontend SHA-256 abf9ab29d293dedba8d9bc7656713248bce2e25a159b0ba75f01a496ef6314fb, engine SHA-256 756b6312555aa2088b9446efc742917231c7cc29f976d37fc6f21fbbb8b7a636) logged 2,145 handoff warnings in the first ten minutes, 804 of them "daemon did not accept compiler execution after startup" and the rest "control peer refused: peer PID 71588 is not the expected PID 27972", and compiled locally. On 2026-12-12 Threadripper still had ten `kache-engine daemon run` processes on the default cache, started 7 to 12 days earlier from worktrees and scratch directories that no longer existed, all running the deleted engine binary. `daemon.state.json` named 12363 while 6541 held the socket. `kache daemon stop` and `kache init` both failed with the same refusal, so neither could recover. Terminating all ten let a fresh daemon start, after which `kache init` and `kache doctor` passed. Leaked daemons (KACH-83) are one way to reach this state. It recurred between 2026-12-15T22:53Z and 2026-12-17T22:53Z in Codex sessions: on Threadripper 95 handoff warnings in 8 sessions, all "control peer refused: peer PID 14345 is not the expected PID 10980"; on m1-max 13 warnings in 4 sessions, 5 with PID 71588 against 27972 and 8 "daemon did not accept compiler execution after startup". On 2026-12-18 Threadripper again had nine `kache-engine daemon run` processes, the oldest 14 days old and started from repository toolchain and scratch copies of the engine.
-- **Recommendation:** Trace which process owns each runtime endpoint and publishes its state during concurrent normal starts in an isolated cache. Preserve peer identity validation. Verify successive ordinary compiler invocations use the same authenticated live daemon and return a cache hit on a repeated compile.
-- **Fix with:** root-cause
-- **Effort:** M
-
-### KACH-95 · P2 · macOS daemon stops serving wrappers, so every rustc wrapper hangs
-
-- **Area:** Daemon / wrapper protocol (macOS)
-- **Where:** kache-engine daemon run; wrapper connection handling over ~/Library/Caches/kache/daemon.sock
-- **Problem:** On 2026-12-04 on the shared macOS host (kache 2.0.0-rc.2, LaunchAgent com.joshuarli.kache), three `kache-engine daemon run` processes were alive and ~/Library/Logs/kache/kache.log held 46,222 lines of `WARN connection handler error: Invalid argument (os error 22)`. Twelve `kache rustc` wrapper processes from several cargo builds (crate gitcore from git-build's libgitcore, plus stuff, voxl and xtask crates) sat 8+ minutes at 0.01 s CPU with no child rustc; the builds never progressed. `kache daemon status` still reported the daemon as running.
-- **Recommendation:** Reproduce with concurrent cargo builds against one daemon (and with a second daemon started while one is serving), find the EINVAL source in the connection handler, and make the wrapper time out and fall back to running rustc directly when the daemon cannot serve it, with a test that a stalled or erroring daemon does not block a compile. Also refuse to run a second daemon on the same socket.
+- **Area:** Daemon / wrapper handoff
+- **Where:** crates/kache-client/src/frontend.rs, src/main.rs (run_wrapper_mode), crates/kache-ipc/src/execution.rs (PREPARE_TIMEOUT), src/daemon_lifecycle.rs (ensure_outcome)
+- **Problem:** On macOS arm64 (m1-max, 2026-12-18) with the daemon stopped by SIGSTOP, `kache rustc -vV` took 18.1 s before compiling locally: the frontend waits 5 s for Ready, the engine repeats the handoff for another 5 s, and `daemon::start` waits about 8 s for the control socket. A build runs hundreds of such invocations, so a wedged daemon reads as a hung build (a 7-crate cargo build had compiled 2 crates after 90 s). Every wait before Commit is bounded and the compile does fall back; the cost is paid again by every invocation. Commit and Accepted have no read deadline.
+- **Recommendation:** Pass the frontend's timed-out handoff to the engine so it skips its retry and start wait, and remember an unresponsive daemon for a short window (a marker beside the socket) so later wrappers compile locally at once. Regression: a listener that accepts and never replies; a compile through `kache rustc` finishes within a bound well under the current 18 s.
 - **Fix with:** root-cause
 - **Effort:** M
 

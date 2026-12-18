@@ -110,12 +110,29 @@ pub fn acquire(socket: &Path) -> Result<Bound<UnixListener>, BindError> {
         .map_err(BindError::Bind)
 }
 
-/// Remove only the socket inode this handle observed, under the bind lock.
-/// An exiting generation cannot unlink an endpoint created by its successor.
-pub struct SocketGuard {
+/// The socket inode a daemon bound. A daemon that finds its path naming
+/// anything else no longer owns the endpoint clients connect to.
+#[derive(Clone, Debug)]
+pub struct SocketIdentity {
     path: PathBuf,
     device: u64,
     inode: u64,
+}
+impl SocketIdentity {
+    /// Whether the path still names the socket this identity captured.
+    pub fn is_current(&self) -> bool {
+        std::fs::symlink_metadata(&self.path).is_ok_and(|metadata| {
+            metadata.file_type().is_socket()
+                && metadata.dev() == self.device
+                && metadata.ino() == self.inode
+        })
+    }
+}
+
+/// Remove only the socket inode this handle observed, under the bind lock.
+/// An exiting generation cannot unlink an endpoint created by its successor.
+pub struct SocketGuard {
+    identity: SocketIdentity,
 }
 impl SocketGuard {
     /// Capture immediately after binding, before publishing discovery.
@@ -125,23 +142,26 @@ impl SocketGuard {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         Ok(Self {
-            path: path.to_owned(),
-            device: metadata.dev(),
-            inode: metadata.ino(),
+            identity: SocketIdentity {
+                path: path.to_owned(),
+                device: metadata.dev(),
+                inode: metadata.ino(),
+            },
         })
+    }
+
+    /// The captured socket, for a thread that must notice losing it.
+    pub fn identity(&self) -> SocketIdentity {
+        self.identity.clone()
     }
 }
 impl Drop for SocketGuard {
     fn drop(&mut self) {
-        let Ok(Some(_lock)) = ProcessLock::try_acquire(lock_path(&self.path)) else {
+        let Ok(Some(_lock)) = ProcessLock::try_acquire(lock_path(&self.identity.path)) else {
             return;
         };
-        if std::fs::symlink_metadata(&self.path).is_ok_and(|metadata| {
-            metadata.file_type().is_socket()
-                && metadata.dev() == self.device
-                && metadata.ino() == self.inode
-        }) {
-            let _ = std::fs::remove_file(&self.path);
+        if self.identity.is_current() {
+            let _ = std::fs::remove_file(&self.identity.path);
         }
     }
 }
