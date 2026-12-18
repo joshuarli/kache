@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 102
+Next: 103
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -309,6 +309,15 @@ Next: 102
 - **Fix with:** reference-parity
 - **Effort:** L
 
+### KACH-102 · P3 · Fix the flaky scheduler::tests::dropping_a_permit_wakes_the_waiter
+
+- **Area:** Scheduler tests
+- **Where:** scheduler::tests::dropping_a_permit_wakes_the_waiter (test (Linux x86_64 musl) CI job)
+- **Problem:** The test failed on CI run 50206451332 for docs-only PR #300 (2026-12-18) and passed on the rerun with no code change, so a pull request touching only TODO.md cost a full Linux test rerun.
+- **Recommendation:** Reproduce by looping the single test under load on Linux musl (for example `cargo test --lib scheduler::tests::dropping_a_permit_wakes_the_waiter` repeated 500 times beside a CPU hog), find the timing assumption in the wake path or the test's wait, and replace any fixed sleep or deadline with an explicit wake signal. Prove it with the loop passing and a forced-delay negative control failing.
+- **Fix with:** root-cause
+- **Effort:** S
+
 ### KACH-35 · P4 · No read-only store mode for shared or CI caches
 
 - **Area:** Store
@@ -497,3 +506,4 @@ Next: 102
 - **Recommendation:** Name read-set inputs by the spelling the compiler reported when no prefix map applies and the compile embeds no working directory, or document that the setting disables reuse between build directories.
 - **Fix with:** none
 - **Effort:** S
+
