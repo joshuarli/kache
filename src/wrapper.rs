@@ -5809,17 +5809,16 @@ fn compile_before_key(
     let mut hit_closure = None;
     let mut link_reads = LinkReads::NotAsked;
     let executed = if stop_on_hit {
-        let tree = tree_guard.clone();
         let mut on_dep_info = || {
             let Some(dep_info) = emitted_dep_info(args) else {
                 return true;
             };
-            let keyed = stop_on_hit_key(ctx, dep_info.clone(), tree.clone());
+            let keyed = stop_on_hit_key(ctx, dep_info.clone(), tree_guard.clone());
             let stored = keyed
                 .ok()
                 .is_some_and(|keyed| ctx.store.get(&keyed.cache_key).ok().flatten().is_some());
             if stored {
-                hit_closure = Some((dep_info, tree.clone()));
+                hit_closure = Some((dep_info, tree_guard.clone()));
             }
             !stored
         };

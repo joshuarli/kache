@@ -1717,7 +1717,7 @@ fn server_main(
     if let Some(notifier) = readiness {
         let _ = notifier.ready();
     }
-    let heartbeat_coord = coord.clone();
+    let heartbeat_coord = coord;
     let heartbeat_endpoint = _socket_guard.identity();
     let heartbeat_lifecycle = Arc::clone(&lifecycle);
     let heartbeat = stop_thread("kache-heartbeat", move |stop| {

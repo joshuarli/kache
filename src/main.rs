@@ -1283,7 +1283,7 @@ fn run_compiler_invocation_inner(
     let _log_scope = invocation_log_scope(&env);
     let _alias_state = out_dir_alias::InvocationAliasScope::enter();
     let _key_state = cache_key::InvocationKeyScope::enter();
-    let _wrapper_state = wrapper::InvocationWrapperScope::enter_for(&env, daemon.clone());
+    let _wrapper_state = wrapper::InvocationWrapperScope::enter_for(&env, daemon);
     let _heartbeat = heartbeat::InvocationHeartbeatScope::enter();
     let _restore_policy = link::InvocationLinkScope::enter();
     let _accounting = opcounts::InvocationScope::enter(started_at);

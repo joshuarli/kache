@@ -255,15 +255,6 @@ Next: 107
 - **Fix with:** make-invalid-states-unrepresentable
 - **Effort:** S
 
-### KACH-69 · P4 · Redundant clones in the cache-key and build-script hot paths (was DSLP-115)
-
-- **Area:** Dead code · clones
-- **Where:** src/cache_key.rs (path.clone() in workspace_tree_digest, resolved.clone() in the cc input lookup), src/build_script.rs:536 (options.clone() before Store::open_with_options)
-- **Problem:** Three clones are the last use of their value, so clippy::redundant_clone fires and each is a needless allocation on a key or build-script path. They were left because dropping a clone is not a type, defect or dead-code change.
-- **Recommendation:** Drop the three clones and keep clippy::redundant_clone at warn over the crate.
-- **Fix with:** dead-code-archaeology
-- **Effort:** S
-
 ### KACH-70 · P4 · Narrow leftover visibility and remove redundant helpers (was DSLP-94)
 
 - **Area:** Types · dead code

@@ -527,7 +527,7 @@ fn run_cached(real: &Path, argv: &[std::ffi::OsString]) -> Result<i32> {
     }
     let environment = Environment::capture()?;
     let options = crate::store::StoreOptions::from_env(|name| std::env::var(name).ok());
-    let store = Store::open_with_options(&config, options.clone())?;
+    let store = Store::open_with_options(&config, options)?;
     let binary_hash = stored_binary_hash(real)?;
     let run = Run {
         config,

@@ -2847,7 +2847,7 @@ fn ancestor_top_digest(directory: &Path, file_hasher: &FileHasher<'_>) -> Option
                     && name.as_encoded_bytes().starts_with(b".")
                     && name != ".git" =>
             {
-                let roots = vec![TreeRoot::new(path.clone(), b"dot_dir", &[])];
+                let roots = vec![TreeRoot::new(path, b"dot_dir", &[])];
                 format!(
                     "dir:{}",
                     tree_digest(roots, file_hasher, CRATE_TREE_MAX_ENTRIES)?
@@ -7993,7 +7993,7 @@ impl<'db> FileHasher<'db> {
                 // any input the key hashed.
                 self.guard_input(&current);
                 self.recent_hashes.borrow_mut().insert(
-                    resolved.clone(),
+                    resolved,
                     RecentHash {
                         hash: expected.content.clone(),
                         fingerprint: Some(current.fingerprint),

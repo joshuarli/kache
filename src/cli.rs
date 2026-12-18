@@ -620,7 +620,7 @@ pub fn stats(
     };
     extras.cache.extend(cloned_targets_row(&disk));
     extras.cache.extend(volume.as_ref().map(volume_row));
-    let mut compact_machine = machine.clone();
+    let mut compact_machine = machine;
     compact_machine.rowid_high_water.clear();
     extras.cache.extend(machine_rows(&compact_machine));
     if let Some(path) = &host_config {
