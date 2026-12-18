@@ -15,9 +15,9 @@ ifneq ($(KACHE_SELF_HOST),1)
 unexport RUSTC_WRAPPER
 endif
 
-.PHONY: help build test test-shard check test-ci e2e-ci test-release release verify-release lint \
+.PHONY: help build test test-shard check test-ci e2e-ci cc-oracle-ci test-release release verify-release lint \
   client-crates-check test-resource-guard-check pr mutants-diff \
-  e2e e2e-negative-control cc-oracle-tools cc-oracle cc-oracle-full cc-oracle-negative-control cc-project-zlib cc-project-llvm cc-project-autotools cc-project-meson cc-project-cc-crate cc-gcov-roundtrip cc-bench \
+  e2e e2e-negative-control cc-oracle-tools cc-oracle cc-oracle-full cc-oracle-negative-control cc-oracle-shard cc-project-zlib cc-project-llvm cc-project-autotools cc-project-meson cc-project-cc-crate cc-gcov-roundtrip cc-bench \
   bench bench-retry bench-trace bench-sccache bench-mbx bench-pr \
   bench-short test-bench-short test-bench-edit-loop bench-contention test-bench-contention \
   perf-gate-local trace-phases bump crates-status \
@@ -87,6 +87,7 @@ help:
 	@echo "cc-oracle [CASE=] [TOOLCHAINS=cc] [PROFILES=]  C/C++ raw/ccache/kache differential, blocking cohort"
 	@echo "cc-oracle-full           every C/C++ oracle case, including open gaps"
 	@echo "cc-oracle-negative-control  each injected oracle fault must be detected"
+	@echo "cc-oracle-shard CC_ORACLE_SHARD_BASE=1 CC_ORACLE_SHARD_CONTROLS=\"...\" CC_ORACLE_JOBS=4  the cohort and chosen controls as concurrent lanes (CI shard)"
 	@echo "cc-project-zlib [TOOLCHAINS=cc]  pinned zlib raw vs kache per toolchain: identical objects, warm compiles nothing"
 	@echo "cc-project-autotools [TOOLCHAINS=cc]  Autotools/libtool fixture: raw, cold/warm, edit/revert, relocation; prefix and PATH shims"
 	@echo "cc-project-meson [TOOLCHAINS=cc] [GLUON_BIN=]  Meson/Ninja launcher: raw, cold/warm, edit/revert, relocation"
@@ -178,18 +179,26 @@ CC_ORACLE_CCACHE_DIR ?= .work/tmp/ccache
 CC_ORACLE_OUT ?= .work/tmp/cc-oracle
 CC_ORACLE_CONTROLS := stale-output omit-sidecar disabled-invalidation cache-disabled reference-failure wrong-effective-args
 CC_ORACLE_CONTROL_JOBS ?= 4
+CC_ORACLE_JOBS ?= 1
+CC_ORACLE_SHARD_BASE ?= 0
+CC_ORACLE_SHARD_CONTROLS ?=
 cc_oracle_run = ./target/release/kache-cc-oracle --kache ./target/release/kache --ccache "$$ccache" --out $(CC_ORACLE_OUT) \
   $(foreach t,$(TOOLCHAINS),--toolchain $(t)) $(foreach c,$(CASE),--case $(c)) \
   $(foreach p,$(PROFILES),--profile $(p))
 cc_oracle = ccache="$$(./scripts/fetch-ccache.sh $(CC_ORACLE_CCACHE_DIR) ./target/release/kache-cc-oracle)" && \
   $(cc_oracle_run)
+# Arguments: 1 runs the blocking cohort, the negative controls to run, concurrent lanes.
+cc_oracle_lanes = ccache="$$(./scripts/fetch-ccache.sh $(CC_ORACLE_CCACHE_DIR) ./target/release/kache-cc-oracle)" && \
+  ORACLE=./target/release/kache-cc-oracle KACHE=./target/release/kache CCACHE="$$ccache" OUT=$(CC_ORACLE_OUT) \
+  TOOLCHAINS="$(TOOLCHAINS)" CASES="$(CASE)" PROFILES="$(PROFILES)" BASE=$(1) CONTROLS="$(2)" JOBS=$(3) \
+  ./scripts/cc-oracle-lanes.sh
 
 cc-oracle-tools:
 	cargo build --release -p kache
 	cargo build --release -p kache-e2e --bin kache-cc-oracle
 
 cc-oracle: cc-oracle-tools
-	$(cc_oracle)
+	$(call cc_oracle_lanes,1,,$(CC_ORACLE_JOBS))
 
 cc-oracle-full: cc-oracle-tools
 	$(cc_oracle) --full
@@ -233,21 +242,16 @@ cc-bench: cc-oracle-tools
 	  ./scripts/cc-bench.sh ./target/release/kache-cc-bench ./target/release/kache "$$ccache" $(CC_BENCH_OUT) "$(TOOLCHAINS)" $(BENCH_ARGS)
 
 cc-oracle-negative-control: cc-oracle-tools
-	@set -eu; \
-	ccache="$$(./scripts/fetch-ccache.sh $(CC_ORACLE_CCACHE_DIR) ./target/release/kache-cc-oracle)"; \
-	export ccache; \
-	pids=; running=0; fail=0; \
-	for control in $(CC_ORACLE_CONTROLS); do \
-	  ( $(cc_oracle_run) --negative-control "$$control" ) & \
-	  pids="$$pids $$!"; \
-	  running=$$((running + 1)); \
-	  if [ "$$running" -ge $(CC_ORACLE_CONTROL_JOBS) ]; then \
-	    for pid in $$pids; do wait "$$pid" || fail=1; done; \
-	    pids=; running=0; \
-	  fi; \
-	done; \
-	for pid in $$pids; do wait "$$pid" || fail=1; done; \
-	exit $$fail
+	$(call cc_oracle_lanes,0,$(CC_ORACLE_CONTROLS),$(CC_ORACLE_CONTROL_JOBS))
+
+# The cohort when CC_ORACLE_SHARD_BASE=1 and the controls in CC_ORACLE_SHARD_CONTROLS,
+# as concurrent lanes: one CI shard of the oracle.
+cc-oracle-shard: cc-oracle-tools
+	$(call cc_oracle_lanes,$(CC_ORACLE_SHARD_BASE),$(CC_ORACLE_SHARD_CONTROLS),$(CC_ORACLE_JOBS))
+
+cc-oracle-ci:
+	$(DOCKER_RUN) kache-builder:$(TARGET) make cc-oracle-shard TOOLCHAINS="gcc clang" CC_ORACLE_JOBS=4 \
+	  CC_ORACLE_SHARD_BASE="$(CC_ORACLE_SHARD_BASE)" CC_ORACLE_SHARD_CONTROLS="$(CC_ORACLE_SHARD_CONTROLS)"
 
 # Bench a scenario twice against one shared kache cache — cold, then warm —
 # and report wall-clock, speedup, hit rate and a verdict. Omit PROFILE to

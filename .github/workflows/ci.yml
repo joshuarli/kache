@@ -226,7 +226,7 @@ jobs:
           if-no-files-found: warn
 
   cc-oracle-linux-musl:
-    name: cc-oracle (Linux ${{ matrix.arch }} musl, ${{ matrix.shard }})
+    name: cc-oracle (Linux ${{ matrix.arch }} musl, ${{ matrix.shard }}/3)
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:
@@ -239,38 +239,44 @@ jobs:
             runner: ubuntu-26.04
             target: x86_64-unknown-linux-musl
             platform: linux/amd64
-            shard: base
-            controls: ""
+            shard: 1
+            base: 1
+            controls: "stale-output"
           - arch: x86_64
             runner: ubuntu-26.04
             target: x86_64-unknown-linux-musl
             platform: linux/amd64
-            shard: controls-a
-            controls: "stale-output omit-sidecar disabled-invalidation"
+            shard: 2
+            base: 0
+            controls: "omit-sidecar reference-failure"
           - arch: x86_64
             runner: ubuntu-26.04
             target: x86_64-unknown-linux-musl
             platform: linux/amd64
-            shard: controls-b
-            controls: "cache-disabled reference-failure wrong-effective-args"
+            shard: 3
+            base: 0
+            controls: "disabled-invalidation wrong-effective-args cache-disabled"
           - arch: ARM64
             runner: ubuntu-26.04-arm
             target: aarch64-unknown-linux-musl
             platform: linux/arm64
-            shard: base
-            controls: ""
+            shard: 1
+            base: 1
+            controls: "stale-output"
           - arch: ARM64
             runner: ubuntu-26.04-arm
             target: aarch64-unknown-linux-musl
             platform: linux/arm64
-            shard: controls-a
-            controls: "stale-output omit-sidecar disabled-invalidation"
+            shard: 2
+            base: 0
+            controls: "omit-sidecar reference-failure"
           - arch: ARM64
             runner: ubuntu-26.04-arm
             target: aarch64-unknown-linux-musl
             platform: linux/arm64
-            shard: controls-b
-            controls: "cache-disabled reference-failure wrong-effective-args"
+            shard: 3
+            base: 0
+            controls: "disabled-invalidation wrong-effective-args cache-disabled"
     defaults:
       run:
         shell: bash -euo pipefail {0}
@@ -294,20 +300,10 @@ jobs:
           tags: kache-builder:${{ matrix.target }}
           cache-from: type=gha,scope=kache-${{ matrix.target }}
       - name: Oracle shard in image
-        run: |
-          docker run --rm --init \
-            --platform "${{ matrix.platform }}" \
-            -e CI \
-            -v "$GITHUB_WORKSPACE:/kache" \
-            -w /kache \
-            kache-builder:${{ matrix.target }} \
-            sh -ec '
-              if [ -n "${{ matrix.controls }}" ]; then
-                make cc-oracle-negative-control CC_ORACLE_CONTROLS="${{ matrix.controls }}" CC_ORACLE_CONTROL_JOBS=3 TOOLCHAINS="gcc clang"
-              else
-                make cc-oracle TOOLCHAINS="gcc clang"
-              fi
-            '
+        run: make cc-oracle-ci TARGET="${{ matrix.target }}" PLATFORM="${{ matrix.platform }}"
+        env:
+          CC_ORACLE_SHARD_BASE: ${{ matrix.base }}
+          CC_ORACLE_SHARD_CONTROLS: ${{ matrix.controls }}
       - name: Return build output to the runner user
         if: always()
         run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
@@ -321,7 +317,7 @@ jobs:
           if-no-files-found: warn
 
   cc-oracle-linux-glibc:
-    name: cc-oracle (Linux ${{ matrix.arch }} glibc, ${{ matrix.shard }})
+    name: cc-oracle (Linux ${{ matrix.arch }} glibc, ${{ matrix.shard }}/3)
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:
@@ -332,28 +328,34 @@ jobs:
         include:
           - arch: x86_64
             runner: ubuntu-26.04
-            shard: base
-            controls: ""
+            shard: 1
+            base: 1
+            controls: "stale-output"
           - arch: x86_64
             runner: ubuntu-26.04
-            shard: controls-a
-            controls: "stale-output omit-sidecar disabled-invalidation"
+            shard: 2
+            base: 0
+            controls: "omit-sidecar reference-failure"
           - arch: x86_64
             runner: ubuntu-26.04
-            shard: controls-b
-            controls: "cache-disabled reference-failure wrong-effective-args"
+            shard: 3
+            base: 0
+            controls: "disabled-invalidation wrong-effective-args cache-disabled"
           - arch: ARM64
             runner: ubuntu-26.04-arm
-            shard: base
-            controls: ""
+            shard: 1
+            base: 1
+            controls: "stale-output"
           - arch: ARM64
             runner: ubuntu-26.04-arm
-            shard: controls-a
-            controls: "stale-output omit-sidecar disabled-invalidation"
+            shard: 2
+            base: 0
+            controls: "omit-sidecar reference-failure"
           - arch: ARM64
             runner: ubuntu-26.04-arm
-            shard: controls-b
-            controls: "cache-disabled reference-failure wrong-effective-args"
+            shard: 3
+            base: 0
+            controls: "disabled-invalidation wrong-effective-args cache-disabled"
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -362,19 +364,17 @@ jobs:
         run: rustup show active-toolchain
       - uses: swatinem/rust-cache@v2.9.3
         with:
-          key: cc-oracle-linux-glibc-${{ matrix.arch }}-${{ matrix.shard }}
+          key: cc-oracle-linux-glibc-${{ matrix.arch }}
       - name: Install compilers
         run: |
           sudo apt-get update
           # llvm-prebuilt-musl publishes Linux musl assets; this job runs on glibc.
           sudo apt-get install -y --no-install-recommends build-essential clang
       - name: Oracle shard
-        run: |
-          if [ -n "${{ matrix.controls }}" ]; then
-            make cc-oracle-negative-control CC_ORACLE_CONTROLS="${{ matrix.controls }}" CC_ORACLE_CONTROL_JOBS=3 TOOLCHAINS="gcc clang"
-          else
-            make cc-oracle TOOLCHAINS="gcc clang"
-          fi
+        run: make cc-oracle-shard TOOLCHAINS="gcc clang" CC_ORACLE_JOBS=4
+        env:
+          CC_ORACLE_SHARD_BASE: ${{ matrix.base }}
+          CC_ORACLE_SHARD_CONTROLS: ${{ matrix.controls }}
       - name: Upload oracle reports
         if: always()
         uses: actions/upload-artifact@v7.0.2
