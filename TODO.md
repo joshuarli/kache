@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 102
+Next: 104
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -48,12 +48,30 @@ Next: 102
 - **Fix with:** root-cause
 - **Effort:** S
 
+### KACH-94 · P2 · Repeated daemon identity mismatches bypass the compiler cache on Linux and macOS
+
+- **Area:** Daemon startup and compiler handoff
+- **Where:** crates/kache-daemon/src/client.rs and crates/kache-daemon/src/peer.rs; Threadripper x86-64 musl compiler wrappers; m1-max macOS arm64 compiler wrappers
+- **Problem:** A single-job Stuff release-profile build with the November 9 Rust nightly logged at least 59 daemon handoff warnings and compiled locally. The control socket repeatedly reported peer PID 6541 while startup expected 12363 or 1856. Both 6541 and 12363 were live processes running the same installed kache-engine. The kache 2.0.0-rc.2 frontend SHA-256 was 2b4fe8aaf7f0a1428efdb39d49d8906e156f0eb634960613c000858624ebeb55 and the engine SHA-256 was dcb2a722aceaf5c3ab862a1a4cbf0aad2295b3b1dbe40b0b9ad66eaf5854211e. The cause of the disagreement is unknown. On 2026-12-05 the same mismatch appeared on macOS arm64 (m1-max) during an xsh `cargo dev test macos --ci` build with the same nightly: release 4fa9cb64a488 of kache 2.0.0-rc.2 (frontend SHA-256 abf9ab29d293dedba8d9bc7656713248bce2e25a159b0ba75f01a496ef6314fb, engine SHA-256 756b6312555aa2088b9446efc742917231c7cc29f976d37fc6f21fbbb8b7a636) logged 2,145 handoff warnings in the first ten minutes, 804 of them "daemon did not accept compiler execution after startup" and the rest "control peer refused: peer PID 71588 is not the expected PID 27972", and compiled locally. On 2026-12-12 Threadripper still had ten `kache-engine daemon run` processes on the default cache, started 7 to 12 days earlier from worktrees and scratch directories that no longer existed, all running the deleted engine binary. `daemon.state.json` named 12363 while 6541 held the socket. `kache daemon stop` and `kache init` both failed with the same refusal, so neither could recover. Terminating all ten let a fresh daemon start, after which `kache init` and `kache doctor` passed. Leaked daemons (KACH-83) are one way to reach this state. It recurred between 2026-12-15T22:53Z and 2026-12-17T22:53Z in Codex sessions: on Threadripper 95 handoff warnings in 8 sessions, all "control peer refused: peer PID 14345 is not the expected PID 10980"; on m1-max 13 warnings in 4 sessions, 5 with PID 71588 against 27972 and 8 "daemon did not accept compiler execution after startup". On 2026-12-18 Threadripper again had nine `kache-engine daemon run` processes, the oldest 14 days old and started from repository toolchain and scratch copies of the engine.
+- **Recommendation:** Trace which process owns each runtime endpoint and publishes its state during concurrent normal starts in an isolated cache. Preserve peer identity validation. Verify successive ordinary compiler invocations use the same authenticated live daemon and return a cache hit on a repeated compile.
+- **Fix with:** root-cause
+- **Effort:** M
+
 ### KACH-95 · P2 · macOS daemon stops serving wrappers, so every rustc wrapper hangs
 
 - **Area:** Daemon / wrapper protocol (macOS)
 - **Where:** kache-engine daemon run; wrapper connection handling over ~/Library/Caches/kache/daemon.sock
 - **Problem:** On 2026-12-04 on the shared macOS host (kache 2.0.0-rc.2, LaunchAgent com.joshuarli.kache), three `kache-engine daemon run` processes were alive and ~/Library/Logs/kache/kache.log held 46,222 lines of `WARN connection handler error: Invalid argument (os error 22)`. Twelve `kache rustc` wrapper processes from several cargo builds (crate gitcore from git-build's libgitcore, plus stuff, voxl and xtask crates) sat 8+ minutes at 0.01 s CPU with no child rustc; the builds never progressed. `kache daemon status` still reported the daemon as running.
 - **Recommendation:** Reproduce with concurrent cargo builds against one daemon (and with a second daemon started while one is serving), find the EINVAL source in the connection handler, and make the wrapper time out and fall back to running rustc directly when the daemon cannot serve it, with a test that a stalled or erroring daemon does not block a compile. Also refuse to run a second daemon on the same socket.
+- **Fix with:** root-cause
+- **Effort:** M
+
+### KACH-103 · P2 · Fix the flaky cc cache-outcome integration tests on Linux musl CI
+
+- **Area:** Compiler-cache integration tests
+- **Where:** tests/integration_test.rs: test_cc_concurrent_compiles_each_get_the_compilers_object (assertion at line 4290) and test_cc_cache_hit_replays_warning_locations_in_the_receiving_checkout (line 502); test (Linux ARM64 musl) and test (Linux x86_64 musl) CI jobs
+- **Problem:** On 2026-12-18 three Linux musl CI runs failed on cache-outcome assertions with no related code change. Main CI run 50223860079 after docs-only PR #300 failed test_cc_cache_hit_replays_warning_locations_in_the_receiving_checkout on x86_64 (expected one cache hit, got zero). Docs-only PR #302 failed test_cc_concurrent_compiles_each_get_the_compilers_object on ARM64 in both attempts of run 50224002093: the outcome list held 7 entries where the test expects 8 (miss, local_hit, local_hit, miss, local_hit, local_hit, local_hit). With main red and a docs-only pull request failing twice, these jobs no longer say whether a change is safe.
+- **Recommendation:** Loop each test alone and under CPU load in the pinned Linux musl image until it fails. Record the daemon and wrapper event order for the failing run, and find which compile's outcome is dropped or arrives as a miss. Fix the race in the product or the test's synchronization, not by widening the assertion. Prove it with the loop passing and a forced-delay negative control failing.
 - **Fix with:** root-cause
 - **Effort:** M
 
@@ -264,15 +282,6 @@ Next: 102
 - **Fix with:** architect
 - **Effort:** L
 
-### KACH-94 · P3 · Repeated daemon identity mismatches bypass the compiler cache on Linux and macOS
-
-- **Area:** Daemon startup and compiler handoff
-- **Where:** crates/kache-daemon/src/client.rs and crates/kache-daemon/src/peer.rs; Threadripper x86-64 musl compiler wrappers; m1-max macOS arm64 compiler wrappers
-- **Problem:** A single-job Stuff release-profile build with the November 9 Rust nightly logged at least 59 daemon handoff warnings and compiled locally. The control socket repeatedly reported peer PID 6541 while startup expected 12363 or 1856. Both 6541 and 12363 were live processes running the same installed kache-engine. The kache 2.0.0-rc.2 frontend SHA-256 was 2b4fe8aaf7f0a1428efdb39d49d8906e156f0eb634960613c000858624ebeb55 and the engine SHA-256 was dcb2a722aceaf5c3ab862a1a4cbf0aad2295b3b1dbe40b0b9ad66eaf5854211e. The cause of the disagreement is unknown. On 2026-12-05 the same mismatch appeared on macOS arm64 (m1-max) during an xsh `cargo dev test macos --ci` build with the same nightly: release 4fa9cb64a488 of kache 2.0.0-rc.2 (frontend SHA-256 abf9ab29d293dedba8d9bc7656713248bce2e25a159b0ba75f01a496ef6314fb, engine SHA-256 756b6312555aa2088b9446efc742917231c7cc29f976d37fc6f21fbbb8b7a636) logged 2,145 handoff warnings in the first ten minutes, 804 of them "daemon did not accept compiler execution after startup" and the rest "control peer refused: peer PID 71588 is not the expected PID 27972", and compiled locally. On 2026-12-12 Threadripper still had ten `kache-engine daemon run` processes on the default cache, started 7 to 12 days earlier from worktrees and scratch directories that no longer existed, all running the deleted engine binary. `daemon.state.json` named 12363 while 6541 held the socket. `kache daemon stop` and `kache init` both failed with the same refusal, so neither could recover. Terminating all ten let a fresh daemon start, after which `kache init` and `kache doctor` passed. Leaked daemons (KACH-83) are one way to reach this state.
-- **Recommendation:** Trace which process owns each runtime endpoint and publishes its state during concurrent normal starts in an isolated cache. Preserve peer identity validation. Verify successive ordinary compiler invocations use the same authenticated live daemon and return a cache hit on a repeated compile.
-- **Fix with:** root-cause
-- **Effort:** M
-
 ### KACH-97 · P3 · make check fails on macOS with Homebrew cargo 1.100.1: the Legacy-layout GC test
 
 - **Area:** Tests · target GC
@@ -308,6 +317,15 @@ Next: 102
 - **Recommendation:** Add explicit-module support: key the module map, every consumed module file and the module build inputs, cache the .pcm as an output, and keep implicit modules refused. Acceptance: a module-emitting compile and its consumers miss then hit with objects and .pcm files identical to an uncached build, and miss after a header inside a module changes, including from a relocated checkout.
 - **Fix with:** reference-parity
 - **Effort:** L
+
+### KACH-102 · P3 · Fix the flaky scheduler::tests::dropping_a_permit_wakes_the_waiter
+
+- **Area:** Scheduler tests
+- **Where:** scheduler::tests::dropping_a_permit_wakes_the_waiter (test (Linux x86_64 musl) CI job)
+- **Problem:** The test failed on CI run 50206451332 for docs-only PR #300 (2026-12-18) and passed on the rerun with no code change, so a pull request touching only TODO.md cost a full Linux test rerun.
+- **Recommendation:** Reproduce by looping the single test under load on Linux musl (for example `cargo test --lib scheduler::tests::dropping_a_permit_wakes_the_waiter` repeated 500 times beside a CPU hog), find the timing assumption in the wake path or the test's wait, and replace any fixed sleep or deadline with an explicit wake signal. Prove it with the loop passing and a forced-delay negative control failing.
+- **Fix with:** root-cause
+- **Effort:** S
 
 ### KACH-35 · P4 · No read-only store mode for shared or CI caches
 
@@ -497,3 +515,4 @@ Next: 102
 - **Recommendation:** Name read-set inputs by the spelling the compiler reported when no prefix map applies and the compile embeds no working directory, or document that the setting disables reuse between build directories.
 - **Fix with:** none
 - **Effort:** S
+
