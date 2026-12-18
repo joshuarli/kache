@@ -1,0 +1,51 @@
+name: exp-arm
+
+on:
+  push:
+    branches: [ci/split-critical-jobs]
+    paths: [.github/workflows/exp-arm.yml]
+
+permissions: {}
+
+jobs:
+  arm:
+    name: exp ${{ matrix.name }}
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: v1-integration-alone
+            sel: "--test integration_test"
+          - name: v2-cc-passthrough-then-integration
+            sel: "--test cc_passthrough_args_test --test integration_test"
+          - name: v3-lib-bins-integration
+            sel: "--lib --bins --test integration_test"
+          - name: v4-baseline-lib-tests
+            sel: "--lib --tests"
+          - name: v5-shard3
+            sel: "--test integration_test --test cli_commands_test --test cached_units_regression_test --test input_prediction_test --test build_script_inputs_test --test adaptive_incremental_workspace_test"
+    defaults:
+      run:
+        shell: bash -euo pipefail {0}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4.4.1
+      - name: Build Linux image
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/arm64
+          load: true
+          tags: kache-builder:aarch64-unknown-linux-musl
+          cache-from: type=gha,scope=kache-aarch64-unknown-linux-musl
+      - name: test in image
+        run: |
+          docker run --rm --init --platform linux/arm64 -e CI -v "$PWD:/kache" -w /kache kache-builder:aarch64-unknown-linux-musl \
+            sh -c 'MUSL_TARGET=aarch64-unknown-linux-musl MUSL_BUILD_MODE=test "$(command -v musl-cargo || echo cargo)" test --quiet --no-fail-fast --workspace ${{ matrix.sel }}'
