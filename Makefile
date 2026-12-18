@@ -251,7 +251,7 @@ cc-oracle-shard: cc-oracle-tools
 	$(call cc_oracle_lanes,$(CC_ORACLE_SHARD_BASE),$(CC_ORACLE_SHARD_CONTROLS),$(CC_ORACLE_JOBS))
 
 cc-oracle-ci:
-	$(DOCKER_RUN) kache-builder:$(TARGET) make cc-oracle-shard TOOLCHAINS="gcc clang" CC_ORACLE_JOBS=4 \
+	$(DOCKER_RUN) kache-builder:$(TARGET) make cc-oracle-shard TOOLCHAINS="$(TOOLCHAINS)" CC_ORACLE_JOBS=4 \
 	  CC_ORACLE_SHARD_BASE="$(CC_ORACLE_SHARD_BASE)" CC_ORACLE_SHARD_CONTROLS="$(CC_ORACLE_SHARD_CONTROLS)"
 
 # Bench a scenario twice against one shared kache cache — cold, then warm —
