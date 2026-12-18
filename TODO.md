@@ -30,15 +30,6 @@ Next: 107
 - **Fix with:** none
 - **Effort:** S
 
-### KACH-37 · P3 · ExtraInputsSnapshot optional fields are re-asserted Some by eight production expects (was DSLP-91)
-
-- **Area:** Types · extra inputs
-- **Where:** src/extra_inputs.rs
-- **Problem:** ExtraInputsSnapshot::digest and provider.package.crate_name are Option, while 8 production expect calls re-assert they are Some; the declaration-path list is also duplicated.
-- **Recommendation:** Split the type into resolved and unresolved forms so the invariant is carried by the type, and keep one declaration-path list.
-- **Fix with:** make-invalid-states-unrepresentable
-- **Effort:** M
-
 ### KACH-38 · P3 · EventTailer is test-only yet the sole reader of the event-log rotation marker (was DSLP-92)
 
 - **Area:** Dead code · events
