@@ -230,6 +230,7 @@ struct Scheduler {
     pool_size: u32,
     wait_timeout: Duration,
     poll_interval: Duration,
+    slice: Duration,
 }
 
 impl MissGuard {
@@ -337,7 +338,14 @@ impl Scheduler {
             pool_size: pool_size.max(1),
             wait_timeout,
             poll_interval,
+            slice: permit_wait::SATURATED_SLICE,
         })
+    }
+
+    #[cfg(test)]
+    fn with_slice(mut self, slice: Duration) -> Self {
+        self.slice = slice;
+        self
     }
 
     fn weights_dir(&self) -> PathBuf {
@@ -471,7 +479,7 @@ impl Scheduler {
                                 &self.root,
                                 armed,
                                 seen,
-                                permit_wait::SATURATED_SLICE.min(remaining),
+                                self.slice.min(remaining),
                             );
                         }
                     }
@@ -2262,31 +2270,41 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn dropping_a_permit_wakes_the_waiter() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        const SLICE: Duration = Duration::from_secs(20);
         let dir = temp_cache();
         let holder = test_scheduler(dir.path(), 1);
         let permit = holder
             .acquire_permit(1)
             .expect("holder takes the only slot");
-        let root = dir.path().to_path_buf();
-        let waiter =
-            std::thread::spawn(move || test_scheduler(&root, 1).acquire_permit(1).is_some());
-        // Inside the wait, and early enough that a 200 ms slice is still running
-        // when the permit is dropped.
-        std::thread::sleep(Duration::from_millis(50));
+        let entered = AtomicBool::new(false);
+        let (took_slot, elapsed) = std::thread::scope(|threads| {
+            let waiter = threads.spawn(|| {
+                test_scheduler(dir.path(), 1)
+                    .with_slice(SLICE)
+                    .wait_for_permit(0..1, |_| {
+                        entered.store(true, Ordering::Release);
+                        1
+                    })
+                    .is_some()
+            });
+            while !entered.load(Ordering::Acquire) {
+                std::thread::yield_now();
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            assert!(
+                !waiter.is_finished(),
+                "the waiter must still be blocked on the held slot"
+            );
+            let started = std::time::Instant::now();
+            drop(permit);
+            let took_slot = waiter.join().unwrap();
+            (took_slot, started.elapsed())
+        });
+        assert!(took_slot, "the waiter must take the slot after it is released");
         assert!(
-            !waiter.is_finished(),
-            "the waiter must still be blocked on the held slot"
-        );
-        let started = std::time::Instant::now();
-        drop(permit);
-        assert!(
-            waiter.join().unwrap(),
-            "the waiter must take the slot after it is released"
-        );
-        assert!(
-            started.elapsed() < Duration::from_millis(100),
-            "woke after {:?}; releasing a permit has to interrupt the wait",
-            started.elapsed()
+            elapsed < Duration::from_secs(2),
+            "woke after {elapsed:?}; releasing a permit has to interrupt a {SLICE:?} slice"
         );
     }
 
