@@ -19,6 +19,11 @@ const ACCEPT_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_REPLY_BYTES: u64 = 64 << 10;
 
 use crate::stall;
+
+fn invalid(message: impl ToString) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidInput, message.to_string())
+}
+
 mod unix;
 mod workspace;
 use unix::Connection;

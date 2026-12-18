@@ -264,15 +264,6 @@ Next: 107
 - **Fix with:** error-model
 - **Effort:** S
 
-### KACH-54 · P4 · Support-crate public items have no reference outside the repository (was DSLP-112)
-
-- **Area:** Needs owner · support crates
-- **Where:** crates/kache-protocol/src/fallback.rs:24 (Attempt::terminal_code), crates/kache-protocol/src/prediction.rs:22 (SharedPrediction, PlainRow), crates/kache-core/src/time.rs:506 (Parts::month_day_clock), crates/kache-core/src/time.rs:245 (UtcTime::format_sqlite), crates/kache-protocol/src/execution/process.rs:32 (Stdio::QUIET)
-- **Problem:** Each of these five public items has no reference anywhere in the tree beyond its definition (format_sqlite only from a cli test, Stdio::QUIET only from a kache-ipc test). Every crate here is published, and SharedPrediction sits in a wire type module where removal could break a remote reader, so none was deleted.
-- **Recommendation:** Confirm whether an out-of-tree consumer uses any of them; if not, delete the unused ones and keep SharedPrediction only if a remote reader needs it.
-- **Fix with:** dead-code-archaeology
-- **Effort:** S
-
 ### KACH-55 · P4 · kache-protocol's Request::PublishCc has no unit test (was DSLP-116)
 
 - **Area:** Tests · protocol
@@ -280,15 +271,6 @@ Next: 107
 - **Problem:** The per-variant busy-ness and client-release table test covers every Request variant except PublishCc, which needs a BuildEvent to construct, so it stays covered only through the daemon.
 - **Recommendation:** Construct a BuildEvent fixture and add PublishCc to the table test.
 - **Fix with:** test-audit
-- **Effort:** S
-
-### KACH-56 · P4 · kache-ipc defines invalid and unknown identically in two modules (was DSLP-120)
-
-- **Area:** Dead code · kache-ipc
-- **Where:** crates/kache-ipc/src/execution/unix_client.rs and crates/kache-ipc/src/execution/workspace.rs (invalid, unknown)
-- **Problem:** The two helper functions are defined identically in both modules; the duplication was noted for the parent and not changed.
-- **Recommendation:** Hoist the two helpers into one shared module and import them in both files.
-- **Fix with:** dead-code-archaeology
 - **Effort:** S
 
 ### KACH-65 · P4 · The elapsed-millis cast idiom repeats 42 times across the wrapper and neighbours (was DSLP-119)

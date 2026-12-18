@@ -246,15 +246,6 @@ impl UtcTime {
         })
     }
 
-    /// Format a UTC instant as a SQLite/naive `YYYY-MM-DD HH:MM:SS` stamp.
-    pub fn format_sqlite(&self) -> String {
-        let parts = self.parts();
-        format!(
-            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-            parts.year, parts.month, parts.day, parts.hour, parts.minute, parts.second
-        )
-    }
-
     /// Parse a SQLite/naive `YYYY-MM-DD HH:MM:SS` stamp as UTC.
     pub fn parse_sqlite(value: &str) -> Option<UtcTime> {
         let (date, time) = value.split_once(' ')?;
@@ -507,14 +498,6 @@ impl Parts {
         format!(
             "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
             self.year, self.month, self.day, self.hour, self.minute, self.second
-        )
-    }
-
-    /// `10-14 17:18`.
-    pub fn month_day_clock(&self) -> String {
-        format!(
-            "{:02}-{:02} {:02}:{:02}",
-            self.month, self.day, self.hour, self.minute
         )
     }
 
