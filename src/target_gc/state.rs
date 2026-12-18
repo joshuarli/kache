@@ -454,8 +454,31 @@ mod tests {
         assert_eq!(state.store.stamp(&unit("79e076832f50e6da")), Some(Generation::new(1)));
     }
 
+    /// Runs one fixture below alone in a child test process. A lock this process drops stays held
+    /// while a child another test forked meanwhile still has the descriptor, until that child
+    /// execs, so a zero-wait acquire right after a drop is only exact with no spawning beside it.
+    fn run_fixture_alone(name: &str) {
+        let fixture = format!("target_gc::state::tests::{name}");
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", &fixture, "--test-threads=1"])
+            .output()
+            .expect("spawn lock fixture");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{fixture} did not pass:\nstdout:\n{stdout}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
     #[test]
     fn cargo_locks_are_not_taken_while_cargo_holds_one() {
+        run_fixture_alone("cargo_locks_are_not_taken_while_cargo_holds_one_fixture");
+    }
+
+    #[test]
+    #[ignore = "run alone by cargo_locks_are_not_taken_while_cargo_holds_one"]
+    fn cargo_locks_are_not_taken_while_cargo_holds_one_fixture() {
         let dir = tempfile::tempdir().unwrap();
         let profile = dir.path();
         assert!(matches!(try_lock_cargo(profile).unwrap(), CargoLock::Missing));
@@ -494,6 +517,12 @@ mod tests {
 
     #[test]
     fn a_command_that_holds_its_build_directory_keeps_collectors_out_of_every_profile_in_it() {
+        run_fixture_alone("a_command_that_holds_its_build_directory_keeps_collectors_out_of_every_profile_in_it_fixture");
+    }
+
+    #[test]
+    #[ignore = "run alone by a_command_that_holds_its_build_directory_keeps_collectors_out_of_every_profile_in_it"]
+    fn a_command_that_holds_its_build_directory_keeps_collectors_out_of_every_profile_in_it_fixture() {
         let dir = tempfile::tempdir().unwrap();
         let build_dir = dir.path().join("target");
         let (host, cross) = (build_dir.join("debug"), build_dir.join("x86_64-unknown-linux-musl/debug"));
@@ -548,5 +577,28 @@ mod tests {
         assert!(outside.join("keep").exists());
         assert!(gc_dir.trash_root().join("note").exists());
         assert!(!stale.exists());
+    }
+
+    #[test]
+    fn lock_tests_hold_while_other_tests_spawn_processes() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let stop = AtomicBool::new(false);
+        std::thread::scope(|threads| {
+            for _ in 0..6 {
+                threads.spawn(|| {
+                    while !stop.load(Ordering::Relaxed) {
+                        let _ = std::process::Command::new("/bin/true").status();
+                    }
+                });
+            }
+            let ran = std::panic::catch_unwind(|| {
+                for _ in 0..4 {
+                    cargo_locks_are_not_taken_while_cargo_holds_one();
+                    a_command_that_holds_its_build_directory_keeps_collectors_out_of_every_profile_in_it();
+                }
+            });
+            stop.store(true, Ordering::Relaxed);
+            ran.unwrap();
+        });
     }
 }

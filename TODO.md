@@ -264,15 +264,6 @@ Next: 105
 - **Fix with:** root-cause
 - **Effort:** S
 
-### KACH-98 · P3 · A build-directory hold test fails intermittently under the full library suite
-
-- **Area:** Tests · target GC
-- **Where:** src/target_gc/state.rs:520 (a_command_that_holds_its_build_directory_keeps_collectors_out_of_every_profile_in_it)
-- **Problem:** One of seven full library-suite runs on macOS arm64 (RUST_TEST_THREADS=6, busy host, 2026-12-14) failed `hold_in_use(&build_dir, Duration::ZERO, || false).unwrap().is_some()`. Six further full runs, three on origin/main 2a10d88, and three filtered runs passed. The cause is not established; a lock descriptor inherited by a concurrently forked test child is a candidate.
-- **Recommendation:** Reproduce by running the library suite in a loop, find what still holds the lock at the failing acquisition, and fix the ownership rather than lengthening the wait. Acceptance: 100 consecutive filtered-under-load runs pass.
-- **Fix with:** root-cause
-- **Effort:** S
-
 ### KACH-99 · P3 · Every C/C++ hit in a new build directory runs the preprocessor
 
 - **Area:** Performance, C/C++ keying
