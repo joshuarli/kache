@@ -219,15 +219,6 @@ Next: 107
 - **Fix with:** none
 - **Effort:** M
 
-### KACH-43 · P4 · bench/short.py samples.json timestamps have no in-repo reader (was DSLP-109)
-
-- **Area:** Dead code · bench
-- **Where:** scripts/bench/short.py and scripts/bench-contention.py:1198 (SampleRecord started_monotonic_s, ended_monotonic_s)
-- **Problem:** started_monotonic_s and ended_monotonic_s are written into samples.json but no reader in the repository consumes them, so whether they are an external contract or dead weight is unknown.
-- **Recommendation:** Confirm whether the persisted samples are read outside the repository; if not, drop the two fields from SampleRecord.
-- **Fix with:** dead-code-archaeology
-- **Effort:** S
-
 ### KACH-44 · P4 · Published kache-store methods and link helpers have no production caller (was DSLP-110)
 
 - **Area:** Needs owner · kache-store

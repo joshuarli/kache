@@ -10,7 +10,6 @@ import json
 import shutil
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "scripts"))
@@ -32,11 +31,9 @@ def main():
         logs = outdir / "logs" / f"{sample:02d}-cargo"
         logs.mkdir(parents=True, exist_ok=True)
         print(f"{project} cargo supplement: sample {sample + 1}/{samples}", flush=True)
-        began = time.monotonic()
         result = run_cargo_pass(scenario, scratch, measurement_env({}), logs)
         records.append({
             "sample": sample, "position": 0, "arm": "cargo", "backend": "cargo",
-            "started_monotonic_s": began, "ended_monotonic_s": time.monotonic(),
             "cold_reused": False, "result": result,
         })
         (outdir / "samples.json").write_text(json.dumps(payload, indent=2) + "\n")
