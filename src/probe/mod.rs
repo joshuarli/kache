@@ -61,11 +61,11 @@ use std::process::Command;
 /// struct's shape or the probe logic changes in a way that would make
 /// an old on-disk record wrong: a mismatch turns the record into a
 /// cache miss (re-probe), never a wrong hit.
-pub const PROBE_SCHEMA_VERSION: u32 = 10;
+pub(crate) const PROBE_SCHEMA_VERSION: u32 = 10;
 
 /// The memoized result of probing a compiler.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ResolvedConfig {
+pub(crate) struct ResolvedConfig {
     /// A self-identifying Clang driver, eligible for documented-environment keying.
     pub native_driver: bool,
     /// Schema of this record — see [`PROBE_SCHEMA_VERSION`].
@@ -102,7 +102,7 @@ impl ResolvedConfig {
 }
 
 /// What to probe.
-pub struct ProbeRequest<'a> {
+pub(crate) struct ProbeRequest<'a> {
     /// Additional environment inputs declared for the compile key.
     pub key_env_vars: &'a [String],
     /// The compiler as named on the command line: `cc`, `clang-17`, or
@@ -132,7 +132,7 @@ pub struct ProbeRequest<'a> {
 }
 
 /// A compiler-family-specific probe strategy — the plugin seam.
-pub trait Prober {
+pub(crate) trait Prober {
     /// Short, stable identifier, stored in the record and mixed into
     /// the cache key so different probers never collide.
     fn id(&self) -> &'static str;
@@ -150,7 +150,7 @@ pub trait Prober {
 }
 
 /// Prober for the C-family compilers (`cc`, `gcc`, `clang`, …).
-pub struct CcProber;
+pub(crate) struct CcProber;
 
 impl Prober for CcProber {
     fn id(&self) -> &'static str {
@@ -219,7 +219,7 @@ pub(crate) fn opaque_env_is_keyed(name: &std::ffi::OsStr) -> bool {
 
 /// Compiler family detected via `-E` preprocessing probe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProbedFamily {
+pub(crate) enum ProbedFamily {
     Gnu,
     Clang,
 }
@@ -261,7 +261,7 @@ fn family_probe_cache_dir_for(env: &InvocationEnv) -> Option<std::path::PathBuf>
 
 /// Returns `None` if the binary isn't a recognized C compiler.
 #[cfg(test)]
-pub fn probe_compiler_family(program: &str) -> Option<ProbedFamily> {
+pub(crate) fn probe_compiler_family(program: &str) -> Option<ProbedFamily> {
     probe_compiler_family_for(program, &InvocationEnv::capture())
 }
 
@@ -535,7 +535,7 @@ fn probe_stderr_head(stderr: &str) -> String {
 /// C/C++ flag refuse to cache — correct but silent, which is how #607's
 /// Windows regressions shipped unnoticed (#626).
 #[derive(Debug)]
-pub enum LiveProbeDiagnostic {
+pub(crate) enum LiveProbeDiagnostic {
     /// `cc` is missing from PATH; there is no system C toolchain to diagnose.
     NoCompiler,
     /// `cc` exists, but the diagnostic itself could not run reliably. Kept
@@ -558,7 +558,7 @@ pub enum LiveProbeDiagnostic {
 /// Calls [`CcProber`] directly rather than through [`probe`]: the on-disk
 /// record may hold `resolved_tokens: None` from before a toolchain change,
 /// and doctor's job is to report what the compiler does NOW (#626).
-pub fn live_probe_diagnostic() -> LiveProbeDiagnostic {
+pub(crate) fn live_probe_diagnostic() -> LiveProbeDiagnostic {
     // A `cc` shim may route `-###` through Kache's fallback wrapper (such as
     // sccache), which expects an object that the dry run never creates. Probe
     // the compiler Kache actually invokes behind the shim.
@@ -658,7 +658,7 @@ fn live_probe_diagnostic_for(compiler: &str) -> LiveProbeDiagnostic {
 /// read the probe simply runs directly. A probe-cache fault never
 /// fails a compile.
 #[cfg(test)]
-pub fn probe(
+pub(crate) fn probe(
     cache_dir: &Path,
     prober: &dyn Prober,
     req: &ProbeRequest<'_>,

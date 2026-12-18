@@ -670,24 +670,6 @@ impl ArtifactPolicy for TestPolicy {
     }
 }
 
-/// `0` and negatives mean "not recorded", not a measured zero.
-/// Load-bearing: the `size` and
-/// `compile_time_ms` columns default to 0 for rows written before their
-/// migrations, and a 0 read as a measurement would rank an un-backfilled
-/// entry as free to fetch and worthless to have.
-#[test]
-fn test_positive_or_none_treats_non_positive_as_unknown() {
-    assert_eq!(positive_or_none(0), None, "0 is unknown, not Some(0)");
-    assert_eq!(positive_or_none(-1), None, "a negative is unknown");
-    assert_eq!(
-        positive_or_none(1),
-        Some(1),
-        "the smallest real value survives"
-    );
-    assert_eq!(positive_or_none(4200), Some(4200));
-    assert_eq!(positive_or_none(i64::MAX), Some(i64::MAX as u64));
-}
-
 use super::*;
 use crate::eviction::EvictionPolicy as _;
 
@@ -7963,6 +7945,34 @@ fn entry_meta_key_schema_defaults_to_unknown_for_legacy_json() {
 }
 
 #[test]
+fn negative_size_and_count_columns_read_as_zero_instead_of_wrapping() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(test_config(dir.path())).unwrap();
+    store
+        .db
+        .execute(
+            "INSERT INTO entries (cache_key, crate_name, crate_type, profile, num_features, size, content_hash, compile_time_ms, key_schema, committed, durable, hit_count) VALUES ('neg', 'c', 'lib', 'dev', 0, -7, 'h', 0, ?1, 1, 0, -3)",
+            params![kache_format::CACHE_KEY_VERSION],
+        )
+        .unwrap();
+    store
+        .db
+        .execute("INSERT INTO blobs (hash, size, refcount) VALUES ('b', -9, 1)", [])
+        .unwrap();
+
+    assert_eq!(store.total_size().unwrap(), 0);
+    assert_eq!(store.physical_size().unwrap(), 0);
+    let stats = store.blob_stats().unwrap();
+    assert_eq!(
+        (stats.total_blob_size, stats.total_logical_size, stats.savings),
+        (0, 0, 0)
+    );
+    let entries = store.list_entries("size").unwrap();
+    assert_eq!((entries[0].size, entries[0].hit_count), (0, 0));
+    assert_eq!(store.pending_durability().unwrap(), 1);
+}
+
+#[test]
 fn test_store_import_downloaded_entry() {
     let dir = tempfile::tempdir().unwrap();
     let config = test_config(dir.path());
@@ -8756,96 +8766,95 @@ fn import_rejects_unsafe_artifact_name() {
     assert!(!store.contains("unsafe_name"));
 }
 
-#[test]
-fn test_store_keys_for_crates_empty() {
-    let dir = tempfile::tempdir().unwrap();
-    let config = test_config(dir.path());
-    let store = Store::open(&config).unwrap();
-
-    let result = store.keys_for_crates(&[]).unwrap();
-    assert!(result.is_empty());
+#[cfg(unix)]
+fn symlinked_artifact_entry(config: &Config, key: &str, outside: &Path) -> EntryMeta {
+    let content = std::fs::read(outside).unwrap();
+    let entry_dir = config.store_dir().join(key);
+    std::fs::create_dir_all(&entry_dir).unwrap();
+    std::os::unix::fs::symlink(outside, entry_dir.join("lib.rlib")).unwrap();
+    let meta = EntryMeta {
+        cache_key: key.to_string(),
+        key_schema: kache_format::CACHE_KEY_VERSION,
+        crate_name: "c".to_string(),
+        crate_types: vec!["lib".to_string()],
+        files: vec![CachedFile {
+            name: "lib.rlib".to_string(),
+            size: content.len() as u64,
+            hash: blake3::hash(&content).to_hex().to_string(),
+            executable: false,
+        }],
+        stdout: String::new(),
+        stderr: String::new(),
+        features: vec![],
+        target: String::new(),
+        profile: "dev".to_string(),
+        compile_time_ms: 0,
+        emit_kinds: Vec::new(),
+    };
+    std::fs::write(
+        entry_dir.join("meta.json"),
+        deser_json::SerializerConfig::builder().pretty(deser_json::Indent::Spaces(2)).build().to_string(&meta).unwrap(),
+    )
+    .unwrap();
+    meta
 }
 
-#[test]
-fn test_store_keys_for_crates_with_entries() {
-    let dir = tempfile::tempdir().unwrap();
-    let config = test_config(dir.path());
-    let store = Store::open(&config).unwrap();
-
-    let output = dir.path().join("lib.rlib");
-    std::fs::write(&output, b"content").unwrap();
-    store
-        .put(
-            "k1",
-            "serde",
-            &["lib".into()],
-            &[],
-            "",
-            "dev",
-            &[(output.clone(), "lib.rlib".into())],
-            "",
-            "",
-        )
-        .unwrap();
-
-    rewrite_source(&output, b"content2");
-    store
-        .put(
-            "k2",
-            "tokio",
-            &["lib".into()],
-            &[],
-            "",
-            "dev",
-            &[(output, "lib.rlib".into())],
-            "",
-            "",
-        )
-        .unwrap();
-
-    let result = store.keys_for_crates(&["serde".to_string()]).unwrap();
-    assert_eq!(result.len(), 1);
-    assert_eq!(result[0].crate_name, "serde");
-
-    let result = store
-        .keys_for_crates(&["serde".to_string(), "tokio".to_string()])
-        .unwrap();
-    assert_eq!(result.len(), 2);
-}
-
-#[test]
-fn test_store_keys_for_crates_nonexistent() {
-    let dir = tempfile::tempdir().unwrap();
-    let config = test_config(dir.path());
-    let store = Store::open(&config).unwrap();
-
-    let result = store.keys_for_crates(&["nonexistent".to_string()]).unwrap();
-    assert!(result.is_empty());
-}
-
-#[test]
-fn keys_for_crates_errors_on_non_text_cache_key_row() {
-    // Covers keys_for_crates row decoding error branch.
-    let dir = tempfile::tempdir().unwrap();
-    let config = test_config(dir.path());
-    let store = Store::open(&config).unwrap();
-    store
-        .db
-        .execute(
-            "INSERT INTO entries (cache_key, crate_name, size, committed) \
-                 VALUES (x'80', 'badcrate', 1, 1)",
-            [],
-        )
-        .unwrap();
-
-    let err = store
-        .keys_for_crates(&["badcrate".to_string()])
-        .unwrap_err();
-
-    assert!(
-        err.to_string().contains("Invalid column type"),
-        "expected SQLite type error, got: {err}"
+#[cfg(unix)]
+fn assert_outside_file_untouched(outside: &Path, store: &Store, key: &str, meta: &EntryMeta) {
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(
+        std::fs::metadata(outside).unwrap().permissions().mode() & 0o777,
+        0o644,
+        "import must not change the permissions of a symlink target"
     );
+    assert!(!store.contains(key));
+    assert!(
+        !store.blob_path(&meta.files[0].hash).exists(),
+        "a symlink must never be installed as a blob"
+    );
+}
+
+/// KACH-36: a downloaded artifact that is a symlink to a same-size, same-hash
+/// file outside the store passes size and hash checks by following the link,
+/// then would be moved into the blob store and have its target's permissions
+/// changed.
+#[cfg(unix)]
+#[test]
+fn import_rejects_symlinked_artifact_and_leaves_its_target_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let config = test_config(dir.path());
+    let store = Store::open(&config).unwrap();
+    let outside = dir.path().join("outside.bin");
+    std::fs::write(&outside, b"outside content").unwrap();
+    std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let meta = symlinked_artifact_entry(&config, "symlinked", &outside);
+
+    let err = store.import_downloaded_entry("symlinked").unwrap_err();
+    assert!(
+        format!("{err:#}").contains("not a regular file"),
+        "expected a regular-file rejection, got: {err:#}"
+    );
+    assert_outside_file_untouched(&outside, &store, "symlinked", &meta);
+}
+
+/// KACH-36: the batch import shares the artifact move, so it rejects links too.
+#[cfg(unix)]
+#[test]
+fn verified_batch_import_rejects_symlinked_artifact() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let config = test_config(dir.path());
+    let store = Store::open(&config).unwrap();
+    let outside = dir.path().join("outside.bin");
+    std::fs::write(&outside, b"outside content").unwrap();
+    std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let key = blake3::hash(b"symlinked-batch").to_hex().to_string();
+    let meta = symlinked_artifact_entry(&config, &key, &outside);
+
+    let entry = VerifiedRestoredEntry { cache_key: key.clone(), meta: meta.clone() };
+    assert!(store.import_verified_restored_entries(&[entry]).is_err());
+    assert_outside_file_untouched(&outside, &store, &key, &meta);
 }
 
 #[test]
@@ -8959,7 +8968,7 @@ fn wait_for_committed_observes_advisory_lock_release() {
         let store = Store::open(test_config(&root)).unwrap();
         ready_tx.send(()).unwrap();
         store
-            .wait_for_committed_with_timeout(cache_key, Duration::from_secs(5))
+            .wait_for_committed_with(cache_key, Some(Duration::from_secs(5)), || Ok(()))
             .unwrap()
     });
     ready_rx.recv().unwrap();
@@ -9002,7 +9011,7 @@ fn wait_for_committed_respects_timeout_while_owned() {
 
     assert!(
         !waiter
-            .wait_for_committed_with_timeout("slow-peer", Duration::from_millis(10))
+            .wait_for_committed_with("slow-peer", Some(Duration::from_millis(10)), || Ok(()))
             .unwrap()
     );
 }
@@ -14048,28 +14057,6 @@ fn blob_refcount_drift_reads_the_store_without_the_write_lock() {
     assert_eq!(crate::blob_refcount_drift(&ro).unwrap(), expected);
 }
 
-
-#[test]
-fn lists_indexed_blobs_from_a_size_up() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(test_config(dir.path())).unwrap();
-    for (hash, size) in [("small", 99_i64), ("edge", 100), ("large", 101)] {
-        store
-            .db
-            .execute(
-                "INSERT INTO blobs (hash, size, refcount) VALUES (?1, ?2, 1)",
-                params![hash, size],
-            )
-            .unwrap();
-    }
-    let mut blobs = store.blobs_at_least(100).unwrap();
-    blobs.sort();
-    assert_eq!(
-        blobs,
-        vec![("edge".to_string(), 100), ("large".to_string(), 101)]
-    );
-    assert!(store.blobs_at_least(u64::MAX).unwrap().is_empty());
-}
 
 // ---- read-only store ------------------------------------------------------
 

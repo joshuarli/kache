@@ -85,7 +85,7 @@ fn unit_path() -> PathBuf {
 }
 
 /// Returns the service file path for the current platform, or None on unsupported OS.
-pub fn service_file_path() -> Option<PathBuf> {
+pub(crate) fn service_file_path() -> Option<PathBuf> {
     if cfg!(target_os = "macos") {
         Some(launchd_services().into_iter().find(|(_, path)| path.is_file()).map_or_else(plist_path, |(_, path)| path))
     } else if cfg!(target_os = "linux") {
@@ -290,7 +290,7 @@ fn launchd_plist_outdated(
 /// Linux needs a reachable systemd user manager. Containers and most CI
 /// runners have none, and every `systemctl --user` call there fails with
 /// "Failed to connect to bus" (#1080).
-pub fn login_service_available() -> bool {
+pub(crate) fn login_service_available() -> bool {
     if !cfg!(target_os = "linux") {
         return true;
     }
@@ -307,7 +307,7 @@ fn systemd_user_manager_reachable() -> bool {
         .is_ok_and(|status| status.success())
 }
 
-pub fn install() -> Result<()> {
+pub(crate) fn install() -> Result<()> {
     let selection = crate::platform::frontend_selection().context("locating the kache binary")?;
     for line in selection_lines(&selection) {
         if line.starts_with("warning:") {
@@ -676,7 +676,7 @@ fn configured_instance_matches(
 
 /// What asking the installed service manager to start the daemon did.
 #[derive(Debug, PartialEq, Eq)]
-pub enum ServiceStart {
+pub(crate) enum ServiceStart {
     Started,
     NotInstalled,
     /// launchd cannot run the installed job in this login session; the
@@ -687,7 +687,7 @@ pub enum ServiceStart {
 
 /// Start the installed service after the coordinator has drained its old owner.
 /// Never terminate a process the manager may have started in the meantime.
-pub fn kickstart(deadline: std::time::Instant) -> Result<ServiceStart> {
+pub(crate) fn kickstart(deadline: std::time::Instant) -> Result<ServiceStart> {
     #[cfg(target_os = "macos")]
     {
         let domain = LaunchdDomain::current();
@@ -830,7 +830,7 @@ fn command_output_until(
 
 // ── Uninstall ────────────────────────────────────────────────────
 
-pub fn uninstall() -> Result<()> {
+pub(crate) fn uninstall() -> Result<()> {
     if cfg!(target_os = "macos") {
         uninstall_launchd()
     } else if cfg!(target_os = "linux") {
@@ -884,7 +884,7 @@ fn uninstall_systemd() -> Result<()> {
 
 // ── Status ───────────────────────────────────────────────────────
 
-pub fn status(json: bool) -> Result<()> {
+pub(crate) fn status(json: bool) -> Result<()> {
     let config = crate::config::Config::load().ok();
     let service_path = service_file_path();
     let installed_service_path = if cfg!(target_os = "macos") {
@@ -1149,7 +1149,7 @@ fn parse_exe_from_plist(content: &str) -> Option<PathBuf> {
 
 // ── Log ──────────────────────────────────────────────────────────
 
-pub fn log() -> Result<()> {
+pub(crate) fn log() -> Result<()> {
     if cfg!(target_os = "macos") {
         let diag_log = crate::diagnostic_log_path();
         let err_log = log_dir().join("err.log");

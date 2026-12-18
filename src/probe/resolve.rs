@@ -36,12 +36,12 @@
 /// builds that differ only in where their toolchain / SDK / sources
 /// live collapse to the same token list — and therefore share a cache
 /// entry, which is correct: the paths' *content* is keyed elsewhere.
-pub const PATH_SENTINEL: &str = "<path>";
+pub(super) const PATH_SENTINEL: &str = "<path>";
 
 /// Find the `-cc1` command line in `cc -###` output, or `None` if
 /// there isn't one (a failed or non-compile invocation). The caller
 /// then treats the compile as unresolvable — passthrough, not a guess.
-pub fn extract_cc1_line(stderr: &str) -> Option<&str> {
+pub(super) fn extract_cc1_line(stderr: &str) -> Option<&str> {
     stderr
         .lines()
         .map(str::trim)
@@ -131,7 +131,7 @@ pub(crate) fn is_prefix_map_flag(flag: &str) -> bool {
 /// `apple-m1`). The cache key hashes it in order, which is sound only
 /// because `-###` is deterministic — see the hashing site in
 /// `CcCompiler::cache_key` for the full rationale.
-pub fn semantic_tokens(
+pub(super) fn semantic_tokens(
     cc1_line: &str,
     per_tu_paths: &[String],
 ) -> Vec<String> {
@@ -202,7 +202,7 @@ fn per_tu_path_head<'a>(tok: &'a str, per_tu_paths: &[String]) -> Option<&'a str
 /// Returns `None` when there is no such line (a failed, preprocess-only,
 /// or link invocation) — the caller treats that as unresolvable, i.e.
 /// passthrough rather than a guess, exactly like the clang path.
-pub fn extract_gnu_cc1_line(stderr: &str) -> Option<&str> {
+pub(super) fn extract_gnu_cc1_line(stderr: &str) -> Option<&str> {
     stderr.lines().map(str::trim).find(|line| {
         let first = gnu_program_token(line);
         let base = first.rsplit('/').next().unwrap_or(first);
@@ -394,7 +394,7 @@ fn gnu_semantic_tokens(
 /// and reduce it to its semantic token list, or `None` if there is no
 /// resolvable compile line. Tries the clang `-cc1` shape first, then the
 /// gnu `cc1`/`cc1plus` shape, so a single entry point serves both drivers.
-pub fn resolved_semantic_tokens(
+pub(super) fn resolved_semantic_tokens(
     stderr: &str,
     per_tu_paths: &[String],
 ) -> Option<Vec<String>> {

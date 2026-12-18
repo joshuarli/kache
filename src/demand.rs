@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use rustc_hash::FxHashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use kache_core::time::millis;
 use kache_core::timeline::KeyDemand;
 
 #[derive(Default)]
@@ -65,10 +66,7 @@ impl Drop for InvocationDemandScope {
 /// First lookup for this key, including a local hit. A stale prediction and
 /// its rederived key stay separate. One wrapper handles one compiler invocation.
 pub(crate) fn record(key: &str) {
-    let at_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64;
+    let at_ms = millis(SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default());
     DEMANDS.with(|log| log.borrow_mut().record(key, at_ms));
 }
 

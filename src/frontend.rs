@@ -1,3 +1,5 @@
+#![warn(unreachable_pub)]
+
 mod version;
 
 #[cfg(target_os = "macos")]

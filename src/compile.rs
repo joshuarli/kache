@@ -9,7 +9,7 @@ use crate::compiler::{ArtifactSet, classify_by_filename};
 
 /// How a rustc invocation handles Cargo's incremental codegen flag.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum IncrementalMode {
+pub(crate) enum IncrementalMode {
     /// Remove incremental state from artifact-cache compiles: the key leaves
     /// the flag out, so a stored artifact must come from a compile without it.
     Strip,
@@ -18,7 +18,7 @@ pub enum IncrementalMode {
 }
 
 /// Result of running rustc.
-pub struct CompileResult {
+pub(crate) struct CompileResult {
     pub exit_code: i32,
     /// A Unix signal ended the compiler. `exit_code` then reads 1, as for a
     /// compile error.
@@ -39,7 +39,7 @@ pub struct CompileResult {
 
 impl CompileResult {
     /// Compiler stderr selected for deferred replay.
-    pub fn pending_stderr(&self) -> &str {
+    pub(crate) fn pending_stderr(&self) -> &str {
         self.pending_stderr.as_deref().unwrap_or(&self.stderr)
     }
 }
@@ -549,7 +549,7 @@ fn capture_rustc_stderr_with(
 /// - `-C` `incremental=<path>` (two-arg)
 /// - `--codegen=incremental=<path>` (joined long form)
 /// - `--codegen` `incremental=<path>` (two-arg long form)
-pub fn strip_incremental_flags(args: &[String]) -> Vec<&String> {
+pub(crate) fn strip_incremental_flags(args: &[String]) -> Vec<&String> {
     let mut filtered: Vec<&String> = Vec::with_capacity(args.len());
     let mut i = 0;
     while i < args.len() {

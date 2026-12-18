@@ -1288,9 +1288,8 @@ fn recognizes_unknown_wrapper_via_probe() {
             None
         }
     });
-    let Some(source_path) = source_compiler else {
-        return; // Skip if no GCC/Clang C compiler is installed.
-    };
+    let source_path = source_compiler
+        .expect("a GCC or Clang C compiler must be on PATH: the bundled SQLite build needs one");
 
     // Copy or symlink it to an unrecognized name in temp directory.
     let custom_name = "my-custom-compiler";

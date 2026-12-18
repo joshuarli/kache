@@ -19,12 +19,3 @@ pub struct Attempt {
     pub exit_code: Option<i32>,
     pub detail: String,
 }
-
-impl Attempt {
-    pub fn terminal_code(&self) -> Option<i32> {
-        match self.outcome {
-            Outcome::Success | Outcome::Cancelled => self.exit_code,
-            _ => None,
-        }
-    }
-}

@@ -8,7 +8,7 @@ struct State {
     drain_started: Option<Instant>,
 }
 
-pub struct Lifecycle {
+pub(crate) struct Lifecycle {
     state: Mutex<State>,
     changed: Condvar,
 }
@@ -23,20 +23,20 @@ impl Default for Lifecycle {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LifecycleSnapshot {
+pub(crate) struct LifecycleSnapshot {
     pub active: usize,
     pub draining: bool,
     pub draining_for: Option<Duration>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum DrainOutcome {
+pub(crate) enum DrainOutcome {
     Complete,
     TimedOut { active: usize },
 }
 
 impl Lifecycle {
-    pub fn snapshot(&self) -> LifecycleSnapshot {
+    pub(crate) fn snapshot(&self) -> LifecycleSnapshot {
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         LifecycleSnapshot {
             active: state.active,
@@ -45,7 +45,7 @@ impl Lifecycle {
         }
     }
 
-    pub fn begin(self: &Arc<Self>) -> Option<RequestGuard> {
+    pub(crate) fn begin(self: &Arc<Self>) -> Option<RequestGuard> {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if state.draining {
             return None;
@@ -54,7 +54,7 @@ impl Lifecycle {
         Some(RequestGuard(Arc::clone(self)))
     }
 
-    pub fn start_drain(&self) -> bool {
+    pub(crate) fn start_drain(&self) -> bool {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if state.draining {
             return false;
@@ -65,7 +65,7 @@ impl Lifecycle {
         true
     }
 
-    pub fn accepting_calls(&self) -> bool {
+    pub(crate) fn accepting_calls(&self) -> bool {
         !self
             .state
             .lock()
@@ -73,7 +73,7 @@ impl Lifecycle {
             .draining
     }
 
-    pub fn drain_until(&self, deadline: Instant) -> DrainOutcome {
+    pub(crate) fn drain_until(&self, deadline: Instant) -> DrainOutcome {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         loop {
             if state.active == 0 {
@@ -104,7 +104,7 @@ impl Lifecycle {
 }
 
 #[must_use = "keep the guard alive until the operation and its reply finish"]
-pub struct RequestGuard(Arc<Lifecycle>);
+pub(crate) struct RequestGuard(Arc<Lifecycle>);
 
 impl Drop for RequestGuard {
     fn drop(&mut self) {

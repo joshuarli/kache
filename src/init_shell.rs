@@ -33,7 +33,7 @@ pub(crate) enum Shell {
 }
 
 impl Shell {
-    pub fn detect(path: &Path) -> Option<Self> {
+    pub(crate) fn detect(path: &Path) -> Option<Self> {
         match path.file_name()?.to_str()? {
             "zsh" => Some(Self::Zsh),
             "bash" => Some(Self::Bash),
@@ -42,7 +42,7 @@ impl Shell {
         }
     }
 
-    pub fn paths(
+    pub(crate) fn paths(
         self,
         home: &Path,
         zdotdir: Option<&Path>,
@@ -85,7 +85,7 @@ impl Shell {
         })
     }
 
-    pub fn command(self, dir: &Path) -> Result<String> {
+    pub(crate) fn command(self, dir: &Path) -> Result<String> {
         let quoted = self.quote_path(dir)?;
         Ok(match self {
             Self::Fish => format!("set -gx PATH {quoted} $PATH"),
@@ -93,7 +93,7 @@ impl Shell {
         })
     }
 
-    pub fn activation(self, dir: &Path) -> Result<String> {
+    pub(crate) fn activation(self, dir: &Path) -> Result<String> {
         let quoted = self.quote_path(dir)?;
         let command = self.command(dir)?;
         Ok(match self {
@@ -151,12 +151,12 @@ fn read_regular(path: &Path) -> Result<Option<String>> {
 }
 
 impl Edit {
-    pub fn plan(path: PathBuf, activation: &str) -> Result<Self> {
+    pub(crate) fn plan(path: PathBuf, activation: &str) -> Result<Self> {
         Self::plan_block(path, COMPILER_BLOCK, activation)
     }
 
     /// Replace `block` in the file at `path` with one holding `body`.
-    pub fn plan_block(path: PathBuf, block: Block, body: &str) -> Result<Self> {
+    pub(crate) fn plan_block(path: PathBuf, block: Block, body: &str) -> Result<Self> {
         let Block { begin, end, last } = block;
         let original = read_regular(&path)?;
         let existing = original.as_deref().unwrap_or_default();
@@ -205,25 +205,25 @@ impl Edit {
         })
     }
 
-    pub fn changed(&self) -> bool {
+    pub(crate) fn changed(&self) -> bool {
         self.original.as_deref() != Some(&self.updated)
     }
 
     /// Whether the file does not exist yet, so applying creates it.
-    pub fn creates(&self) -> bool {
+    pub(crate) fn creates(&self) -> bool {
         self.original.is_none()
     }
 
     /// Preserve the old file in a unique sibling before atomic replacement.
     /// Do not replace a config that changed after the confirmation prompt.
     #[cfg(test)]
-    pub fn apply(&self) -> Result<Option<PathBuf>> {
+    pub(crate) fn apply(&self) -> Result<Option<PathBuf>> {
         self.apply_keeping(true)
     }
 
     /// [`Self::apply`], keeping a backup of an existing file only when
     /// `keep_backup` is set: not for a file this run already created or backed up.
-    pub fn apply_keeping(&self, keep_backup: bool) -> Result<Option<PathBuf>> {
+    pub(crate) fn apply_keeping(&self, keep_backup: bool) -> Result<Option<PathBuf>> {
         use std::io::Write;
         ensure!(
             read_regular(&self.path)? == self.original,
