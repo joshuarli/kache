@@ -30,15 +30,6 @@ Next: 107
 - **Fix with:** none
 - **Effort:** S
 
-### KACH-39 · P3 · Launcher build and install paths lack a decisive test (was DSLP-98)
-
-- **Area:** Tests · build
-- **Where:** build.rs (link_flags), tests/build_script_launcher_test.rs
-- **Problem:** link_flags is untested because build scripts are not test targets, and build_script_launcher_test still passes with a 0-byte embedded launcher.
-- **Recommendation:** Move link_flags into launcher/compile.rs with unit tests, and assert the installed launcher bytes equal the embedded ones.
-- **Fix with:** test-audit
-- **Effort:** S
-
 ### KACH-40 · P3 · kache-e2e fixture results treat status and phase names as unchecked strings (was DSLP-104)
 
 - **Area:** Types · kache-e2e results

@@ -2,7 +2,6 @@
 
 #![cfg(unix)]
 
-use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
@@ -23,12 +22,7 @@ fn the_launcher_links_with_current_core_and_runs_the_preserved_script() {
         .unwrap();
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("launcher/build_script.rs");
     let out = fixture.path().join("launcher");
-    let mut flags: Vec<OsString> = Vec::new();
-    if let Some(linker) = std::env::var_os("RUSTC_LINKER") {
-        let mut flag = OsString::from("linker=");
-        flag.push(linker);
-        flags.extend(["-C".into(), flag]);
-    }
+    let flags = launcher::link_options(std::env::var_os("RUSTC_LINKER"), "", false);
     let output = launcher::build(&rustc, host, &source, &out, &flags).unwrap();
     assert!(output.status.success(), "{output:?}");
 

@@ -6406,6 +6406,24 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn the_embedded_launcher_is_a_native_executable_not_an_empty_placeholder() {
+        const NATIVE_MAGICS: [&[u8]; 5] = [
+            b"\x7fELF",
+            &[0xfe, 0xed, 0xfa, 0xce],
+            &[0xfe, 0xed, 0xfa, 0xcf],
+            &[0xce, 0xfa, 0xed, 0xfe],
+            &[0xcf, 0xfa, 0xed, 0xfe],
+        ];
+        assert!(
+            NATIVE_MAGICS.iter().any(|magic| LAUNCHER.starts_with(magic)),
+            "the launcher embedded for a Unix target must be an ELF or Mach-O image, got {} bytes",
+            LAUNCHER.len()
+        );
+        assert!(LAUNCHER.len() > 1024, "{} bytes is not a program", LAUNCHER.len());
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn launcher_preserves_binary_and_finds_it_from_the_hardlink() {
         let dir = tempfile::tempdir().unwrap();
         let unit = dir.path().join("debug/build/pkg-1");

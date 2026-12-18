@@ -89,6 +89,17 @@ impl Drop for Fixture {
     }
 }
 
+fn is_native_executable(bytes: &[u8]) -> bool {
+    const MAGICS: [&[u8]; 5] = [
+        b"\x7fELF",
+        &[0xfe, 0xed, 0xfa, 0xce],
+        &[0xfe, 0xed, 0xfa, 0xcf],
+        &[0xce, 0xfa, 0xed, 0xfe],
+        &[0xcf, 0xfa, 0xed, 0xfe],
+    ];
+    bytes.len() > 1024 && MAGICS.iter().any(|magic| bytes.starts_with(magic))
+}
+
 #[test]
 fn a_relative_kache_symlink_installs_an_executable_pin() {
     let fixture = Fixture::new();
@@ -106,6 +117,12 @@ fn a_relative_kache_symlink_installs_an_executable_pin() {
     std::os::unix::fs::symlink("../Cellar/kache/1/bin/kache", &symlink).unwrap();
     let output = fixture.compile(&symlink);
     assert!(output.status.success(), "{output:?}");
+    let launcher = fs::read(fixture.unit().join("build_script_build-1")).unwrap();
+    assert!(
+        is_native_executable(&launcher),
+        "the installed launcher must be a native executable, got {} bytes",
+        launcher.len()
+    );
     let record = fs::read_to_string(fixture.unit().join(".kache-launch")).unwrap();
     let relative = record.split('\0').nth(1).unwrap();
     let pinned = fixture.profile().join(relative);
