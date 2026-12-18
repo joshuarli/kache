@@ -12,6 +12,37 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
+
+
+# kache declines to store a compile whose source was written at or after it
+# started, allowing for coarse file clocks; mirror tests/common settle_writes
+# (kache_store::file_hash::stamp_window_ns) so a fixture write is never inside
+# that window.
+FINE_STAMP_WINDOW_NS = 1_000_000
+# Kache reads its start from CLOCK_REALTIME_COARSE (5 in <time.h>) on Linux,
+# which the time module does not name.
+STAMP_CLOCK = 5 if sys.platform == "linux" else time.CLOCK_REALTIME
+
+
+def stamp_window_ns(stamp):
+    if stamp % 1_000_000_000 == 0:
+        grain = 2_000_000_000
+    elif stamp % 10_000_000 == 0:
+        grain = 10_000_000
+    else:
+        grain = 0
+    return grain + FINE_STAMP_WINDOW_NS
+
+
+def settle_writes(*paths):
+    now = time.time_ns()
+    stamps = [stamp for path in paths for stat in [os.stat(path)]
+              for stamp in (stat.st_mtime_ns, stat.st_ctime_ns) if stamp <= now]
+    settled_at = max([stamp + stamp_window_ns(stamp) for stamp in stamps]
+                     + [time.clock_gettime_ns(STAMP_CLOCK) + FINE_STAMP_WINDOW_NS])
+    while time.clock_gettime_ns(STAMP_CLOCK) <= settled_at:
+        time.sleep(0.001)
 
 
 def run(argv, **kwargs):
@@ -97,6 +128,7 @@ def check(binary, rustc, root, mounts):
             )
             output = build / "out"
             output.mkdir()
+            settle_writes(source)
             args = [rustc, "--crate-name", f"shard_{index}", "--crate-type", "rlib",
                     "--emit=metadata,dep-info", source, "--out-dir", output]
             kache(*args, cwd=build)
@@ -109,6 +141,7 @@ def check(binary, rustc, root, mounts):
             # shards. Distinct artifacts alone cannot detect cross-store links.
             common = build / "common.rs"
             common.write_text("pub fn value() -> u32 { 42 }\n")
+            settle_writes(common)
             kache(rustc, "--crate-name", "shard_common", "--crate-type", "rlib",
                   "--emit=metadata", "--remap-path-prefix", f"{build}=/src",
                   common, "--out-dir", output, cwd=build)

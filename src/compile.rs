@@ -1257,6 +1257,12 @@ exec sleep 30
         );
 
         cargo_lock.unlock().unwrap();
+        // A concurrent test's fork holds a copy of the state lock's descriptor
+        // until it execs, so a collection that must run waits for it.
+        let settings = Settings {
+            lock_timeout: std::time::Duration::from_secs(30),
+            ..settings
+        };
         let mut dry = settings;
         dry.mode = Mode::DryRun;
         collect_profile(&profile, None, dry).unwrap();

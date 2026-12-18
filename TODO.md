@@ -21,13 +21,6 @@ Next: 107
 - **Effort:** L
 - **Design:** [MBX campaign](docs/roadmap.md#campaign-mr-boxington-20-shootout)
 
-### KACH-107 · P2 · volume-shards-check sometimes counts one warm hit instead of two
-
-- **Area:** Tests · reliability
-- **Where:** scripts/volume-shards-check.py (the `report["summary"]["local_hits"] >= 2` assertion)
-- **Problem:** The e2e volume routing check failed on two unrelated PRs: #315 (x86_64 glibc, its first CI run) and #317 (e2e (Linux x86_64 glibc), run 50383902972). Both reported `local_hits: 1`, `skipped: 1`, `misses: 4`, `errors: 0` for 5 crates. The rerun passed each time, and main's runs pass. One of the two warm shard compiles is recorded as skipped, not as a hit, so the cause is either the warm build itself (a skip decision) or the report reading an event before its hit is recorded.
-- **Recommendation:** Capture the event log and `kache why-miss` for the skipped crate when the assertion fails, find which decision produced the skip, and fix that cause. Do not loosen the threshold.
-- **Effort:** S–M
 ### KACH-22 · P3 · Changed-line mutation testing runs in no gate
 
 - **Area:** Tests
