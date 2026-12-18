@@ -28,7 +28,9 @@ pub struct BlobRetainer {
 impl BlobRetainer {
     /// True when unlinking frees nothing now and nothing later either.
     pub fn held_by_live_file(&self) -> bool {
-        self.private_bytes == 0 && self.snapshot_bytes == 0
+        // A zero-byte blob has no blocks for anything to hold: unlinking it
+        // always reclaims what there is to reclaim.
+        self.size > 0 && self.private_bytes == 0 && self.snapshot_bytes == 0
     }
 }
 

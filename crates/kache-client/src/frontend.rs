@@ -121,6 +121,7 @@ fn engine_only(args: &[OsString]) -> bool {
         return false;
     };
     crate::engine_command_names().contains(&first)
+        || first == "artifact"
         || (first.starts_with('-') && !(first == "-E" && args.len() >= 3))
 }
 
@@ -135,6 +136,7 @@ mod tests {
             vec!["kache", "help"],
             vec!["kache", "-E"],
             vec!["kache", "status"],
+            vec!["kache", "artifact", "get"],
             vec!["renamed-kache", "--help"],
             vec!["cargo", "build"],
             vec!["kache"],

@@ -1,4 +1,5 @@
 mod args;
+mod artifact;
 mod blob_heal;
 mod build_script;
 mod build_script_inputs;
@@ -473,6 +474,11 @@ fn run_main() -> Result<()> {
     {
         init_logging(LogMode::Cli);
         return cargo_proxy::run_shim(raw_args[1..].to_vec());
+    }
+    // Prototype FKC-01: `kache artifact put|get` (see artifact.rs).
+    if raw_args.get(1).is_some_and(|arg| arg == "artifact") {
+        init_logging(LogMode::Cli);
+        std::process::exit(i32::from(artifact::run(&raw_args[2..])));
     }
     // Cargo running a build script through the launcher the rustc wrapper
     // installed. Decided on the environment alone: argv is the script's own.
