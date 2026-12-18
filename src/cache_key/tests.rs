@@ -18651,3 +18651,45 @@ fn explicit_emit_destination_names_key_the_entry() {
         "only the destination name keys the entry, not its directory"
     );
 }
+
+/// A daemon the wrapper has just found silent is not asked to hash files:
+/// each request would wait out its own timeout, once per prefetch.
+#[cfg(unix)]
+#[test]
+fn prefetch_skips_a_daemon_remembered_as_unresponsive() {
+    use std::os::unix::net::UnixListener;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    // Close what arrives at once, so a request fails instead of waiting.
+    let connections = Arc::new(AtomicUsize::new(0));
+    std::thread::spawn({
+        let connections = Arc::clone(&connections);
+        move || {
+            for stream in listener.incoming() {
+                drop(stream);
+                connections.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    });
+    let big = dir.path().join("big.bin");
+    std::fs::write(&big, vec![0x41u8; 70_000]).unwrap();
+    let hasher = FileHasher::new().with_daemon(socket.clone());
+
+    hasher.prefetch(&[big.as_path()]);
+    assert_eq!(
+        connections.load(Ordering::SeqCst),
+        1,
+        "without a marker the daemon is asked to hash the file"
+    );
+
+    kache_ipc::stall::record(&socket).unwrap();
+    hasher.prefetch(&[big.as_path()]);
+    assert_eq!(
+        connections.load(Ordering::SeqCst),
+        1,
+        "a daemon remembered as unresponsive is not asked"
+    );
+}

@@ -63,6 +63,26 @@ impl Workers {
     }
 }
 
+/// Connect to the Unix socket at `path`, giving up after `limit`. A daemon
+/// that is stopped keeps accepting until its queue is full; after that a
+/// blocking `connect` on Linux waits for it without end.
+#[cfg(unix)]
+pub fn connect_within(
+    path: &std::path::Path,
+    limit: std::time::Duration,
+) -> std::io::Result<std::os::unix::net::UnixStream> {
+    let path = path.to_owned();
+    finish_by(Instant::now() + limit, move || {
+        std::os::unix::net::UnixStream::connect(path)
+    })
+    .unwrap_or_else(|| {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "the daemon did not take the connection",
+        ))
+    })
+}
+
 /// Wait for synchronous I/O until `deadline`, including queue time.
 ///
 /// Two process-wide workers share an eight-job queue. Expired queued jobs never

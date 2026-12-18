@@ -3,6 +3,7 @@ use kache_config::InvocationEnv;
 use kache_protocol::execution::{
     EXECUTION_VERSION, ExecutionChannels, ExecutionEntry, ExecutionRequest, NativeString,
 };
+use kache_ipc::execution::Handoff;
 use std::ffi::OsString;
 use std::fs::File;
 use std::os::fd::AsFd;
@@ -40,11 +41,21 @@ impl Execution<'_> {
         socket: &Path,
         trusted_pipeline: bool,
     ) -> Result<Option<i32>> {
+        Ok(match self.handoff_with_trust(socket, trusted_pipeline)? {
+            Handoff::Executed(exit) => Some(exit),
+            Handoff::Local | Handoff::Unresponsive | Handoff::Remembered => None,
+        })
+    }
+
+    /// As [`Self::try_execute_with_trust`], but says when local execution
+    /// follows from a daemon that did not answer, which the caller should not
+    /// start or ask again.
+    pub fn handoff_with_trust(&self, socket: &Path, trusted_pipeline: bool) -> Result<Handoff> {
         let prepared = match self.prepare(trusted_pipeline) {
             Ok(prepared) => prepared,
             Err(error) => {
                 log::debug!("compiler request cannot be transferred: {error}");
-                return Ok(None);
+                return Ok(Handoff::Local);
             }
         };
         let descriptors = self
@@ -53,7 +64,7 @@ impl Execution<'_> {
             .map(AsFd::as_fd)
             .chain(prepared.jobserver.files().iter().map(AsFd::as_fd))
             .collect::<Vec<_>>();
-        kache_ipc::execution::try_execute(socket, &prepared.request, &descriptors)
+        kache_ipc::execution::try_handoff(socket, &prepared.request, &descriptors)
     }
 
     fn prepare(&self, trusted_pipeline: bool) -> Result<Prepared> {

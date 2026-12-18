@@ -699,7 +699,6 @@ fn finish_handoff(receipt: &HandoffReceipt, reply: Result<String>) -> Handoff {
 /// a stalled daemon.
 fn send_handoff(socket: &Path, request: &PublishCcRequest, budget: Duration) -> Result<String> {
     use std::io::{Read, Write};
-    use std::os::unix::net::UnixStream;
     let deadline = std::time::Instant::now() + budget;
     let remaining = || -> std::io::Result<Duration> {
         deadline
@@ -712,7 +711,7 @@ fn send_handoff(socket: &Path, request: &PublishCcRequest, budget: Duration) -> 
     ))).map(String::into_bytes)?;
     line.push(b'\n');
     let _ = remaining()?;
-    let mut stream = UnixStream::connect(socket)?;
+    let mut stream = kache_ipc::connect_within(socket, remaining()?)?;
     let mut pending = line.as_slice();
     while !pending.is_empty() {
         peer_may_have_closed(stream.set_write_timeout(Some(remaining()?)))?;
