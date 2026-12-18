@@ -174,6 +174,7 @@ mod tests {
     #[test]
     fn runtime_rejects_a_regular_file_and_an_unsafe_parent() {
         let root = crate::testutil::TempDir::new("runtime-refusals");
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         let path = private_runtime_dir_in(root.path(), ID).unwrap();
         std::fs::remove_dir(&path).unwrap();
         std::fs::write(&path, b"keep").unwrap();
