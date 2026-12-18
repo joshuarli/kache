@@ -54,7 +54,7 @@ resolver = "3"
 
 [dependencies]
 kache-client = { version = "2.0.0-rc.2", path = "crates/kache-client" }
-kache-config = { version = "2.0.0-rc.2", path = "crates/kache-config", features = ["file-write"] }
+kache-config = { version = "2.0.0-rc.2", path = "crates/kache-config" }
 kache-protocol = { version = "2.0.0-rc.2", path = "crates/kache-protocol" }
 kache-ipc = { version = "2.0.0-rc.2", path = "crates/kache-ipc" }
 foldhash = "0.2"
