@@ -33,7 +33,7 @@ test:
 DOCKER_RUN = docker run --rm --init --platform "$(PLATFORM)" -e CI -v "$(CURDIR):/kache" -w /kache
 
 # One shard of the workspace tests; scripts/ci/test-shard.sh partitions them by measured duration.
-SHARDS ?= 2
+SHARDS ?= 3
 SHARD ?=
 test-shard:
 	./scripts/ci/test-shard.sh run "$(SHARD)" "$(SHARDS)" env $(call cargo,test) test --quiet --no-fail-fast
@@ -80,7 +80,7 @@ lint:
 help:
 	@echo "build                    build the dev binaries"
 	@echo "test                     run the workspace tests"
-	@echo "test-shard SHARD=1 [SHARDS=2]  one duration-balanced shard of the workspace tests (CI)"
+	@echo "test-shard SHARD=1 [SHARDS=3]  one duration-balanced shard of the workspace tests (CI)"
 	@echo "check                    the pre-PR gate: lint + client crates + resource guard + tests"
 	@echo "pr [BASE=origin/main]    check plus changed-lines mutation testing against BASE"
 	@echo "e2e                      fixture scenarios cold/warm/noop through the e2e harness"

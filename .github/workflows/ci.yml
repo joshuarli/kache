@@ -112,7 +112,7 @@ jobs:
           if-no-files-found: warn
 
   linux-musl:
-    name: test (Linux ${{ matrix.arch }} musl, ${{ matrix.shard }}/2)
+    name: test (Linux ${{ matrix.arch }} musl, ${{ matrix.shard }}/3)
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     permissions:
@@ -131,6 +131,11 @@ jobs:
             target: x86_64-unknown-linux-musl
             platform: linux/amd64
             shard: 2
+          - arch: x86_64
+            runner: ubuntu-26.04
+            target: x86_64-unknown-linux-musl
+            platform: linux/amd64
+            shard: 3
           - arch: ARM64
             runner: ubuntu-26.04-arm
             target: aarch64-unknown-linux-musl
@@ -141,6 +146,11 @@ jobs:
             target: aarch64-unknown-linux-musl
             platform: linux/arm64
             shard: 2
+          - arch: ARM64
+            runner: ubuntu-26.04-arm
+            target: aarch64-unknown-linux-musl
+            platform: linux/arm64
+            shard: 3
     defaults:
       run:
         shell: bash -euo pipefail {0}
@@ -154,7 +164,7 @@ jobs:
         with:
           key: musl-test-${{ matrix.arch }}
       - name: Check the shards run every test once
-        run: ./scripts/ci/test-shard.sh check 2
+        run: ./scripts/ci/test-shard.sh check 3
       - uses: docker/setup-buildx-action@v4.4.1
       - name: Build Linux image
         uses: docker/build-push-action@v7.4.0
@@ -167,7 +177,7 @@ jobs:
           cache-from: type=gha,scope=kache-${{ matrix.target }}
           cache-to: ${{ matrix.shard == 1 && format('type=gha,mode=max,scope=kache-{0}', matrix.target) || '' }}
       - name: test in image
-        run: make test-ci TARGET="${{ matrix.target }}" PLATFORM="${{ matrix.platform }}" TEST_GOAL=test-shard SHARD=${{ matrix.shard }} SHARDS=2
+        run: make test-ci TARGET="${{ matrix.target }}" PLATFORM="${{ matrix.platform }}" TEST_GOAL=test-shard SHARD=${{ matrix.shard }} SHARDS=3
       - name: Return build output to the runner user
         if: always()
         run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
