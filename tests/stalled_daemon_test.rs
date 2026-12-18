@@ -31,10 +31,16 @@ struct Fixture {
     root: tempfile::TempDir,
     cache: PathBuf,
     runtime: PathBuf,
+    /// How long the wrappers under test remember a silent daemon.
+    window: Duration,
 }
 
 impl Fixture {
     fn new() -> Self {
+        Self::remembering_for(WINDOW)
+    }
+
+    fn remembering_for(window: Duration) -> Self {
         let root = tempfile::Builder::new().prefix("kd").tempdir().unwrap();
         let cache = root.path().join("cache");
         let runtime = root.path().join("rt");
@@ -54,6 +60,7 @@ impl Fixture {
             root,
             cache,
             runtime,
+            window,
         }
     }
 
@@ -76,7 +83,7 @@ impl Fixture {
             .env_remove("KACHE_DISABLED")
             .env("KACHE_LOG", "off")
             .env("KACHE_DAEMON_IDLE_TIMEOUT", "0")
-            .env("KACHE_TEST_STALL_WINDOW_MS", WINDOW.as_millis().to_string())
+            .env("KACHE_TEST_STALL_WINDOW_MS", self.window.as_millis().to_string())
             .env("HOME", self.root.path())
             .current_dir(self.root.path());
         command
@@ -415,7 +422,10 @@ fn a_listener_that_never_replies_costs_one_wait_for_rustc_and_is_asked_again_aft
 
 #[test]
 fn a_listener_that_never_replies_costs_one_wait_for_cc() {
-    let fixture = Fixture::new();
+    // A slow runner can spend longer compiling the first wrapper's unit than
+    // the window the other tests use, which would make the second wrapper
+    // ask the daemon again. This test never waits for the window to end.
+    let fixture = Fixture::remembering_for(Duration::from_secs(300));
     let _cleanup = DaemonCleanup(&fixture);
     let daemon = SilentDaemon::bind(&fixture.socket());
 
