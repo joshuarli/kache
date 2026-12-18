@@ -21,15 +21,6 @@ Next: 107
 - **Effort:** L
 - **Design:** [MBX campaign](docs/roadmap.md#campaign-mr-boxington-20-shootout)
 
-### KACH-85 · P2 · The cached cc driver probe ignores clang config file contents
-
-- **Area:** C/C++ keying · driver probe
-- **Where:** src/probe/cache.rs (probe cache key), src/probe/mod.rs (cached records returned before a fresh probe)
-- **Problem:** The `-###` probe cache key covers arguments and environment but not the contents of `--config` files or clang's default config files. Changing a config from `-Xclang -fno-trigraphs` to `-Xclang -ftrigraphs` with unchanged arguments returns the stale frontend tokens. The compiler key hashes explicit driver files separately, but any decision made from the cached tokens can be stale.
-- **Recommendation:** Fingerprint every config file the driver loads (explicit and default search locations) in the probe cache key. Regression: probe clang with `--config=flags.cfg -std=c++20 -c unit.cc`, rewrite flags.cfg from `-Xclang -fno-trigraphs` to `-Xclang -ftrigraphs`, probe again through the cache, and assert the resolved tokens equal a fresh uncached probe; this fails on `1998c34`.
-- **Fix with:** root-cause
-- **Effort:** M
-
 ### KACH-93 · P2 · A declared build-script input directory hashes every file in it
 
 - **Area:** Keying · build-script inputs
@@ -452,13 +443,3 @@ Next: 107
 - **Recommendation:** Remove rustc temp directories from legacy `deps/` only where no rustc can be live, such as the cargo shim's collection after the build under Cargo's build-directory lock. Regression: stop a fake rustc that made `rmetaXXXXXX/` in a legacy `deps/`, run the collection that follows the build, and assert the directory is gone.
 - **Fix with:** architect
 - **Effort:** S
-
-### KACH-100 · P4 · KACHE_CC_PATH_NORMALIZE=0 stops reuse across build directories even for relative paths
-
-- **Area:** C/C++ keying, path normalization
-- **Where:** src/compiler/cc.rs (cc_direct_inputs_digest, parse_preprocess_dependencies)
-- **Problem:** With KACHE_CC_PATH_NORMALIZE=0 the read-set digest names each input by the dependency path joined to the working directory, so a compile with only relative paths gets a new key in every output directory: 2,032 of 2,032 Chromium units recompiled where the default hit all of them. The documented cost of the setting is no sharing across machines. assumed priority.
-- **Recommendation:** Name read-set inputs by the spelling the compiler reported when no prefix map applies and the compile embeds no working directory, or document that the setting disables reuse between build directories.
-- **Fix with:** none
-- **Effort:** S
-
