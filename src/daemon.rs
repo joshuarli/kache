@@ -128,13 +128,17 @@ struct DaemonCoordGuard {
 
 /// Platform adapter for shared, inode-checked socket cleanup.
 struct SocketCleanupGuard {
-    _guard: kache_daemon::local::unix_socket::SocketGuard,
+    guard: kache_daemon::local::unix_socket::SocketGuard,
 }
 impl SocketCleanupGuard {
     fn new(path: &Path) -> std::io::Result<Self> {
         Ok(Self {
-            _guard: kache_daemon::local::unix_socket::SocketGuard::capture(path)?,
+            guard: kache_daemon::local::unix_socket::SocketGuard::capture(path)?,
         })
+    }
+
+    fn identity(&self) -> kache_daemon::local::unix_socket::SocketIdentity {
+        self.guard.identity()
     }
 }
 
@@ -1713,16 +1717,20 @@ fn server_main(
         let _ = notifier.ready();
     }
     let heartbeat_coord = coord.clone();
+    let heartbeat_endpoint = _socket_guard.identity();
+    let heartbeat_lifecycle = Arc::clone(&lifecycle);
     let heartbeat = stop_thread("kache-heartbeat", move |stop| {
-        if let Err(e) = heartbeat_coord.write_phase(DaemonPhase::Ready) {
-            log::debug!("daemon coordinator heartbeat failed: {e}");
-        }
         loop {
-            if sleep_while_running(stop, DAEMON_COORD_HEARTBEAT_INTERVAL) {
+            if !heartbeat_endpoint.is_current() {
+                log::warn!("daemon socket was replaced or removed; retiring without publishing state");
+                heartbeat_lifecycle.start_drain();
                 return;
             }
             if let Err(e) = heartbeat_coord.write_phase(DaemonPhase::Ready) {
                 log::debug!("daemon coordinator heartbeat failed: {e}");
+            }
+            if sleep_while_running(stop, DAEMON_COORD_HEARTBEAT_INTERVAL) {
+                return;
             }
         }
     });
