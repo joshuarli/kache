@@ -31,8 +31,6 @@ struct Fixture {
     root: tempfile::TempDir,
     cache: PathBuf,
     runtime: PathBuf,
-    /// When the last C wrapper was started, in microseconds since the epoch.
-    spawned_at_us: std::cell::Cell<u128>,
 }
 
 impl Fixture {
@@ -56,7 +54,6 @@ impl Fixture {
             root,
             cache,
             runtime,
-            spawned_at_us: std::cell::Cell::new(0),
         }
     }
 
@@ -123,30 +120,25 @@ impl Fixture {
         (started.elapsed(), output)
     }
 
-    fn cc_through_kache(&self, object: &str) -> (Duration, Output) {
-        self.spawned_at_us.set(
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_micros(),
-        );
+    fn cc_through_kache(&self, object: &str) -> CcRun {
+        let traces = self.root.path().join(format!("phases-{object}"));
         let started = Instant::now();
         let output = self
             .command()
             .args(["cc", "-c", "unit.c", "-o", object])
-            .env("KACHE_PHASE_TRACE_DIR", self.root.path().join("phases"))
+            .env("KACHE_PHASE_TRACE_DIR", &traces)
             .output()
             .unwrap();
-        (started.elapsed(), output)
-    }
-
-    /// The wrapper's phase trace, for a failure to say where the time went.
-    fn phases(&self) -> String {
-        let mut text = format!("spawned_at_us={} ", self.spawned_at_us.get());
-        for entry in std::fs::read_dir(self.root.path().join("phases")).into_iter().flatten().flatten() {
-            text.push_str(&std::fs::read_to_string(entry.path()).unwrap_or_default());
+        let total = started.elapsed();
+        let mut phases = String::new();
+        for entry in std::fs::read_dir(&traces).into_iter().flatten().flatten() {
+            phases.push_str(&std::fs::read_to_string(entry.path()).unwrap_or_default());
         }
-        text
+        CcRun {
+            total,
+            output,
+            phases,
+        }
     }
 
     /// Run the C compiler without kache, to warm it and to time it.
@@ -183,6 +175,52 @@ impl Fixture {
         assert!(status.success(), "{out}: linking the crate failed");
         let output = Command::new(&program).output().unwrap();
         assert_eq!(output.stdout, b"42", "{out}");
+    }
+}
+
+/// One C wrapper: how long it took and what it traced.
+struct CcRun {
+    total: Duration,
+    output: Output,
+    /// The engine's phase trace. It starts when the engine begins the compile,
+    /// after any wait on the daemon.
+    phases: String,
+}
+
+impl CcRun {
+    /// How long the engine itself worked, from its phase trace; zero when it
+    /// left none.
+    fn engine_work(&self) -> Duration {
+        let Some(event) = self.phases.find(r#""name":"cc","cat":"cc","ph":"X""#) else {
+            return Duration::ZERO;
+        };
+        let rest = &self.phases[event..];
+        let Some(dur) = rest.find(r#""dur":"#) else {
+            return Duration::ZERO;
+        };
+        let micros: String = rest[dur + 6..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        Duration::from_micros(micros.parse().unwrap_or(0))
+    }
+
+    /// What the engine spends keying and compiling is not a wait on the
+    /// daemon, and a slow runner spends seconds hashing the compiler. The
+    /// waits the fix removes (5 s, 5 s and 8 s) all come before that work.
+    fn waited(&self) -> Duration {
+        self.total.saturating_sub(self.engine_work())
+    }
+
+    fn describe(&self) -> String {
+        format!(
+            "took {:?}, {:?} of it in the engine, so it waited {:?}; stderr: {}; phases: {}",
+            self.total,
+            self.engine_work(),
+            self.waited(),
+            String::from_utf8_lossy(&self.output.stderr),
+            self.phases
+        )
     }
 }
 
@@ -383,14 +421,14 @@ fn a_listener_that_never_replies_costs_one_wait_for_cc() {
 
     // The wrapper's bound is for what it waits on the daemon, not for a C
     // compiler's first start on a cold machine, so start it once unwrapped.
-    let plain = fixture.plain_cc_time();
+    fixture.plain_cc_time();
 
-    let (first, output) = fixture.cc_through_kache("first.o");
+    let first = fixture.cc_through_kache("first.o");
     assert_eq!(
         daemon.requests(),
         1,
-        "the cc wrapper asks the silent daemon once ({first:?}; stderr: {})",
-        String::from_utf8_lossy(&output.stderr)
+        "the cc wrapper asks the silent daemon once: {}",
+        first.describe()
     );
     assert!(fixture.marker().exists(), "the silent daemon is remembered");
     assert_eq!(
@@ -399,17 +437,20 @@ fn a_listener_that_never_replies_costs_one_wait_for_cc() {
         "a daemon found silent is not asked to hash the compiler's inputs"
     );
     assert!(
-        first < FIRST_WRAPPER_BOUND,
-        "the first cc wrapper took {first:?} (plain cc {plain:?}; stderr: {}; phases: {})",
-        String::from_utf8_lossy(&output.stderr),
-        fixture.phases()
+        first.waited() < FIRST_WRAPPER_BOUND,
+        "the first cc wrapper {}",
+        first.describe()
     );
-    assert_compiled_like_rustc(&output, "first cc wrapper", 1);
+    assert_compiled_like_rustc(&first.output, "first cc wrapper", 1);
 
-    let (second, output) = fixture.cc_through_kache("second.o");
-    assert!(second < SKIPPING_WRAPPER_BOUND, "{second:?}");
+    let second = fixture.cc_through_kache("second.o");
+    assert!(
+        second.waited() < SKIPPING_WRAPPER_BOUND,
+        "a cc wrapper inside the window {}",
+        second.describe()
+    );
     assert_eq!(daemon.requests(), 1);
-    assert_compiled_like_rustc(&output, "second cc wrapper", 0);
+    assert_compiled_like_rustc(&second.output, "second cc wrapper", 0);
     let first = std::fs::read(fixture.root.path().join("first.o")).unwrap();
     assert!(!first.is_empty());
     assert_eq!(first, std::fs::read(fixture.root.path().join("second.o")).unwrap());
