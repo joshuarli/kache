@@ -374,7 +374,7 @@ pub fn hermetic_command(
         .env_remove("KACHE_ACTIVE")
         .env_remove("KACHE_OUT_DIR_ALIAS_ROOT")
         .env_remove("RUSTC_WRAPPER")
-        .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
+        .env("CARGO_BUILD_RUSTC_WRAPPER", "")
         // Cargo sets kache's own OUT_DIR on the test process (kache has a
         // build script). A child compile would inherit it and look like a
         // unit with an OUT_DIR.

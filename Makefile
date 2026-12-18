@@ -14,6 +14,7 @@ cargo = $(if $(findstring -linux-musl,$(TARGET)),,$(if $(filter release-static t
 ifneq ($(KACHE_SELF_HOST),1)
 unexport RUSTC_WRAPPER
 export PATH := $(shell ./scripts/path-without-cargo-shim.sh)
+export CARGO_BUILD_RUSTC_WRAPPER :=
 endif
 
 .PHONY: help build test test-shard check test-ci build-ci e2e-ci cc-oracle-ci test-release release verify-release lint \

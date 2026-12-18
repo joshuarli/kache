@@ -176,7 +176,7 @@ impl Fixture {
             .arg("-o")
             .arg(&program)
             .env_remove("RUSTC_WRAPPER")
-            .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
+            .env("CARGO_BUILD_RUSTC_WRAPPER", "")
             .status()
             .unwrap();
         assert!(status.success(), "{out}: linking the crate failed");

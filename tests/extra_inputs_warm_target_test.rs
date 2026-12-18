@@ -55,7 +55,7 @@ pub fn declared_value(_input: TokenStream) -> TokenStream {
         .arg(&out_dir)
         .arg(&source)
         .env_remove("RUSTC_WRAPPER")
-        .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
+        .env("CARGO_BUILD_RUSTC_WRAPPER", "")
         .env_remove("RUSTC_WORKSPACE_WRAPPER")
         .output()
         .expect("build input-reader proc macro");
@@ -130,7 +130,7 @@ fn main() {
         .arg(&output)
         .arg(&source)
         .env_remove("RUSTC_WRAPPER")
-        .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
+        .env("CARGO_BUILD_RUSTC_WRAPPER", "")
         .env_remove("RUSTC_WORKSPACE_WRAPPER")
         .output()
         .expect("build activating workspace wrapper");
@@ -945,7 +945,7 @@ fn untracked_fresh_target_bootstraps_extra_inputs_after_clean() {
         .current_dir(fixture.dir.path())
         .env("CARGO_TARGET_DIR", bootstrap_target.path())
         .env_remove("RUSTC_WRAPPER")
-        .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
+        .env("CARGO_BUILD_RUSTC_WRAPPER", "")
         .env_remove("RUSTC_WORKSPACE_WRAPPER")
         .output()
         .unwrap();
