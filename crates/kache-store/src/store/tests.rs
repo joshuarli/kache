@@ -13992,6 +13992,48 @@ fn a_shared_blob_held_outside_is_no_entrys_held_bytes() {
     assert!(store.held_by_live_files(&candidates).unwrap().is_empty());
 }
 
+/// A zero-byte output has no blocks for anything to hold, so an external
+/// retainer check must not call it held: such an entry was skipped by every
+/// sweep as unreclaimable and so could never be evicted.
+#[test]
+fn an_entry_with_an_empty_output_is_evictable() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = test_config(dir.path());
+    // The target is 0 bytes, so a sweep has to remove every entry.
+    config.max_size = 1;
+    let store = Store::open(&config).unwrap();
+    let output = dir.path().join("empty.rmeta");
+    std::fs::write(&output, b"").unwrap();
+    // An empty `.rmeta` is valid output for a binary crate.
+    store
+        .put(
+            "empty",
+            "empty",
+            &["bin".to_string()],
+            &[],
+            "x86_64-unknown-linux-musl",
+            "dev",
+            &[(output.clone(), "empty.rmeta".to_string())],
+            "",
+            "",
+        )
+        .unwrap();
+    std::fs::remove_file(&output).unwrap();
+    let blob = store.blob_path(&store.get("empty").unwrap().unwrap().files[0].hash);
+    assert_eq!(std::fs::metadata(&blob).unwrap().len(), 0);
+    put_idle_entry(&store, dir.path(), "large", 200);
+    store.set_last_accessed_for_test("empty", "-1 hour");
+
+    let candidates = store
+        .eviction_candidates_for(SweepOrigin::Requested)
+        .unwrap();
+    assert!(store.held_by_live_files(&candidates).unwrap().is_empty());
+    let stats = store.evict().unwrap();
+    assert_eq!(stats.entries_unreclaimable, 0, "{stats:?}");
+    assert_eq!(stats.entries_evicted, 2, "{stats:?}");
+    assert!(!store.contains("empty"), "{stats:?}");
+}
+
 /// Only a sweep with a byte budget probes: the others remove what their
 /// policy selects whatever it holds.
 #[test]

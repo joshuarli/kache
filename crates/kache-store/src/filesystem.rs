@@ -26,9 +26,11 @@ pub struct BlobRetainer {
 }
 
 impl BlobRetainer {
-    /// True when unlinking frees nothing now and nothing later either.
+    /// True when unlinking frees nothing now and nothing later either. A
+    /// zero-byte blob has no blocks for another file to hold, so it is never
+    /// held: reading its zero private bytes as a clone would pin it forever.
     pub fn held_by_live_file(&self) -> bool {
-        self.private_bytes == 0 && self.snapshot_bytes == 0
+        self.size > 0 && self.private_bytes == 0 && self.snapshot_bytes == 0
     }
 }
 
@@ -162,6 +164,25 @@ mod tests {
             },
         );
         assert!(!private.held_by_live_file());
+    }
+
+    #[test]
+    fn an_empty_blob_has_no_blocks_for_a_live_file_to_hold() {
+        let empty = retainer_from_sharing(
+            0,
+            Sharing {
+                shared: false,
+                private_bytes: 0,
+                snapshot_bytes: 0,
+            },
+        );
+        assert!(!empty.held_by_live_file());
+
+        let dir = tempfile::tempdir().unwrap();
+        let blob = dir.path().join("empty.bin");
+        std::fs::write(&blob, b"").unwrap();
+        std::fs::hard_link(&blob, dir.path().join("target-copy.bin")).unwrap();
+        assert!(!blob_has_external_retainer(&blob));
     }
 
     #[test]
