@@ -29,6 +29,15 @@ fn listing(root: &Path) -> BTreeMap<PathBuf, (u64, SystemTime)> {
     result
 }
 
+fn sync_tree(dir: &Path) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
+        let kind = entry.file_type().unwrap();
+        if kind.is_dir() { sync_tree(&entry.path()); }
+        else if kind.is_file() { fs::File::open(entry.path()).unwrap().sync_all().unwrap(); }
+    }
+}
+
 fn copy_tree(source: &Path, destination: &Path) {
     fs::create_dir_all(destination).unwrap();
     for entry in fs::read_dir(source).unwrap() {
@@ -73,6 +82,7 @@ fn reports_restored_dependency_and_incremental_without_modifying_target() {
     let hits: Vec<deser_value::Value> = events.lines().filter_map(|line| deser_json::from_str(line).ok()).filter(|event: &deser_value::Value| event["crate_name"] == "gc_dep" && event["result"] == "local_hit").collect();
     assert!(!hits.is_empty(), "dependency did not restore from the cache: {events}");
     let target = root.join("second");
+    sync_tree(&target);
     let profile = target.join("debug");
     let artifact = common::profile_artifacts(&profile).into_iter().find(|path| path.file_name().unwrap().to_string_lossy().starts_with("libgc_dep-") && path.extension().is_some_and(|ext| ext == "rlib")).expect("restored rlib");
     let size = kache_fs::measure_file(&artifact).unwrap();
