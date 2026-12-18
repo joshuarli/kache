@@ -41,6 +41,10 @@ rustc-hash = "2"
 [lints.rust]
 warnings = "deny"
 
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+
 [dev-dependencies]
 kache-log = { version = "2.0.0-rc.2", path = "../kache-log" }
 log = "0.4"

@@ -940,9 +940,7 @@ fn cacheable_cc_command(root: &std::path::Path) -> Command {
 #[test]
 fn compiled_forwarding_wrappers_key_arbitrary_environment() {
     for compiler in ["gcc", "clang"] {
-        if !Command::new(compiler).arg("--version").output()
-            .is_ok_and(|output| output.status.success()) {
-            eprintln!("skipping forwarding wrapper: {compiler} unavailable");
+        if common::skip_unless(common::tool_runs(compiler), compiler) {
             continue;
         }
         for (discovery, preserve_argv0) in [("0", false), ("0", true), ("1", false), ("1", true)] {
@@ -1014,16 +1012,7 @@ int main(int argc, char **argv) {
 
 #[test]
 fn coverage_preprocess_fallback_restores_object_and_notes() {
-    if !Command::new("clang")
-        .arg("--version")
-        .output()
-        .is_ok_and(|output| output.status.success())
-    {
-        assert!(
-            !cfg!(target_os = "linux") || std::env::var_os("CI").is_none(),
-            "Linux CI must provide clang"
-        );
-        eprintln!("skipping coverage regression: clang unavailable");
+    if common::skip_unless(common::tool_runs("clang"), "clang") {
         return;
     }
     for discovery in ["0", "1"] {
@@ -1059,8 +1048,7 @@ fn coverage_preprocess_fallback_restores_object_and_notes() {
 
 #[test]
 fn cc_passthrough_epoch_reuses_time_free_header_scan() {
-    if !Command::new("clang").arg("--version").output().is_ok_and(|output| output.status.success()) {
-        eprintln!("skipping time-free memo regression: clang unavailable");
+    if common::skip_unless(common::tool_runs("clang"), "clang") {
         return;
     }
     // This test requires the native driver. macOS /usr/bin/clang is a launcher.
@@ -1104,8 +1092,7 @@ fn cc_passthrough_epoch_reuses_time_free_header_scan() {
 
 #[test]
 fn cc_passthrough_epoch_never_reuses_time_macro_in_header() {
-    if !Command::new("clang").arg("--version").output().is_ok_and(|output| output.status.success()) {
-        eprintln!("skipping time-macro regression: clang unavailable");
+    if common::skip_unless(common::tool_runs("clang"), "clang") {
         return;
     }
     let dir = FixtureDir::new();
@@ -1906,8 +1893,7 @@ fn clang_runtime_driver_flags_cache_without_hiding_warning_errors() {
 
 #[test]
 fn quoted_root_macros_compile_each_checkouts_text_from_a_shared_cache() {
-    if !Command::new("clang").arg("--version").output().is_ok_and(|output| output.status.success()) {
-        eprintln!("skipping quoted root macros: clang unavailable");
+    if common::skip_unless(common::tool_runs("clang"), "clang") {
         return;
     }
     for (discovery, epoch) in [("1", None), ("1", Some("0")), ("0", None)] {
@@ -2005,7 +1991,7 @@ fn a_compiler_killed_by_a_signal_dies_of_it_and_is_never_cached() {
     let root = dir.path().canonicalize().unwrap();
     fs::create_dir(root.join("bin")).unwrap();
     let Some(real_cc) = ["/usr/bin/cc", "/usr/bin/clang", "/usr/bin/gcc"].into_iter().find(|cc| std::path::Path::new(cc).exists()) else {
-        eprintln!("skipping: no system C compiler");
+        common::skip_unless(false, "a system C compiler");
         return;
     };
     kache_fs::testutil::write_executable(

@@ -199,6 +199,17 @@ mod tests {
         assert!(!permits_delegation_with_trust(root.path(), 42, true).unwrap());
     }
 
+    #[test]
+    fn only_an_absent_or_unanswerable_label_counts_as_missing_infrastructure() {
+        for code in [libc::ENOENT, libc::EINVAL] {
+            assert!(is_missing_label(&io::Error::from_raw_os_error(code)), "{code}");
+        }
+        for code in [libc::EACCES, libc::EIO, libc::EISDIR, libc::EPERM] {
+            assert!(!is_missing_label(&io::Error::from_raw_os_error(code)), "{code}");
+        }
+        assert!(!is_missing_label(&io::Error::other("no os error")));
+    }
+
     fn fixture() -> tempfile::TempDir {
         let root = tempfile::tempdir().unwrap();
         for name in ["self", "42"] {

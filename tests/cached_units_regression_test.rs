@@ -1060,8 +1060,7 @@ fn clippy_units_hit_with_their_diagnostics() {
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false);
-    if !clippy {
-        eprintln!("skipping: cargo clippy is not installed");
+    if common::skip_unless(clippy, "cargo clippy") {
         return;
     }
     let fx = fixture();

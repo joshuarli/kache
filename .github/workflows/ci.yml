@@ -71,6 +71,8 @@ jobs:
         with:
           key: macos-26
       - name: Test
+        env:
+          KACHE_TEST_DENY_SKIPS: "1"
         run: make test
 
   e2e-macos:
@@ -210,6 +212,8 @@ jobs:
           cache-from: type=gha,scope=kache-${{ matrix.target }}
           cache-to: ${{ matrix.shard == 1 && format('type=gha,mode=max,scope=kache-{0}', matrix.target) || '' }}
       - name: test in image
+        env:
+          KACHE_TEST_DENY_SKIPS: "1"
         run: make test-ci TARGET="${{ matrix.target }}" PLATFORM="${{ matrix.platform }}" TEST_GOAL=test-shard SHARD=${{ matrix.shard }} SHARDS=3
       - name: Return build output to the runner user
         if: always()
