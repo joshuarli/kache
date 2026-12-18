@@ -173,7 +173,7 @@ jobs:
         run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
 
   e2e-linux-musl:
-    name: e2e (Linux ${{ matrix.arch }} musl)
+    name: ${{ matrix.label }} (Linux ${{ matrix.arch }} musl)
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -186,10 +186,26 @@ jobs:
             runner: ubuntu-26.04
             target: x86_64-unknown-linux-musl
             platform: linux/amd64
+            label: e2e
+            goal: e2e
           - arch: ARM64
             runner: ubuntu-26.04-arm
             target: aarch64-unknown-linux-musl
             platform: linux/arm64
+            label: e2e
+            goal: e2e
+          - arch: x86_64
+            runner: ubuntu-26.04
+            target: x86_64-unknown-linux-musl
+            platform: linux/amd64
+            label: e2e negative control
+            goal: e2e-negative-control
+          - arch: ARM64
+            runner: ubuntu-26.04-arm
+            target: aarch64-unknown-linux-musl
+            platform: linux/arm64
+            label: e2e negative control
+            goal: e2e-negative-control
     defaults:
       run:
         shell: bash -euo pipefail {0}
@@ -212,8 +228,8 @@ jobs:
           load: true
           tags: kache-builder:${{ matrix.target }}
           cache-from: type=gha,scope=kache-${{ matrix.target }}
-      - name: e2e in image
-        run: make e2e-ci TARGET="${{ matrix.target }}" PLATFORM="${{ matrix.platform }}"
+      - name: ${{ matrix.label }} in image
+        run: make e2e-ci TARGET="${{ matrix.target }}" PLATFORM="${{ matrix.platform }}" E2E_GOALS="${{ matrix.goal }}"
       - name: Return build output to the runner user
         if: always()
         run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
@@ -221,7 +237,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: e2e-results-musl-${{ matrix.arch }}-${{ github.run_id }}
+          name: ${{ matrix.goal }}-results-musl-${{ matrix.arch }}-${{ github.run_id }}
           path: tmp/e2e/
           if-no-files-found: warn
 

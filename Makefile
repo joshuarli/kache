@@ -42,9 +42,10 @@ TEST_GOAL ?= test
 test-ci:
 	$(DOCKER_RUN) kache-builder:$(TARGET) make $(TEST_GOAL) TARGET=$(TARGET) SHARD=$(SHARD) SHARDS=$(SHARDS)
 
+E2E_GOALS ?= e2e e2e-negative-control
 e2e-ci:
 	$(DOCKER_RUN) -e TMPDIR=/kache/tmp -e KACHE_E2E_SKIP_HARDLINK_CHECK=1 kache-builder:$(TARGET) \
-	  sh -ec 'mkdir -p /kache/tmp && make e2e && make e2e-negative-control'
+	  sh -ec 'mkdir -p /kache/tmp && make $(E2E_GOALS)'
 
 test-release:
 	@test -x "target/$(TARGET)/dist/$(NAME)"
