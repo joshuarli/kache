@@ -1,0 +1,53 @@
+# Measured seconds per test item, Linux ARM64 musl, ci run 50195528996.
+# lib: the lib and bin unit tests of every workspace member. Any other name is an
+# integration test file stem under tests/ or crates/*/tests/.
+# Refresh from a recent run's per-binary "finished in" times; an unlisted test weighs 2.
+lib 56
+listener_inheritance 15
+adaptive_incremental_test 37
+adaptive_incremental_workspace_test 3
+build_script_declared_inputs_test 4
+build_script_inputs_test 4
+build_script_launcher_test 1
+cache_key_underkeying_test 8
+cached_units_regression_test 11
+cargo_fix_test 2
+cargo_proxy_test 1
+cc_compiler_content_test 1
+cc_family_probe_test 1
+cc_passthrough_args_test 84
+cc_release_regression_test 7
+cli_commands_test 41
+codegen_backend_test 1
+config_commands_test 1
+custom_harness_test 1
+daemon_runtime_test 1
+diagnostic_width_test 2
+engine_bootstrap_test 4
+event_log_contention_test 1
+eviction_evidence_test 1
+extra_inputs_warm_target_test 3
+host_config_test 1
+incremental_passthrough_test 1
+input_prediction_test 6
+integration_test 51
+launcher_personality_test 1
+macos_adaptive_debug_info_test 1
+macos_debug_bundle_policy_test 1
+macos_local_network_metadata_test 1
+macos_native_install_name_test 1
+metadata_streaming_test 1
+msvc_passthrough_test 1
+native_link_read_set_test 2
+out_dir_alias_test 1
+owned_help_test 1
+proc_macro_env_key_test 1
+relative_compiler_test 1
+stale_artifact_test 5
+target_gc_auto_test 7
+target_gc_collect_test 4
+target_gc_kache_auto_test 2
+target_gc_test 1
+unknown_compiler_probe_test 1
+workspace_extra_inputs_test 3
+worktree_depinfo_test 2
