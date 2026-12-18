@@ -30,15 +30,6 @@ Next: 107
 - **Fix with:** none
 - **Effort:** S
 
-### KACH-38 · P3 · EventTailer is test-only yet the sole reader of the event-log rotation marker (was DSLP-92)
-
-- **Area:** Dead code · events
-- **Where:** src/events.rs:607
-- **Problem:** EventTailer exists only for tests but is the only code that reads the rotation marker, so the marker format is specified only by test code inside the production module.
-- **Recommendation:** Move EventTailer and its tests to tests/ with the rotation format documented, or remove both if the marker has no consumer.
-- **Fix with:** dead-code-archaeology
-- **Effort:** S
-
 ### KACH-39 · P3 · Launcher build and install paths lack a decisive test (was DSLP-98)
 
 - **Area:** Tests · build
