@@ -2376,6 +2376,40 @@ fn init_with_user_systemd_installs_the_login_service() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn init_reports_a_current_login_service_as_configured_and_leaves_it_alone() {
+    let e = env();
+    let path = fake_systemd_path(&e.home.join("fake-bin"), "exit 0");
+    let unit = e.home.join(".config/systemd/user/kache.service");
+    e.cmd()
+        .env("PATH", &path)
+        .args(["init", "--no-shell"])
+        .write_stdin("y\ny\nn\n")
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("Service installed"));
+    let installed = std::fs::read_to_string(&unit).unwrap();
+
+    e.cmd()
+        .env("PATH", &path)
+        .args(["init", "--no-shell"])
+        .write_stdin("y\ny\nn\n")
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(format!(
+            "Login service: configured ({})",
+            unit.display()
+        )))
+        .stdout(predicates::str::contains("Service installed").not())
+        .stdout(predicates::str::contains("Background service:").not());
+    assert_eq!(
+        std::fs::read_to_string(&unit).unwrap(),
+        installed,
+        "a current unit is not rewritten"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn init_updates_a_login_service_that_runs_another_binary() {
     let e = env();
     let unit = e.home.join(".config/systemd/user/kache.service");

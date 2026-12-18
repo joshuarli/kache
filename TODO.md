@@ -30,15 +30,6 @@ Next: 107
 - **Fix with:** none
 - **Effort:** S
 
-### KACH-62 · P3 · init printing 'Login service: configured (<path>)' has no test (was DSLP-113)
-
-- **Area:** Tests · CLI init
-- **Where:** src/cli.rs (init login-service line, src/cli.rs:6212); tests/cli_commands_test.rs:2299 onward (Linux-only fake-systemd runs assert the install, skip and update lines only)
-- **Problem:** The installed-and-current service branch that prints 'Login service: configured (<path>)' is unasserted: the existing service tests are Linux-only fake-systemd runs that check the install, skip and update lines, so this line is provable on neither macOS nor the existing Linux fake.
-- **Recommendation:** Extend the fake-systemd service fixture to an already-configured, current service and assert the configured line.
-- **Fix with:** test-audit
-- **Effort:** S
-
 ### KACH-63 · P3 · Linux CRT driver probes carry 144 uncovered lines that macOS cannot exercise (was DSLP-121)
 
 - **Area:** Tests · cache key
