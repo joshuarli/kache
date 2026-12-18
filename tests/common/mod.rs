@@ -613,6 +613,53 @@ pub fn stop_daemon(stop: &mut Command, runtime_dir: &Path) {
     let _ = wait_for_daemon_lock_release(&lock_path, Duration::from_secs(45));
 }
 
+/// Set to anything but empty or `0` to make a skipped prerequisite fail the
+/// test. CI sets it, so a runner that lost its compiler fails instead of
+/// passing tests that exercised nothing.
+pub const DENY_SKIPS_ENV: &str = "KACHE_TEST_DENY_SKIPS";
+
+/// Whether `tool --version` runs, for tests that need the tool.
+pub fn tool_runs(tool: &str) -> bool {
+    Command::new(tool)
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
+/// Report that the calling test needs `what` and return true when it is
+/// missing, for `if skip_unless(..) { return; }`. Fails the test instead
+/// under [`DENY_SKIPS_ENV`].
+pub fn skip_unless(available: bool, what: &str) -> bool {
+    skip_unless_with(
+        available,
+        what,
+        skips_denied(std::env::var_os(DENY_SKIPS_ENV).as_deref()),
+    )
+}
+
+pub fn skips_denied(setting: Option<&OsStr>) -> bool {
+    setting.is_some_and(|value| !value.is_empty() && value != "0")
+}
+
+pub fn skip_unless_with(available: bool, what: &str, deny: bool) -> bool {
+    if available {
+        return false;
+    }
+    assert!(!deny, "this test needs {what}, and {DENY_SKIPS_ENV} forbids skipping it");
+    eprintln!("skipping: needs {what}");
+    true
+}
+
+/// Report that this host cannot exercise the calling test and return
+/// `limited`. Unlike [`skip_unless`] it is never denied: root, for one, ignores
+/// the mode bits those tests set, and a runner that is not root proves them.
+pub fn skip_if_host_limit(limited: bool, why: &str) -> bool {
+    if limited {
+        eprintln!("skipping: {why}");
+    }
+    limited
+}
+
 /// Whether this process runs as root, for tests whose mode-bit setup root's
 /// writes would bypass.
 #[cfg(unix)]

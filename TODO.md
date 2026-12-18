@@ -30,15 +30,6 @@ Next: 107
 - **Fix with:** none
 - **Effort:** S
 
-### KACH-52 · P3 · 28 test early returns skip silently when a prerequisite is missing (was DSLP-96)
-
-- **Area:** Tests
-- **Where:** tests/ (e.g. missing cc, running as root)
-- **Problem:** Tests print 'skipping' and return, so a CI host missing cc or running as root passes them without exercising anything.
-- **Recommendation:** Route them through a common::skip_unless helper that panics when KACHE_TEST_DENY_SKIPS is set, and set it in CI.
-- **Fix with:** test-audit
-- **Effort:** S
-
 ### KACH-62 · P3 · init printing 'Login service: configured (<path>)' has no test (was DSLP-113)
 
 - **Area:** Tests · CLI init

@@ -1347,19 +1347,19 @@ fn probe_keyed_flags_cache_and_key_on_value_live() {
         "#if defined(__clang__)\nKACHE_TEST_CLANG\n#elif defined(__GNUC__)\nKACHE_TEST_GNU\n#endif\n",
     )
     .unwrap();
-    let Ok(family) = std::process::Command::new("cc")
+    let family = std::process::Command::new("cc")
         .args(["-E", "-P", "-x", "c"])
         .arg(&family_src)
         .output()
-    else {
-        eprintln!("skipping: no `cc` on PATH");
+        .ok();
+    if common::skip_unless(family.is_some(), "`cc` on PATH") {
         return;
-    };
+    }
+    let family = family.unwrap();
     let family_out = String::from_utf8_lossy(&family.stdout);
-    if !family.status.success()
-        || !(family_out.contains("KACHE_TEST_CLANG") || family_out.contains("KACHE_TEST_GNU"))
-    {
-        eprintln!("skipping: `cc` is not a gcc/clang-family driver");
+    let gcc_or_clang = family.status.success()
+        && (family_out.contains("KACHE_TEST_CLANG") || family_out.contains("KACHE_TEST_GNU"));
+    if common::skip_unless(gcc_or_clang, "a gcc/clang-family `cc` driver") {
         return;
     }
     if !cc_accepts_probe_keyed_test_flags(work.path()) {
@@ -1933,8 +1933,7 @@ fn test_cc_existing_readonly_hardlink_output_matches_selected_compiler() {
 fn test_cc_dev_null_output_is_passthrough_and_preserved() {
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
 
-    if common::running_as_root() {
-        eprintln!("skipping /dev/null regression as root");
+    if common::skip_if_host_limit(common::running_as_root(), "the /dev/null regression as root") {
         return;
     }
 

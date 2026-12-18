@@ -32,7 +32,7 @@ test:
 	$(call cargo,test) test --quiet --no-fail-fast --workspace --lib --tests
 
 # The CI jobs run these goals in the kache-builder image on the mounted checkout.
-DOCKER_RUN = docker run --rm --init --platform "$(PLATFORM)" -e CI -v "$(CURDIR):/kache" -w /kache
+DOCKER_RUN = docker run --rm --init --platform "$(PLATFORM)" -e CI -e KACHE_TEST_DENY_SKIPS -v "$(CURDIR):/kache" -w /kache
 
 # One shard of the workspace tests; scripts/ci/test-shard.sh partitions them by measured duration.
 SHARDS ?= 3
