@@ -214,8 +214,12 @@ fn exchange(
         ),
         "daemon did not acknowledge compiler execution"
     );
-    // Only the compiler's own run is unbounded.
-    stream.accepted()?;
+    // Only the compiler's own run is unbounded. macOS refuses to change a
+    // socket whose peer has closed; a daemon that answered from its cache may
+    // already have, and then nothing is left to wait for.
+    if let Err(error) = stream.accepted() {
+        log::debug!("cannot lift the acknowledgement deadline: {error}");
+    }
     loop {
         if let Some(client) = &mut unix_client
             && reader.buffer().is_empty()

@@ -44,6 +44,7 @@ impl Connection {
     }
 
     /// The daemon accepted: a compiler may now run for as long as it needs.
+    /// Fails on macOS when the peer has already closed.
     pub(super) fn accepted(&self) -> Result<()> {
         self.inner.set_read_timeout(None)?;
         Ok(())
