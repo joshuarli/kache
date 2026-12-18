@@ -21,15 +21,6 @@ Next: 105
 - **Effort:** L
 - **Design:** [MBX campaign](docs/roadmap.md#campaign-mr-boxington-20-shootout)
 
-### KACH-85 · P2 · The cached cc driver probe ignores clang config file contents
-
-- **Area:** C/C++ keying · driver probe
-- **Where:** src/probe/cache.rs (probe cache key), src/probe/mod.rs (cached records returned before a fresh probe)
-- **Problem:** The `-###` probe cache key covers arguments and environment but not the contents of `--config` files or clang's default config files. Changing a config from `-Xclang -fno-trigraphs` to `-Xclang -ftrigraphs` with unchanged arguments returns the stale frontend tokens. The compiler key hashes explicit driver files separately, but any decision made from the cached tokens can be stale.
-- **Recommendation:** Fingerprint every config file the driver loads (explicit and default search locations) in the probe cache key. Regression: probe clang with `--config=flags.cfg -std=c++20 -c unit.cc`, rewrite flags.cfg from `-Xclang -fno-trigraphs` to `-Xclang -ftrigraphs`, probe again through the cache, and assert the resolved tokens equal a fresh uncached probe; this fails on `1998c34`.
-- **Fix with:** root-cause
-- **Effort:** M
-
 ### KACH-93 · P2 · A declared build-script input directory hashes every file in it
 
 - **Area:** Keying · build-script inputs

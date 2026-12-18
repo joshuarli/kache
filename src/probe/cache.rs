@@ -476,6 +476,7 @@ mod tests {
             version_line: version.to_string(),
             resolved_tokens: None,
             host_version_line: None,
+            config_inputs: None,
         }
     }
 

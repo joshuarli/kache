@@ -306,7 +306,7 @@ fn cc_time_macro_scan_requires_a_complete_readable_native_read_set() {
         compiler_name: "cc".into(),
         version_line: "clang version 14".into(),
         resolved_tokens: Some(Vec::new()),
-        host_version_line: None,
+        host_version_line: None, config_inputs: None,
     };
     let hasher = crate::cache_key::FileHasher::new();
     let dep = root.join("inputs.d");
@@ -356,7 +356,7 @@ fn unpinned_captured_keys_require_a_complete_proof_or_expansion() {
         schema_version: crate::probe::PROBE_SCHEMA_VERSION,
         prober: "cc".into(), compiler_name: "clang".into(),
         version_line: "clang version 14".into(),
-        resolved_tokens: Some(Vec::new()), host_version_line: None,
+        resolved_tokens: Some(Vec::new()), host_version_line: None, config_inputs: None,
     };
     let hasher = crate::cache_key::FileHasher::new();
     let compiler = CcCompiler::new();
@@ -603,7 +603,7 @@ fn captured_keys_expand_headers_whose_contents_spell_mapped_roots() {
         native_driver: true, schema_version: crate::probe::PROBE_SCHEMA_VERSION,
         prober: "cc".into(), compiler_name: "clang".into(),
         version_line: "clang version 14".into(),
-        resolved_tokens: Some(Vec::new()), host_version_line: None,
+        resolved_tokens: Some(Vec::new()), host_version_line: None, config_inputs: None,
     };
     fs::write(root.path().join("unit.c"), "#include \"value.h\"\nint n = sizeof(VALUE);\n").unwrap();
     let dep = root.path().join("unit.d");
@@ -634,7 +634,7 @@ fn macro_operands_spelling_mapped_roots_require_expansion() {
         native_driver: true, schema_version: crate::probe::PROBE_SCHEMA_VERSION,
         prober: "cc".into(), compiler_name: "clang".into(),
         version_line: "clang version 14".into(),
-        resolved_tokens: Some(tokens.to_vec()), host_version_line: None,
+        resolved_tokens: Some(tokens.to_vec()), host_version_line: None, config_inputs: None,
     };
     let rooted = format!("ROOT=\"{root}/asset\"");
     let plain = s(&["clang", "-c", "unit.c", "-DVALUE=1"]);
