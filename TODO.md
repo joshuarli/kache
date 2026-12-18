@@ -228,12 +228,12 @@ Next: 107
 - **Fix with:** dead-code-archaeology
 - **Effort:** M
 
-### KACH-45 · P4 · cache_key test module serializes on one lock and 27 tests can pass without asserting (was DSLP-114)
+### KACH-45 · P4 · cache_key test module serializes on one lock (was DSLP-114)
 
 - **Area:** Tests · cache key
-- **Where:** src/cache_key/tests.rs (25 tests return when rustc is missing, 2 when the cache directory is unwritable; 126 tests share key_test_lock)
-- **Problem:** 126 tests take the process-wide key_test_lock to mutate environment variables, making the module effectively serial (47 to 56 s of test time). Separately, 25 tests start with 'if !rustc_available() { return; }' and 2 return after 'skipping: <dir> is not writable', so they pass without asserting in an environment that lacks the prerequisite.
-- **Recommendation:** Inject the environment through KeyEnv and InvocationEnv (already used by the newer tests) so the module can run in parallel, and turn the rustc-missing returns into assertions since cargo test guarantees rustc on PATH.
+- **Where:** src/cache_key/tests.rs (126 tests share key_test_lock)
+- **Problem:** 126 tests take the process-wide key_test_lock to mutate environment variables, making the module effectively serial (47 to 56 s of test time). The tests that returned silently when rustc was missing or the cache directory was unwritable now assert instead.
+- **Recommendation:** Inject the environment through KeyEnv and InvocationEnv (already used by the newer tests) so the module can run in parallel.
 - **Fix with:** test-audit
 - **Effort:** M
 
@@ -242,6 +242,7 @@ Next: 107
 - **Area:** Types · dead code
 - **Where:** crates/kache-config/src/config.rs, crates/kache-config/src/invocation.rs, crates/kache-e2e/src/lib.rs, crates/kache-e2e/src/result.rs, crates/kache-e2e/src/cc_oracle/, crates/kache-e2e/src/bin/, crates/kache-fs/src/
 - **Problem:** Config helpers accept Result<FileConfig> but discard errors reported separately, two doc comments appear misplaced, and an absolute-cwd check is redundant. The end-to-end harness has identity and unused helpers, wildcard oracle matches, string errors, and untested wrapper binaries. Filesystem code retains an identity path helper, an unexported returned type, unnamed extent flags, a type named Clone, unsafe operations without safety explanations, untested passwd and XDG fallbacks, and six public methods without known consumers: DirSizing::is_partial, DirSizing::shared_ratio, FileSizing::frees_nothing, VolumeUsage::used_ratio, CloneSketch::shares_with and InodeLedger::distinct_inodes. A directory sorting mutation is observable on ext4 but not APFS.
+- **Evidence (p4 cleanup):** Reviewed and left open: it spans three crates and needs per-item caller checks and design choices (config error typing, oracle match exhaustiveness, new tests for untested bins and passwd/XDG fallbacks), beyond a P4 cleanup slice. The six public fs methods have no consumer outside kache-fs's own tests in this workspace.
 - **Recommendation:** Check callers and invariants before narrowing config types or deleting identity helpers; make oracle matches exhaustive, review error types and binary coverage, clarify filesystem names and safety invariants, test home resolution, and determine whether the public methods have external consumers.
 - **Fix with:** make-invalid-states-unrepresentable
 - **Effort:** L
