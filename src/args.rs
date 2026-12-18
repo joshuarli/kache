@@ -56,7 +56,7 @@ const OUTCOME_LINT_ATTACHED_PREFIXES: &[&str] = &[
 const IGNORED_BOOL_FLAGS: &[&str] = &["-v", "--verbose", "-V", "--version", "-h", "--help"];
 
 /// Cargo/rustc artifact basename stem: `{crate_name}{extra_filename}`.
-pub fn format_crate_output_stem(crate_name: &str, extra_filename: &str) -> String {
+pub(crate) fn format_crate_output_stem(crate_name: &str, extra_filename: &str) -> String {
     format!("{crate_name}{extra_filename}")
 }
 
@@ -77,7 +77,7 @@ pub fn format_crate_output_stem(crate_name: &str, extra_filename: &str) -> Strin
 ///
 /// This is recorded on events, never folded into a cache key: keying on it
 /// would tie the key to cargo's unit hashing and break cross-machine sharing.
-pub fn unit_id_from_extra_filename(extra_filename: &str) -> Option<String> {
+pub(crate) fn unit_id_from_extra_filename(extra_filename: &str) -> Option<String> {
     let id = extra_filename.strip_prefix('-').unwrap_or(extra_filename);
     (!id.is_empty()).then(|| id.to_string())
 }
@@ -92,7 +92,7 @@ pub fn unit_id_from_extra_filename(extra_filename: &str) -> Option<String> {
 /// Returns `None` for anything not carrying that suffix — a sysroot crate, a
 /// hand-rolled rustc invocation, an artifact built without `extra-filename` —
 /// so callers fall back to name matching rather than inventing an identity.
-pub fn unit_id_from_artifact_path(path: &Path) -> Option<String> {
+pub(crate) fn unit_id_from_artifact_path(path: &Path) -> Option<String> {
     let stem = path.file_stem()?.to_str()?;
     let (_, suffix) = stem.rsplit_once('-')?;
     // Cargo's hash is lowercase hex. Requiring that shape keeps a crate whose
@@ -202,7 +202,7 @@ fn expand_rustc_argfiles(
 
 /// Parsed rustc invocation arguments relevant to caching.
 #[derive(Debug, Clone, Default)]
-pub struct RustcArgs {
+pub(crate) struct RustcArgs {
     /// Path to the rustc binary (first arg from cargo when using RUSTC_WRAPPER)
     pub rustc: PathBuf,
     /// Crate name (--crate-name)
@@ -311,7 +311,7 @@ pub struct RustcArgs {
 }
 
 #[derive(Debug, Clone)]
-pub struct ExternDep {
+pub(crate) struct ExternDep {
     pub name: String,
     pub path: Option<PathBuf>,
 }
@@ -340,7 +340,7 @@ fn parse_emit_value(
 /// rustc applies repeated `-Z` options last-wins and loads the value as a
 /// dylib when it contains a `.`; a bare name (`llvm`, `cranelift`, `gcc`)
 /// selects a backend shipped with the toolchain.
-pub fn codegen_backend_dylib(unstable_flags: &[String]) -> Option<&str> {
+pub(crate) fn codegen_backend_dylib(unstable_flags: &[String]) -> Option<&str> {
     unstable_flags
         .iter()
         .rev()
@@ -351,7 +351,7 @@ pub fn codegen_backend_dylib(unstable_flags: &[String]) -> Option<&str> {
 /// The last `codegen-backend=` value among `-Z` flags, when it names a backend
 /// rustc loads from its sysroot: not a dylib path, and not `llvm` or `dummy`,
 /// which are built into rustc.
-pub fn codegen_backend_name(unstable_flags: &[String]) -> Option<&str> {
+pub(crate) fn codegen_backend_name(unstable_flags: &[String]) -> Option<&str> {
     unstable_flags
         .iter()
         .rev()
@@ -367,7 +367,7 @@ pub fn codegen_backend_name(unstable_flags: &[String]) -> Option<&str> {
 impl RustcArgs {
     /// Is this `clippy-driver <rustc> <args>`, Cargo's composition of
     /// `RUSTC_WRAPPER` with Clippy as `RUSTC_WORKSPACE_WRAPPER`?
-    pub fn is_clippy_chain(&self) -> bool {
+    pub(crate) fn is_clippy_chain(&self) -> bool {
         self.inner_rustc.is_some()
             && crate::compiler::is_clippy_driver(&self.rustc.to_string_lossy())
     }
@@ -375,7 +375,7 @@ impl RustcArgs {
     /// Parse RUSTC_WRAPPER-style arguments.
     /// In RUSTC_WRAPPER mode, argv[0] = kache, argv[1] = rustc path, argv[2..] = rustc args.
     #[cfg(test)]
-    pub fn parse(args: &[String]) -> Result<Self> {
+    pub(crate) fn parse(args: &[String]) -> Result<Self> {
         Self::parse_for(args, &crate::invocation::InvocationEnv::capture())
     }
 
@@ -811,7 +811,7 @@ impl RustcArgs {
     /// rustc crate-type to that mapping automatically updates this
     /// predicate (and every caller of it: cache_key linker hash,
     /// wrapper cache_executables gating, etc.).
-    pub fn is_executable_output(&self) -> bool {
+    pub(crate) fn is_executable_output(&self) -> bool {
         use crate::compiler::rustc::classify_crate_type;
         use crate::link::LinkStrategy;
         self.is_test
@@ -836,20 +836,20 @@ impl RustcArgs {
     /// non-byte-identical `.dylib` outputs → downstream crates that
     /// `--extern` them get unstable cache keys (the e422e55 relocate
     /// failure mode).
-    pub fn is_user_facing_executable(&self) -> bool {
+    pub(crate) fn is_user_facing_executable(&self) -> bool {
         // An omitted crate type can produce rustc's default binary.
         self.is_test || self.crate_types.is_empty() || self.crate_types.iter().any(|t| t == "bin")
     }
 
     /// The codegen backend dylib this compile loads, when `-Zcodegen-backend`
     /// names a file rather than a toolchain backend.
-    pub fn codegen_backend_dylib(&self) -> Option<&str> {
+    pub(crate) fn codegen_backend_dylib(&self) -> Option<&str> {
         codegen_backend_dylib(&self.unstable_flags)
     }
 
     /// The toolchain codegen backend this compile loads by name, when
     /// `-Zcodegen-backend` selects one (see [`codegen_backend_name`]).
-    pub fn codegen_backend_name(&self) -> Option<&str> {
+    pub(crate) fn codegen_backend_name(&self) -> Option<&str> {
         codegen_backend_name(&self.unstable_flags)
     }
 
@@ -867,7 +867,7 @@ impl RustcArgs {
     /// source. Otherwise PathNormalizer would compute different
     /// rules for the two consumers and the cache key wouldn't reflect
     /// the actual remap injection.
-    pub fn workspace_root(&self) -> Option<PathBuf> {
+    pub(crate) fn workspace_root(&self) -> Option<PathBuf> {
         self.target_dir()
             .and_then(|t| t.parent().map(Path::to_path_buf))
     }
@@ -884,7 +884,7 @@ impl RustcArgs {
     /// that for every package that is not a path package (registry, git and
     /// vendored sources) and never for a workspace member or path dependency,
     /// unless it runs with `-vv`.
-    pub fn cargo_capped_lints(&self) -> bool {
+    pub(crate) fn cargo_capped_lints(&self) -> bool {
         let flags = &self.outcome_lint_flags;
         flags.iter().any(|flag| flag == "--cap-lints=allow")
             || flags
@@ -892,7 +892,7 @@ impl RustcArgs {
                 .any(|pair| pair[0] == "--cap-lints" && pair[1] == "allow")
     }
 
-    pub fn verified_workspace_root(&self, cwd: &Path) -> Option<PathBuf> {
+    pub(crate) fn verified_workspace_root(&self, cwd: &Path) -> Option<PathBuf> {
         let target = self.target_dir_from_args()?;
         let candidate = target.parent()?;
         let candidate = if candidate.is_absolute() {
@@ -922,7 +922,7 @@ impl RustcArgs {
     }
 
     /// Frozen root shared by the key, rustc invocation, and dep-info rewrite.
-    pub fn path_normalization_root(&self) -> Option<&Path> {
+    pub(crate) fn path_normalization_root(&self) -> Option<&Path> {
         self.path_normalization_root.as_deref()
     }
 
@@ -952,7 +952,7 @@ impl RustcArgs {
     /// Returns `None` for invocations outside cargo's layout (e.g. ad-hoc
     /// `rustc -o /tmp/prog`), so dep-info rewriting is skipped rather than
     /// anchored to a wrong directory.
-    pub fn target_dir(&self) -> Option<PathBuf> {
+    pub(crate) fn target_dir(&self) -> Option<PathBuf> {
         self.resolve_invocation_path(&self.target_dir_from_args()?)
     }
 
@@ -1003,7 +1003,7 @@ impl RustcArgs {
     /// under the build script's `OUT_DIR`. They are not useful cache entries:
     /// pass them through so expected probe failures do not appear as kache
     /// cache errors.
-    pub fn is_build_script_probe(&self, build_script_out_dir: Option<&Path>) -> bool {
+    pub(crate) fn is_build_script_probe(&self, build_script_out_dir: Option<&Path>) -> bool {
         let Some(build_script_out_dir) =
             build_script_out_dir.and_then(|dir| self.resolve_invocation_path(dir))
         else {
@@ -1026,7 +1026,7 @@ impl RustcArgs {
     }
 
     /// Output filename stem (`crate_name` + optional `extra_filename`).
-    pub fn output_stem(&self) -> Option<String> {
+    pub(crate) fn output_stem(&self) -> Option<String> {
         Some(format_crate_output_stem(
             self.crate_name.as_ref()?,
             self.extra_filename.as_deref().unwrap_or(""),
@@ -1036,7 +1036,7 @@ impl RustcArgs {
     /// Does rustc report the files it writes as JSON artifact messages
     /// (`--error-format=json --json=artifacts`, as Cargo asks)? Only then
     /// does it say when the dep-info is complete.
-    pub fn reports_artifacts(&self) -> bool {
+    pub(crate) fn reports_artifacts(&self) -> bool {
         let mut json_errors = false;
         let mut artifacts = false;
         let mut args = self.all_args.iter();
@@ -1063,7 +1063,7 @@ impl RustcArgs {
     /// named once and under its own file name. Restore puts every non-primary
     /// output back in that directory under its stored name, so any other
     /// placement would restore to the wrong path.
-    pub fn has_unplaceable_emit_destination(&self) -> bool {
+    pub(crate) fn has_unplaceable_emit_destination(&self) -> bool {
         if self.emit_destinations.is_empty() {
             return false;
         }
@@ -1090,7 +1090,7 @@ impl RustcArgs {
 
     /// Explicit emit destinations as written, for pre-cleaning and output
     /// discovery. Only meaningful when no destination is unplaceable.
-    pub fn emit_destination_paths(&self) -> Vec<PathBuf> {
+    pub(crate) fn emit_destination_paths(&self) -> Vec<PathBuf> {
         self.emit_destinations.iter().map(|(_, path)| path.clone()).collect()
     }
 
@@ -1100,7 +1100,7 @@ impl RustcArgs {
     /// `--emit=dep-info=<path>` and `-o` forms are direct-rustc layouts that the
     /// cache restore model does not preserve; those invocations pass through
     /// and retain their caller-owned freshness.
-    pub fn dep_info_path(&self) -> Option<PathBuf> {
+    pub(crate) fn dep_info_path(&self) -> Option<PathBuf> {
         if !self.emit.iter().any(|kind| kind == "dep-info") {
             return None;
         }
@@ -1124,7 +1124,7 @@ impl RustcArgs {
     /// Directories cannot carry those annotations, so extra-input directory
     /// watches must currently reject this mode instead of staying perpetually
     /// dirty or silently missing additions.
-    pub fn checksum_freshness_enabled(&self) -> bool {
+    pub(crate) fn checksum_freshness_enabled(&self) -> bool {
         self.unstable_flags
             .iter()
             .any(|flag| flag.starts_with("checksum-hash-algorithm"))
@@ -1135,14 +1135,14 @@ impl RustcArgs {
     /// which is the same case [`unit_id_from_artifact_path`] cannot resolve from
     /// the consumer side — so the two sides go unidentified together, and
     /// `why-miss` falls back to matching by crate name.
-    pub fn unit_id(&self) -> Option<String> {
+    pub(crate) fn unit_id(&self) -> Option<String> {
         unit_id_from_extra_filename(self.extra_filename.as_deref()?)
     }
 
     /// Whether this compilation has coverage instrumentation enabled (-C instrument-coverage).
     /// When active, path remapping must be skipped so coverage tools (tarpaulin, llvm-cov)
     /// can map profraw data back to source files.
-    pub fn has_coverage_instrumentation(&self) -> bool {
+    pub(crate) fn has_coverage_instrumentation(&self) -> bool {
         self.codegen_opts
             .iter()
             .any(|(k, _)| k == "instrument-coverage")
@@ -1161,7 +1161,7 @@ impl RustcArgs {
     /// `/proc/self/cwd/...`. The snapshot then never matches, and `kache
     /// purge` cannot help because nothing was replayed: a failed compile is
     /// never stored.
-    pub fn is_trybuild_unit(&self) -> bool {
+    pub(crate) fn is_trybuild_unit(&self) -> bool {
         self.cfgs.iter().any(|cfg| cfg == "trybuild")
     }
 
@@ -1176,14 +1176,14 @@ impl RustcArgs {
     /// ([`crate::compiler::rustc`]) and the cache-key `remap:` fold
     /// ([`crate::cache_key`]) — both MUST agree, or the key would claim one
     /// remap state while the binary was built with the other.
-    pub fn skip_path_remap(&self) -> bool {
+    pub(crate) fn skip_path_remap(&self) -> bool {
         self.has_coverage_instrumentation()
             || self.path_normalize_disabled
             || self.is_trybuild_unit()
     }
 
     /// Get a codegen option value by key.
-    pub fn get_codegen_opt(&self, key: &str) -> Option<&str> {
+    pub(crate) fn get_codegen_opt(&self, key: &str) -> Option<&str> {
         self.codegen_opts
             .iter()
             .rev()
@@ -1197,7 +1197,7 @@ impl RustcArgs {
     /// off, as do the explicit `0` / `none` spellings. Everything else (`1`,
     /// `2`, `line-tables-only`, …) produces DWARF. `-g` desugars to
     /// `-Cdebuginfo=2` at parse time.
-    pub fn debuginfo_enabled(&self) -> bool {
+    pub(crate) fn debuginfo_enabled(&self) -> bool {
         match self.get_codegen_opt("debuginfo") {
             None => false,
             Some("0") => false,
@@ -1207,7 +1207,7 @@ impl RustcArgs {
     }
 
     /// Whether rustc will invoke the linker for this invocation.
-    pub fn emits_link(&self) -> bool {
+    pub(crate) fn emits_link(&self) -> bool {
         self.emit.is_empty() || self.emit.iter().any(|kind| kind == "link")
     }
 
@@ -1215,7 +1215,7 @@ impl RustcArgs {
     /// crate type the linker produces, or for a `--test` harness. An rlib's
     /// `link` output is an archive rustc writes itself, and Cargo asks for it
     /// on every library, so an rlib compile is not a link.
-    pub fn invokes_linker(&self) -> bool {
+    pub(crate) fn invokes_linker(&self) -> bool {
         const LINKED: [&str; 4] = ["bin", "dylib", "cdylib", "proc-macro"];
         self.emits_link()
             && (self.is_test
@@ -1230,13 +1230,13 @@ impl RustcArgs {
     /// Whether this invocation's output carries the native archives its `-L`
     /// dirs hold: it runs the linker, or it writes a staticlib, which rustc
     /// fills with the archives it bundles.
-    pub fn links_native_closure(&self) -> bool {
+    pub(crate) fn links_native_closure(&self) -> bool {
         self.invokes_linker()
             || (self.emits_link() && self.has_crate_type(|kind| kind == "staticlib"))
     }
 
     /// Whether this invocation writes an rlib.
-    pub fn emits_rlib(&self) -> bool {
+    pub(crate) fn emits_rlib(&self) -> bool {
         self.emits_link() && self.has_crate_type(|kind| kind == "lib" || kind == "rlib")
     }
 

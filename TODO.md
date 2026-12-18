@@ -21,6 +21,13 @@ Next: 107
 - **Effort:** L
 - **Design:** [MBX campaign](docs/roadmap.md#campaign-mr-boxington-20-shootout)
 
+### KACH-107 · P2 · volume-shards-check sometimes counts one warm hit instead of two
+
+- **Area:** Tests · reliability
+- **Where:** scripts/volume-shards-check.py (the `report["summary"]["local_hits"] >= 2` assertion)
+- **Problem:** The e2e volume routing check failed on two unrelated PRs: #315 (x86_64 glibc, its first CI run) and #317 (e2e (Linux x86_64 glibc), run 50383902972). Both reported `local_hits: 1`, `skipped: 1`, `misses: 4`, `errors: 0` for 5 crates. The rerun passed each time, and main's runs pass. One of the two warm shard compiles is recorded as skipped, not as a hit, so the cause is either the warm build itself (a skip decision) or the report reading an event before its hit is recorded.
+- **Recommendation:** Capture the event log and `kache why-miss` for the skipped crate when the assertion fails, find which decision produced the skip, and fix that cause. Do not loosen the threshold.
+- **Effort:** S–M
 ### KACH-22 · P3 · Changed-line mutation testing runs in no gate
 
 - **Area:** Tests
@@ -219,164 +226,30 @@ Next: 107
 - **Fix with:** none
 - **Effort:** M
 
-### KACH-36 · P4 · Reject symlinked artifacts when importing downloaded entries (was DSLP-90)
-
-- **Area:** Store imports
-- **Where:** crates/kache-store/src/store.rs:3252, crates/kache-store/src/store.rs:3457
-- **Problem:** Downloaded entry validation follows symlinks while checking and hashing artifacts, then can move the link into the blob store and change permissions on its target. The path currently has no production caller but is exposed by the published store library.
-- **Recommendation:** Decide whether to remove the unused import path or harden it against symlinks and replacement races before using it with remote data; cover the outside-file permission and mutable-blob cases.
-- **Fix with:** os-boundaries
-- **Effort:** S
-
-### KACH-43 · P4 · bench/short.py samples.json timestamps have no in-repo reader (was DSLP-109)
-
-- **Area:** Dead code · bench
-- **Where:** scripts/bench/short.py and scripts/bench-contention.py:1198 (SampleRecord started_monotonic_s, ended_monotonic_s)
-- **Problem:** started_monotonic_s and ended_monotonic_s are written into samples.json but no reader in the repository consumes them, so whether they are an external contract or dead weight is unknown.
-- **Recommendation:** Confirm whether the persisted samples are read outside the repository; if not, drop the two fields from SampleRecord.
-- **Fix with:** dead-code-archaeology
-- **Effort:** S
-
 ### KACH-44 · P4 · Published kache-store methods and link helpers have no production caller (was DSLP-110)
 
 - **Area:** Needs owner · kache-store
-- **Where:** crates/kache-store/src/store.rs (blobs_at_least, keys_for_crates, wait_for_committed_with_timeout, reconcile_blob_index, import_verified_restored_entries), crates/kache-store/src/link.rs:1387 (rebase_depinfo_content), crates/kache-store/src/link.rs:104 (set_shared_hardlink_restores),
-- **Problem:** Five Store methods and two link.rs functions are called only from the crate's own tests; no production code, doc or other crate references them. kache-store is published, so none was removed. import_verified_restored_entries is the remote-storage import AGENTS.md defers, and [cache] shared_hardlink_restores is applied through the invocation scope rather than by calling set_shared_hardlink_restores.
-- **Recommendation:** Confirm whether an out-of-tree consumer uses any of the seven; if not, delete them with their tests, keeping import_verified_restored_entries until remote storage returns.
+- **Where:** crates/kache-store/src/store.rs (reconcile_blob_index, import_verified_restored_entries), crates/kache-store/src/link.rs (set_shared_hardlink_restores, SHARED_HARDLINK_RESTORES)
+- **Problem:** Three published items remain after blobs_at_least, keys_for_crates (with CrateHistoryEntry), wait_for_committed_with_timeout and rebase_depinfo_content were deleted. crates.io lists no dependent of kache-store outside the kache workspace (reverse dependencies: kache only, checked 2026-12-18). Remaining: import_verified_restored_entries is the remote-storage import the roadmap defers and is kept. reconcile_blob_index is the strict, non-dropping variant; its six tests are the only specification of the strict refusal that reconcile_blob_index_dropping_unverifiable relaxes, so removing it means collapsing the drop_unverifiable flag too. set_shared_hardlink_restores is called only from link.rs tests: commit e5d57abd removed the [cache] shared_hardlink_restores knob, so production can never enable shared restores, yet docs/deduplication.mdx still documents the knob and scripts/bench-contention.py still writes it into the benchmark config.
+- **Recommendation:** Delete the shared-restore mode (policy cell, static, setter, the `shared` branches in hardlink_or_copy, SHARED_TEST_LOCK and its nine test sites, the shared-policy arm of concurrent_invocations_keep_opposite_link_policies_separate) with the stale doc sentence and bench config line; decide whether the strict reconcile mode stays.
 - **Fix with:** dead-code-archaeology
-- **Effort:** S
+- **Effort:** M
 
-### KACH-45 · P4 · cache_key test module serializes on one lock and 27 tests can pass without asserting (was DSLP-114)
+### KACH-45 · P4 · cache_key test module serializes on one lock (was DSLP-114)
 
 - **Area:** Tests · cache key
-- **Where:** src/cache_key/tests.rs (25 tests return when rustc is missing, 2 when the cache directory is unwritable; 126 tests share key_test_lock)
-- **Problem:** 126 tests take the process-wide key_test_lock to mutate environment variables, making the module effectively serial (47 to 56 s of test time). Separately, 25 tests start with 'if !rustc_available() { return; }' and 2 return after 'skipping: <dir> is not writable', so they pass without asserting in an environment that lacks the prerequisite.
-- **Recommendation:** Inject the environment through KeyEnv and InvocationEnv (already used by the newer tests) so the module can run in parallel, and turn the rustc-missing returns into assertions since cargo test guarantees rustc on PATH.
+- **Where:** src/cache_key/tests.rs (126 tests share key_test_lock)
+- **Problem:** 126 tests take the process-wide key_test_lock to mutate environment variables, making the module effectively serial (47 to 56 s of test time). The tests that returned silently when rustc was missing or the cache directory was unwritable now assert instead.
+- **Recommendation:** Inject the environment through KeyEnv and InvocationEnv (already used by the newer tests) so the module can run in parallel.
 - **Fix with:** test-audit
 - **Effort:** M
-
-### KACH-47 · P4 · The input-race suppression truth table restates the production expression (was DSLP-118)
-
-- **Area:** Tests · wrapper
-- **Where:** src/wrapper.rs (should_skip_cache_store_for_input_race), src/wrapper/tests.rs (input_race_store_suppression_truth_table)
-- **Problem:** The truth table copies the production expression instead of listing expected results for the sixteen combinations, so it can catch operator faults but not a wrong specification.
-- **Recommendation:** Replace the expression-shaped assertion with explicit expected results for all sixteen combinations.
-- **Fix with:** test-audit
-- **Effort:** S
-
-### KACH-48 · P4 · default_cache_executables is pinned only by scripts/check-docs.sh text, and its unit test compares against cfg! (was DSLP-123)
-
-- **Area:** Tests · kache-config
-- **Where:** crates/kache-config/src/config/tests.rs:95 (default_cache_executables compares against cfg!), crates/kache-config/src/config.rs:1315, scripts/check-docs.sh:88 (pins the literal body)
-- **Problem:** The unit test asserts default_cache_executables() equals a cfg! expression that restates the same condition, so it cannot catch a flipped body. The only real pin is check-docs.sh's literal-body text match, which nothing in CI runs.
-- **Recommendation:** Assert the literal expected value in the unit test instead of a cfg! expression, so the body is pinned where the test actually runs.
-- **Fix with:** test-audit
-- **Effort:** S
-
-### KACH-49 · P4 · Surface failed toolchain and Cargo config copies in fixture worktrees (was DSLP-103)
-
-- **Area:** End-to-end fixtures
-- **Where:** crates/kache-e2e/src/source.rs:41
-- **Problem:** Fixture relocation ignores errors copying the toolchain pin and the nearest Cargo configuration, so a failed copy can run a build without the intended toolchain or registry configuration.
-- **Recommendation:** Propagate copy and directory creation errors when a pin or configuration exists, and test the failed-copy behavior.
-- **Fix with:** error-model
-- **Effort:** S
-
-### KACH-54 · P4 · Support-crate public items have no reference outside the repository (was DSLP-112)
-
-- **Area:** Needs owner · support crates
-- **Where:** crates/kache-protocol/src/fallback.rs:24 (Attempt::terminal_code), crates/kache-protocol/src/prediction.rs:22 (SharedPrediction, PlainRow), crates/kache-core/src/time.rs:506 (Parts::month_day_clock), crates/kache-core/src/time.rs:245 (UtcTime::format_sqlite), crates/kache-protocol/src/execution/process.rs:32 (Stdio::QUIET)
-- **Problem:** Each of these five public items has no reference anywhere in the tree beyond its definition (format_sqlite only from a cli test, Stdio::QUIET only from a kache-ipc test). Every crate here is published, and SharedPrediction sits in a wire type module where removal could break a remote reader, so none was deleted.
-- **Recommendation:** Confirm whether an out-of-tree consumer uses any of them; if not, delete the unused ones and keep SharedPrediction only if a remote reader needs it.
-- **Fix with:** dead-code-archaeology
-- **Effort:** S
-
-### KACH-55 · P4 · kache-protocol's Request::PublishCc has no unit test (was DSLP-116)
-
-- **Area:** Tests · protocol
-- **Where:** crates/kache-protocol (Request::PublishCc, the one Request variant not constructed in only_build_requests_keep_the_machine_busy_and_only_some_declare_a_release)
-- **Problem:** The per-variant busy-ness and client-release table test covers every Request variant except PublishCc, which needs a BuildEvent to construct, so it stays covered only through the daemon.
-- **Recommendation:** Construct a BuildEvent fixture and add PublishCc to the table test.
-- **Fix with:** test-audit
-- **Effort:** S
-
-### KACH-56 · P4 · kache-ipc defines invalid and unknown identically in two modules (was DSLP-120)
-
-- **Area:** Dead code · kache-ipc
-- **Where:** crates/kache-ipc/src/execution/unix_client.rs and crates/kache-ipc/src/execution/workspace.rs (invalid, unknown)
-- **Problem:** The two helper functions are defined identically in both modules; the duplication was noted for the parent and not changed.
-- **Recommendation:** Hoist the two helpers into one shared module and import them in both files.
-- **Fix with:** dead-code-archaeology
-- **Effort:** S
-
-### KACH-65 · P4 · The elapsed-millis cast idiom repeats 42 times across the wrapper and neighbours (was DSLP-119)
-
-- **Area:** Types · duration casts
-- **Where:** src/wrapper.rs (42 elapsed().as_millis() as u64 and Duration conversions), src/cli.rs, src/daemon.rs, src/build_script.rs, src/wrapper/hit.rs:28 and rustc_hit.rs:49
-- **Problem:** The wrapper and neighboring modules repeatedly narrow elapsed milliseconds to u64 for telemetry. A shared conversion could express the intended range policy consistently.
-- **Recommendation:** Add one Duration-to-milliseconds helper in a shared module and route the 42 sites through it, so the lint can be adopted once.
-- **Fix with:** make-invalid-states-unrepresentable
-- **Effort:** S
-
-### KACH-67 · P4 · kache-config's file-write feature, EnvOverrides and FileConfig writers have no consumer in the tree (was DSLP-102)
-
-- **Area:** Needs owner · kache-config
-- **Where:** crates/kache-config/src/config.rs (update_file_config_at, save_file_config_to, EnvOverrides, load_raw_file_config_from, user_bypass_reason, cache_dir_for_path, user_config_path, host_config_path_for, config_file_fingerprint, volume_store_for, DEFAULT_* constants)
-- **Problem:** kache-config is publishable and no workspace caller uses the file-write surface (Config::update_file_config_at, Config::save_file_config_to) or EnvOverrides; several public items have no reference anywhere in the tree (Config::cache_dir_for_path, DEFAULT_DAEMON_IDLE_TIMEOUT_SECS, DEFAULT_GC_MAX_AGE_HOURS, DEFAULT_MIN_STORE_COMPILE_MS), and the unused set looks like the remains of a config editor. Deleting them is a decision about supported API, not a dead-code cut.
-- **Recommendation:** Decide whether file-write, EnvOverrides and the FileConfig writers are supported API; if they are not, delete them with their tests in one commit.
-- **Fix with:** dead-code-archaeology
-- **Effort:** M
-
-### KACH-68 · P4 · store.rs sign and truncation casts are mostly behind .max(0) but not fully audited (was DSLP-111)
-
-- **Area:** Types · kache-store
-- **Where:** crates/kache-store/src/store.rs (cast_sign_loss 20 hits, cast_possible_truncation 8 hits; guarded at 5266, 5752, 5842, 5875-5878, 6336, 6338)
-- **Problem:** Most of the 28 casts are i64-to-u64 behind .max(0), but the remaining unguarded ones were filed rather than changed because no witness shows a defect.
-- **Recommendation:** Audit each unguarded cast in store.rs against its invariant and either add the missing guard or record why it cannot underflow.
-- **Fix with:** make-invalid-states-unrepresentable
-- **Effort:** S
-
-### KACH-69 · P4 · Redundant clones in the cache-key and build-script hot paths (was DSLP-115)
-
-- **Area:** Dead code · clones
-- **Where:** src/cache_key.rs (path.clone() in workspace_tree_digest, resolved.clone() in the cc input lookup), src/build_script.rs:536 (options.clone() before Store::open_with_options)
-- **Problem:** Three clones are the last use of their value, so clippy::redundant_clone fires and each is a needless allocation on a key or build-script path. They were left because dropping a clone is not a type, defect or dead-code change.
-- **Recommendation:** Drop the three clones and keep clippy::redundant_clone at warn over the crate.
-- **Fix with:** dead-code-archaeology
-- **Effort:** S
-
-### KACH-70 · P4 · Narrow leftover visibility and remove redundant helpers (was DSLP-94)
-
-- **Area:** Types · dead code
-- **Where:** src/extra_inputs.rs, src/daemon_execution.rs, src/daemon.rs, src/incremental_policy.rs, src/main.rs, src/config.rs
-- **Problem:** Several src modules expose items beyond their callers, six test-only helpers live outside the tests module, a pure truth-table test is Linux-gated, three clones appear redundant, and config_path_lock is exported at two paths.
-- **Recommendation:** Verify callers, narrow visibility, move test-only helpers, run the pure test on all supported hosts, remove redundant clones, and choose one config_path_lock export.
-- **Fix with:** none
-- **Effort:** S
 
 ### KACH-71 · P4 · Resolve config, fixture and filesystem typing and test gaps (was DSLP-103)
 
 - **Area:** Types · dead code
 - **Where:** crates/kache-config/src/config.rs, crates/kache-config/src/invocation.rs, crates/kache-e2e/src/lib.rs, crates/kache-e2e/src/result.rs, crates/kache-e2e/src/cc_oracle/, crates/kache-e2e/src/bin/, crates/kache-fs/src/
 - **Problem:** Config helpers accept Result<FileConfig> but discard errors reported separately, two doc comments appear misplaced, and an absolute-cwd check is redundant. The end-to-end harness has identity and unused helpers, wildcard oracle matches, string errors, and untested wrapper binaries. Filesystem code retains an identity path helper, an unexported returned type, unnamed extent flags, a type named Clone, unsafe operations without safety explanations, untested passwd and XDG fallbacks, and six public methods without known consumers: DirSizing::is_partial, DirSizing::shared_ratio, FileSizing::frees_nothing, VolumeUsage::used_ratio, CloneSketch::shares_with and InodeLedger::distinct_inodes. A directory sorting mutation is observable on ext4 but not APFS.
+- **Evidence (p4 cleanup):** Reviewed and left open: it spans three crates and needs per-item caller checks and design choices (config error typing, oracle match exhaustiveness, new tests for untested bins and passwd/XDG fallbacks), beyond a P4 cleanup slice. The six public fs methods have no consumer outside kache-fs's own tests in this workspace.
 - **Recommendation:** Check callers and invariants before narrowing config types or deleting identity helpers; make oracle matches exhaustive, review error types and binary coverage, clarify filesystem names and safety invariants, test home resolution, and determine whether the public methods have external consumers.
 - **Fix with:** make-invalid-states-unrepresentable
 - **Effort:** L
-
-### KACH-72 · P4 · Narrow visibility and cover compiler-probe skips (was DSLP-124)
-
-- **Area:** Types · dead code
-- **Where:** src/cache_key.rs and src/compiler/* (unreachable_pub: 25 in cache_key.rs, 81 in the compiler files, 24 in cli.rs), src/compiler/cc/tests.rs:830 (recognizes_unknown_wrapper_via_probe returns when no C compiler is installed), src/cli.rs:603 (machine.clone() at its last use), src/cli.rs:684 (render_stats is a #[cfg(test)] helper with three consumers)
-- **Problem:** Several cache-key, compiler and CLI items are public within private modules. recognizes_unknown_wrapper_via_probe silently returns when no C compiler is installed, and a CLI value appears to be cloned at its last use.
-- **Recommendation:** Adopt unreachable_pub once across src/ and narrow the flagged items to pub(crate); route the no-compiler skip through the common::skip_unless helper or assert the expected refusal; drop the last-use clone in cli.rs.
-- **Fix with:** test-audit
-- **Effort:** S
-
-### KACH-73 · P4 · Resolve unused cross configuration and empty default feature (was DSLP-101)
-
-- **Area:** Build configuration
-- **Where:** Cross.toml, Cargo.toml [features]
-- **Problem:** The cross configuration has no repository caller and the root package declares an empty default feature. External consumers of the configuration and published feature contract are unknown.
-- **Recommendation:** Confirm external consumers before removing either unused configuration.
-- **Fix with:** dead-code-archaeology
-- **Effort:** S

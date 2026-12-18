@@ -19,8 +19,8 @@ use super::{
     classify_by_filename,
 };
 
-pub const RUSTC_ID: CompilerId = CompilerId::new("rustc");
-pub const ADAPTER: CompilerAdapter = CompilerAdapter::new(RUSTC_ID, "Rust compiler", |args, _| {
+pub(crate) const RUSTC_ID: CompilerId = CompilerId::new("rustc");
+pub(crate) const ADAPTER: CompilerAdapter = CompilerAdapter::new(RUSTC_ID, "Rust compiler", |args, _| {
     RustcCompiler::recognizes(args)
 });
 
@@ -36,7 +36,7 @@ pub const ADAPTER: CompilerAdapter = CompilerAdapter::new(RUSTC_ID, "Rust compil
 ///
 /// Returns [`ArtifactKind::Other`] for unknown crate-types — callers fall
 /// back to safe defaults (immutable handling, no codesign).
-pub fn classify_crate_type(crate_type: &str) -> ArtifactKind {
+pub(crate) fn classify_crate_type(crate_type: &str) -> ArtifactKind {
     match crate_type {
         "bin" => ArtifactKind::Executable,
         "dylib" | "cdylib" | "proc-macro" => ArtifactKind::DynamicLibrary,
@@ -58,11 +58,11 @@ pub fn classify_crate_type(crate_type: &str) -> ArtifactKind {
 /// truncated write (`store::zero_byte_is_valid_output`),
 /// so an unknown crate-type answers `true`: keep the corruption guard rather
 /// than exempt something we can't vouch for.
-pub fn crate_type_produces_metadata(crate_type: &str) -> bool {
+pub(crate) fn crate_type_produces_metadata(crate_type: &str) -> bool {
     !matches!(crate_type, "bin" | "cdylib" | "staticlib")
 }
 
-pub struct RustcCompiler {
+pub(crate) struct RustcCompiler {
     base_dirs: Vec<String>,
     invocation_env: crate::invocation::InvocationEnv,
 }
@@ -74,7 +74,7 @@ impl Default for RustcCompiler {
 }
 
 impl RustcCompiler {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::new_for(&crate::invocation::InvocationEnv::capture())
     }
 
@@ -85,7 +85,7 @@ impl RustcCompiler {
         }
     }
 
-    pub fn with_base_dirs(mut self, base_dirs: Vec<String>) -> Self {
+    pub(crate) fn with_base_dirs(mut self, base_dirs: Vec<String>) -> Self {
         self.base_dirs = base_dirs;
         self
     }
@@ -101,7 +101,7 @@ impl RustcCompiler {
     /// (issue #287), which must be recognized as a rustc invocation. Basename
     /// extraction and `.exe` stripping are shared with the cc adapter so both
     /// stay consistent across host platforms.
-    pub fn recognizes(args: &[String]) -> bool {
+    pub(crate) fn recognizes(args: &[String]) -> bool {
         let Some(arg0) = args.first() else {
             return false;
         };

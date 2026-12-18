@@ -25,7 +25,7 @@ const PROBE_SUBDIR: &str = "probes";
 /// compiler change `mtime` alone would miss. Deriving the key is a
 /// `stat`, not a process fork.
 #[cfg(test)]
-pub fn probe_key(prober_id: &str, req: &ProbeRequest<'_>) -> Option<String> {
+pub(super) fn probe_key(prober_id: &str, req: &ProbeRequest<'_>) -> Option<String> {
     probe_key_for(prober_id, req, &InvocationEnv::capture())
 }
 
@@ -254,7 +254,7 @@ fn probe_key_from_parts_for_mode(
 /// memo also includes the client's selectors: a driver wrapper can change its
 /// reported family without its own executable changing.
 #[cfg(test)]
-pub fn probe_key_isolated(prober_id: &str, program: &str) -> Option<String> {
+pub(super) fn probe_key_isolated(prober_id: &str, program: &str) -> Option<String> {
     probe_key_isolated_with_env(prober_id, program, &InvocationEnv::capture())
 }
 
@@ -327,7 +327,7 @@ pub(super) fn is_volatile_env_name(name: &str) -> bool {
 /// Load a probe record by key, or `None` on any miss: file absent,
 /// unreadable, corrupt, or written under a different schema version.
 /// A schema mismatch is deliberately a miss, never a wrong hit.
-pub fn load(cache_dir: &Path, key: &str) -> Option<ResolvedConfig> {
+pub(super) fn load(cache_dir: &Path, key: &str) -> Option<ResolvedConfig> {
     let bytes = std::fs::read(record_path(cache_dir, key)).ok()?;
     let config: ResolvedConfig = deser_json::from_slice(&bytes).ok()?;
     (config.schema_version == PROBE_SCHEMA_VERSION).then_some(config)
@@ -335,7 +335,7 @@ pub fn load(cache_dir: &Path, key: &str) -> Option<ResolvedConfig> {
 
 /// Write a probe record. Best-effort: any failure is swallowed — a
 /// missed write just means the next process re-probes.
-pub fn store(cache_dir: &Path, key: &str, config: &ResolvedConfig) {
+pub(super) fn store(cache_dir: &Path, key: &str, config: &ResolvedConfig) {
     let dir = cache_dir.join(PROBE_SUBDIR);
     if std::fs::create_dir_all(&dir).is_err() {
         return;

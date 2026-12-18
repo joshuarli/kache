@@ -33,14 +33,14 @@ thread_local! {
 ///
 /// Nested scopes restore their parent on drop. The guard cannot move between
 /// threads and must not span an async suspension or task switch.
-pub struct InvocationScope {
+pub(crate) struct InvocationScope {
     previous: Option<Rc<InvocationCounts>>,
     _current: Rc<InvocationCounts>,
     _bytes: kache_store::opcounts::InvocationByteScope,
 }
 
 impl InvocationScope {
-    pub fn enter(start: Instant) -> Self {
+    pub(crate) fn enter(start: Instant) -> Self {
         let current = Rc::new(InvocationCounts {
             start,
             child_rss: ChildRss::default(),
@@ -162,7 +162,7 @@ thread_local! {
 /// qualification still spawns rustc on a hit; the hit event must keep
 /// `compiler_runs = 0` so warm-cache
 /// assertions stay meaningful.
-pub fn suspend_spawn_counts<T>(f: impl FnOnce() -> T) -> T {
+pub(crate) fn suspend_spawn_counts<T>(f: impl FnOnce() -> T) -> T {
     let invocation = INVOCATION_COUNTS.with(|slot| slot.borrow().clone());
     if let Some(current) = invocation.as_ref() {
         let depth = &current.suspend_spawn_counts;
@@ -197,7 +197,7 @@ fn spawn_counts_suspended() -> bool {
 /// Record that kache spawned the underlying compiler — `rustc`, or a
 /// C-family `cc -c` compile. A cache hit must record zero of these; a
 /// miss records one.
-pub fn record_compiler_run() {
+pub(crate) fn record_compiler_run() {
     if spawn_counts_suspended() {
         #[cfg(test)]
         SKIPPED_COMPILER_RUNS.with(|count| count.set(count.get() + 1));
@@ -209,7 +209,7 @@ pub fn record_compiler_run() {
 /// Record that kache spawned the preprocessor (`cc -E`) — currently
 /// done once per C/C++ compile to derive the cache key. Always zero for
 /// rustc, which has no separate preprocess step.
-pub fn record_preprocessor_run() {
+pub(crate) fn record_preprocessor_run() {
     if spawn_counts_suspended() {
         return;
     }
@@ -217,12 +217,12 @@ pub fn record_preprocessor_run() {
 }
 
 /// Compiler spawns for the active invocation, or the legacy process total.
-pub fn compiler_runs() -> u32 {
+pub(crate) fn compiler_runs() -> u32 {
     get_u32(&COMPILER_RUNS, |counts| &counts.compiler_runs)
 }
 
 /// Preprocessor spawns for the active invocation, or the legacy process total.
-pub fn preprocessor_runs() -> u32 {
+pub(crate) fn preprocessor_runs() -> u32 {
     get_u32(&PREPROCESSOR_RUNS, |counts| &counts.preprocessor_runs)
 }
 
@@ -230,7 +230,7 @@ pub fn preprocessor_runs() -> u32 {
 /// future, `cc -###`). Probes are memoized through an on-disk cache, so
 /// a build records one of these the first time it sees a compiler and
 /// zero thereafter; a fully warm probe cache records zero.
-pub fn record_probe_run() {
+pub(crate) fn record_probe_run() {
     if spawn_counts_suspended() {
         return;
     }
@@ -238,7 +238,7 @@ pub fn record_probe_run() {
 }
 
 /// Compiler probes for the active invocation, or the legacy process total.
-pub fn probe_runs() -> u32 {
+pub(crate) fn probe_runs() -> u32 {
     get_u32(&PROBE_RUNS, |counts| &counts.probe_runs)
 }
 
@@ -250,7 +250,7 @@ pub fn probe_runs() -> u32 {
 // disk the cache genuinely saved versus had to duplicate. Like the spawn
 // counts above, these are deterministic given the same source + filesystem.
 
-pub use kache_store::opcounts::*;
+pub(crate) use kache_store::opcounts::*;
 
 // ── Wrapper phase timings ───────────────────────────────────────────────────
 //
@@ -278,18 +278,18 @@ static PERMIT_WAIT_US: AtomicU64 = AtomicU64::new(0);
 /// Tests must not assert an upper bound on legacy `elapsed_ms` or `startup_ms`.
 /// An invocation scope keeps its injected start instead.
 #[cfg(test)]
-pub fn mark_process_start() {
+pub(crate) fn mark_process_start() {
     mark_process_start_at(Instant::now());
 }
 
-pub fn mark_process_start_at(started_at: Instant) {
+pub(crate) fn mark_process_start_at(started_at: Instant) {
     let _ = PROCESS_START.set(started_at);
 }
 
 /// The active invocation's injected start, otherwise the instant `main` pinned.
 /// Returns `None` when neither exists (unit tests, library callers); the wrapper
 /// then anchors elapsed time at its own entry and records no startup.
-pub fn process_start() -> Option<Instant> {
+pub(crate) fn process_start() -> Option<Instant> {
     INVOCATION_COUNTS.with(|slot| {
         slot.borrow()
             .as_ref()
@@ -299,29 +299,29 @@ pub fn process_start() -> Option<Instant> {
 }
 
 /// Record the time from process start to the wrapper's entry.
-pub fn record_startup(spent: Duration) {
+pub(crate) fn record_startup(spent: Duration) {
     add_u64(&STARTUP_US, |counts| &counts.startup_us, micros(spent));
 }
 
 /// Startup time for the active invocation, or the process total, in milliseconds.
-pub fn startup_ms() -> u64 {
+pub(crate) fn startup_ms() -> u64 {
     ms_from_micros(get_u64(&STARTUP_US, |counts| &counts.startup_us))
 }
 
 /// Record one `rustc --emit=dep-info` pre-pass spawn and the time spent
 /// waiting for it. Counted whether or not rustc succeeded: the spawn happened.
-pub fn record_dep_info_run(spent: Duration) {
+pub(crate) fn record_dep_info_run(spent: Duration) {
     add_u32(&DEP_INFO_RUNS, |counts| &counts.dep_info_runs, 1);
     add_u64(&DEP_INFO_US, |counts| &counts.dep_info_us, micros(spent));
 }
 
 /// Dep-info pre-pass spawns for the active invocation, or the process total.
-pub fn dep_info_runs() -> u32 {
+pub(crate) fn dep_info_runs() -> u32 {
     get_u32(&DEP_INFO_RUNS, |counts| &counts.dep_info_runs)
 }
 
 /// Dep-info time for the active invocation, or the process total, in milliseconds.
-pub fn dep_info_ms() -> u64 {
+pub(crate) fn dep_info_ms() -> u64 {
     ms_from_micros(get_u64(&DEP_INFO_US, |counts| &counts.dep_info_us))
 }
 
@@ -330,7 +330,7 @@ static PREDICTION_MISMATCHES: AtomicU64 = AtomicU64::new(0);
 /// Record a sampled verification where the predicted closure differed from
 /// the pre-pass closure. The pre-pass result won; the record was refreshed
 /// from it downstream.
-pub fn record_prediction_mismatch() {
+pub(crate) fn record_prediction_mismatch() {
     add_u64(
         &PREDICTION_MISMATCHES,
         |counts| &counts.prediction_mismatches,
@@ -339,14 +339,14 @@ pub fn record_prediction_mismatch() {
 }
 
 /// Verification mismatches for the active invocation, or the process total.
-pub fn prediction_mismatches() -> u64 {
+pub(crate) fn prediction_mismatches() -> u64 {
     get_u64(&PREDICTION_MISMATCHES, |counts| {
         &counts.prediction_mismatches
     })
 }
 
 /// Record time blocked joining a scheduler flight another process owned.
-pub fn record_flight_wait(spent: Duration) {
+pub(crate) fn record_flight_wait(spent: Duration) {
     add_u64(
         &FLIGHT_WAIT_US,
         |counts| &counts.flight_wait_us,
@@ -355,7 +355,7 @@ pub fn record_flight_wait(spent: Duration) {
 }
 
 /// Record time blocked acquiring scheduler permit slots.
-pub fn record_permit_wait(spent: Duration) {
+pub(crate) fn record_permit_wait(spent: Duration) {
     add_u64(
         &PERMIT_WAIT_US,
         |counts| &counts.permit_wait_us,
@@ -364,12 +364,12 @@ pub fn record_permit_wait(spent: Duration) {
 }
 
 /// Flight wait for the active invocation, or the process total, in milliseconds.
-pub fn flight_wait_ms() -> u64 {
+pub(crate) fn flight_wait_ms() -> u64 {
     ms_from_micros(get_u64(&FLIGHT_WAIT_US, |counts| &counts.flight_wait_us))
 }
 
 /// Permit wait for the active invocation, or the process total, in milliseconds.
-pub fn permit_wait_ms() -> u64 {
+pub(crate) fn permit_wait_ms() -> u64 {
     ms_from_micros(get_u64(&PERMIT_WAIT_US, |counts| &counts.permit_wait_us))
 }
 

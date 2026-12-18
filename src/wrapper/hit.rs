@@ -2,6 +2,7 @@ use super::{
     Config, EntryMeta, EventInputs, EventResult, FileHashStats, KeyEventRecord, log_event,
     print_progress, replay_cached_diagnostics,
 };
+use kache_core::time::millis;
 use std::time::Instant;
 
 /// Reporting facts supplied only after the compiler's restore succeeds.
@@ -25,7 +26,7 @@ impl HitCompletion<'_> {
     /// Emit the completed hit and replay its diagnostics once. Compiler-specific
     /// work, such as memo commits and incremental cleanup, stays with the caller.
     pub(super) fn report(self, config: &Config, meta: &EntryMeta) {
-        let elapsed = self.start.elapsed().as_millis() as u64;
+        let elapsed = millis(self.start.elapsed());
         let size = meta.files.iter().map(|file| file.size).sum();
         log_event(
             config,

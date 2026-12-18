@@ -2230,26 +2230,36 @@ fn configured_rustc_depinfo_roots_cover_every_restorable_anchor() {
 
 #[test]
 fn input_race_store_suppression_truth_table() {
-    for extra_inputs_racy in [false, true] {
-        for sources_changed in [false, true] {
-            for guard_enabled in [false, true] {
-                for key_inputs_changed in [false, true] {
-                    assert_eq!(
-                        should_skip_cache_store_for_input_race(
-                            extra_inputs_racy,
-                            sources_changed,
-                            guard_enabled,
-                            key_inputs_changed,
-                        ),
-                        extra_inputs_racy
-                            || sources_changed
-                            || (guard_enabled && key_inputs_changed),
-                        "racy={extra_inputs_racy} sources={sources_changed} \
-                         guard={guard_enabled} changed={key_inputs_changed}"
-                    );
-                }
-            }
-        }
+    const CASES: [(bool, bool, bool, bool, bool); 16] = [
+        (false, false, false, false, false),
+        (false, false, false, true, false),
+        (false, false, true, false, false),
+        (false, false, true, true, true),
+        (false, true, false, false, true),
+        (false, true, false, true, true),
+        (false, true, true, false, true),
+        (false, true, true, true, true),
+        (true, false, false, false, true),
+        (true, false, false, true, true),
+        (true, false, true, false, true),
+        (true, false, true, true, true),
+        (true, true, false, false, true),
+        (true, true, false, true, true),
+        (true, true, true, false, true),
+        (true, true, true, true, true),
+    ];
+    for (extra_inputs_racy, sources_changed, guard_enabled, key_inputs_changed, skips) in CASES {
+        assert_eq!(
+            should_skip_cache_store_for_input_race(
+                extra_inputs_racy,
+                sources_changed,
+                guard_enabled,
+                key_inputs_changed,
+            ),
+            skips,
+            "racy={extra_inputs_racy} sources={sources_changed} \
+             guard={guard_enabled} changed={key_inputs_changed}"
+        );
     }
 }
 

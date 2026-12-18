@@ -27,7 +27,7 @@ pub(super) struct MissDiagnosis {
 }
 
 impl MissDiagnosis {
-    pub fn new(
+    pub(super) fn new(
         miss: &BuildEvent,
         prior_same_key_miss: bool,
         stored_entries: usize,

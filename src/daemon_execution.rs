@@ -684,7 +684,6 @@ mod tests {
             .unwrap_or(false)
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn trusting_the_pipeline_requires_both_peers() {
         for (client, daemon, expected) in [

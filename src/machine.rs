@@ -4,7 +4,7 @@
 //! document on stdout, including argument and command failures.
 
 use anyhow::Result;
-pub use kache_store::filesystem::*;
+pub(crate) use kache_store::filesystem::*;
 use deser::Serialize;
 use std::path::Path;
 use std::sync::OnceLock;
@@ -28,12 +28,12 @@ pub(crate) fn is_json() -> bool {
 
 /// JSON document version. Bump on breaking field/meaning changes; additive
 /// fields do not bump it.
-pub const SCHEMA_VERSION: u32 = 1;
+pub(crate) const SCHEMA_VERSION: u32 = 1;
 
 /// How complete the clone probe is on this platform.
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[deser(rename_all = "snake_case")]
-pub enum ClonedCoverage {
+pub(crate) enum ClonedCoverage {
     /// macOS getattrlist private/shared sizes are trustworthy.
     Full,
     /// Linux FIEMAP works on some filesystems and not others.
@@ -44,7 +44,7 @@ pub enum ClonedCoverage {
 
 /// Bytes the store names vs bytes the filesystem would actually give back.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub struct DiskView {
+pub(crate) struct DiskView {
     pub store_bytes: u64,
     pub store_limit_bytes: u64,
     pub disk_private_bytes: u64,
@@ -56,7 +56,7 @@ pub struct DiskView {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub struct NextAction {
+pub(crate) struct NextAction {
     pub argv: Vec<String>,
     pub why: String,
 }
@@ -82,14 +82,14 @@ struct Failure<'a> {
 }
 
 /// Write one JSON document to stdout.
-pub fn emit<T: Serialize>(command: &str, body: T, next: Vec<NextAction>) -> Result<()> {
+pub(crate) fn emit<T: Serialize>(command: &str, body: T, next: Vec<NextAction>) -> Result<()> {
     emit_outcome(command, None, body, next)
 }
 
 /// [`emit`] for a command that may have done only part of its work. With
 /// `failure`, `success` is false and `error` carries it as `command_failed`;
 /// the body says what was done.
-pub fn emit_outcome<T: Serialize>(
+pub(crate) fn emit_outcome<T: Serialize>(
     command: &str,
     failure: Option<&str>,
     body: T,
@@ -262,7 +262,7 @@ impl std::fmt::Display for Reported {
 
 impl std::error::Error for Reported {}
 
-pub fn cloned_coverage() -> ClonedCoverage {
+pub(crate) fn cloned_coverage() -> ClonedCoverage {
     if cfg!(target_os = "macos") {
         ClonedCoverage::Full
     } else if cfg!(target_os = "linux") {
@@ -273,7 +273,7 @@ pub fn cloned_coverage() -> ClonedCoverage {
 }
 
 /// Walk `store_dir/blobs` and split apparent blob bytes into private vs cloned.
-pub fn disk_view(store_dir: &Path, store_bytes: u64, store_limit_bytes: u64) -> DiskView {
+pub(crate) fn disk_view(store_dir: &Path, store_bytes: u64, store_limit_bytes: u64) -> DiskView {
     let probed = probe_store_blobs(store_dir);
     disk_view_from_probe(store_bytes, store_limit_bytes, probed)
 }
@@ -346,7 +346,7 @@ fn probe_store_blobs(store_dir: &Path) -> ProbeTotals {
     totals
 }
 
-pub fn next_for_clones(disk: &DiskView) -> Vec<NextAction> {
+pub(crate) fn next_for_clones(disk: &DiskView) -> Vec<NextAction> {
     let mut next = Vec::new();
     if disk.cloned_into_targets_bytes > 0 {
         next.extend(clean_tracked_targets_action());
@@ -379,7 +379,7 @@ fn clean_tracked_targets_action() -> Vec<NextAction> {
     }]
 }
 
-pub fn next_after_gc(
+pub(crate) fn next_after_gc(
     disk: &DiskView,
     unreclaimable: usize,
     disk_reclaimed: u64,
