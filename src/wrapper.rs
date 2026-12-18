@@ -767,7 +767,9 @@ fn spawn_auto_gc_worker(config: &Config) {
 /// entries whose every hit re-reads them to verify.
 fn flush_or_hand_off_durability(config: &Config, store: &Store, cache_key: &str) {
     let _trace = crate::phase_trace::phase("durability_flush");
-    if crate::transport::is_reachable(&config.socket_path()) {
+    let socket = config.socket_path();
+    // A daemon that stopped answering will not flush what it is handed.
+    if !kache_ipc::stall::is_recent(&socket) && crate::transport::is_reachable(&socket) {
         return;
     }
     if let Err(error) = store.flush_entry_durability(cache_key) {

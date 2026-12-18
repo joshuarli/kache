@@ -125,6 +125,14 @@ The daemon owns delegated compilation and periodic maintenance:
 The client connects through `<runtime_dir>/daemon.sock`. Before Commit, an unavailable daemon leaves the local engine
 responsible for compilation and local caching.
 
+A daemon that accepts the connection and does not answer, such as a stopped process, costs one wait. The client allows it
+5 seconds, then compiles locally, prints one warning, and records the stall in `<runtime_dir>/daemon.stalled`. Wrappers that
+start within the next 30 seconds see that file, skip the daemon and compile locally at once, without starting a daemon
+either. Once the window ends the next wrapper asks again, and a daemon that answers is used and forgotten. A daemon that
+was asked to start but did not become ready in time is recorded the same way. Only the wait before Commit is bounded to
+that degree: after Commit the daemon owns the compile, the client waits up to 30 seconds for it to acknowledge and fails
+the compile rather than run it a second time, and the compiler's own run has no deadline.
+
 See [Daemon overview](/docs/daemon/overview) and [Lifecycle](/docs/daemon/lifecycle).
 
 ## Interception boundary

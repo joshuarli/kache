@@ -39,15 +39,6 @@ Next: 105
 - **Fix with:** root-cause
 - **Effort:** S
 
-### KACH-104 · P2 · A stalled daemon delays every wrapper by 18 s before the local fallback
-
-- **Area:** Daemon / wrapper handoff
-- **Where:** crates/kache-client/src/frontend.rs, src/main.rs (run_wrapper_mode), crates/kache-ipc/src/execution.rs (PREPARE_TIMEOUT), src/daemon_lifecycle.rs (ensure_outcome)
-- **Problem:** On macOS arm64 (m1-max, 2026-12-18) with the daemon stopped by SIGSTOP, `kache rustc -vV` took 18.1 s before compiling locally: the frontend waits 5 s for Ready, the engine repeats the handoff for another 5 s, and `daemon::start` waits about 8 s for the control socket. A build runs hundreds of such invocations, so a wedged daemon reads as a hung build (a 7-crate cargo build had compiled 2 crates after 90 s). Every wait before Commit is bounded and the compile does fall back; the cost is paid again by every invocation. Commit and Accepted have no read deadline.
-- **Recommendation:** Pass the frontend's timed-out handoff to the engine so it skips its retry and start wait, and remember an unresponsive daemon for a short window (a marker beside the socket) so later wrappers compile locally at once. Regression: a listener that accepts and never replies; a compile through `kache rustc` finishes within a bound well under the current 18 s.
-- **Fix with:** root-cause
-- **Effort:** M
-
 ### KACH-103 · P2 · Fix the flaky cc cache-outcome integration tests on Linux musl CI
 
 - **Area:** Compiler-cache integration tests

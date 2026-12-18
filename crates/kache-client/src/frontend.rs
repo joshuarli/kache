@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use kache_ipc::execution::Handoff;
 use std::ffi::OsString;
 use std::process::Command;
 
@@ -46,10 +47,12 @@ pub fn run(version: &str) -> Result<i32> {
                     client_version: version,
                 };
                 let socket = config.socket_path();
-                if let Some(exit) =
-                    execution.try_execute_with_trust(&socket, config.trust_daemon_execution)?
-                {
-                    return Ok(exit);
+                match execution.handoff_with_trust(&socket, config.trust_daemon_execution)? {
+                    Handoff::Executed(exit) => return Ok(exit),
+                    // The marker the handoff left beside the socket tells the
+                    // engine not to wait on this daemon again.
+                    Handoff::Unresponsive => crate::warn_unresponsive_daemon(),
+                    Handoff::Local | Handoff::Remembered => {}
                 }
             }
         }

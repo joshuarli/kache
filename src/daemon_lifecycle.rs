@@ -62,6 +62,7 @@ pub(super) fn ensure_outcome(config: &Config, force: bool) -> Result<Ensured> {
     let start_timeout = daemon_start_timeout();
     let deadline = Instant::now() + start_timeout;
     if !force && let Some(health) = current(config, deadline)? {
+        kache_ipc::stall::clear(&config.socket_path());
         return Ok(Ensured::AlreadyRunning(
             (!health.version.is_empty()).then_some(health.version),
         ));
@@ -92,12 +93,16 @@ pub(super) fn ensure_outcome(config: &Config, force: bool) -> Result<Ensured> {
         },
         &mut driver,
     ) {
-        Ok(outcome) => Ok(ensured_after_replacement(outcome, || {
-            current(config, Instant::now() + Duration::from_secs(2))
-                .ok()
-                .flatten()
-                .map(|health| health.version)
-        })),
+        Ok(outcome) => {
+            // A daemon that is ready now is not the one that stopped answering.
+            kache_ipc::stall::clear(&socket);
+            Ok(ensured_after_replacement(outcome, || {
+                current(config, Instant::now() + Duration::from_secs(2))
+                    .ok()
+                    .flatten()
+                    .map(|health| health.version)
+            }))
+        }
         Err(error) if matches!(error.reason, replacement::Reason::Deadline) => {
             Ok(Ensured::TimedOut)
         }

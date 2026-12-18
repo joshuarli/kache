@@ -14,6 +14,7 @@ use std::path::Path;
 
 mod deadline_io;
 pub use deadline_io::finish_by;
+pub mod stall;
 
 pub use std::os::unix::net::{UnixListener as SyncListener, UnixStream as SyncStream};
 
@@ -218,9 +219,16 @@ pub fn peer_euid_std(stream: &std::os::unix::net::UnixStream) -> Option<u32> {
 
 /// True if a daemon socket at `path` accepts a connection
 /// right now. Used by liveness probes — does not check whether the daemon
-/// is responsive, only whether *something* is listening.
+/// is responsive, only whether *something* is listening. A daemon whose
+/// accept queue is full does not accept: Linux would make a plain connect wait
+/// for it without end, so the probe gives up after a moment.
 pub fn is_reachable(path: &Path) -> bool {
-    connect_sync(path, std::time::Duration::ZERO).is_ok()
+    let path = path.to_owned();
+    finish_by(
+        std::time::Instant::now() + std::time::Duration::from_secs(1),
+        move || connect_sync(&path, std::time::Duration::ZERO).is_ok(),
+    )
+    .unwrap_or(false)
 }
 
 #[cfg(test)]

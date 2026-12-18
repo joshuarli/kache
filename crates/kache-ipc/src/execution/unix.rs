@@ -1,10 +1,10 @@
 //! Unix socket setup and timeout transitions for compiler handoff.
 
-use super::PREPARE_TIMEOUT;
 use anyhow::Result;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 pub(super) struct Connection {
     inner: UnixStream,
@@ -18,15 +18,33 @@ impl std::os::fd::AsFd for Connection {
 }
 
 impl Connection {
-    pub(super) fn connect(socket: &Path) -> Result<Self> {
-        let inner = UnixStream::connect(socket)?;
+    /// Connect, then bound every read and write by `limit`. A daemon that is
+    /// stopped keeps accepting until its queue is full; after that a blocking
+    /// `connect` on Linux waits for it without end, so the connect is bounded
+    /// too. The peer must be this user's process.
+    pub(super) fn connect_within(socket: &Path, limit: Duration) -> Result<Self> {
+        let path = socket.to_owned();
+        let inner = crate::finish_by(Instant::now() + limit, move || UnixStream::connect(path))
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "the daemon did not take the connection",
+                )
+            })??;
         crate::require_self_peer(crate::peer_euid_std(&inner))?;
-        inner.set_read_timeout(Some(PREPARE_TIMEOUT))?;
-        inner.set_write_timeout(Some(PREPARE_TIMEOUT))?;
+        inner.set_read_timeout(Some(limit))?;
+        inner.set_write_timeout(Some(limit))?;
         Ok(Self { inner })
     }
 
-    pub(super) fn prepare_commit(&self) -> Result<()> {
+    /// Wait for Commit's acknowledgement for at most `limit`.
+    pub(super) fn await_acceptance(&self, limit: Duration) -> Result<()> {
+        self.inner.set_read_timeout(Some(limit))?;
+        Ok(())
+    }
+
+    /// The daemon accepted: a compiler may now run for as long as it needs.
+    pub(super) fn accepted(&self) -> Result<()> {
         self.inner.set_read_timeout(None)?;
         Ok(())
     }
@@ -74,16 +92,24 @@ mod tests {
     }
 
     #[test]
-    fn commit_removes_the_setup_read_deadline_for_long_compiler_runs() {
+    fn acceptance_has_its_own_read_deadline_and_a_long_compiler_run_has_none() {
         let root = tempfile::tempdir_in("/tmp").unwrap();
         let path = root.path().join("control");
         let _listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
-        let connection = Connection::connect(&path).unwrap();
+        let connection =
+            Connection::connect_within(&path, crate::execution::PREPARE_TIMEOUT).unwrap();
         assert_eq!(
             timeout(&connection, libc::SO_RCVTIMEO),
             std::time::Duration::from_secs(5)
         );
-        connection.prepare_commit().unwrap();
+        connection
+            .await_acceptance(std::time::Duration::from_secs(30))
+            .unwrap();
+        assert_eq!(
+            timeout(&connection, libc::SO_RCVTIMEO),
+            std::time::Duration::from_secs(30)
+        );
+        connection.accepted().unwrap();
         assert_eq!(
             timeout(&connection, libc::SO_RCVTIMEO),
             std::time::Duration::ZERO

@@ -79,8 +79,6 @@ static MACOS_INFO_PLIST: [u8; include_bytes!("Info.plist").len()] =
     *include_bytes!("Info.plist");
 
 use anyhow::{Context, Result};
-#[cfg(unix)]
-use std::io::Write;
 use std::path::PathBuf;
 
 mod version;
@@ -1119,38 +1117,32 @@ fn run_wrapper_mode(args: &[String]) -> Result<()> {
     #[cfg(unix)]
     let config = if wrappers_above(context.env.var_os(KACHE_ACTIVE_ENV).as_deref()).is_none() {
         let config = config::Config::load_for(&context.env)?;
-        if let Some(exit) = invocation::execution::try_execute_with_trust(
-            &config.socket_path(),
-            args,
-            &context,
-            config.trust_daemon_execution,
-        )? {
-            platform::exit_process(exit);
-        }
-        // A held run lock can belong to the release we just upgraded from.
-        // The coordinator checks its version and drains it before replacing it.
-        if !cfg!(test)
-            && !config.disabled
-            && fallback::daemon_could_accept_this_process(config.trust_daemon_execution)
-        {
-            match daemon::start(&config) {
-                Ok(_) => {
-                    if let Some(exit) = invocation::execution::try_execute_with_trust(
-                        &config.socket_path(),
-                        args,
-                        &context,
-                        config.trust_daemon_execution,
-                    )? {
-                        platform::exit_process(exit);
-                    }
-                    let eligibility = daemon::compiler_execution_status(&config)
-                        .ok()
-                        .map(|status| status.eligible);
-                    if should_warn_daemon_fallback(eligibility) {
-                        warn_daemon_fallback("daemon did not accept compiler execution after startup");
-                    }
+        let socket = config.socket_path();
+        let handoff = |config: &config::Config| {
+            invocation::execution::handoff_with_trust(
+                &socket,
+                args,
+                &context,
+                config.trust_daemon_execution,
+            )
+        };
+        use kache_ipc::execution::Handoff;
+        match handoff(&config)? {
+            Handoff::Executed(exit) => platform::exit_process(exit),
+            // A daemon that holds the socket and does not answer (the frontend
+            // may have waited on it already) is neither started nor asked
+            // again; the compiler runs here as rustc or the C compiler would.
+            Handoff::Unresponsive => warn_unresponsive_daemon(),
+            Handoff::Remembered => {}
+            // A held run lock can belong to the release we just upgraded from.
+            // The coordinator checks its version and drains it before replacing it.
+            Handoff::Local => {
+                if !cfg!(test)
+                    && !config.disabled
+                    && fallback::daemon_could_accept_this_process(config.trust_daemon_execution)
+                {
+                    start_daemon_and_retry(&config, &socket, || handoff(&config))?;
                 }
-                Err(error) => warn_daemon_fallback(&format!("daemon startup failed: {error:#}")),
             }
         }
         Some(config)
@@ -1161,19 +1153,49 @@ fn run_wrapper_mode(args: &[String]) -> Result<()> {
     platform::exit_process(exit);
 }
 
+/// Start the daemon for a wrapper that found none, and hand the compile to it
+/// once it is ready. A daemon that does not become ready is remembered like
+/// one that stops answering, so the wrappers behind this one do not each wait
+/// for it, and none retries a handoff against a daemon that has not said it is
+/// ready. Returns only when the compile must run locally.
+#[cfg(unix)]
+fn start_daemon_and_retry(
+    config: &config::Config,
+    socket: &std::path::Path,
+    retry: impl FnOnce() -> Result<kache_ipc::execution::Handoff>,
+) -> Result<()> {
+    match daemon::start(config) {
+        Ok(started) if started.is_ready() => match retry()? {
+            kache_ipc::execution::Handoff::Executed(exit) => platform::exit_process(exit),
+            kache_ipc::execution::Handoff::Unresponsive => warn_unresponsive_daemon(),
+            kache_ipc::execution::Handoff::Remembered => {}
+            kache_ipc::execution::Handoff::Local => {
+                let eligibility = daemon::compiler_execution_status(config)
+                    .ok()
+                    .map(|status| status.eligible);
+                if should_warn_daemon_fallback(eligibility) {
+                    warn_daemon_fallback("daemon did not accept compiler execution after startup");
+                }
+            }
+        },
+        Ok(_) => {
+            if let Err(error) = kache_ipc::stall::record(socket) {
+                log::debug!("cannot remember the daemon that did not start: {error}");
+            }
+            warn_daemon_fallback("daemon did not become ready in time");
+        }
+        Err(error) => warn_daemon_fallback(&format!("daemon startup failed: {error:#}")),
+    }
+    Ok(())
+}
+
 #[cfg(unix)]
 fn should_warn_daemon_fallback(eligibility: Option<bool>) -> bool {
     eligibility != Some(false)
 }
 
 #[cfg(unix)]
-fn warn_daemon_fallback(reason: &str) {
-    static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        let _ = writeln!(std::io::stderr().lock(), "kache: warning: daemon handoff failed; using local compiler execution: {}",
-            reason.replace(['\r', '\n'], " "));
-    }
-}
+use kache_client::{warn_daemon_fallback, warn_unresponsive_daemon};
 
 /// Decide whether raw argv can enter the compiler pipeline without probing a
 /// program. Ambiguous entry points remain available to the local engine.
