@@ -461,6 +461,9 @@ mod tests {
     #[test]
     fn frame_limit_accepts_the_boundary_and_rejects_larger_requests_before_writing() {
         let (broker, client) = pair();
+        client
+            .set_read_timeout(Some(std::time::Duration::from_secs(120)))
+            .unwrap();
         let error = broker.call(sized_frame(8_388_609), 0).unwrap_err();
         assert!(error.to_string().contains("exceeds frame limit"));
         std::thread::scope(|threads| {

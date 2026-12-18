@@ -21,15 +21,6 @@ Next: 107
 - **Effort:** L
 - **Design:** [MBX campaign](docs/roadmap.md#campaign-mr-boxington-20-shootout)
 
-### KACH-103 · P2 · Fix the flaky cc cache-outcome integration tests on Linux musl CI
-
-- **Area:** Compiler-cache integration tests
-- **Where:** tests/integration_test.rs: test_cc_concurrent_compiles_each_get_the_compilers_object (assertion at line 4290) and test_cc_cache_hit_replays_warning_locations_in_the_receiving_checkout (line 502); test (Linux ARM64 musl) and test (Linux x86_64 musl) CI jobs
-- **Problem:** On 2026-12-18 three Linux musl CI runs failed on cache-outcome assertions with no related code change. Main CI run 50223860079 after docs-only PR #300 failed test_cc_cache_hit_replays_warning_locations_in_the_receiving_checkout on x86_64 (expected one cache hit, got zero). Docs-only PR #302 failed test_cc_concurrent_compiles_each_get_the_compilers_object on ARM64 in both attempts of run 50224002093: the outcome list held 7 entries where the test expects 8 (miss, local_hit, local_hit, miss, local_hit, local_hit, local_hit). With main red and a docs-only pull request failing twice, these jobs no longer say whether a change is safe.
-- **Recommendation:** Loop each test alone and under CPU load in the pinned Linux musl image until it fails. Record the daemon and wrapper event order for the failing run, and find which compile's outcome is dropped or arrives as a miss. Fix the race in the product or the test's synchronization, not by widening the assertion. Prove it with the loop passing and a forced-delay negative control failing.
-- **Fix with:** root-cause
-- **Effort:** M
-
 ### KACH-22 · P3 · Changed-line mutation testing runs in no gate
 
 - **Area:** Tests
@@ -156,15 +147,6 @@ Next: 107
 - **Fix with:** error-model
 - **Effort:** M
 
-### KACH-83 · P3 · A workspace test leaks the installed kache-engine daemon with the test's cache dir
-
-- **Area:** Tests · daemon lifecycle
-- **Where:** a test that self-spawns `kache-engine daemon run` (`KACHE_SELF_SPAWN=daemon`); src/platform.rs resolves the engine
-- **Problem:** After `TMPDIR=$PWD/.work/tmp KACHE_CACHE_DIR=$PWD/.work/tmp/ambient-cache make check` on 2026-11-28, `~/.cargo/bin/kache-engine daemon run` (the installed engine, not the build under test) survived the run, reparented to init, with the test's KACHE_CACHE_DIR and TMPDIR, and kept recreating `daemon.state.json` and `index.db` in the deleted checkout. It recurred on 2026-12-18: a KACH-104 lane's test run (cargo-test env, `CARGO_BIN_EXE_kache-engine` set to the build under test) left the installed engine running for two hours, which blocked `git worktree remove` by recreating `.work/tmp/kcache`. Tests can exercise the installed binary instead of the one being tested, and leaked daemons hold test state.
-- **Recommendation:** Find the spawning test; make it resolve the engine under test and reap the daemon on every exit path. Assert that no daemon whose environment carries the test cache dir survives the suite.
-- **Fix with:** root-cause
-- **Effort:** S
-
 ### KACH-88 · P3 · Terminal version output omits the owned maintainer footer
 
 - **Area:** Owned-tool CLI
@@ -192,15 +174,6 @@ Next: 107
 - **Fix with:** root-cause
 - **Effort:** S
 
-### KACH-98 · P3 · A build-directory hold test fails intermittently under the full library suite
-
-- **Area:** Tests · target GC
-- **Where:** src/target_gc/state.rs:520 (a_command_that_holds_its_build_directory_keeps_collectors_out_of_every_profile_in_it)
-- **Problem:** One of seven full library-suite runs on macOS arm64 (RUST_TEST_THREADS=6, busy host, 2026-12-14) failed `hold_in_use(&build_dir, Duration::ZERO, || false).unwrap().is_some()`. Six further full runs, three on origin/main 2a10d88, and three filtered runs passed. The cause is not established; a lock descriptor inherited by a concurrently forked test child is a candidate.
-- **Recommendation:** Reproduce by running the library suite in a loop, find what still holds the lock at the failing acquisition, and fix the ownership rather than lengthening the wait. Acceptance: 100 consecutive filtered-under-load runs pass.
-- **Fix with:** root-cause
-- **Effort:** S
-
 ### KACH-99 · P3 · Every C/C++ hit in a new build directory runs the preprocessor
 
 - **Area:** Performance, C/C++ keying
@@ -218,15 +191,6 @@ Next: 107
 - **Recommendation:** Add explicit-module support: key the module map, every consumed module file and the module build inputs, cache the .pcm as an output, and keep implicit modules refused. Acceptance: a module-emitting compile and its consumers miss then hit with objects and .pcm files identical to an uncached build, and miss after a header inside a module changes, including from a relocated checkout.
 - **Fix with:** reference-parity
 - **Effort:** L
-
-### KACH-102 · P3 · Fix the flaky scheduler::tests::dropping_a_permit_wakes_the_waiter
-
-- **Area:** Scheduler tests
-- **Where:** scheduler::tests::dropping_a_permit_wakes_the_waiter (test (Linux x86_64 musl) CI job)
-- **Problem:** The test failed on CI run 50206451332 for docs-only PR #300 (2026-12-18) and passed on the rerun with no code change, so a pull request touching only TODO.md cost a full Linux test rerun.
-- **Recommendation:** Reproduce by looping the single test under load on Linux musl (for example `cargo test --lib scheduler::tests::dropping_a_permit_wakes_the_waiter` repeated 500 times beside a CPU hog), find the timing assumption in the wake path or the test's wait, and replace any fixed sleep or deadline with an explicit wake signal. Prove it with the loop passing and a forced-delay negative control failing.
-- **Fix with:** root-cause
-- **Effort:** S
 
 ### KACH-105 · P3 · Owned Python remains in scripts/ and the documentation check
 

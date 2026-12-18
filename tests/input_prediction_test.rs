@@ -195,7 +195,7 @@ fn run_kache_compiler_with(
         .env_remove("KACHE_ACTIVE")
         .env_remove("KACHE_FAMILY_PROBE_ACTIVE")
         .env_remove("RUSTC_WRAPPER")
-        .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
+        .env("CARGO_BUILD_RUSTC_WRAPPER", "")
         .envs(verify.map(|mode| ("KACHE_VERIFY_INPUT_PREDICTIONS", mode)))
         .output()
         .expect("failed to run kache rustc");
@@ -636,7 +636,7 @@ fn predictions_sibling_shadow_fails_closed() {
         .env_remove("KACHE_ACTIVE")
         .env_remove("KACHE_FAMILY_PROBE_ACTIVE")
         .env_remove("RUSTC_WRAPPER")
-        .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
+        .env("CARGO_BUILD_RUSTC_WRAPPER", "")
         .output()
         .expect("failed to run kache rustc");
     assert!(
@@ -816,7 +816,7 @@ fn kache_rustc_in(
         .env_remove("KACHE_ACTIVE")
         .env_remove("KACHE_FAMILY_PROBE_ACTIVE")
         .env_remove("RUSTC_WRAPPER")
-        .env_remove("CARGO_BUILD_RUSTC_WRAPPER");
+        .env("CARGO_BUILD_RUSTC_WRAPPER", "");
     match verify {
         Some(mode) => command.env("KACHE_VERIFY_INPUT_PREDICTIONS", mode),
         None => command.env_remove("KACHE_VERIFY_INPUT_PREDICTIONS"),
@@ -851,7 +851,7 @@ fn build_proc_macro(root: &Path) -> PathBuf {
         .arg(&out)
         .arg(&src)
         .env_remove("RUSTC_WRAPPER")
-        .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
+        .env("CARGO_BUILD_RUSTC_WRAPPER", "")
         .status()
         .expect("run rustc to build the test proc macro");
     assert!(status.success(), "building the test proc macro failed");
@@ -888,7 +888,7 @@ fn build_facade_with(root: &Path, scan: &str) -> Vec<PathBuf> {
             .arg(&out)
             .arg(source)
             .env_remove("RUSTC_WRAPPER")
-            .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
+            .env("CARGO_BUILD_RUSTC_WRAPPER", "")
             .status()
             .expect("run rustc to build the scan fixture");
         assert!(status.success(), "building {} failed", source.display());
@@ -1275,7 +1275,7 @@ impl WorkspaceUnit {
             .env_remove("KACHE_ACTIVE")
             .env_remove("KACHE_FAMILY_PROBE_ACTIVE")
             .env_remove("RUSTC_WRAPPER")
-            .env_remove("CARGO_BUILD_RUSTC_WRAPPER");
+            .env("CARGO_BUILD_RUSTC_WRAPPER", "");
         match verify {
             Some(mode) => command.env("KACHE_VERIFY_INPUT_PREDICTIONS", mode),
             None => command.env_remove("KACHE_VERIFY_INPUT_PREDICTIONS"),
@@ -1756,7 +1756,7 @@ fn rebuild_facade(root: &Path, scan: &Path, target: &Path) {
         .arg(&out)
         .arg(&source)
         .env_remove("RUSTC_WRAPPER")
-        .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
+        .env("CARGO_BUILD_RUSTC_WRAPPER", "")
         .status()
         .expect("run rustc to rebuild facade");
     assert!(status.success(), "rebuilding facade failed");

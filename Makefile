@@ -13,6 +13,8 @@ cargo = $(if $(findstring -linux-musl,$(TARGET)),,$(if $(filter release-static t
 # to keep it.
 ifneq ($(KACHE_SELF_HOST),1)
 unexport RUSTC_WRAPPER
+export PATH := $(shell ./scripts/path-without-cargo-shim.sh)
+export CARGO_BUILD_RUSTC_WRAPPER :=
 endif
 
 .PHONY: help build test test-shard check test-ci build-ci e2e-ci cc-oracle-ci test-release release verify-release lint \
@@ -142,6 +144,7 @@ test-scripts: test-bench-short test-bench-edit-loop test-bench-contention
 	./scripts/ci/test-musl-modes.sh
 	./scripts/ci/test-gates.sh
 	./scripts/check-mutants-config.sh
+	./scripts/test-path-without-cargo-shim.sh
 
 volume-shards-run:
 	python3 scripts/volume-shards-check.py ./target/release/kache --plain

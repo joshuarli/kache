@@ -86,7 +86,7 @@ pub fn emit(_input: TokenStream) -> TokenStream {
             src.to_str().unwrap(),
         ])
         .env_remove("RUSTC_WRAPPER")
-        .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
+        .env("CARGO_BUILD_RUSTC_WRAPPER", "")
         .env_remove(MODE_VAR)
         .status()
         .expect("run rustc to build the test proc macro");
@@ -143,7 +143,7 @@ fn compile_consumer(
         ])
         .env("KACHE_LOG", "kache=info")
         .env_remove("RUSTC_WRAPPER")
-        .env_remove("CARGO_BUILD_RUSTC_WRAPPER");
+        .env("CARGO_BUILD_RUSTC_WRAPPER", "");
     match mode {
         Some(value) => command.env(MODE_VAR, value),
         None => command.env_remove(MODE_VAR),

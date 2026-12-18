@@ -124,7 +124,7 @@ fn kache_rustc_output_from(
         .env_remove("KACHE_ACTIVE")
         .env_remove("KACHE_FAMILY_PROBE_ACTIVE")
         .env_remove("RUSTC_WRAPPER")
-        .env_remove("CARGO_BUILD_RUSTC_WRAPPER");
+        .env("CARGO_BUILD_RUSTC_WRAPPER", "");
     if let Some(cwd) = cwd {
         command.current_dir(cwd);
     }
@@ -350,7 +350,7 @@ fn observe_oracle_compile(
         .env_remove("RUSTFLAGS")
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
         .env_remove("RUSTC_WRAPPER")
-        .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
+        .env("CARGO_BUILD_RUSTC_WRAPPER", "")
         .env_remove("RUSTC_WORKSPACE_WRAPPER");
 
     let output = command.output().unwrap_or_else(|error| {

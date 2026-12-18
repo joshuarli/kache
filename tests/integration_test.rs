@@ -3,7 +3,10 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 mod common;
-use common::{build_kache, hermetic_command, isolated_config_path, kache_binary, settle_writes};
+use common::{
+    build_kache, hermetic_command, isolated_config_path, kache_binary, patient_command,
+    settle_writes,
+};
 
 fn run_kache_cc(project: &Path, cache_dir: &Path, args: &[&str]) {
     run_kache_cc_from(project, cache_dir, args);
@@ -74,11 +77,12 @@ fn test_cc_cache_hit_replays_warning_locations_in_the_receiving_checkout() {
     }
     settle_writes(&[project.path()]);
     let compile = |root: &Path| {
-        let output = hermetic_command(
+        let mut command = hermetic_command(
             kache_binary(),
             cache.path(),
             Some(&isolated_config_path(cache.path())),
-        )
+        );
+        let output = patient_command(&mut command)
         .arg("cc")
         .args(["-Wsign-compare", "-c"])
         .arg(root.join("unit.c"))
@@ -118,6 +122,39 @@ fn test_cc_cache_hit_replays_warning_locations_in_the_receiving_checkout() {
         std::fs::read(consumer.join("unit.o")).unwrap()
     );
     assert_cc_report_counts(&kache_report(cache.path()), 1, 1);
+}
+
+#[test]
+fn test_cc_event_is_recorded_while_the_event_log_lock_is_busy() {
+    build_kache();
+    let project = TempDir::new().unwrap();
+    let cache = TempDir::new().unwrap();
+    let _cache_daemon = common::DaemonGuard::new(kache_binary(), cache.path());
+    std::fs::write(project.path().join("unit.c"), "int unit(void) { return 1; }\n").unwrap();
+    settle_writes(&[project.path()]);
+    let busy = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(cache.path().join("events.jsonl.lock"))
+        .unwrap();
+    busy.lock().unwrap();
+    let mut command = hermetic_command(
+        kache_binary(),
+        cache.path(),
+        Some(&isolated_config_path(cache.path())),
+    );
+    let mut compile = patient_command(&mut command)
+        .args(["cc", "-c", "unit.c", "-o", "unit.o"])
+        .current_dir(project.path())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    busy.unlock().unwrap();
+    assert!(compile.wait().unwrap().success());
+    assert_cc_report_counts(&kache_report(cache.path()), 1, 0);
 }
 
 fn run_cargo_build_with_kache(project: &Path, cache_dir: &Path, target_dir: &Path) {
@@ -775,7 +812,7 @@ fn test_wrapper_hello_world() {
     }
 
     // Clean and rebuild (should be cache hits)
-    let _ = std::process::Command::new("cargo")
+    let _ = std::process::Command::new(env!("CARGO"))
         .args(["clean"])
         .current_dir(&test_project)
         .env("CARGO_TARGET_DIR", target_dir.path())
@@ -4252,7 +4289,7 @@ fn test_cc_concurrent_compiles_each_get_the_compilers_object() {
                     cache_dir,
                     Some(&isolated_config_path(cache_dir)),
                 );
-                command
+                patient_command(&mut command)
                     .args(["cc", "-O0", "-g0", "-c", &format!("{unit}.c")])
                     .args(["-o", &format!("out{caller}.o")])
                     .current_dir(project);

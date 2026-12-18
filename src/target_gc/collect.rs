@@ -644,7 +644,37 @@ mod tests {
     }
 
     fn keep_one() -> Settings {
-        Settings { retention: Retention { keep: NonZeroU64::new(1).unwrap(), max_bytes: None }, mode: Mode::Remove, lock_timeout: Duration::ZERO, interrupted: || false }
+        Settings { retention: Retention { keep: NonZeroU64::new(1).unwrap(), max_bytes: None }, mode: Mode::Remove, lock_timeout: Duration::from_secs(30), interrupted: || false }
+    }
+
+    #[test]
+    fn back_to_back_collections_succeed_while_other_threads_spawn_processes() {
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            for _ in 0..6 {
+                scope.spawn(|| {
+                    while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        let _ = std::process::Command::new("/bin/true").status();
+                    }
+                });
+            }
+            struct Stop<'a>(&'a std::sync::atomic::AtomicBool);
+            impl Drop for Stop<'_> {
+                fn drop(&mut self) {
+                    self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+            let _stop = Stop(&stop);
+            for _ in 0..200 {
+                let dir = tempfile::tempdir().unwrap();
+                touch(&dir.path().join(".cargo-lock"));
+                touch(&dir.path().join("build/app/79e076832f50e6da/fingerprint/invoked.timestamp"));
+                for _ in 0..2 {
+                    let report = collect_profile(dir.path(), None, keep_one()).unwrap();
+                    assert_ne!(report.outcome, Outcome::CollectorBusy, "{report:?}");
+                }
+            }
+        });
     }
 
     #[test]
