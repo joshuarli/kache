@@ -48,15 +48,6 @@ Next: 107
 - **Fix with:** security
 - **Effort:** M
 
-### KACH-76 · P3 · Remove fallible unwraps from end-to-end harness code
-
-- **Area:** End-to-end harness
-- **Where:** crates/kache-e2e/src/cc_bench/mod.rs, crates/kache-e2e/src/cc_oracle/gcov.rs, crates/kache-e2e/src/bench_profile.rs, crates/kache-e2e/src/bench_runner.rs
-- **Problem:** Production unwrap and expect calls in benchmark and oracle paths can abort the harness rather than report an error, and block crate-wide checks for these operations.
-- **Recommendation:** Check each call's invariant, propagate recoverable failures, and adopt the applicable lint when the paths are covered.
-- **Fix with:** error-model
-- **Effort:** M
-
 ### KACH-88 · P3 · Terminal version output omits the owned maintainer footer
 
 - **Area:** Owned-tool CLI

@@ -67,10 +67,10 @@ fn zeroed_digest(bytes: &[u8], at: usize) -> String {
 }
 
 fn notes_header(notes: &[u8]) -> Result<([u8; 4], [u8; 4]), String> {
-    if notes.len() < 12 || &notes[..4] != b"oncg" {
-        return Err("the notes file has no little-endian .gcno header".into());
-    }
-    Ok((notes[4..8].try_into().unwrap(), notes[8..12].try_into().unwrap()))
+    let header = (notes.get(..4) == Some(b"oncg".as_slice()))
+        .then(|| Some((field::<4>(notes, 4)?, field::<4>(notes, 8)?)))
+        .flatten();
+    header.ok_or_else(|| "the notes file has no little-endian .gcno header".into())
 }
 
 fn field<const N: usize>(bytes: &[u8], at: usize) -> Option<[u8; N]> {
@@ -151,12 +151,18 @@ fn stamp_offset(object: &[u8], version: [u8; 4], stamp: [u8; 4]) -> Result<usize
             .as_chunks::<24>()
             .0
             .iter()
-            .map(|r| Reloc {
-                offset: u64_at(r, 0).unwrap(),
-                symbol: (u64::from_le_bytes(r[8..16].try_into().unwrap()) >> 32) as usize,
-                addend: i64::from_le_bytes(r[16..24].try_into().unwrap()),
+            .map(|record| {
+                let [offset, info, addend] = *record.as_chunks::<8>().0 else {
+                    return None;
+                };
+                Some(Reloc {
+                    offset: usize::try_from(u64::from_le_bytes(offset)).ok()?,
+                    symbol: (u64::from_le_bytes(info) >> 32) as usize,
+                    addend: i64::from_le_bytes(addend),
+                })
             })
-            .collect::<Vec<_>>();
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(malformed)?;
         let symbol = |index: usize| -> Option<Symbol> {
             let at = index.checked_mul(24)?;
             let entry = data(symtab).get(at..at + 24)?;

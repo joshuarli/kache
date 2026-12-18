@@ -227,6 +227,7 @@ pub struct Report {
 struct ArmSetup {
     compiler: CompilerCmd,
     env: Vec<(String, String)>,
+    state: PathBuf,
     store: PathBuf,
     runtime: PathBuf,
 }
@@ -326,15 +327,24 @@ pub fn scenarios(workload: &Workload) -> Vec<&'static str> {
     names
 }
 
+/// The compiler named inside the shim directory, or as given without one. A
+/// path with no file name is used as it stands.
+fn shimmed(compiler_dir: Option<&Path>, compiler: &Path) -> PathBuf {
+    match (compiler_dir, compiler.file_name()) {
+        (Some(dir), Some(name)) => dir.join(name),
+        _ => compiler.to_path_buf(),
+    }
+}
+
 fn arm_setup(cfg: &Config, arm: Arm, paths: &ArmPaths<'_>, tree: &Path, compiler_dir: Option<&Path>, cc: &Path, cxx: &Path) -> ArmSetup {
     let state = paths.root.join("state").join(arm.as_str());
     let store = state.join("store");
-    let cc = compiler_dir.map_or_else(|| cc.to_path_buf(), |dir| dir.join(cc.file_name().unwrap()));
-    let cxx = compiler_dir.map_or_else(|| cxx.to_path_buf(), |dir| dir.join(cxx.file_name().unwrap()));
+    let cc = shimmed(compiler_dir, cc);
+    let cxx = shimmed(compiler_dir, cxx);
     // kache's default profile maps KACHE_BASE_DIR and pins the epoch; the
     // other arms get the same effective flags and environment.
     let aligned = vec![format!("-ffile-prefix-map={}=/kache/base-dir", tree.display())];
-    let base_dir = tree.parent().unwrap().display().to_string();
+    let base_dir = tree.parent().unwrap_or(tree).display().to_string();
     // The whole environment: every spawn clears its inherited one, so no
     // CCACHE_*, KACHE_*, CFLAGS or verification toggle leaks into an arm.
     let mut env = vec![
@@ -380,6 +390,7 @@ fn arm_setup(cfg: &Config, arm: Arm, paths: &ArmPaths<'_>, tree: &Path, compiler
             aligned_flags: flags,
         },
         env,
+        state,
         store,
         runtime: paths.runtime.to_path_buf(),
     }
@@ -402,6 +413,7 @@ fn retarget(setup: &ArmSetup, from: &Path, to: &Path) -> ArmSetup {
             .iter()
             .map(|(k, v)| (k.clone(), if k == "KACHE_BASE_DIR" { swap(v) } else { v.clone() }))
             .collect(),
+        state: setup.state.clone(),
         store: setup.store.clone(),
         runtime: setup.runtime.clone(),
     }
@@ -586,7 +598,7 @@ fn replay(
             std::fs::remove_file(entry.path())?;
         }
     }
-    let state = setup.store.parent().unwrap().to_path_buf();
+    let state = setup.state.clone();
     if state.exists() {
         std::fs::remove_dir_all(&state)?;
     }
@@ -633,7 +645,9 @@ fn replay(
                 if name == "unit-daemon-start" && let Some(daemon) = &daemon {
                     daemon.stop()?;
                 }
-                let (command, object) = workload.single_unit(&tree, &setup.compiler).unwrap();
+                let (command, object) = workload
+                    .single_unit(&tree, &setup.compiler)
+                    .context("a single-unit scenario needs the C corpus workload")?;
                 std::fs::remove_file(object)?;
                 command
             }
@@ -703,7 +717,10 @@ fn replay(
 /// What a validation replay must show for each arm.
 fn validate(replays: &[Replay]) -> Vec<String> {
     let mut failures = Vec::new();
-    let raw = replays.iter().find(|r| r.arm == Arm::Raw).unwrap();
+    let Some(raw) = replays.iter().find(|r| r.arm == Arm::Raw) else {
+        failures.push("no raw replay to compare the arms against".to_string());
+        return failures;
+    };
     for replay in replays {
         for (obs, reference) in replay.observations.iter().zip(&raw.observations) {
             let at = format!("{} {}", replay.arm.as_str(), obs.scenario);
@@ -851,8 +868,8 @@ fn preflight(cfg: &Config) -> Option<activity::Activity> {
 /// Pairs whose three arms were all admitted.
 fn complete_pairs(timed: &[Replay]) -> BTreeMap<usize, BTreeMap<Arm, &Replay>> {
     let mut pairs: BTreeMap<usize, BTreeMap<Arm, &Replay>> = BTreeMap::new();
-    for r in timed.iter().filter(|r| r.admitted) {
-        pairs.entry(r.pair.unwrap()).or_default().insert(r.arm, r);
+    for (pair, r) in timed.iter().filter(|r| r.admitted).filter_map(|r| Some((r.pair?, r))) {
+        pairs.entry(pair).or_default().insert(r.arm, r);
     }
     pairs.retain(|_, p| p.len() == Arm::ALL.len());
     pairs
@@ -907,8 +924,8 @@ fn accept(
     if complete_pairs < stats::MIN_PAIRS {
         reasons.push(format!("{complete_pairs} complete admitted pairs, {} required", stats::MIN_PAIRS));
     }
-    let targeted: Vec<&RatioRow> = ratios.iter().filter(|r| r.target.is_some()).collect();
-    for row in &targeted {
+    let targeted: Vec<(&RatioRow, f64)> = ratios.iter().filter_map(|r| Some((r, r.target?))).collect();
+    for (row, target) in &targeted {
         if row.verdict != Some(stats::Verdict::Pass) {
             reasons.push(format!(
                 "{} vs {}: {:?} (geomean {:.3}, target {})",
@@ -916,7 +933,7 @@ fn accept(
                 row.against.as_str(),
                 row.verdict,
                 row.summary.geomean,
-                row.target.unwrap()
+                target
             ));
         }
     }
@@ -929,9 +946,9 @@ fn accept(
         AcceptanceVerdict::Ineligible
     } else if !validation_failures.is_empty() || complete_pairs < stats::MIN_PAIRS || targeted.len() < expected {
         AcceptanceVerdict::Undersampled
-    } else if targeted.iter().any(|r| r.verdict == Some(stats::Verdict::Fail)) {
+    } else if targeted.iter().any(|(r, _)| r.verdict == Some(stats::Verdict::Fail)) {
         AcceptanceVerdict::Fail
-    } else if targeted.iter().all(|r| r.verdict == Some(stats::Verdict::Pass)) {
+    } else if targeted.iter().all(|(r, _)| r.verdict == Some(stats::Verdict::Pass)) {
         AcceptanceVerdict::Pass
     } else {
         AcceptanceVerdict::Inconclusive
@@ -1001,7 +1018,11 @@ fn provenance(cfg: &Config, tc: &crate::cc_oracle::exec::Toolchain) -> Provenanc
 /// A timed replay is admitted only if its counters and objects are the
 /// validated ones, scenario by scenario.
 fn admit(replay: &mut Replay, validation: &[Replay]) {
-    let reference = validation.iter().find(|v| v.arm == replay.arm).unwrap();
+    let Some(reference) = validation.iter().find(|v| v.arm == replay.arm) else {
+        replay.admitted = false;
+        replay.rejection = Some(format!("no validation replay for the {} arm", replay.arm.as_str()));
+        return;
+    };
     for (obs, valid) in replay.observations.iter().zip(&reference.observations) {
         let why = if obs.counters != valid.counters {
             Some(format!("{}: counters {:?} where validation recorded {:?}", obs.scenario, obs.counters, valid.counters))
@@ -1165,6 +1186,47 @@ pub fn markdown(report: &Report) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn bare_replay(arm: Arm, pair: Option<usize>) -> Replay {
+        Replay { arm, pair, admitted: true, rejection: None, store_bytes: 0, observations: Vec::new() }
+    }
+
+    #[test]
+    fn validation_without_a_raw_replay_is_a_failure_not_a_panic() {
+        let failures = validate(&[bare_replay(Arm::Kache, None)]);
+        assert_eq!(failures, ["no raw replay to compare the arms against"]);
+    }
+
+    #[test]
+    fn a_replay_with_no_validated_counterpart_is_rejected_by_name() {
+        let validation = [bare_replay(Arm::Raw, None)];
+        let mut replay = bare_replay(Arm::Kache, Some(0));
+        admit(&mut replay, &validation);
+        assert!(!replay.admitted);
+        assert_eq!(replay.rejection.as_deref(), Some("no validation replay for the kache arm"));
+        let mut matched = bare_replay(Arm::Raw, Some(0));
+        admit(&mut matched, &validation);
+        assert!(matched.admitted);
+    }
+
+    #[test]
+    fn a_replay_without_a_pair_number_joins_no_pair() {
+        let mut replays = vec![bare_replay(Arm::Raw, None)];
+        for arm in Arm::ALL {
+            replays.push(bare_replay(arm, Some(3)));
+        }
+        let pairs = complete_pairs(&replays);
+        assert_eq!(pairs.keys().copied().collect::<Vec<_>>(), [3]);
+        assert_eq!(pairs[&3].len(), Arm::ALL.len());
+    }
+
+    #[test]
+    fn shims_replace_the_compiler_directory_and_a_nameless_path_stays_as_given() {
+        let dir = Path::new("/shims");
+        assert_eq!(shimmed(Some(dir), Path::new("/usr/bin/cc")), Path::new("/shims/cc"));
+        assert_eq!(shimmed(None, Path::new("/usr/bin/cc")), Path::new("/usr/bin/cc"));
+        assert_eq!(shimmed(Some(dir), Path::new("/")), Path::new("/"));
+    }
 
     fn daemon_config(kache: &Path) -> Config {
         Config {

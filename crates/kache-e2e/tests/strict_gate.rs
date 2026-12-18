@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 use std::process::Command;
 
 fn write_scenario(root: &std::path::Path, name: &str, constraints: &str) {
