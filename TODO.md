@@ -102,15 +102,6 @@ Next: 107
 - **Fix with:** none
 - **Effort:** L
 
-### KACH-106 · P3 · Ignored fixture test fixture_unavailable_security_labels asserts the opposite of the shipped label policy
-
-- **Area:** Tests · daemon admission
-- **Where:** src/daemon_execution.rs:675 (fixture_unavailable_security_labels); src/daemon_execution_linux.rs (is_missing_label, permits_delegation_with_trust)
-- **Problem:** Commit 305b950e made an EINVAL or ENOENT read of /proc/<pid>/attr/current on both sides count as no label infrastructure, so delegation is permitted. The #[ignore] test still asserts `!trusted_execution_available()` under the same EINVAL, so `cargo test -p kache --lib -- --ignored --exact daemon::execution::tests::fixture_unavailable_security_labels` fails on a Linux host whose kernel has no label LSM (observed 2026-12-18, assertion at src/daemon_execution.rs:678). Its only runner, scripts/test-unavailable-proc-labels.sh with tests/fixtures/proc-attr-unavailable.c, ran nothing in CI and was deleted by the KACH-61 lane; the preload also has no effect on a statically linked musl test binary.
-- **Recommendation:** Delete the ignored test, or rewrite it to assert the shipped policy for EINVAL, ENOENT and an other read error (permitted, permitted, refused) against the fixture directory that the neighbouring tests use, with no LD_PRELOAD.
-- **Fix with:** test-audit
-- **Effort:** S
-
 ### KACH-35 · P4 · No read-only store mode for shared or CI caches
 
 - **Area:** Store
