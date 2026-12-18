@@ -210,15 +210,6 @@ Next: 105
 - **Fix with:** root-cause
 - **Effort:** S
 
-### KACH-86 · P3 · Rust dylib and proc-macro links do not key the linker
-
-- **Area:** Rust keying · native links
-- **Where:** src/cache_key.rs `fold_generic_linker_identity` (gated on `is_executable_output`)
-- **Problem:** Linker identity, and since CBC-08 the bytes of a shebang wrapper linker, are folded only for executable outputs. A proc-macro or dylib link runs the same linker, so a linker change does not change its key.
-- **Recommendation:** Gate linker identity on whether the unit invokes the linker (`invokes_linker`), with a test that a linker change misses for a proc-macro.
-- **Fix with:** none
-- **Effort:** S
-
 ### KACH-87 · P3 · make build in the CI builder image fails: musl-cargo rejects MUSL_BUILD_MODE=dev
 
 - **Area:** build

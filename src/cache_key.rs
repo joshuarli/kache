@@ -3872,7 +3872,7 @@ fn compute_key_into(
     fold_generic_linker_identity(&mut hasher, args, |args| {
         get_linker_identity_for(args, invocation)
     });
-    if args.is_executable_output() && args.emits_link()
+    if args.invokes_linker()
         && let Some(driver) = resolve_link_driver_for(args, invocation)
         && driver.is_file()
     {
@@ -10107,8 +10107,7 @@ fn native_linux_libc_family(
     // An executable-shaped crate under `cargo check` emits metadata only; no
     // OS-loaded file exists and probing libc here would both fragment its key
     // and make a missing host utility disable otherwise-portable caching.
-    let emits_link = args.emit.is_empty() || args.emit.iter().any(|kind| kind == "link");
-    if !running_on_linux || !args.is_executable_output() || !emits_link {
+    if !running_on_linux || !args.invokes_linker() {
         return Ok(None);
     }
     let host = rustc_host_triple(rustc_version)
@@ -10181,8 +10180,7 @@ where
     // wrapper's version banner may not contain rustc's `host:` line. Read the
     // already-file-cached verbose version of the actual inner rustc, but only
     // for a Linux linked output where the host triple is needed.
-    let emits_link = args.emit.is_empty() || args.emit.iter().any(|kind| kind == "link");
-    if !running_on_linux || !args.is_executable_output() || !emits_link {
+    if !running_on_linux || !args.invokes_linker() {
         return Ok(());
     }
     let rustc_version = rustc_version_for_native_link(args, rustc_version, |rustc| {
@@ -11197,8 +11195,7 @@ where
     Linker: FnOnce(&Path) -> Result<String>,
     Sdk: FnOnce(Option<String>) -> Result<String>,
 {
-    let emits_link = args.emit.is_empty() || args.emit.iter().any(|kind| kind == "link");
-    if !args.is_executable_output() || !emits_link {
+    if !args.invokes_linker() {
         return Ok(());
     }
     if !running_on_linux && !running_on_macos {
@@ -11264,8 +11261,7 @@ where
     H: KeyFold,
     Get: FnOnce(&RustcArgs) -> Option<String>,
 {
-    if args.is_executable_output()
-        && args.emits_link()
+    if args.invokes_linker()
         && let Some(linker_id) = get_identity(args)
     {
         hasher.update(b"linker:");

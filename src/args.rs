@@ -815,10 +815,7 @@ impl RustcArgs {
         use crate::compiler::rustc::classify_crate_type;
         use crate::link::LinkStrategy;
         self.is_test
-            || self
-                .crate_types
-                .iter()
-                .any(|t| classify_crate_type(t).link_strategy() == LinkStrategy::Copy)
+            || self.has_crate_type(|t| classify_crate_type(t).link_strategy() == LinkStrategy::Copy)
     }
 
     /// Whether this compilation produces an artifact the user
@@ -1215,13 +1212,14 @@ impl RustcArgs {
     }
 
     /// Whether this invocation runs the system linker: it emits `link` for a
-    /// crate type the linker produces. An rlib's `link` output is an archive
-    /// rustc writes itself, and Cargo asks for it on every library, so an
-    /// rlib compile is not a link.
+    /// crate type the linker produces, or for a `--test` harness. An rlib's
+    /// `link` output is an archive rustc writes itself, and Cargo asks for it
+    /// on every library, so an rlib compile is not a link.
     pub fn invokes_linker(&self) -> bool {
         const LINKED: [&str; 4] = ["bin", "dylib", "cdylib", "proc-macro"];
         self.emits_link()
-            && (self.crate_types.is_empty()
+            && (self.is_test
+                || self.crate_types.is_empty()
                 || self
                     .crate_types
                     .iter()
@@ -2055,7 +2053,14 @@ mod tests {
 
     #[test]
     fn test_is_executable_output_variants() {
-        for crate_type in ["bin", "dylib", "cdylib", "proc-macro"] {
+        for crate_type in [
+            "bin",
+            "dylib",
+            "cdylib",
+            "proc-macro",
+            "rlib,dylib",
+            "lib, proc-macro",
+        ] {
             let args: Vec<String> = vec!["rustc", "--crate-type", crate_type, "src/lib.rs"]
                 .into_iter()
                 .map(String::from)
@@ -2066,7 +2071,7 @@ mod tests {
                 "{crate_type} should be executable"
             );
         }
-        for crate_type in ["lib", "rlib", "staticlib"] {
+        for crate_type in ["lib", "rlib", "staticlib", "lib,staticlib"] {
             let args: Vec<String> = vec!["rustc", "--crate-type", crate_type, "src/lib.rs"]
                 .into_iter()
                 .map(String::from)
@@ -2216,6 +2221,8 @@ mod tests {
             "no crate type is a bin"
         );
         assert!(!parse(&["--crate-type", "bin", "--emit=metadata"]).invokes_linker());
+        assert!(parse(&["--test", "--crate-type", "lib", cargo_emit]).invokes_linker());
+        assert!(!parse(&["--test", "--emit=metadata"]).invokes_linker());
     }
 
     #[test]
