@@ -45,6 +45,7 @@ Next: 107
 - **Where:** crates/kache-config/src/config.rs:1349, crates/kache-fs/src/home.rs:32
 - **Problem:** If neither an environment nor passwd home is available, the default cache falls back to /tmp/kache. The behavior when that directory already belongs to a different user was not verified; a shared or attacker-controlled cache could affect stored artifacts.
 - **Recommendation:** Exercise the fallback with a pre-existing directory owned by another account and require safe ownership and symlink handling or a private per-user fallback.
+- **Evidence (2026-12-18):** Still open. `default_cache_dir_for` (crates/kache-config/src/config.rs) returns the fixed shared `/tmp/kache` when no home resolves, and `Store::open` (crates/kache-store/src/store.rs) runs a bare `create_dir_all` with no owner, mode or symlink check; no code verifies ownership of the cache directory anywhere. A fix changes the default location (a per-uid directory), decides whether an unsafe pre-existing directory is a hard error (the function is infallible and main.rs depends on that), and checks every creator of the directory. That is a contract decision, and the cross-account experiment needs a second account this lane does not have.
 - **Fix with:** security
 - **Effort:** M
 
