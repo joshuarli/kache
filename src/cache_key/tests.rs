@@ -9363,6 +9363,65 @@ fn linker_script_bytes_change_native_link_key() {
     assert_ne!(first, key());
 }
 
+/// Every link runs the same linker, so a linker change moves the key of a
+/// proc-macro, a dylib, a test harness and a crate with no crate type as it
+/// does a `bin`, however Cargo or a direct caller spells the crate types.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_linker_change_moves_every_kind_of_link() {
+    let _lock = key_test_lock();
+    let root = tempfile::tempdir().unwrap();
+    let driver = root.path().join("linker");
+    let invocation = client_invocation(root.path(), &[]);
+    let cc = invocation.resolve_program(Path::new("cc")).unwrap();
+    let write_driver = |marker: &str| {
+        kache_fs::testutil::write_executable(
+            &driver,
+            format!("#!/bin/sh\n: {marker}\nexec '{}' \"$@\"\n", cc.display()),
+        );
+    };
+    let linker = format!("-Clinker={}", driver.display());
+    let unit = |shape: &[&str]| {
+        let mut argv = vec!["rustc".to_string(), "--crate-name=linked".to_string()];
+        argv.extend(shape.iter().map(|flag| flag.to_string()));
+        argv.push(linker.clone());
+        let mut args = RustcArgs::parse_for(&argv, &invocation).unwrap();
+        args.source_file = None;
+        args
+    };
+    let key = |args: &RustcArgs| {
+        compute_cache_key(
+            args,
+            &FileHasher::new_for(&invocation),
+            &PathNormalizer::empty(),
+            &KeyEnv::from_invocation(&invocation),
+        )
+        .unwrap()
+    };
+    for shape in [
+        &["--crate-type=bin"][..],
+        &["--crate-type=proc-macro"],
+        &["--crate-type=dylib"],
+        &["--crate-type=cdylib"],
+        &["--crate-type", "rlib", "--crate-type", "dylib"],
+        &["--crate-type=rlib,dylib"],
+        &["--crate-type=lib,proc-macro"],
+        &["--test"],
+        &[],
+    ] {
+        let args = unit(shape);
+        write_driver("first");
+        let first = key(&args);
+        write_driver("second");
+        assert_ne!(first, key(&args), "a linker change on {shape:?}");
+    }
+    let rlib = unit(&["--crate-type=rlib"]);
+    write_driver("first");
+    let first = key(&rlib);
+    write_driver("second");
+    assert_eq!(first, key(&rlib), "an rlib runs no linker");
+}
+
 /// A linking unit's `static` lib that no `-L` dir holds may come from a
 /// system dir the key never sees. A `-L` in the link arguments counts.
 #[test]

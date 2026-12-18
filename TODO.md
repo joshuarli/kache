@@ -21,15 +21,6 @@ Next: 107
 - **Effort:** L
 - **Design:** [MBX campaign](docs/roadmap.md#campaign-mr-boxington-20-shootout)
 
-### KACH-93 · P2 · A declared build-script input directory hashes every file in it
-
-- **Area:** Keying · build-script inputs
-- **Where:** src/build_script/inputs.rs (`hash_directory` → `FileHasher::hash`), src/cache_key.rs (`GUARD_CONTENT_MAX_BYTES`, the tree guard's cap)
-- **Problem:** The workspace tree guard now keys a file past 64 MiB by its identity instead of reading it, but a `cargo:rerun-if-changed=<dir>` declaration is still digested file by file by content, so a package whose build script declares a directory holding a disk image or another huge generated file stalls every compile of that package the way the guard did before CTRS-14. Evidence: ../ctrs CTRS-14, 2026-11-30: with the guard capped, `cargo build -p ctrs-proto` takes 1.8 s and opens nothing under `guest/out`; before it read 1 TiB of `guest/out/data.img`.
-- **Recommendation:** Give the declared-input walk the same size cap, or a byte budget per walk, and a regression test that a declared directory holding a large sparse file is not read while a write to it still moves the digest.
-- **Fix with:** root-cause
-- **Effort:** S
-
 ### KACH-103 · P2 · Fix the flaky cc cache-outcome integration tests on Linux musl CI
 
 - **Area:** Compiler-cache integration tests
@@ -172,15 +163,6 @@ Next: 107
 - **Problem:** After `TMPDIR=$PWD/.work/tmp KACHE_CACHE_DIR=$PWD/.work/tmp/ambient-cache make check` on 2026-11-28, `~/.cargo/bin/kache-engine daemon run` (the installed engine, not the build under test) survived the run, reparented to init, with the test's KACHE_CACHE_DIR and TMPDIR, and kept recreating `daemon.state.json` and `index.db` in the deleted checkout. It recurred on 2026-12-18: a KACH-104 lane's test run (cargo-test env, `CARGO_BIN_EXE_kache-engine` set to the build under test) left the installed engine running for two hours, which blocked `git worktree remove` by recreating `.work/tmp/kcache`. Tests can exercise the installed binary instead of the one being tested, and leaked daemons hold test state.
 - **Recommendation:** Find the spawning test; make it resolve the engine under test and reap the daemon on every exit path. Assert that no daemon whose environment carries the test cache dir survives the suite.
 - **Fix with:** root-cause
-- **Effort:** S
-
-### KACH-86 · P3 · Rust dylib and proc-macro links do not key the linker
-
-- **Area:** Rust keying · native links
-- **Where:** src/cache_key.rs `fold_generic_linker_identity` (gated on `is_executable_output`)
-- **Problem:** Linker identity, and since CBC-08 the bytes of a shebang wrapper linker, are folded only for executable outputs. A proc-macro or dylib link runs the same linker, so a linker change does not change its key.
-- **Recommendation:** Gate linker identity on whether the unit invokes the linker (`invokes_linker`), with a test that a linker change misses for a proc-macro.
-- **Fix with:** none
 - **Effort:** S
 
 ### KACH-88 · P3 · Terminal version output omits the owned maintainer footer
@@ -433,13 +415,4 @@ Next: 107
 - **Problem:** The cross configuration has no repository caller and the root package declares an empty default feature. External consumers of the configuration and published feature contract are unknown.
 - **Recommendation:** Confirm external consumers before removing either unused configuration.
 - **Fix with:** dead-code-archaeology
-- **Effort:** S
-
-### KACH-90 · P4 · A hit served by killing rustc can leave its temp directories in a legacy-layout deps/
-
-- **Area:** compile · Cargo build-directory GC
-- **Where:** `UnitTempDirs` in `src/compile.rs` (removes them only in a per-unit out dir); `src/target_gc/collect.rs` (no sweep)
-- **Problem:** When kache stops rustc on a hit, rustc may already have made `rmeta??????/`, `rustc??????/` or `.tmp??????.temp-archive/` beside its outputs. Kache removes those only in Cargo's per-unit out dir (Cargo 1.100 and later), where no other rustc runs while the unit does. In the legacy layout units share `<profile>/deps`, nothing on disk ties a temp directory to the rustc that made it, and one made during the stopped compile can belong to another unit's live rustc, which fails if it is removed while it writes metadata. So kache leaves them, as stray disk use until `cargo clean`.
-- **Recommendation:** Remove rustc temp directories from legacy `deps/` only where no rustc can be live, such as the cargo shim's collection after the build under Cargo's build-directory lock. Regression: stop a fake rustc that made `rmetaXXXXXX/` in a legacy `deps/`, run the collection that follows the build, and assert the directory is gone.
-- **Fix with:** architect
 - **Effort:** S
