@@ -3173,18 +3173,13 @@ fn classifier_accepts_gecko_darwin_baseline_flags() {
 /// refused — ~4,842 passthroughs in one build per the issue's evidence.
 #[test]
 fn classifier_accepts_stack_clash_protection() {
-    let descs = refuse_descriptions(&[
-        "cc",
-        "-c",
-        "foo.c",
-        "-o",
-        "foo.o",
-        "-fstack-clash-protection",
-    ]);
-    assert!(
-        !descs.iter().any(|d| d.contains("unsupported flag")),
-        "-fstack-clash-protection should be classified (issue #245), got: {descs:?}"
-    );
+    for flag in ["-fstack-clash-protection", "-fno-stack-clash-protection"] {
+        let descs = refuse_descriptions(&["cc", "-c", "foo.c", "-o", "foo.o", flag]);
+        assert!(
+            !descs.iter().any(|d| d.contains("unsupported flag")),
+            "{flag} should be classified (issues #245, #212), got: {descs:?}"
+        );
+    }
 }
 // ── #95: user-configurable cc flag allow-list ──────────────────
 
@@ -5198,6 +5193,48 @@ fn a_memo_key_from_before_the_settle_rules_is_never_todays() {
         assert!(cache.get_cc_preprocess_memo(&old_native_env).unwrap().is_some());
     }
     assert!(cache.get_cc_preprocess_memo(&today).unwrap().is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn preprocess_memo_ignores_a_pwd_that_does_not_name_the_cwd() {
+    let root = tempfile::tempdir().unwrap();
+    let cwd = root.path().join("package");
+    let other = root.path().join("started-here");
+    let alias = root.path().join("alias");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    std::os::unix::fs::symlink(&cwd, &alias).unwrap();
+    let compiler = std::env::current_exe().unwrap();
+    let key = |pwd: Option<&Path>, native: bool| {
+        let vars: Vec<(&str, &str)> = pwd.map(|p| ("PWD", p.to_str().unwrap())).into_iter().collect();
+        let env = InvocationEnv::from_parts(
+            vars.into_iter().chain([("PATH", "/usr/bin")]),
+            Some(cwd.clone()),
+            None,
+            root.path().join("tmp"),
+        );
+        let parsed = CcArgs::parse_for(
+            &[compiler.to_string_lossy().into_owned(), "-c".into(), "unit.c".into()],
+            &env,
+        )
+        .unwrap();
+        cc_preprocess_memo_key_for_driver(
+            CC_PREPROCESS_MEMO_SCHEMA, &parsed, &[], "clang version test", native,
+        )
+        .unwrap()
+    };
+    let without = key(None, true);
+    for stale in [other.as_path(), Path::new("/missing/worktree"), Path::new("relative")] {
+        assert_eq!(key(Some(stale), true), without, "{stale:?}");
+    }
+    assert_ne!(key(Some(&cwd), true), without, "a PWD naming the cwd is the debug directory");
+    assert_ne!(key(Some(&alias), true), key(Some(&cwd), true));
+    assert_ne!(
+        key(Some(&other), false),
+        key(Some(Path::new("/missing/worktree")), false),
+        "an opaque driver may read any variable"
+    );
 }
 
 #[test]

@@ -109,12 +109,16 @@ fn probe_key_for_mode(
         fingerprint_text(env.cwd()?.as_os_str().to_owned()),
         req.base_dirs,
     );
+    let pwd_ignored = native
+        && crate::compiler::cc::pwd_is_ignored_by_native_driver(env)
+        && !crate::cache_key::key_env_var_matches(req.key_env_vars, "PWD");
     probe_key_from_parts_for_mode(
         prober_id,
         req,
         &resolved,
         env.vars_os()
             .map(fingerprint_env_pair)
+            .filter(|(name, _)| !(pwd_ignored && name == "PWD"))
             .map(|(name, value)| {
                 let value = if name == "PWD" {
                     under_base_dirs(value, req.base_dirs)
@@ -586,6 +590,41 @@ mod tests {
         assert_ne!(key(at("first", "src")), key(at("first", "lib")));
         let (env, _) = at("first", "src");
         assert_ne!(key((env, Vec::new())), key(at("first", "src")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_native_probe_ignores_a_pwd_that_does_not_name_the_cwd() {
+        let root = TempDir::new().unwrap();
+        let cwd = root.path().join("work");
+        let elsewhere = root.path().join("elsewhere");
+        let alias = root.path().join("alias");
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::os::unix::fs::symlink(&cwd, &alias).unwrap();
+        let driver = root.path().join("driver");
+        std::fs::write(&driver, [0x7f, b'E', b'L', b'F']).unwrap();
+        let key = |pwd: Option<&Path>, native: bool| {
+            let vars: Vec<(&str, &str)> = pwd.map(|p| ("PWD", p.to_str().unwrap())).into_iter().collect();
+            let env = InvocationEnv::from_parts(vars, Some(cwd.clone()), None, root.path().into());
+            let request = req(driver.to_str().unwrap());
+            if native {
+                native_probe_key_for("cc", &request, &env).unwrap()
+            } else {
+                probe_key_for("cc", &request, &env).unwrap()
+            }
+        };
+        let none = key(None, true);
+        for stale in [
+            elsewhere.as_path(),
+            Path::new("/missing/worktree"),
+            Path::new("relative"),
+        ] {
+            assert_eq!(key(Some(stale), true), none, "{stale:?}");
+        }
+        assert_ne!(key(Some(&cwd), true), none);
+        assert_ne!(key(Some(&alias), true), key(Some(&cwd), true));
+        assert_ne!(key(Some(&elsewhere), false), key(Some(Path::new("/missing/worktree")), false));
     }
 
     #[test]
