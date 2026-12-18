@@ -30,15 +30,6 @@ Next: 107
 - **Fix with:** none
 - **Effort:** S
 
-### KACH-46 · P3 · scheduler pressure ENABLED and set_enabled are test-only and the doc names a removed knob (was DSLP-117)
-
-- **Area:** Dead code · scheduler
-- **Where:** src/scheduler/pressure.rs:36 (ENABLED, set_enabled), src/main.rs:1233 (InvocationPressureScope::enter(true)), src/scheduler.rs
-- **Problem:** pressure::ENABLED and pressure::set_enabled are only written by tests; production enters pressure through InvocationPressureScope::enter(true). The doc comment still names [cache] scheduler_memory_pressure, a knob removed in c2eca807. Cleaning it up spans main.rs and scheduler.rs, outside the component that found it.
-- **Recommendation:** Remove ENABLED and set_enabled in favour of the invocation scope the production path already uses, and drop the stale knob from the doc comment.
-- **Fix with:** dead-code-archaeology
-- **Effort:** S
-
 ### KACH-52 · P3 · 28 test early returns skip silently when a prerequisite is missing (was DSLP-96)
 
 - **Area:** Tests
