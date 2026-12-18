@@ -137,6 +137,17 @@ fn verify_durability_file(
 }
 
 /// A hardlinked ingest must not publish a writable shared inode.
+fn regular_file_metadata(path: &Path) -> std::io::Result<fs::Metadata> {
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.file_type().is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{} is not a regular file", path.display()),
+        ));
+    }
+    Ok(meta)
+}
+
 fn set_blob_readonly_checked(blob: &Path) -> std::io::Result<()> {
     let meta = fs::metadata(blob)?;
     let mut perms = meta.permissions();
@@ -2355,27 +2366,6 @@ pub struct RebuildStats {
     pub blobs_registered: usize,
 }
 
-/// One prior build of a crate on this machine, from the local store's index.
-/// Replaces a bare `(key, crate, dir)` tuple so the
-/// planner can rank by rebuild cost and size.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CrateHistoryEntry {
-    pub cache_key: String,
-    pub crate_name: String,
-    pub entry_dir: PathBuf,
-    /// `None` when the index has no value: these columns default to 0 for rows
-    /// predating their migrations, and a 0 read as a real measurement would
-    /// rank an un-backfilled entry as worthless.
-    pub compile_time_ms: Option<u64>,
-    pub size_bytes: Option<u64>,
-}
-
-/// A non-positive SQLite column value means "not recorded", not "zero".
-#[deny(clippy::cast_sign_loss)]
-fn positive_or_none(value: i64) -> Option<u64> {
-    u64::try_from(value).ok().filter(|&value| value > 0)
-}
-
 impl<P: ArtifactPolicy> ArtifactStore<P> {
     pub fn reuse_stamp(&self) -> Result<StoreReuseStamp> {
         self.db.monitor();
@@ -2935,16 +2925,6 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
     /// Wait for a cache key to become committed (another process is building it).
     pub fn wait_for_committed(&self, cache_key: &str) -> Result<bool> {
         self.wait_for_committed_with(cache_key, None, || Ok(()))
-    }
-
-    /// [`Store::wait_for_committed`] with a caller-chosen bound. `false` when
-    /// the holder kept the key past `timeout` or released it without storing.
-    pub fn wait_for_committed_with_timeout(
-        &self,
-        cache_key: &str,
-        timeout: Duration,
-    ) -> Result<bool> {
-        self.wait_for_committed_with(cache_key, Some(timeout), || Ok(()))
     }
 
     /// Check request cancellation before waiting and on each lock poll.
@@ -3554,15 +3534,20 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
             }
 
             let file_path = entry_dir.join(&cached_file.name);
-            if !file_path.is_file() {
-                anyhow::bail!(
-                    "downloaded entry {short_key} missing file: {}",
-                    cached_file.name
-                );
-            }
-            let file_meta = fs::metadata(&file_path).with_context(|| {
-                format!("downloaded entry {short_key}: stat {}", cached_file.name)
-            })?;
+            let file_meta = match regular_file_metadata(&file_path) {
+                Ok(meta) => meta,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    anyhow::bail!(
+                        "downloaded entry {short_key} missing file: {}",
+                        cached_file.name
+                    );
+                }
+                Err(error) => {
+                    return Err(error).with_context(|| {
+                        format!("downloaded entry {short_key}: stat {}", cached_file.name)
+                    });
+                }
+            };
             if file_meta.len() != cached_file.size {
                 anyhow::bail!(
                     "downloaded entry {short_key} file {} size mismatch (expected {}, got {})",
@@ -3730,11 +3715,16 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
         let blob = self.blob_path(&file.hash);
         if !blob.is_file() {
             let artifact = entry_dir.join(&file.name);
-            if !artifact.is_file() {
+            if regular_file_metadata(&artifact).is_err() {
                 anyhow::bail!("verified restored blob vanished during batch import");
             }
             fs::create_dir_all(self.blob_shard_dir(&file.hash))?;
             fs::rename(&artifact, &blob)?;
+            if let Err(error) = regular_file_metadata(&blob) {
+                let _ = fs::remove_file(&blob);
+                return Err(error)
+                    .with_context(|| format!("verified artifact {} changed during import", file.name));
+            }
             set_blob_readonly(&blob);
             return Ok(true);
         }
@@ -3796,7 +3786,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
                     );
                 }
                 let artifact = entry_dir.join(&file.name);
-                let actual_size = fs::metadata(&artifact)
+                let actual_size = regular_file_metadata(&artifact)
                     .with_context(|| format!("stat verified artifact {}", file.name))?
                     .len();
                 if actual_size != file.size {
@@ -4264,46 +4254,6 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
                         .is_ok_and(|blob| blob.len() == file.size)
             })
             .then_some(meta)
-    }
-
-    /// Look up cache keys for the given crate names (most recent per crate).
-    pub fn keys_for_crates(&self, crate_names: &[String]) -> Result<Vec<CrateHistoryEntry>> {
-        if crate_names.is_empty() {
-            return Ok(Vec::new());
-        }
-        let placeholders: Vec<&str> = crate_names.iter().map(|_| "?").collect();
-        let sql = format!(
-            "SELECT cache_key, crate_name, compile_time_ms, size FROM entries WHERE committed = 1 AND crate_name IN ({}) ORDER BY last_accessed DESC",
-            placeholders.join(",")
-        );
-        let mut stmt = self.db.prepare(&sql)?;
-        let params: Vec<&dyn rusqlite::ToSql> = crate_names
-            .iter()
-            .map(|n| n as &dyn rusqlite::ToSql)
-            .collect();
-        let rows = stmt.query_map(params.as_slice(), |row| {
-            let key: String = row.get(0)?;
-            let cn: String = row.get(1)?;
-            let compile_time_ms: i64 = row.get(2)?;
-            let size: i64 = row.get(3)?;
-            Ok((key, cn, compile_time_ms, size))
-        })?;
-        let mut results = Vec::new();
-        for row in rows {
-            let (cache_key, crate_name, compile_time_ms, size) = row?;
-            let entry_dir = self.entry_dir(&cache_key);
-            results.push(CrateHistoryEntry {
-                cache_key,
-                crate_name,
-                entry_dir,
-                // Both columns default to 0 for rows written before their
-                // migrations, so 0 has to mean "unknown" rather than "free to
-                // fetch and worthless to have".
-                compile_time_ms: positive_or_none(compile_time_ms),
-                size_bytes: positive_or_none(size),
-            });
-        }
-        Ok(results)
     }
 
     /// Resolve the filesystem path for a content-addressed blob.
@@ -4896,11 +4846,12 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
 
     /// Entries stored without an fsync that no flush has reached yet.
     pub fn pending_durability(&self) -> Result<u64> {
-        Ok(self.db.query_row(
+        let pending: i64 = self.db.query_row(
             "SELECT count(*) FROM entries WHERE committed = 1 AND durable = 0",
             [],
-            |row| row.get::<_, i64>(0),
-        )? as u64)
+            |row| row.get(0),
+        )?;
+        Ok(u64::try_from(pending).unwrap_or(0))
     }
 
     /// Flush up to `limit` entries stored without an fsync: every blob and
@@ -5123,7 +5074,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
                 .query_row("SELECT COALESCE(SUM(size), 0) FROM entries", [], |row| {
                     row.get(0)
                 })?;
-        Ok(size as u64)
+        Ok(u64::try_from(size).unwrap_or(0))
     }
 
     /// Registered blob content bytes: `SUM(blobs.size)`, each deduplicated
@@ -5140,24 +5091,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
                 .query_row("SELECT COALESCE(SUM(size), 0) FROM blobs", [], |row| {
                     row.get(0)
                 })?;
-        Ok(size as u64)
-    }
-
-    /// Every indexed blob of at least `min_size` bytes, as `(hash, size)`.
-    /// One query, where listing the blob directories would stat every file.
-    pub fn blobs_at_least(&self, min_size: u64) -> Result<Vec<(String, u64)>> {
-        let mut stmt = self
-            .db
-            .prepare("SELECT hash, size FROM blobs WHERE size >= ?1")?;
-        let rows = stmt.query_map([i64::try_from(min_size).unwrap_or(i64::MAX)], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-        })?;
-        let mut blobs = Vec::new();
-        for row in rows {
-            let (hash, size) = row?;
-            blobs.push((hash, u64::try_from(size).unwrap_or(0)));
-        }
-        Ok(blobs)
+        Ok(u64::try_from(size).unwrap_or(0))
     }
 
     /// Get the number of entries in the store.
@@ -5165,7 +5099,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
         let count: i64 = self
             .db
             .query_row("SELECT COUNT(*) FROM entries", [], |row| row.get(0))?;
-        Ok(count as usize)
+        Ok(usize::try_from(count).unwrap_or(0))
     }
 
     /// Record which unit a freshly stored entry came from, by Cargo's
@@ -5430,7 +5364,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
                 }
             }
         }
-        stats.evict_write_ms = eviction_writes.as_millis() as u64;
+        stats.evict_write_ms = kache_core::time::millis(eviction_writes);
         if let (Some(shadow), Some(swept_at)) = (shadow, swept_at) {
             let kept = shadow_only_victims(shadow, &evicted, by_key, durable_upload_keys, held);
             self.record_shadow_victims(shadow.policy, &swept_at, &kept);
@@ -6783,10 +6717,10 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
                     crate_name: row.get(1)?,
                     crate_type: row.get(2)?,
                     profile: row.get(3)?,
-                    size: row.get::<_, i64>(4)? as u64,
+                    size: u64::try_from(row.get::<_, i64>(4)?).unwrap_or(0),
                     created_at: row.get(5)?,
                     last_accessed: row.get(6)?,
-                    hit_count: row.get::<_, i64>(7)? as u64,
+                    hit_count: u64::try_from(row.get::<_, i64>(7)?).unwrap_or(0),
                     content_hash: row.get(8)?,
                 })
             })?
@@ -6973,11 +6907,13 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
                 .query_row("SELECT COALESCE(SUM(size), 0) FROM entries", [], |row| {
                     row.get(0)
                 })?;
+        let total_blob_size = u64::try_from(total_blob_size).unwrap_or(0);
+        let total_logical_size = u64::try_from(total_logical_size).unwrap_or(0);
         Ok(BlobStats {
-            total_blobs: total_blobs as usize,
-            total_blob_size: total_blob_size as u64,
-            total_logical_size: total_logical_size as u64,
-            savings: (total_logical_size as u64).saturating_sub(total_blob_size as u64),
+            total_blobs: usize::try_from(total_blobs).unwrap_or(0),
+            total_blob_size,
+            total_logical_size,
+            savings: total_logical_size.saturating_sub(total_blob_size),
         })
     }
 }

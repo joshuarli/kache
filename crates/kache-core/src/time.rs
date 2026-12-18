@@ -10,6 +10,11 @@
 use std::ops::{Add, Sub};
 use std::time::Duration;
 
+/// Whole milliseconds of `duration`, saturating at `u64::MAX`.
+pub fn millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
 /// An instant in UTC, nanoseconds since 1970-01-01T00:00:00Z.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct UtcTime {
@@ -244,15 +249,6 @@ impl UtcTime {
         Some(UtcTime {
             nanos: moment.nanos - offset as i128 * NANOS_PER_SEC,
         })
-    }
-
-    /// Format a UTC instant as a SQLite/naive `YYYY-MM-DD HH:MM:SS` stamp.
-    pub fn format_sqlite(&self) -> String {
-        let parts = self.parts();
-        format!(
-            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-            parts.year, parts.month, parts.day, parts.hour, parts.minute, parts.second
-        )
     }
 
     /// Parse a SQLite/naive `YYYY-MM-DD HH:MM:SS` stamp as UTC.
@@ -510,14 +506,6 @@ impl Parts {
         )
     }
 
-    /// `10-14 17:18`.
-    pub fn month_day_clock(&self) -> String {
-        format!(
-            "{:02}-{:02} {:02}:{:02}",
-            self.month, self.day, self.hour, self.minute
-        )
-    }
-
     /// `Oct 14 17:18`.
     pub fn month_name_day_clock(&self) -> String {
         format!(
@@ -558,6 +546,14 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn millis_truncates_sub_millisecond_time_and_saturates() {
+        assert_eq!(millis(Duration::from_nanos(999_999)), 0);
+        assert_eq!(millis(Duration::from_micros(1_500)), 1);
+        assert_eq!(millis(Duration::from_secs(3)), 3_000);
+        assert_eq!(millis(Duration::MAX), u64::MAX);
+    }
 
     #[test]
     fn rfc3339_round_trip_matches_chrono_shapes() {

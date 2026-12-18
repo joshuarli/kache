@@ -46,7 +46,7 @@ use std::sync::OnceLock;
 /// argument is safe to cache past. Each variant has a different
 /// safety contract:
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FlagClass {
+pub(crate) enum FlagClass {
     /// The argument's effect is captured by a typed field the
     /// per-compiler parser extracts (optimization, debug level,
     /// `-std=`, PIC, target arch). The cache-key recipe for that
@@ -100,7 +100,7 @@ pub enum FlagClass {
 /// everything else; auto-anchored so the pattern matches the entire
 /// argument or nothing.
 #[derive(Debug, Clone, Copy)]
-pub enum Matcher {
+pub(crate) enum Matcher {
     /// Single literal string. `arg == s`.
     Exact(&'static str),
 
@@ -127,7 +127,7 @@ pub enum Matcher {
 ///   also explains *why* the pattern can't be expressed with `Exact`
 ///   or `Prefix` — review checks this.
 #[derive(Debug, Clone, Copy)]
-pub struct FlagSpec {
+pub(crate) struct FlagSpec {
     pub matcher: Matcher,
     pub class: FlagClass,
     pub source: &'static str,
@@ -140,7 +140,7 @@ pub struct FlagSpec {
 /// malformed pattern panics with a diagnostic naming the row's
 /// `source`; the [`assert_table_regexes_compile`] test runs in CI to
 /// make production unwraps infallible.
-pub fn build_regex_cache(table: &'static [FlagSpec]) -> RegexCache {
+pub(crate) fn build_regex_cache(table: &'static [FlagSpec]) -> RegexCache {
     let mut map = HashMap::with_capacity(table.len());
     for spec in table {
         if let Matcher::Regex(pat) = spec.matcher {
@@ -160,7 +160,7 @@ pub fn build_regex_cache(table: &'static [FlagSpec]) -> RegexCache {
 /// has a couple of dozen regex rows and a typical compile line reaches a
 /// handful; compiling them all cost every wrapper process a millisecond
 /// or two before it had classified anything.
-pub struct LazyRegex {
+pub(crate) struct LazyRegex {
     source: &'static str,
     compiled: OnceLock<regex_lite::Regex>,
 }
@@ -186,7 +186,7 @@ impl LazyRegex {
 }
 
 /// The regex rows of one flag table, keyed by pattern.
-pub struct RegexCache {
+pub(crate) struct RegexCache {
     map: HashMap<&'static str, LazyRegex>,
 }
 
@@ -208,7 +208,7 @@ impl RegexCache {
 ///
 /// A flag candidate starts with `-`. Anything else is a positional
 /// (source / output / separated-flag value) and inert.
-pub fn classify_against(
+pub(crate) fn classify_against(
     arg: &str,
     table: &'static [FlagSpec],
     regex_cache: &RegexCache,
@@ -234,7 +234,7 @@ pub fn classify_against(
 /// shipped tables can't carry malformed regexes.
 #[cfg(test)]
 #[doc(hidden)]
-pub fn assert_table_regexes_compile(table: &'static [FlagSpec]) {
+pub(crate) fn assert_table_regexes_compile(table: &'static [FlagSpec]) {
     for spec in table {
         if let Matcher::Regex(pat) = spec.matcher {
             // Wrap in `(?:…)` before anchoring so a top-level

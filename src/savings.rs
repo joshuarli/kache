@@ -19,15 +19,15 @@ use deser::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 
-pub const SAVINGS_FILE: &str = "savings.json";
+pub(crate) const SAVINGS_FILE: &str = "savings.json";
 
 /// Current `savings.json` schema. A newer file is left alone.
-pub const SAVINGS_SCHEMA: u32 = 1;
+pub(crate) const SAVINGS_SCHEMA: u32 = 1;
 
 /// What kache saved since `since`. The same shape is the `lifetime` object
 /// of `kache stats --json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Totals {
+pub(crate) struct Totals {
     /// The oldest event or GC run counted.
     pub since: UtcTime,
     /// Local hits.
@@ -74,7 +74,7 @@ impl Totals {
         self.pruned_requested_bytes += other.pruned_requested_bytes;
     }
 
-    pub fn pruned_bytes(&self) -> u64 {
+    pub(crate) fn pruned_bytes(&self) -> u64 {
         self.pruned_automatic_bytes + self.pruned_requested_bytes
     }
 
@@ -111,7 +111,7 @@ struct LedgerFile {
     totals: Totals,
 }
 
-pub fn ledger_path(cache_dir: &Path) -> PathBuf {
+pub(crate) fn ledger_path(cache_dir: &Path) -> PathBuf {
     cache_dir.join(SAVINGS_FILE)
 }
 
@@ -157,7 +157,7 @@ fn corrupt_path(cache_dir: &Path) -> PathBuf {
 }
 
 /// The ledger in `cache_dir`, or `None` when it is not recorded.
-pub fn read(cache_dir: &Path) -> Option<Totals> {
+pub(crate) fn read(cache_dir: &Path) -> Option<Totals> {
     match load(&ledger_path(cache_dir)) {
         Ledger::Current(file) => Some(file.totals),
         Ledger::Missing | Ledger::Corrupt | Ledger::Newer => None,

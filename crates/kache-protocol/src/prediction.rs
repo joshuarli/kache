@@ -16,18 +16,3 @@ pub enum Portable {
     /// carries no local path.
     Registry(String),
 }
-
-#[derive(Debug, Clone, PartialEq, Eq, deser::Serialize, deser::Deserialize)]
-#[deser(rename_all = "snake_case")]
-pub enum SharedPrediction {
-    Portable(PortablePrediction),
-    Plain(PlainRow),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, deser::Serialize, deser::Deserialize)]
-pub struct PlainRow {
-    pub schema: u32,
-    pub sources: Vec<Portable>,
-    pub env_deps: Vec<(String, Option<Portable>)>,
-    pub tree: Option<String>,
-}

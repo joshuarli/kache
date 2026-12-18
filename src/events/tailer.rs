@@ -9,7 +9,7 @@ use super::*;
 /// Existing [`BuildEvent`]-only readers keep their narrow view and skip
 /// heartbeat lines by parse failure.
 #[derive(Debug, Clone)]
-pub enum EventRecord {
+pub(crate) enum EventRecord {
     // Boxed: BuildEvent is ~350 bytes vs the heartbeat's ~140 (clippy
     // large_enum_variant), and records are consumed one at a time.
     Build(Box<BuildEvent>),
@@ -35,7 +35,7 @@ fn parse_event_line(line: &str) -> Option<EventRecord> {
 /// Tail the event log, returning new events since the last known position.
 /// Only the rotation tests read through this; production readers use the
 /// whole-log functions below.
-pub struct EventTailer {
+pub(crate) struct EventTailer {
     path: PathBuf,
     position: u64,
     /// Last rotation-marker generation this tailer reconciled its cursor with.
@@ -45,7 +45,7 @@ pub struct EventTailer {
 
 impl EventTailer {
     /// Start from the beginning.
-    pub fn from_start(path: PathBuf) -> Self {
+    pub(crate) fn from_start(path: PathBuf) -> Self {
         let file = File::open(&path).ok();
         let generation = read_rotation_marker(&path)
             .map(|m| m.generation)
@@ -63,7 +63,7 @@ impl EventTailer {
     /// skipped — use [`EventTailer::poll_records`] for the mixed stream (all
     /// live consumers do; this narrow view is kept for the rotation/truncation
     /// tests and future builds-only consumers).
-    pub fn poll(&mut self) -> Result<Vec<BuildEvent>> {
+    pub(crate) fn poll(&mut self) -> Result<Vec<BuildEvent>> {
         Ok(self
             .poll_records()?
             .into_iter()
@@ -75,7 +75,7 @@ impl EventTailer {
     }
 
     /// Read all new records since last poll — build events AND heartbeats.
-    pub fn poll_records(&mut self) -> Result<Vec<EventRecord>> {
+    pub(crate) fn poll_records(&mut self) -> Result<Vec<EventRecord>> {
         // Nothing was ever logged: don't create the lock sidecar in a
         // directory that doesn't exist yet.
         if let Some(parent) = self.path.parent()

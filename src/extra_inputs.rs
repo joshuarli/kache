@@ -122,22 +122,6 @@ fn workspace_invocation_in_scope(
 /// set of input globs. Keep the consumer fingerprint bounded.
 const MAX_WATCH_PATHS: usize = 256;
 
-/// Whether this crate has a co-located extra-input declaration.
-///
-/// Adaptive incremental mode cannot cheaply validate those untracked inputs
-/// before its early path, so their presence disables and clears adaptation for
-/// the unit. I/O errors fail closed as "declared".
-#[cfg(test)]
-pub(crate) fn declared(source_file: Option<&Path>) -> bool {
-    let Some(crate_dir) = source_file.and_then(crate_dir_from_source) else {
-        return false;
-    };
-    match std::fs::symlink_metadata(crate_dir.join(COLOCATED_NAME)) {
-        Ok(_) => true,
-        Err(error) => error.kind() != std::io::ErrorKind::NotFound,
-    }
-}
-
 /// Minimal schema for `<crate-dir>/kache.toml`. `deny_unknown_fields` makes a
 /// stray `remote`/`local_store`/etc. a loud parse error rather than a
 /// silently-honored crate-granularity setting — this file is *only* for
@@ -251,22 +235,6 @@ fn observe_dependency(path: &Path) -> Result<InputObservation> {
 }
 
 impl ExtraInputsSnapshot {
-    /// Resolve a crate's active declaration exactly once.
-    ///
-    /// `Ok(None)` retains the old no-op cases: non-primary invocation or no
-    /// co-located config. An explicit empty declaration returns a config-only
-    /// snapshot so Cargo can observe later activation without changing the
-    /// cache key. Invalid declarations and unsafe watches fail closed.
-    #[cfg(test)]
-    pub(crate) fn resolve(
-        source_file: Option<&Path>,
-        crate_name: &str,
-        is_primary: bool,
-        file_hasher: &FileHasher<'_>,
-    ) -> Result<Option<Self>> {
-        resolve_snapshot(source_file, crate_name, is_primary, file_hasher, true)
-    }
-
     /// Resolve the complete Rust/Cargo snapshot: the existing co-located
     /// declaration plus any workspace rule applying to this provider or one of
     /// its direct `--extern` providers.
@@ -295,11 +263,6 @@ impl ExtraInputsSnapshot {
 
     pub(crate) fn digest(&self) -> Option<&str> {
         self.digest.as_deref()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn merge_into_dep_info(&self, dep_info_path: &Path) -> Result<()> {
-        self.merge_into_dep_info_for(dep_info_path, &InvocationEnv::capture())
     }
 
     /// Complete the consumer's Cargo dependency rule using its working directory.
@@ -914,14 +877,6 @@ fn cargo_artifact_identity(path: &Path) -> Option<CargoArtifactIdentity> {
     })
 }
 
-#[cfg(test)]
-fn resolve_artifact_provider<'a>(
-    identity: &CargoArtifactIdentity,
-    candidates: &[PropagatingProvider<'a>],
-) -> Result<Option<(&'a WorkspaceProviderSpec, InputObservation)>> {
-    resolve_artifact_provider_for(identity, candidates, &InvocationEnv::capture())
-}
-
 fn resolve_artifact_provider_for<'a>(
     identity: &CargoArtifactIdentity,
     candidates: &[PropagatingProvider<'a>],
@@ -1204,16 +1159,6 @@ pub(crate) fn apply_extra_inputs(
         Some(d) => crate::cache_key::fold_labeled(base, "extra_inputs", &d),
         None => base,
     }
-}
-
-/// Walk up from the primary source file to the nearest directory containing a
-/// `Cargo.toml`. Cargo invokes rustc with cwd = the package source dir, so a
-/// relative source path is anchored there. Returns `None` outside cargo's
-/// layout (bare `rustc`/`cc` with no enclosing crate) — the feature is then a
-/// no-op.
-#[cfg(test)]
-fn crate_dir_from_source(source_file: &Path) -> Option<PathBuf> {
-    crate_dir_from_source_for(source_file, &InvocationEnv::capture())
 }
 
 fn crate_dir_from_source_for(source_file: &Path, env: &InvocationEnv) -> Option<PathBuf> {
@@ -1779,18 +1724,6 @@ fn crate_relative_path(crate_dir: &Path, path: &Path) -> String {
         .join("/")
 }
 
-/// Expand (`$ENV`/`~`) a declared pattern, then reshape directory-style
-/// patterns so they actually enumerate. Returns `None` (warn + skip) only for a
-/// pattern carrying the fold separator — the one genuinely invalid case.
-/// Out-of-crate patterns (absolute / `..`) are *folded*, with a portability
-/// warning: reaching outside the crate is the author's explicit, fail-safe
-/// choice, but it makes the key host-/layout-specific.
-#[cfg(test)]
-fn normalize_pattern(crate_name: &str, crate_dir: &Path, pattern: &str) -> Option<String> {
-    normalize_pattern_info(crate_name, crate_dir, pattern, &InvocationEnv::capture())
-        .map(|pattern| pattern.glob)
-}
-
 fn normalize_pattern_info(
     crate_name: &str,
     crate_dir: &Path,
@@ -2353,6 +2286,69 @@ fn unparseable_digest(crate_name: &str, config_path: &Path, raw: &[u8]) -> Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whether this crate has a co-located extra-input declaration.
+    ///
+    /// Adaptive incremental mode cannot cheaply validate those untracked inputs
+    /// before its early path, so their presence disables and clears adaptation for
+    /// the unit. I/O errors fail closed as "declared".
+    fn declared(source_file: Option<&Path>) -> bool {
+        let Some(crate_dir) = source_file.and_then(crate_dir_from_source) else {
+            return false;
+        };
+        match std::fs::symlink_metadata(crate_dir.join(COLOCATED_NAME)) {
+            Ok(_) => true,
+            Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+        }
+    }
+
+    fn resolve_artifact_provider<'a>(
+        identity: &CargoArtifactIdentity,
+        candidates: &[PropagatingProvider<'a>],
+    ) -> Result<Option<(&'a WorkspaceProviderSpec, InputObservation)>> {
+        resolve_artifact_provider_for(identity, candidates, &InvocationEnv::capture())
+    }
+
+    /// Walk up from the primary source file to the nearest directory containing a
+    /// `Cargo.toml`. Cargo invokes rustc with cwd = the package source dir, so a
+    /// relative source path is anchored there. Returns `None` outside cargo's
+    /// layout (bare `rustc`/`cc` with no enclosing crate) — the feature is then a
+    /// no-op.
+    fn crate_dir_from_source(source_file: &Path) -> Option<PathBuf> {
+        crate_dir_from_source_for(source_file, &InvocationEnv::capture())
+    }
+
+    /// Expand (`$ENV`/`~`) a declared pattern, then reshape directory-style
+    /// patterns so they actually enumerate. Returns `None` (warn + skip) only for a
+    /// pattern carrying the fold separator — the one genuinely invalid case.
+    /// Out-of-crate patterns (absolute / `..`) are *folded*, with a portability
+    /// warning: reaching outside the crate is the author's explicit, fail-safe
+    /// choice, but it makes the key host-/layout-specific.
+    fn normalize_pattern(crate_name: &str, crate_dir: &Path, pattern: &str) -> Option<String> {
+        normalize_pattern_info(crate_name, crate_dir, pattern, &InvocationEnv::capture())
+            .map(|pattern| pattern.glob)
+    }
+
+    impl ExtraInputsSnapshot {
+        /// Resolve a crate's active declaration exactly once.
+        ///
+        /// `Ok(None)` retains the old no-op cases: non-primary invocation or no
+        /// co-located config. An explicit empty declaration returns a config-only
+        /// snapshot so Cargo can observe later activation without changing the
+        /// cache key. Invalid declarations and unsafe watches fail closed.
+        pub(crate) fn resolve(
+            source_file: Option<&Path>,
+            crate_name: &str,
+            is_primary: bool,
+            file_hasher: &FileHasher<'_>,
+        ) -> Result<Option<Self>> {
+            resolve_snapshot(source_file, crate_name, is_primary, file_hasher, true)
+        }
+
+        pub(crate) fn merge_into_dep_info(&self, dep_info_path: &Path) -> Result<()> {
+            self.merge_into_dep_info_for(dep_info_path, &InvocationEnv::capture())
+        }
+    }
 
     /// Build a minimal crate dir: `Cargo.toml`, `src/lib.rs`, and any
     /// (relative path, contents) files listed. Returns (tempdir, src_path).

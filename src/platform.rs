@@ -183,7 +183,7 @@ fn assert_test_owns_process(pid: u32, what: &str) -> bool {
 }
 
 /// Kill the Unix process group owned by a compiler invocation.
-pub fn kill_process_group(pid: u32) {
+pub(crate) fn kill_process_group(pid: u32) {
     // `-pid` is the group selector, so pid 1 would negate into the `-1`
     // "signal everything" broadcast and pid 0 into the caller's own group.
     if !is_single_process_pid(pid) {
@@ -199,7 +199,7 @@ pub fn kill_process_group(pid: u32) {
 
 /// Current effective UID. UIDs are part of macOS launchctl target
 /// strings (`gui/{uid}/...`).
-pub fn current_uid() -> u32 {
+pub(crate) fn current_uid() -> u32 {
     unsafe { libc::getuid() }
 }
 
@@ -207,7 +207,7 @@ pub fn current_uid() -> u32 {
 /// starts agents with a soft limit of 256, as does a stock macOS shell, and a
 /// daemon serving a parallel build holds a socket and store files per request
 /// (#1361). Returns the old and new soft limit when it changed.
-pub fn raise_open_file_limit() -> std::io::Result<Option<(libc::rlim_t, libc::rlim_t)>> {
+pub(crate) fn raise_open_file_limit() -> std::io::Result<Option<(libc::rlim_t, libc::rlim_t)>> {
     let mut limit = libc::rlimit {
         rlim_cur: 0,
         rlim_max: 0,
@@ -274,7 +274,7 @@ fn macos_max_files_per_proc() -> libc::rlim_t {
 /// byte (async-signal-safe) and this thread blocks reading it. Handlers
 /// reset on `exec`, so spawned compilers keep their default dispositions,
 /// and no thread's signal mask is changed.
-pub fn wait_for_shutdown() {
+pub(crate) fn wait_for_shutdown() {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     static ARMED: AtomicBool = AtomicBool::new(false);
@@ -373,20 +373,20 @@ pub fn wait_for_shutdown() {
 
 /// Configure a process to be fully detached (in its own process group) so that
 /// pressing Ctrl-C on the parent does not terminate the child.
-pub fn configure_detached_process(cmd: &mut std::process::Command) {
+pub(crate) fn configure_detached_process(cmd: &mut std::process::Command) {
     use std::os::unix::process::CommandExt;
     cmd.process_group(0);
 }
 
 /// Put a compiler child in its own group for invocation cancellation.
-pub fn configure_process_group(cmd: &mut std::process::Command) {
+pub(crate) fn configure_process_group(cmd: &mut std::process::Command) {
     use std::os::unix::process::CommandExt;
     cmd.process_group(0);
 }
 
 /// Set on a kache process that kache started for one of its own
 /// subcommands. The value is that subcommand.
-pub const SELF_SPAWN_ENV: &str = "KACHE_SELF_SPAWN";
+pub(crate) const SELF_SPAWN_ENV: &str = "KACHE_SELF_SPAWN";
 
 /// A command that runs the kache binary at `exe` as `kache <subcommand>`.
 ///
@@ -395,7 +395,7 @@ pub const SELF_SPAWN_ENV: &str = "KACHE_SELF_SPAWN";
 /// argv[0] before it parses a subcommand, so the child would run as the
 /// compiler. argv[0] is set to `kache`, and [`SELF_SPAWN_ENV`] tells main
 /// which subcommand to expect there as a second guard.
-pub fn self_command(exe: &std::path::Path, subcommand: &str) -> std::process::Command {
+pub(crate) fn self_command(exe: &std::path::Path, subcommand: &str) -> std::process::Command {
     let mut cmd = std::process::Command::new(exe);
     use std::os::unix::process::CommandExt;
     cmd.arg0("kache");
@@ -406,7 +406,7 @@ pub fn self_command(exe: &std::path::Path, subcommand: &str) -> std::process::Co
 /// Whether this process is a [`self_command`] child: [`SELF_SPAWN_ENV`] is
 /// set and names the subcommand in argv[1]. Both are required, so a leaked
 /// variable cannot turn a compile into a CLI call.
-pub fn is_self_spawn(argv: &[String], self_spawn: Option<&std::ffi::OsStr>) -> bool {
+pub(crate) fn is_self_spawn(argv: &[String], self_spawn: Option<&std::ffi::OsStr>) -> bool {
     match (argv.get(1), self_spawn) {
         (Some(subcommand), Some(expected)) => std::ffi::OsStr::new(subcommand) == expected,
         _ => false,

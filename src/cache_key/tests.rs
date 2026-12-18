@@ -5988,16 +5988,15 @@ fn env_text_key_bytes_preserves_utf8_and_distinguishes_invalid() {
 }
 
 /// The write persists where the read looks, creating the cache directory
-/// on a fresh machine. Skipped where that directory cannot be created
-/// (a sandboxed build with no writable home).
+/// on a fresh machine.
 #[test]
 fn tool_version_cache_write_is_read_back() {
     let _lock = key_test_lock();
     let cache_dir = crate::config::default_cache_dir();
-    if std::fs::create_dir_all(&cache_dir).is_err() || tempfile::tempfile_in(&cache_dir).is_err() {
-        eprintln!("skipping: {} is not writable", cache_dir.display());
-        return;
-    }
+    std::fs::create_dir_all(&cache_dir)
+        .unwrap_or_else(|e| panic!("create {}: {e}", cache_dir.display()));
+    tempfile::tempfile_in(&cache_dir)
+        .unwrap_or_else(|e| panic!("{} is not writable: {e}", cache_dir.display()));
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("rustc-probe");
     std::fs::write(&binary, b"not really rustc").unwrap();
@@ -6088,9 +6087,7 @@ fn clippy_identity_follows_version_config_and_lint_arguments() {
 #[test]
 fn configured_base_dirs_key_the_set_and_not_where_the_roots_are() {
     let _lock = key_test_lock();
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("lib.rs");
     std::fs::write(&source, "pub fn value() {}\n").unwrap();
@@ -6298,10 +6295,10 @@ fn rustc_version_after_toolchain_update_fixture() {
 #[test]
 fn rustc_version_follows_a_toolchain_update_behind_its_shim() {
     let cache_dir = crate::config::default_cache_dir();
-    if std::fs::create_dir_all(&cache_dir).is_err() || tempfile::tempfile_in(&cache_dir).is_err() {
-        eprintln!("skipping: {} is not writable", cache_dir.display());
-        return;
-    }
+    std::fs::create_dir_all(&cache_dir)
+        .unwrap_or_else(|e| panic!("create {}: {e}", cache_dir.display()));
+    tempfile::tempfile_in(&cache_dir)
+        .unwrap_or_else(|e| panic!("{} is not writable: {e}", cache_dir.display()));
     let dir = tempfile::tempdir().unwrap();
     let output = std::process::Command::new(
         std::env::current_exe().expect("resolve cache-key test executable"),
@@ -15733,16 +15730,15 @@ fn key_computation_returns_unit_identity() {
 }
 
 /// True if a bare `rustc` is invocable. `compute_cache_key` forks
-/// rustc for the version probe and dep-info pre-pass; without it
-/// the key still computes (the pre-pass falls back) but the
-/// matrix's intent is to exercise the real path. Guard-skip when
-/// absent, consistent with other compiler-forking tests.
-fn rustc_available() -> bool {
-    std::process::Command::new("rustc")
+/// rustc for the version probe and dep-info pre-pass. `cargo test`
+/// guarantees it, so its absence fails the test instead of skipping it.
+fn require_rustc() {
+    let found = std::process::Command::new("rustc")
         .arg("--version")
         .output()
         .map(|o| o.status.success())
-        .unwrap_or(false)
+        .unwrap_or(false);
+    assert!(found, "rustc must be on PATH under cargo test");
 }
 
 #[cfg(unix)]
@@ -15835,9 +15831,7 @@ fn restore_env_var(key: &str, old: Option<std::ffi::OsString>) {
 #[test]
 fn opt_out_key_is_path_local_but_default_stays_portable() {
     let _lock = key_test_lock();
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let old_var = std::env::var_os("KACHE_RUSTC_PATH_NORMALIZE");
     let old_cwd = std::env::current_dir().unwrap();
 
@@ -15892,9 +15886,7 @@ fn opt_out_key_is_path_local_but_default_stays_portable() {
 #[test]
 fn opt_out_key_folds_all_normalizer_prefixes_not_just_home() {
     let _lock = key_test_lock();
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let old_var = std::env::var_os("KACHE_RUSTC_PATH_NORMALIZE");
     let old_target = std::env::var_os("CARGO_TARGET_DIR");
 
@@ -15951,9 +15943,7 @@ fn opt_out_key_folds_all_normalizer_prefixes_not_just_home() {
 #[test]
 fn coverage_key_is_path_local() {
     let _lock = key_test_lock();
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let old_cwd = std::env::current_dir().unwrap();
     // Force the opt-out OFF so this test exercises the COVERAGE `remap:none`
     // path specifically. If `KACHE_RUSTC_PATH_NORMALIZE=0` were set in the
@@ -15995,9 +15985,7 @@ fn coverage_key_is_path_local() {
 #[test]
 fn key_rustc_bootstrap_presence_changes_key_but_empty_is_identity() {
     let _lock = key_test_lock();
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("lib.rs");
     std::fs::write(&src, "pub fn f() {}\n").unwrap();
@@ -16026,9 +16014,7 @@ fn key_cargo_encoded_rustflags_changes_key() {
     // cargo passes flags via CARGO_ENCODED_RUSTFLAGS (\x1f-separated); they
     // affect codegen, so they must be folded into the key.
     let _lock = key_test_lock();
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("lib.rs");
     std::fs::write(&src, "pub fn f() {}\n").unwrap();
@@ -16054,9 +16040,7 @@ fn key_cargo_cfg_env_changes_key() {
     // CARGO_CFG_* vars (cargo's reflection of `--cfg`) are folded into the
     // key so a build-script cfg change diverges it.
     let _lock = key_test_lock();
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let var = "CARGO_CFG_KACHE_TEST_FLAG";
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("lib.rs");
@@ -16080,9 +16064,7 @@ fn key_cargo_cfg_env_changes_key() {
 #[test]
 fn key_matrix_rustc_version_changes_key() {
     let _lock = key_test_lock();
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
 
     let dir = tempfile::tempdir().unwrap();
     let rustc_a = write_rustc_version_wrapper(
@@ -16114,9 +16096,7 @@ fn key_matrix_rustc_version_changes_key() {
 #[test]
 fn key_matrix_manifest_dir_runtime_env_path_changes_key_across_workspaces() {
     let _lock = key_test_lock();
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
 
     let dir = tempfile::tempdir().unwrap();
     let workspace_a = dir.path().join("checkout-a");
@@ -16177,9 +16157,7 @@ fn key_matrix_manifest_dir_runtime_env_path_changes_key_across_workspaces() {
 #[test]
 fn key_matrix_out_dir_include_pattern_stays_stable_across_workspaces() {
     let _lock = key_test_lock();
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
 
     let dir = tempfile::tempdir().unwrap();
     let workspace_a = dir.path().join("checkout-a");
@@ -16248,9 +16226,7 @@ pub fn value() -> u8 {
 #[test]
 fn key_matrix_out_dir_dual_pattern_diverges_across_workspaces() {
     let _lock = key_test_lock();
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
 
     let dir = tempfile::tempdir().unwrap();
     let workspace_a = dir.path().join("checkout-a");
@@ -16325,9 +16301,7 @@ fn key_matrix_emit_changes_key() {
     // `cargo build` runs --emit=link (-> .rlib). Same crate, same
     // everything else the key hashes => without hashing `emit` the
     // two collide and a check entry could be served to a build.
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let _lock = key_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("lib.rs");
@@ -16347,9 +16321,7 @@ fn key_matrix_emit_changes_key() {
 
 #[test]
 fn key_matrix_opt_level_changes_key() {
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let _lock = key_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("lib.rs");
@@ -16369,9 +16341,7 @@ fn key_matrix_opt_level_changes_key() {
 
 #[test]
 fn key_matrix_debug_assertions_changes_key() {
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let _lock = key_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("lib.rs");
@@ -16391,9 +16361,7 @@ fn key_matrix_debug_assertions_changes_key() {
 
 #[test]
 fn key_matrix_cfg_changes_key() {
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let _lock = key_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("lib.rs");
@@ -16412,9 +16380,7 @@ fn key_matrix_cfg_changes_key() {
 
 #[test]
 fn key_matrix_feature_changes_key() {
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let _lock = key_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("lib.rs");
@@ -16434,9 +16400,7 @@ fn key_matrix_feature_changes_key() {
 
 #[test]
 fn key_matrix_edition_changes_key() {
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let _lock = key_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("lib.rs");
@@ -16456,9 +16420,7 @@ fn key_matrix_edition_changes_key() {
 
 #[test]
 fn key_matrix_target_changes_key() {
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let _lock = key_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("lib.rs");
@@ -16481,9 +16443,7 @@ fn key_matrix_target_changes_key() {
 
 #[test]
 fn key_matrix_crate_type_changes_key() {
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let _lock = key_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("lib.rs");
@@ -16506,9 +16466,7 @@ fn key_matrix_crate_type_changes_key() {
 
 #[test]
 fn key_matrix_rustflags_env_changes_key() {
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let _lock = key_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("lib.rs");
@@ -16694,9 +16652,7 @@ fn key_matrix_direct_remap_path_prefix_is_keyed_portably_and_in_order() {
 /// — and changing the stable `to` target must still diverge the key.
 #[test]
 fn key_matrix_rustflags_remap_path_prefix_stable_across_checkouts() {
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let _lock = key_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("lib.rs");
@@ -16725,9 +16681,7 @@ fn key_matrix_rustflags_remap_path_prefix_stable_across_checkouts() {
 /// cache-key divergence; this test pins the fix.
 #[test]
 fn key_matrix_rustflags_whitespace_does_not_change_key() {
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let _lock = key_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("lib.rs");
@@ -16762,9 +16716,7 @@ fn key_matrix_outcome_lint_configuration_changes_key() {
     // Since a hit replays success, the key MUST move (review
     // finding #2) — otherwise an entry stored without the gate
     // serves green to a build the gate should have failed.
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let _lock = key_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("lib.rs");
@@ -16834,9 +16786,7 @@ fn key_matrix_outcome_lint_configuration_changes_key() {
 
 #[test]
 fn check_cfg_values_are_not_path_normalized() {
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let _lock = key_test_lock();
     let root = tempfile::tempdir().unwrap();
     let key_at = |workspace: &Path, with_check_cfg: bool| {
@@ -16887,9 +16837,7 @@ fn key_matrix_outcome_lint_gates_key_by_pairing_not_multiset() {
     // swap forbids unsafe_code (no `#[allow]` escape) and denies
     // warnings. Same token multiset, different outcomes — so the key
     // must distinguish them.
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let _lock = key_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("lib.rs");
@@ -16929,9 +16877,7 @@ fn key_matrix_outcome_lint_gates_key_by_pairing_not_multiset() {
 #[test]
 fn key_matrix_error_format_changes_key() {
     // Hits replay diagnostics as well as artifact bytes.
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let _lock = key_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("lib.rs");

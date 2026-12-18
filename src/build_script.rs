@@ -43,6 +43,7 @@ use crate::events::EventResult;
 use crate::store::{EntryMeta, Store, StorePutResult};
 use crate::wrapper::EventInputs;
 use anyhow::{Context, Result};
+use kache_core::time::millis;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -63,7 +64,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Set by the launcher to the path Cargo invoked, which is where the preserved
 /// binary lives beside.
-pub const SHIM_PATH_ENV: &str = "KACHE_BUILD_SCRIPT_PATH";
+pub(crate) const SHIM_PATH_ENV: &str = "KACHE_BUILD_SCRIPT_PATH";
 /// `KACHE_BUILD_SCRIPT_CACHE=0` leaves build scripts uncached and installs no
 /// launcher.
 const ENABLE_ENV: &str = "KACHE_BUILD_SCRIPT_CACHE";
@@ -100,11 +101,11 @@ const MAX_OUT_DIR_BYTES: u64 = 1 << 30;
 const MAX_OUT_DIR_FILES: usize = 50_000;
 const MAX_INPUT_FILES: usize = 100_000;
 
-pub fn enabled() -> bool {
+pub(crate) fn enabled() -> bool {
     !std::env::var_os(ENABLE_ENV).is_some_and(|value| value == "0" || value == "false")
 }
 
-pub fn is_shim_invocation() -> bool {
+pub(crate) fn is_shim_invocation() -> bool {
     std::env::var_os(SHIM_PATH_ENV).is_some()
 }
 
@@ -114,13 +115,13 @@ pub fn is_shim_invocation() -> bool {
 /// bin`. Before 1.100 it writes `<profile>/build/<pkg>-<hash>/build_script_build-<hash>`,
 /// then hardlinks that to `build-script-build` and runs it. From 1.100 it
 /// writes and runs `<profile>/build/<pkg>/<hash>/out/build_script_build`.
-pub fn compiled_build_script(args: &RustcArgs) -> Option<PathBuf> {
+pub(crate) fn compiled_build_script(args: &RustcArgs) -> Option<PathBuf> {
     build_script_output(args).filter(|path| path.is_file())
 }
 
 /// Where a build-script compilation writes its binary, decided from `args`
 /// and Cargo's environment. `None` for every other compilation.
-pub fn build_script_output(args: &RustcArgs) -> Option<PathBuf> {
+pub(crate) fn build_script_output(args: &RustcArgs) -> Option<PathBuf> {
     build_script_output_for(args, std::env::var_os("CARGO_BIN_NAME").is_some())
 }
 
@@ -148,7 +149,7 @@ fn build_script_output_for(args: &RustcArgs, cargo_bin: bool) -> Option<PathBuf>
 ///
 /// Best-effort: any failure leaves the real binary where Cargo expects it and
 /// the script simply runs uncached.
-pub fn install_shim(args: &RustcArgs) {
+pub(crate) fn install_shim(args: &RustcArgs) {
     if !enabled() || !cfg!(unix) {
         return;
     }
@@ -404,7 +405,7 @@ fn find_real(invoked: &Path) -> Option<PathBuf> {
 }
 
 /// Entry point for the launcher: restore or run, then exit like the script.
-pub fn run_shim() -> i32 {
+pub(crate) fn run_shim() -> i32 {
     let Some(invoked) = std::env::var_os(SHIM_PATH_ENV).map(PathBuf::from) else {
         eprintln!("kache: build-script launcher invoked without {SHIM_PATH_ENV}");
         return 1;
@@ -526,7 +527,7 @@ fn run_cached(real: &Path, argv: &[std::ffi::OsString]) -> Result<i32> {
     }
     let environment = Environment::capture()?;
     let options = crate::store::StoreOptions::from_env(|name| std::env::var(name).ok());
-    let store = Store::open_with_options(&config, options.clone())?;
+    let store = Store::open_with_options(&config, options)?;
     let binary_hash = stored_binary_hash(real)?;
     let run = Run {
         config,
@@ -543,15 +544,15 @@ fn run_cached(real: &Path, argv: &[std::ffi::OsString]) -> Result<i32> {
     if let Some(prediction) = &prediction {
         let key_start = std::time::Instant::now();
         let key = run.action_key(prediction)?;
-        let key_ms = key_start.elapsed().as_millis() as u64;
+        let key_ms = millis(key_start.elapsed());
         let lookup_start = std::time::Instant::now();
         let found = lookup_recorded_run(&run.store, &key)?;
-        let lookup_ms = lookup_start.elapsed().as_millis() as u64;
+        let lookup_ms = millis(lookup_start.elapsed());
         if let Some((blobs, meta)) = found {
             let restore_start = std::time::Instant::now();
             match run.restore_from(blobs, &meta) {
                 Ok(size) => {
-                    let restore_ms = restore_start.elapsed().as_millis() as u64;
+                    let restore_ms = millis(restore_start.elapsed());
                     run.log(
                         EventResult::LocalHit,
                         &key,
@@ -633,7 +634,7 @@ impl ScriptRun {
             .with_context(|| format!("running {}", real.display()))?;
         Ok(Self {
             output,
-            compile_ms: compile_start.elapsed().as_millis() as u64,
+            compile_ms: millis(compile_start.elapsed()),
             started,
             tools,
         })
@@ -1970,7 +1971,7 @@ impl Run {
         if self.tool_snapshot()? != *tools {
             return Err(InputsChanged.into());
         }
-        let key_ms = key_start.elapsed().as_millis() as u64;
+        let key_ms = millis(key_start.elapsed());
         let manifest = Manifest {
             // Version 1 would restore placeholders verbatim, version 2 would
             // leave symlinks out, and version 3 would replay a link search
@@ -2013,7 +2014,7 @@ impl Run {
             "",
             compile_ms,
         ).map_err(|error| error.context(PublicationFailure))?;
-        let store_ms = store_start.elapsed().as_millis() as u64;
+        let store_ms = millis(store_start.elapsed());
         self.record_prediction(&prediction)?;
         self.log(
             EventResult::Miss,
@@ -2045,7 +2046,7 @@ impl Run {
             &self.environment.out_dir,
             &self.environment.manifest_dir,
         );
-        let elapsed_ms = self.start.elapsed().as_millis() as u64;
+        let elapsed_ms = millis(self.start.elapsed());
         crate::wrapper::log_event(
             &self.config,
             EventInputs::new(&root, CRATE_NAME, result, elapsed_ms)
@@ -2069,7 +2070,7 @@ impl Run {
             &self.environment.out_dir,
             &self.environment.manifest_dir,
         );
-        let elapsed_ms = self.start.elapsed().as_millis() as u64;
+        let elapsed_ms = millis(self.start.elapsed());
         let mut put = StorePutResult::default();
         let mut store_error = String::new();
         if let Some(error) = error.filter(|error| error.downcast_ref::<PublicationFailure>().is_some()) {

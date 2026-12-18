@@ -45,8 +45,6 @@ class SampleRecord(TypedDict):
     position: int
     arm: str
     backend: str
-    started_monotonic_s: float
-    ended_monotonic_s: float
     cold_reused: bool
     result: dict[str, object]
 
@@ -506,8 +504,6 @@ def run(args):
                             "position": position,
                             "arm": arm,
                             "backend": backend,
-                            "started_monotonic_s": began,
-                            "ended_monotonic_s": time.monotonic(),
                             "cold_reused": reused,
                             "result": result,
                         }

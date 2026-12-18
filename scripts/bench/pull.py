@@ -255,7 +255,6 @@ def main():
                         f"{args.project}: sample {sample + 1}/{args.samples}, {arm}",
                         flush=True,
                     )
-                    began = time.monotonic()
                     result = run_cargo_pass(
                         args.scenarios.resolve() / scenario / "scenario.toml",
                         scratch,
@@ -268,8 +267,6 @@ def main():
                             "position": position,
                             "arm": arm,
                             "backend": backend,
-                            "started_monotonic_s": began,
-                            "ended_monotonic_s": time.monotonic(),
                             "cold_reused": False,
                             "result": result,
                         }
@@ -297,7 +294,6 @@ def main():
                     f"{args.project}: sample {sample + 1}/{args.samples}, {arm}",
                     flush=True,
                 )
-                began = time.monotonic()
                 try:
                     with (logs / "engine.log").open("w") as stream:
                         run_measurement(
@@ -328,8 +324,6 @@ def main():
                         "position": position,
                         "arm": arm,
                         "backend": backend,
-                        "started_monotonic_s": began,
-                        "ended_monotonic_s": time.monotonic(),
                         "cold_reused": False,
                         "result": result,
                     }

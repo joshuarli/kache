@@ -9,7 +9,7 @@ mod build_path;
 use build_path::LogLock;
 pub(crate) use build_path::{lock_for_build, recent_events_for_build};
 
-pub use kache_protocol::{BuildEvent, EventResult, MissReason};
+pub(crate) use kache_protocol::{BuildEvent, EventResult, MissReason};
 
 /// A liveness ping for an in-flight compile,
 /// appended to the same `events.jsonl` stream by the wrapper's monitor thread
@@ -30,7 +30,7 @@ pub use kache_protocol::{BuildEvent, EventResult, MissReason};
 /// `schema` is the heartbeat record's OWN version lineage (starting at
 /// [`HEARTBEAT_SCHEMA`] = 1), independent of `BuildEvent::schema`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct HeartbeatEvent {
+pub(crate) struct HeartbeatEvent {
     /// Always [`HEARTBEAT_EVENT_TAG`] — the discriminator for jsonl consumers.
     pub event: String,
     pub ts: UtcTime,
@@ -54,15 +54,15 @@ pub struct HeartbeatEvent {
 }
 
 /// Discriminator value of [`HeartbeatEvent::event`].
-pub const HEARTBEAT_EVENT_TAG: &str = "heartbeat";
+pub(crate) const HEARTBEAT_EVENT_TAG: &str = "heartbeat";
 
 /// Current [`HeartbeatEvent::schema`] version.
-pub const HEARTBEAT_SCHEMA: u32 = 1;
+pub(crate) const HEARTBEAT_SCHEMA: u32 = 1;
 
 #[cfg(test)]
 mod tailer;
 #[cfg(test)]
-pub use tailer::{EventRecord, EventTailer};
+pub(crate) use tailer::{EventRecord, EventTailer};
 
 /// Append one serialized JSON line under the exclusive sidecar lock — the
 /// shared tail of [`log_event_for_build`] and [`log_heartbeat`], so every writer has the
@@ -111,7 +111,7 @@ fn append_log_line(event_log_path: &Path, line: String, lock_mode: LogLock) -> R
 /// Append one JSON record to a JSONL log under the same exclusive sidecar lock
 /// as the event log, for logs outside the event, summary and transfer set such
 /// as the machine-level session records in the cache dir.
-pub fn append_json_line<T: Serialize>(log_path: &Path, record: &T) -> Result<()> {
+pub(crate) fn append_json_line<T: Serialize>(log_path: &Path, record: &T) -> Result<()> {
     let line = deser_json::to_string(record).context("serializing log record")?;
     append_log_line(log_path, line, LogLock::Wait)
 }
@@ -120,7 +120,7 @@ pub fn append_json_line<T: Serialize>(log_path: &Path, record: &T) -> Result<()>
 /// Uses an exclusive sidecar file lock so concurrent wrapper processes cannot
 /// interleave JSON lines.
 #[cfg(test)]
-pub fn log_event(event_log_path: &Path, event: &BuildEvent) -> Result<()> {
+pub(crate) fn log_event(event_log_path: &Path, event: &BuildEvent) -> Result<()> {
     append_log_line(
         event_log_path,
         deser_json::to_string(event).context("serializing event")?,
@@ -138,7 +138,7 @@ pub(crate) fn log_event_for_build(event_log_path: &Path, event: &BuildEvent) -> 
 }
 
 /// Append a heartbeat line to the event log.
-pub fn log_heartbeat(event_log_path: &Path, event: &HeartbeatEvent) -> Result<()> {
+pub(crate) fn log_heartbeat(event_log_path: &Path, event: &HeartbeatEvent) -> Result<()> {
     append_log_line(
         event_log_path,
         deser_json::to_string(event).context("serializing heartbeat")?,
@@ -160,7 +160,7 @@ const TYPICAL_WINDOW: usize = 20;
 /// events with a recorded compile cost for the crate, dropping samples more
 /// than 3σ from the window median (a one-off `-j1` or thermally-throttled
 /// build must not wreck the estimate).
-pub fn typical_compile_ms(event_log_path: &Path, crate_name: &str, root: &str) -> Option<u64> {
+pub(crate) fn typical_compile_ms(event_log_path: &Path, crate_name: &str, root: &str) -> Option<u64> {
     let events = recent_events_for_build(event_log_path).ok()?;
     let samples: Vec<u64> = events
         .iter()
@@ -209,7 +209,7 @@ fn median(samples: &[u64]) -> Option<u64> {
 }
 
 /// Read all events from the event log.
-pub fn read_events(event_log_path: &Path) -> Result<Vec<BuildEvent>> {
+pub(crate) fn read_events(event_log_path: &Path) -> Result<Vec<BuildEvent>> {
     Ok(read_events_and(event_log_path, || ())?.0)
 }
 
@@ -217,7 +217,7 @@ pub fn read_events(event_log_path: &Path) -> Result<Vec<BuildEvent>> {
 /// lock. A rotation replaces the log under the exclusive lock before it folds
 /// the dropped events into the savings ledger, so reading the ledger in
 /// `also` never sees an event in both.
-pub fn read_events_and<T>(
+pub(crate) fn read_events_and<T>(
     event_log_path: &Path,
     also: impl FnOnce() -> T,
 ) -> Result<(Vec<BuildEvent>, T)> {
@@ -254,7 +254,7 @@ pub fn read_events_and<T>(
 /// The archive is read first. A rotation drops lines from the log before it
 /// archives them, so a rotation between the two reads can only leave its
 /// lines out of this answer, never count them twice.
-pub fn read_events_since(event_log_path: &Path, since: UtcTime) -> Result<Vec<BuildEvent>> {
+pub(crate) fn read_events_since(event_log_path: &Path, since: UtcTime) -> Result<Vec<BuildEvent>> {
     let mut events = Vec::new();
     for segment in archive_segments_since(event_log_path, since) {
         let before = events.len();
@@ -324,7 +324,7 @@ pub fn read_events_since(event_log_path: &Path, since: UtcTime) -> Result<Vec<Bu
 /// once written, so a total over the same segments is the same total; a new
 /// segment is added to it, and when one leaves the window the total is made
 /// again. The segment the window starts in, and the log, are read each time.
-pub fn event_stats_since(event_log_path: &Path, since: UtcTime) -> Result<EventStats> {
+pub(crate) fn event_stats_since(event_log_path: &Path, since: UtcTime) -> Result<EventStats> {
     static MEMO: std::sync::Mutex<InsideStatsMemo> = std::sync::Mutex::new(Vec::new());
     event_stats_since_with_memo(event_log_path, since, &MEMO)
 }
@@ -509,7 +509,7 @@ const EVENT_ARCHIVE_MAX_BYTES: u64 = 512 << 20;
 
 /// The directory beside the event log that holds the events rotations moved
 /// out of it: `events.jsonl` keeps them in `events.jsonl.archive/`.
-pub fn event_archive_dir(event_log_path: &Path) -> PathBuf {
+pub(crate) fn event_archive_dir(event_log_path: &Path) -> PathBuf {
     let mut name = event_log_path
         .file_name()
         .map(|name| name.to_os_string())
@@ -778,7 +778,7 @@ fn session_needle(session: &str) -> String {
 }
 
 /// The build session the log's last rotation cut into, if it did.
-pub fn session_cut_by_rotation(event_log_path: &Path) -> Option<String> {
+pub(crate) fn session_cut_by_rotation(event_log_path: &Path) -> Option<String> {
     read_rotation_marker(event_log_path)?.cut_session
 }
 
@@ -892,7 +892,7 @@ fn rotate_log_impl(
 
 /// Rotate the event log if it exceeds the max size, keeping at least the
 /// last `keep_lines` lines and the build session in progress.
-pub fn rotate_if_needed(event_log_path: &Path, max_size: u64, keep_lines: usize) -> Result<()> {
+pub(crate) fn rotate_if_needed(event_log_path: &Path, max_size: u64, keep_lines: usize) -> Result<()> {
     rotate_log_impl(
         event_log_path,
         max_size,
@@ -906,7 +906,7 @@ pub fn rotate_if_needed(event_log_path: &Path, max_size: u64, keep_lines: usize)
 /// [`rotate_if_needed`] for the build event log: the events a rotation drops
 /// are added to the savings ledger in `cache_dir`, so lifetime totals
 /// outlive the log.
-pub fn rotate_events_if_needed(
+pub(crate) fn rotate_events_if_needed(
     event_log_path: &Path,
     max_size: u64,
     keep_lines: usize,
@@ -938,7 +938,7 @@ pub fn rotate_events_if_needed(
 use crate::daemon::TransferEvent;
 
 /// Read all transfer events from the transfer log.
-pub fn read_transfers(transfer_log_path: &Path) -> Result<Vec<TransferEvent>> {
+pub(crate) fn read_transfers(transfer_log_path: &Path) -> Result<Vec<TransferEvent>> {
     if !transfer_log_path.exists() {
         return Ok(Vec::new());
     }
@@ -982,7 +982,7 @@ fn sidecar_lock_path(log_path: &Path) -> PathBuf {
 }
 
 /// Read transfer events since a given unix timestamp (seconds).
-pub fn read_transfers_since(transfer_log_path: &Path, since_ts: u64) -> Result<Vec<TransferEvent>> {
+pub(crate) fn read_transfers_since(transfer_log_path: &Path, since_ts: u64) -> Result<Vec<TransferEvent>> {
     let all = read_transfers(transfer_log_path)?;
     Ok(all
         .into_iter()
@@ -992,7 +992,7 @@ pub fn read_transfers_since(transfer_log_path: &Path, since_ts: u64) -> Result<V
 
 /// Rotate the transfer log if it exceeds the max size.
 /// Keeps the last `keep_lines` lines.
-pub fn rotate_transfers_if_needed(
+pub(crate) fn rotate_transfers_if_needed(
     transfer_log_path: &Path,
     max_size: u64,
     keep_lines: usize,
@@ -1009,7 +1009,7 @@ pub fn rotate_transfers_if_needed(
 
 /// Clear the event log.
 #[cfg(test)]
-pub fn clear_events(event_log_path: &Path) -> Result<()> {
+pub(crate) fn clear_events(event_log_path: &Path) -> Result<()> {
     if !event_log_path.exists() {
         return Ok(());
     }
@@ -1028,7 +1028,7 @@ pub fn clear_events(event_log_path: &Path) -> Result<()> {
 
 /// Get event statistics.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct EventStats {
+pub(crate) struct EventStats {
     pub local_hits: usize,
     pub dups: usize,
     pub misses: usize,
@@ -1139,12 +1139,12 @@ fn finalize_publications(mut stats: EventStats) -> EventStats {
     stats
 }
 
-pub fn compute_stats(events: &[BuildEvent]) -> EventStats {
+pub(crate) fn compute_stats(events: &[BuildEvent]) -> EventStats {
     compute_stats_onto(EventStats::default(), events)
 }
 
 /// [`compute_stats`], adding `events` to `stats`.
-pub fn compute_stats_onto(stats: EventStats, events: &[BuildEvent]) -> EventStats {
+pub(crate) fn compute_stats_onto(stats: EventStats, events: &[BuildEvent]) -> EventStats {
     finalize_publications(accumulate_stats_onto(stats, events))
 }
 

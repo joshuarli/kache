@@ -52,7 +52,7 @@ use std::process::Command;
 
 /// What [`Platform::ensure_binary_loadable`] established about a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Loadability {
+pub(crate) enum Loadability {
     /// The existing signature was checked and is valid; the file was not
     /// touched. The same bytes will pass the same check on this host again.
     Verified,
@@ -67,7 +67,7 @@ pub enum Loadability {
 ///
 /// The trait is `Send + Sync` so a single instance can be constructed
 /// at startup and shared across the wrapper's restore loops.
-pub trait Platform: Send + Sync {
+pub(crate) trait Platform: Send + Sync {
     /// Short identifier used in log output. Stable across versions
     /// so log filters and dashboards can match on it.
     fn name(&self) -> &'static str;
@@ -141,11 +141,11 @@ pub trait Platform: Send + Sync {
 /// negligible relative to the work each method does (codesign shells
 /// out; the vtable lookup is in the noise).
 #[cfg(test)]
-pub fn current() -> Box<dyn Platform> {
+pub(crate) fn current() -> Box<dyn Platform> {
     current_for(&InvocationEnv::capture())
 }
 
-pub fn current_for(env: &InvocationEnv) -> Box<dyn Platform> {
+pub(crate) fn current_for(env: &InvocationEnv) -> Box<dyn Platform> {
     #[cfg(not(target_os = "macos"))]
     let _ = env;
     #[cfg(target_os = "macos")]
@@ -169,7 +169,7 @@ pub fn current_for(env: &InvocationEnv) -> Box<dyn Platform> {
 /// Off macOS, `current()` doesn't construct it but cross-platform unit
 /// tests do, so any host can pin the macOS dispatch shape.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub struct MacOsPlatform {
+pub(crate) struct MacOsPlatform {
     env: InvocationEnv,
 }
 
@@ -551,7 +551,7 @@ fn collect_files_recursively(root: &Path, dir: &Path, files: &mut Vec<PathBuf>) 
 /// constructs it, but having the struct compile keeps the test surface
 /// symmetric.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub struct LinuxPlatform;
+pub(crate) struct LinuxPlatform;
 
 impl Platform for LinuxPlatform {
     fn name(&self) -> &'static str {
@@ -637,14 +637,14 @@ pub(crate) mod tests {
     /// Test double: counts calls to each method so dispatch tests can
     /// assert the wrapper's restore loop routes through `Platform`
     /// rather than re-implementing OS-specific behavior in-line.
-    pub struct CountingPlatform {
+    pub(crate) struct CountingPlatform {
         ensure_binary_loadable_calls: AtomicUsize,
         package_debug_bundle_calls: AtomicUsize,
         verified_dir: Option<PathBuf>,
     }
 
     impl CountingPlatform {
-        pub fn new() -> Self {
+        pub(crate) fn new() -> Self {
             Self {
                 ensure_binary_loadable_calls: AtomicUsize::new(0),
                 package_debug_bundle_calls: AtomicUsize::new(0),
@@ -653,18 +653,18 @@ pub(crate) mod tests {
         }
 
         /// A platform whose check always passes, remembered under `dir`.
-        pub fn verifying_into(dir: PathBuf) -> Self {
+        pub(crate) fn verifying_into(dir: PathBuf) -> Self {
             Self {
                 verified_dir: Some(dir),
                 ..Self::new()
             }
         }
 
-        pub fn ensure_calls(&self) -> usize {
+        pub(crate) fn ensure_calls(&self) -> usize {
             self.ensure_binary_loadable_calls.load(Ordering::Relaxed)
         }
 
-        pub fn package_calls(&self) -> usize {
+        pub(crate) fn package_calls(&self) -> usize {
             self.package_debug_bundle_calls.load(Ordering::Relaxed)
         }
     }

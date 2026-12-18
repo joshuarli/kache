@@ -1,5 +1,6 @@
 //! The original client owns native children; the daemon owns cache work.
 
+use super::invalid;
 use kache_protocol::execution::{
     ExecutionChannels, ExecutionRequest,
     process::{Spawn, Stdio as Plan, Stream},
@@ -333,10 +334,6 @@ fn retry_interrupted<T>(mut operation: impl FnMut() -> io::Result<T>) -> io::Res
     }
 }
 
-fn invalid(message: impl ToString) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidInput, message.to_string())
-}
-
 fn unknown() -> io::Error {
     invalid("unknown native compiler child")
 }
@@ -616,7 +613,7 @@ mod tests {
             let Command::Spawn {
                 mut command,
                 jobserver,
-            } = spawn(root.path(), "exit 0", Plan::QUIET)
+            } = spawn(root.path(), "exit 0", Plan::OUTPUT)
             else {
                 unreachable!()
             };

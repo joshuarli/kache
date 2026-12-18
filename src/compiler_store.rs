@@ -1,9 +1,9 @@
 //! Connect compiler artifact rules and file hashing to the local store.
 
-pub use kache_store::*;
-pub type Store = ArtifactStore<CompilerArtifactPolicy>;
+pub(crate) use kache_store::*;
+pub(crate) type Store = ArtifactStore<CompilerArtifactPolicy>;
 
-pub struct CompilerArtifactPolicy;
+pub(crate) struct CompilerArtifactPolicy;
 
 impl ArtifactPolicy for CompilerArtifactPolicy {
     fn allow_hardlink(name: &str) -> bool {
@@ -35,7 +35,7 @@ impl ArtifactPolicy for CompilerArtifactPolicy {
     }
 }
 
-pub trait StoreHashExt {
+pub(crate) trait StoreHashExt {
     fn file_hasher(&self) -> crate::cache_key::FileHasher<'_>;
     fn file_hasher_for(
         &self,

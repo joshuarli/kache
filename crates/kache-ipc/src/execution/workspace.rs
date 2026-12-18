@@ -1,5 +1,6 @@
 //! Apply engine-selected file operations with the original client's authority.
 
+use super::invalid;
 use kache_protocol::execution::{
     NativeString,
     workspace::{Command as Workspace, Reply},
@@ -154,10 +155,6 @@ fn permissions(mode: u32, file: &File) -> io::Result<fs::Permissions> {
     }
     let _ = file;
     Ok(fs::Permissions::from_mode(mode))
-}
-
-fn invalid(message: impl ToString) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidInput, message.to_string())
 }
 
 fn unknown() -> io::Error {
