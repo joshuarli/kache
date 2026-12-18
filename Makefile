@@ -15,7 +15,7 @@ ifneq ($(KACHE_SELF_HOST),1)
 unexport RUSTC_WRAPPER
 endif
 
-.PHONY: help build test check test-ci test-release release verify-release lint \
+.PHONY: help build test check test-ci e2e-ci test-release release verify-release lint \
   client-crates-check test-resource-guard-check pr mutants-diff \
   e2e e2e-negative-control cc-oracle-tools cc-oracle cc-oracle-full cc-oracle-negative-control cc-project-zlib cc-project-llvm cc-project-autotools cc-project-meson cc-project-cc-crate cc-gcov-roundtrip cc-bench \
   bench bench-retry bench-trace bench-sccache bench-mbx bench-pr \
@@ -29,9 +29,15 @@ build:
 test:
 	$(call cargo,test) test --quiet --no-fail-fast --workspace --lib --tests
 
+# The CI jobs run these goals in the kache-builder image on the mounted checkout.
+DOCKER_RUN = docker run --rm --init --platform "$(PLATFORM)" -e CI -v "$(CURDIR):/kache" -w /kache
+
 test-ci:
-	docker run --rm --init --platform "$(PLATFORM)" -e CI -v "$(CURDIR):/kache" -w /kache kache-builder:$(TARGET) \
-	  make test TARGET=$(TARGET)
+	$(DOCKER_RUN) kache-builder:$(TARGET) make test TARGET=$(TARGET)
+
+e2e-ci:
+	$(DOCKER_RUN) -e TMPDIR=/kache/tmp -e KACHE_E2E_SKIP_HARDLINK_CHECK=1 kache-builder:$(TARGET) \
+	  sh -ec 'mkdir -p /kache/tmp && make e2e && make e2e-negative-control'
 
 test-release:
 	@test -x "target/$(TARGET)/dist/$(NAME)"
