@@ -37,14 +37,14 @@ use std::time::Duration;
 use crate::store::StoreLock;
 
 /// Permit slots occupied by a crate with no RSS sample.
-pub const UNMEASURED_COMPILE_WEIGHT: u32 = 1;
+pub(crate) const UNMEASURED_COMPILE_WEIGHT: u32 = 1;
 /// Permit slots occupied by an unmeasured rustc invocation that runs the
 /// system linker (see [`crate::args::RustcArgs::invokes_linker`]).
-pub const UNMEASURED_LINK_WEIGHT: u32 = 2;
+pub(crate) const UNMEASURED_LINK_WEIGHT: u32 = 2;
 /// The least RSS one permit slot stands for once a crate has been measured.
 /// A slot is the machine's memory shared across the pool, never less than
 /// this (see [`slot_bytes`]).
-pub const RSS_BYTES_PER_SLOT: u64 = 512 * 1024 * 1024;
+pub(crate) const RSS_BYTES_PER_SLOT: u64 = 512 * 1024 * 1024;
 
 pub(crate) const WAIT_TIMEOUT: Duration = Duration::from_secs(1800);
 /// How soon a discovery flight or an empty permit scan retries. A permit
@@ -118,7 +118,7 @@ fn acquire_within(path: &Path, timeout: Duration, poll: Duration) -> Result<Opti
 ///
 /// Defaults to `std::thread::available_parallelism()`, with a floor of 1
 /// when the OS cannot report it.
-pub fn default_pool_size() -> u32 {
+pub(crate) fn default_pool_size() -> u32 {
     let available = std::thread::available_parallelism()
         .map(|n| n.get() as u32)
         .unwrap_or(1);
@@ -137,7 +137,7 @@ pub fn default_pool_size() -> u32 {
 /// crate) must not wait for each other, so [`FlightIdentity::with_key`] is
 /// part of the digest.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FlightIdentity {
+pub(crate) struct FlightIdentity {
     compiler: String,
     crate_name: String,
     output_kind: String,
@@ -145,7 +145,7 @@ pub struct FlightIdentity {
 }
 
 impl FlightIdentity {
-    pub fn rustc(crate_name: &str, crate_types: &[String], emits_link: bool) -> Self {
+    pub(crate) fn rustc(crate_name: &str, crate_types: &[String], emits_link: bool) -> Self {
         let mut types = crate_types.to_vec();
         types.sort();
         types.dedup();
@@ -163,7 +163,7 @@ impl FlightIdentity {
         }
     }
 
-    pub fn cc(source_name: &str) -> Self {
+    pub(crate) fn cc(source_name: &str) -> Self {
         Self {
             compiler: "cc".to_string(),
             crate_name: source_name.to_string(),
@@ -173,7 +173,7 @@ impl FlightIdentity {
     }
 
     /// Scope the flight to one cache key.
-    pub fn with_key(mut self, cache_key: &str) -> Self {
+    pub(crate) fn with_key(mut self, cache_key: &str) -> Self {
         self.cache_key = cache_key.to_string();
         self
     }
@@ -192,7 +192,7 @@ impl FlightIdentity {
 }
 
 /// Outcome of [`begin_miss`].
-pub enum BeginMiss {
+pub(crate) enum BeginMiss {
     /// This process should compile. The guard may be empty when the
     /// scheduler is off or the directory is unusable.
     Compile(MissGuard),
@@ -206,7 +206,7 @@ pub enum BeginMiss {
 /// Acquire order is flight then permit (then the caller's key lock).
 /// Permit is declared before flight so the slot is released before a
 /// waiter can become the next flight owner.
-pub struct MissGuard {
+pub(crate) struct MissGuard {
     _permit: Option<Permit>,
     _flight: Option<StoreLock>,
     weights_dir: Option<PathBuf>,
@@ -234,7 +234,7 @@ struct Scheduler {
 }
 
 impl MissGuard {
-    pub fn empty() -> Self {
+    pub(crate) fn empty() -> Self {
         Self {
             _permit: None,
             _flight: None,
@@ -260,7 +260,7 @@ impl MissGuard {
     ///
     /// No-op when the scheduler did not admit this compile, on non-Unix, or
     /// when the child never ran.
-    pub fn record_compile_rss(&self, crate_name: &str) {
+    pub(crate) fn record_compile_rss(&self, crate_name: &str) {
         let Some(dir) = self.weights_dir.as_ref() else {
             return;
         };
@@ -276,7 +276,7 @@ impl MissGuard {
 /// Hits and passthroughs must not call this. An unusable scheduler directory
 /// fails open: [`BeginMiss::Compile`] with an empty guard so the caller
 /// proceeds to `claim_build` without waiting.
-pub fn begin_miss(
+pub(crate) fn begin_miss(
     cache_dir: &Path,
     identity: &FlightIdentity,
     crate_name: &str,
@@ -298,7 +298,7 @@ pub fn begin_miss(
 /// is what keeps builds that run their own jobs side by side (`make -j` next to
 /// `cargo -j`) from oversubscribing the machine, so a compile must not skip it
 /// just because its key comes later.
-pub fn begin_keyless_compile(
+pub(crate) fn begin_keyless_compile(
     cache_dir: &Path,
     crate_name: &str,
     is_link: bool,
@@ -598,7 +598,7 @@ fn permits_dir(root: &Path) -> PathBuf {
 /// Each slot is tested with a shared try-lock that is released at once, so
 /// two probes never count each other and a compile polling for a slot loses
 /// at most one poll.
-pub fn permits_in_use(cache_dir: &Path) -> Option<u32> {
+pub(crate) fn permits_in_use(cache_dir: &Path) -> Option<u32> {
     let root = scheduler_root(cache_dir);
     let entries = match fs::read_dir(permits_dir(&root)) {
         Ok(entries) => entries,

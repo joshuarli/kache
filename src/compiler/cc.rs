@@ -67,7 +67,7 @@ use super::{
 
 /// Compiler driver family of a cc-wrapper invocation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToolFamily {
+pub(crate) enum ToolFamily {
     /// gcc / cc and compatible drivers.
     Gnu,
     /// clang / clang++ in the default (gcc-compatible) driver mode.
@@ -102,7 +102,7 @@ impl ToolFamily {
     /// Everything else (gcc, cc, g++, c++) is `Gnu`. MSVC-driver
     /// invocations (`cl`, `clang-cl`, `--driver-mode=cl`) never reach
     /// here: they run uncached.
-    pub fn detect(program: &str) -> ToolFamily {
+    pub(crate) fn detect(program: &str) -> ToolFamily {
         let name = super::command_basename(program)
             .map(super::strip_windows_exe_suffix)
             .unwrap_or(program)
@@ -114,8 +114,8 @@ impl ToolFamily {
     }
 }
 
-pub const CC_ID: CompilerId = CompilerId::new("cc");
-pub const ADAPTER: CompilerAdapter =
+pub(crate) const CC_ID: CompilerId = CompilerId::new("cc");
+pub(crate) const ADAPTER: CompilerAdapter =
     CompilerAdapter::new(CC_ID, "C-family compiler", CcCompiler::recognizes_for);
 
 /// What stage the compiler is being asked to produce.
@@ -127,7 +127,7 @@ pub const ADAPTER: CompilerAdapter =
 /// gets reused across invocations); `Link` mode caching is harder
 /// (depends on every input `.o`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CompileMode {
+pub(crate) enum CompileMode {
     /// `-c`: produce object file(s) from source. The default cache
     /// target for kache's cc support.
     Compile,
@@ -153,7 +153,7 @@ pub enum CompileMode {
 /// raw character (`'0'`..`'3'`, `'s'`, `'z'`, `'g'`) so the cache
 /// key can hash it directly without re-stringification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OptLevel {
+pub(crate) enum OptLevel {
     O0,
     O1,
     O2,
@@ -174,7 +174,7 @@ pub enum OptLevel {
 /// (a Make-style dependency list) embed absolute paths that need
 /// the same path-normalization treatment as rustc's dep-info.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct DepInfoSpec {
+pub(crate) struct DepInfoSpec {
     /// True when the invocation actually asks the compiler to emit dep-info
     /// in compile mode (`-MD` / `-MMD`). Path/target modifiers alone do not
     /// create a depfile.
@@ -223,7 +223,7 @@ pub(crate) fn cc_depinfo_object_target(parsed: &CcArgs) -> Option<String> {
 /// flags affecting layout, then sources). Keeping that consistency
 /// makes the cache_key implementation (PR5-B) easier to read.
 #[derive(Debug, Clone)]
-pub struct CcArgs {
+pub(crate) struct CcArgs {
     /// Environment and filesystem context owned by this compilation.
     pub(crate) invocation_env: InvocationEnv,
     /// argv[0] — the compiler binary path the wrapper was invoked as.
@@ -704,7 +704,7 @@ impl CcArgs {
     }
 
     #[cfg(test)]
-    pub fn parse(args: &[String]) -> Result<Self> {
+    pub(crate) fn parse(args: &[String]) -> Result<Self> {
         Self::parse_for(args, &InvocationEnv::capture())
     }
 
@@ -831,7 +831,7 @@ impl CcArgs {
     /// - **Output to stdout** (`-o -`): not a cacheable artifact.
     /// - **Assemble mode**: `-S` without `-o` is still
     ///   refused. `-S -o` and `-E` to a named file or to stdout are cached.
-    pub fn refuse_reasons(&self, extra_allowlist_flags: &[String]) -> Vec<RefuseReason> {
+    pub(crate) fn refuse_reasons(&self, extra_allowlist_flags: &[String]) -> Vec<RefuseReason> {
         let mut reasons = Vec::new();
 
         if self.emits_llvm()
@@ -1182,7 +1182,7 @@ impl CcArgs {
     /// `None` only for degenerate invocations with no source (which
     /// `refuse_reasons` already rejects, so callers on the cache path
     /// won't hit `None`).
-    pub fn object_output_path(&self) -> Option<PathBuf> {
+    pub(crate) fn object_output_path(&self) -> Option<PathBuf> {
         if let Some(o) = &self.output {
             return Some(o.clone());
         }
@@ -1201,7 +1201,7 @@ impl CcArgs {
     ///
     /// `-MF <path>` wins. Otherwise gcc/clang derive the depfile from the
     /// object output by replacing its extension with `.d`.
-    pub fn depinfo_output_path(&self) -> Option<PathBuf> {
+    pub(crate) fn depinfo_output_path(&self) -> Option<PathBuf> {
         let depinfo = self.depinfo.as_ref()?;
         if !depinfo.emit {
             return None;
@@ -1447,7 +1447,7 @@ impl CcArgs {
     }
 
     /// Anchor used to relativize/expand C/C++ dep-info target paths.
-    pub fn depinfo_anchor(&self) -> Option<PathBuf> {
+    pub(crate) fn depinfo_anchor(&self) -> Option<PathBuf> {
         self.depinfo_output_path()?;
         let object = self.object_output_path()?;
         Some(
@@ -1461,7 +1461,7 @@ impl CcArgs {
 
     /// Target architecture for cache-key / metadata purposes:
     /// an explicit `-arch X` if present, else the host arch.
-    pub fn cache_target_arch(&self) -> String {
+    pub(crate) fn cache_target_arch(&self) -> String {
         cc_target_arch(self)
     }
 
@@ -1471,7 +1471,7 @@ impl CcArgs {
     /// their values. The resolved-invocation probe (`cc -###`) is memoized on
     /// this, so every TU of a build that shares a flag set reuses one
     /// probe record instead of re-resolving per file.
-    pub fn config_args(&self) -> Vec<String> {
+    pub(crate) fn config_args(&self) -> Vec<String> {
         let mut out = Vec::new();
         let probe_args = self.probe_args();
         let mut iter = probe_args.iter();
@@ -3627,7 +3627,7 @@ fn parse_define(s: &str) -> (String, Option<String>) {
 /// flag(s): …` — see [`CcArgs::refuse_reasons`]. The omission is
 /// the safety signal: a flag kache has never seen could miscache,
 /// so the conservative default is to passthrough.
-pub static CC_FLAGS: &[FlagSpec] = &[
+pub(crate) static CC_FLAGS: &[FlagSpec] = &[
     FlagSpec { matcher: Matcher::Exact("-fstack-usage"), class: FlagClass::RawKeyed, source: "GCC object-derived .su; reports key literal argv/cwd/maps and original input content; LTO and dump overrides refuse" },
     FlagSpec { matcher: Matcher::Exact("-fsave-optimization-record"), class: FlagClass::RawKeyed, source: "Clang object-derived .opt.yaml; source locations bind reports to literal paths and input content; format/file overrides remain unmodeled" },
     FlagSpec { matcher: Matcher::Regex(r"-fopt-info(-optimized)?(=.*)?"), class: FlagClass::RawKeyed, source: "GCC bare/optimized stderr only; bounded modes because other verbosity is unverified; =file variants refuse because GCC appends instead of replacing existing output" },
@@ -9014,7 +9014,7 @@ fn cc_raw_assembler_hidden_input(text: &[u8]) -> Option<&'static str> {
     cc_assembler_text_hidden_input(&literals.text)
 }
 
-pub struct CcCompiler {
+pub(crate) struct CcCompiler {
     invocation_env: InvocationEnv,
     /// User-declared flags (issue #95) that kache's built-in allow-list
     /// doesn't model but the user opted into caching. A flag here stops
@@ -9069,13 +9069,13 @@ impl Default for CcCompiler {
 
 impl CcCompiler {
     #[cfg(test)]
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
     /// Construct with a user-declared cc flag allow-list (issue #95),
     /// typically `config.cc_extra_allowlist_flags`.
-    pub fn with_extra_allowlist_flags(extra_allowlist_flags: Vec<String>) -> Self {
+    pub(crate) fn with_extra_allowlist_flags(extra_allowlist_flags: Vec<String>) -> Self {
         Self::for_invocation(extra_allowlist_flags, &InvocationEnv::capture())
     }
 
@@ -9173,7 +9173,7 @@ impl CcCompiler {
         ))
     }
 
-    pub fn with_base_dirs(mut self, base_dirs: Vec<String>) -> Self {
+    pub(crate) fn with_base_dirs(mut self, base_dirs: Vec<String>) -> Self {
         self.base_dirs = base_dirs;
         self.base_dirs.sort();
         self.base_dirs.dedup();
@@ -9269,7 +9269,7 @@ impl CcCompiler {
     /// Owns its own detection rule; `super::detect_compiler` reaches it
     /// through this module's [`ADAPTER`] descriptor.
     #[cfg(test)]
-    pub fn recognizes(args: &[String]) -> bool {
+    pub(crate) fn recognizes(args: &[String]) -> bool {
         Self::recognizes_for(args, &InvocationEnv::capture())
     }
 
@@ -9333,7 +9333,7 @@ impl CcCompiler {
     /// **Not a compiler adapter.** A probe is a non-compiler invocation
     /// pattern that happens to need passthrough. The dispatch in
     /// `run_wrapper_mode` checks this *before* the compiler match.
-    pub fn recognizes_family_probe(args: &[String]) -> bool {
+    pub(crate) fn recognizes_family_probe(args: &[String]) -> bool {
         args.len() >= 2 && args[0] == "-E"
     }
 }

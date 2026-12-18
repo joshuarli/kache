@@ -99,7 +99,7 @@ fn current_heartbeat_ctx() -> Option<Arc<HeartbeatCtx>> {
 /// Install the heartbeat context (from `Config::heartbeat_secs` and the
 /// derived event root). In an invocation scope, a cadence of 0 disables the
 /// current context. Outside a scope, the first nonzero configuration wins.
-pub fn set_heartbeat_ctx(
+pub(crate) fn set_heartbeat_ctx(
     cadence_secs: u64,
     event_log: PathBuf,
     socket: PathBuf,
@@ -129,7 +129,7 @@ pub fn set_heartbeat_ctx(
 /// diagnostic must not hold up compiler exit. No completion line is printed
 /// on shutdown: the wrapper's normal event logging covers it, and a
 /// "finished" line after rustc's own output would read as noise.
-pub struct CompileMonitor {
+pub(crate) struct CompileMonitor {
     stop: std::sync::Arc<AtomicBool>,
     // Wakes the ticker immediately on drop so process exit never waits out
     // a sleep. `recv_timeout` doubles as the tick sleep.
@@ -139,7 +139,7 @@ pub struct CompileMonitor {
 
 /// Start monitoring a spawned compiler child. Returns `None` (a no-op) when
 /// no heartbeat context is installed — callers need no gating of their own.
-pub fn start_monitor(crate_name: &str, pid: u32) -> Option<CompileMonitor> {
+pub(crate) fn start_monitor(crate_name: &str, pid: u32) -> Option<CompileMonitor> {
     let ctx = current_heartbeat_ctx()?;
     let stop = std::sync::Arc::new(AtomicBool::new(false));
     let (wake_tx, wake_rx) = mpsc::channel::<()>();

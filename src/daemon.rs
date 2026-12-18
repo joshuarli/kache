@@ -1,12 +1,12 @@
 use anyhow::{Context, Result};
-pub use kache_protocol::{
+pub(crate) use kache_protocol::{
     CompileFinishedRequest, CompileStartedRequest,
     DaemonHealth, EffectiveConfig, EventStatsResponse, GcPolicyOutcome, HashFileRequest,
     HashFileResult, HashFilesRequest, InFlightEntry,
     PrestageRequest, StatsEntry,
     StatsRequest, TransferDirection, TransferEvent,
 };
-pub use kache_protocol::{
+pub(crate) use kache_protocol::{
     GcBreakdown, GcRequest, GcRequestMode, Request, Response,
     StatsResponse,
 };
@@ -61,7 +61,7 @@ pub(crate) const ORPHAN_BLOB_GRACE: Duration = Duration::from_secs(3600);
 /// Executable mtime. Coordinator records use it to tell daemons apart. The
 /// legacy epoch fields carry it because 1.0.x and earlier decide replacement
 /// by it; this release decides on the release version alone.
-pub fn build_epoch() -> u64 {
+pub(crate) fn build_epoch() -> u64 {
     static BUILD_EPOCH: OnceLock<u64> = OnceLock::new();
 
     *BUILD_EPOCH.get_or_init(|| {
@@ -193,7 +193,7 @@ fn read_daemon_state(socket_path: &Path) -> Option<DaemonCoordState> {
 /// starter can be holding it. The lock is probed but never created here: `doctor`
 /// reports on lock files, and a diagnostic that manufactures one would then flag
 /// its own leftovers.
-pub fn starting_daemon_epoch(config: &Config) -> Option<u64> {
+pub(crate) fn starting_daemon_epoch(config: &Config) -> Option<u64> {
     let socket_path = config.socket_path();
     let state = read_daemon_state(&socket_path)?;
     if state.phase != DaemonPhase::Starting
@@ -562,7 +562,7 @@ impl Daemon {
     }
 
     #[cfg(test)]
-    pub fn new(config: Config) -> Self {
+    pub(crate) fn new(config: Config) -> Self {
         let provenance = crate::config::ConfigFileProvenance::current();
         let capacity = DaemonCapacity::discover(None);
         Self::new_with_provenance(config, &provenance, capacity)
@@ -611,7 +611,7 @@ impl Daemon {
     }
 
     #[cfg(test)]
-    pub fn handle_request_sync(&self, req: &Request) -> Response {
+    pub(crate) fn handle_request_sync(&self, req: &Request) -> Response {
         match req {
             Request::Gc(gc) | Request::GcV2(gc) => self.handle_gc(gc),
             Request::GcHint => {
@@ -646,7 +646,7 @@ impl Daemon {
     }
 
     /// Handle a stats request — reads store and event log.
-    pub fn handle_stats(&self, req: &StatsRequest) -> Response {
+    pub(crate) fn handle_stats(&self, req: &StatsRequest) -> Response {
         let inventory = match self.with_store(|store| {
             crate::store_view::read_with_main(
                 &self.config,
@@ -702,7 +702,7 @@ impl Daemon {
     /// Upsert an in-flight compile. Sync and tiny —
     /// no offload needed. Prunes on the way in so the map can't accumulate
     /// ghosts even if nobody ever asks for stats.
-    pub fn handle_compile_started(&self, req: CompileStartedRequest) -> Response {        if let Ok(mut map) = self.in_flight_compiles.lock() {
+    pub(crate) fn handle_compile_started(&self, req: CompileStartedRequest) -> Response {        if let Ok(mut map) = self.in_flight_compiles.lock() {
             prune_in_flight(&mut map);
             map.insert(req.pid, req);
         }
@@ -741,7 +741,7 @@ impl Daemon {
         }
     }
 
-    pub fn handle_compile_finished(&self, req: &CompileFinishedRequest) -> Response {
+    pub(crate) fn handle_compile_finished(&self, req: &CompileFinishedRequest) -> Response {
         if let Ok(mut map) = self.in_flight_compiles.lock()
             && let Some(entry) = map.get(&req.pid)
             && (req.started_at_ms == 0 || entry.started_at_ms == req.started_at_ms)
@@ -779,7 +779,7 @@ impl Daemon {
         entries
     }
 
-    pub fn handle_hash_files(&self, req: &HashFilesRequest) -> Response {
+    pub(crate) fn handle_hash_files(&self, req: &HashFilesRequest) -> Response {
         self.handle_hash_files_at(req, crate::cache_key::wall_clock_ns)
     }
 
@@ -932,7 +932,7 @@ impl Daemon {
     }
 
     /// Handle a GC request — pure logic against the store.
-    pub fn handle_gc(&self, req: &GcRequest) -> Response {
+    pub(crate) fn handle_gc(&self, req: &GcRequest) -> Response {
         let policy = match resolve_gc_request(req, 0) {
             Ok(policy) => policy,
             Err(e) => return Response::err(format!("invalid GC request: {e}")),
@@ -1454,7 +1454,7 @@ impl Daemon {
 // ── Server (thin I/O shell) ──────────────────────────────────────
 
 /// Run the daemon server (foreground, blocking).
-pub fn run_server(
+pub(crate) fn run_server(
     config: &Config,
     provenance: &crate::config::ConfigFileProvenance,
     readiness: Option<kache_daemon::readiness::channel::Notifier>,
@@ -2268,7 +2268,7 @@ use crate::platform::wait_for_shutdown as shutdown_signal;
 
 // ── Client ───────────────────────────────────────────────────────
 
-pub struct GcRequestOutcome {
+pub(crate) struct GcRequestOutcome {
     pub evicted: Option<usize>,
     pub skipped: bool,
     pub breakdown: Option<GcBreakdown>,
@@ -2317,7 +2317,7 @@ const GC_HINT_ACK_TIMEOUT: Duration = Duration::from_millis(500);
 /// predates the hint, or it did not answer in time; the caller then sweeps
 /// itself. Never starts a daemon: [`send_gc_request`] probes stats, starts
 /// one and waits out the whole sweep, none of which a compile may pay for.
-pub fn send_gc_hint(config: &Config) -> bool {
+pub(crate) fn send_gc_hint(config: &Config) -> bool {
     gc_hint_accepted(send_request_with_timeout(
         &config.socket_path(),
         &Request::GcHint,
@@ -2335,7 +2335,7 @@ fn gc_hint_accepted(reply: Result<String>) -> bool {
 const GC_REQUEST_TIMEOUT: Duration = Duration::from_secs(3600);
 
 /// Send a GC request to the daemon. Auto-starts daemon if needed.
-pub fn send_gc_request(config: &Config, max_age_hours: Option<u64>) -> Result<GcRequestOutcome> {
+pub(crate) fn send_gc_request(config: &Config, max_age_hours: Option<u64>) -> Result<GcRequestOutcome> {
     send_gc_request_with_timeout(
         config,
         max_age_hours,
@@ -2397,7 +2397,7 @@ fn send_gc_request_with_timeout(
     }
 }
 
-pub fn send_hash_files_request(
+pub(crate) fn send_hash_files_request(
     socket_path: &Path,
     files: Vec<HashFileRequest>,
 ) -> Result<Vec<HashFileResult>> {
@@ -2426,7 +2426,7 @@ fn hash_files_results_from_response_line(resp_str: &str) -> Result<Vec<HashFileR
 
 /// Hint the daemon to stage `target_dir`'s recorded executables.
 /// Non-blocking, fire-and-forget.
-pub fn send_prestage(config: &Config, target_dir: &Path) {
+pub(crate) fn send_prestage(config: &Config, target_dir: &Path) {
     let req = Request::Prestage(PrestageRequest {
         target_dir: target_dir.to_string_lossy().into_owned(),
     });
@@ -2469,7 +2469,7 @@ fn pid_alive(pid: u32) -> bool {
 /// observability is not worth a daemon spawn — and never fails the build.
 /// Takes the socket path rather than `&Config` so the monitor thread's context
 /// stays a couple of PathBufs.
-pub fn send_compile_started(socket_path: &std::path::Path, req: CompileStartedRequest) {
+pub(crate) fn send_compile_started(socket_path: &std::path::Path, req: CompileStartedRequest) {
     // Probe before connecting (same pattern as send_remote_check): with no
     // daemon this returns immediately, and a wedged socket can't stall the
     // monitor thread — a lost registration only costs panel visibility, and
@@ -2485,7 +2485,7 @@ pub fn send_compile_started(socket_path: &std::path::Path, req: CompileStartedRe
 
 /// Deregister a finished compile — fire-and-forget counterpart of
 /// [`send_compile_started`].
-pub fn send_compile_finished(socket_path: &std::path::Path, pid: u32, started_at_ms: u64) {
+pub(crate) fn send_compile_finished(socket_path: &std::path::Path, pid: u32, started_at_ms: u64) {
     if !crate::transport::is_reachable(socket_path) {
         return;
     }
@@ -2497,7 +2497,7 @@ pub fn send_compile_finished(socket_path: &std::path::Path, pid: u32, started_at
 
 /// Verify readiness without waiting for store locks, scans or maintenance.
 /// Legacy daemons use their existing health request; an unsupported reply requires restart.
-pub fn send_health_request(config: &Config) -> Result<DaemonHealth> {
+pub(crate) fn send_health_request(config: &Config) -> Result<DaemonHealth> {
     let health = fetch_daemon_health(config)?;
     anyhow::ensure!(
         !client_version_is_newer(VERSION, &health.version),
@@ -2532,7 +2532,7 @@ fn parse_daemon_health(response: &str) -> Result<DaemonHealth> {
 
 /// Send a stats request to the daemon. No auto-start — stats are best-effort.
 /// Returns Err if daemon is unreachable.
-pub fn send_stats_request(
+pub(crate) fn send_stats_request(
     config: &Config,
     include_entries: bool,
     sort_by: Option<&str>,
@@ -2543,7 +2543,7 @@ pub fn send_stats_request(
 
 /// Read stats without requesting a drain, starting a daemon, or waiting for a
 /// replacement. Legacy daemons also receive epoch zero, meaning unknown.
-pub fn send_stats_request_without_restart(
+pub(crate) fn send_stats_request_without_restart(
     config: &Config,
     include_entries: bool,
 ) -> Result<StatsResponse> {
@@ -2657,7 +2657,7 @@ fn fetch_stats(
 ///
 /// Wait for ownership release after a verified drain acknowledgement. A timeout
 /// leaves unfinished work running and reports failure.
-pub fn send_shutdown_request(config: &Config) -> Result<()> {
+pub(crate) fn send_shutdown_request(config: &Config) -> Result<()> {
     if let Err(error) = request_shutdown(config) {
         if daemon_is_absent(&error, daemon_run_lock_is_held(&config.socket_path())?) {
             eprintln!("daemon is not running");
@@ -2693,18 +2693,18 @@ fn daemon_is_absent(error: &anyhow::Error, run_lock_held: bool) -> bool {
 }
 
 /// `kache daemon start`: start the daemon unless a ready one is running.
-pub fn start(config: &Config) -> Result<Ensured> {
+pub(crate) fn start(config: &Config) -> Result<Ensured> {
     lifecycle_client::ensure_outcome(config, false)
 }
 
 /// Drain and replace this cache's daemon through the shared exclusive coordinator.
 /// Returns true only after the replacement answers a compatible readiness probe.
-pub fn restart(config: &Config) -> Result<bool> {
+pub(crate) fn restart(config: &Config) -> Result<bool> {
     lifecycle_client::ensure(config, true)
 }
 
 /// Whether a daemon process owns this cache now, ready or not.
-pub fn is_running(config: &Config) -> Result<bool> {
+pub(crate) fn is_running(config: &Config) -> Result<bool> {
     daemon_run_lock_is_held(&config.socket_path())
 }
 
@@ -2831,7 +2831,7 @@ fn send_line_fire_and_forget(
     Ok(())
 }
 
-pub fn start_daemon_background() -> Result<bool> {
+pub(crate) fn start_daemon_background() -> Result<bool> {
     let ready = start_daemon_background_inner()?;
     if !ready {
         log::warn!("daemon did not start after recovery");

@@ -8,7 +8,7 @@ pub(super) struct DaemonCapacity {
 }
 
 impl DaemonCapacity {
-    pub fn discover(configured: Option<usize>) -> Self {
+    pub(super) fn discover(configured: Option<usize>) -> Self {
         let cpus = std::thread::available_parallelism().map_or(1, usize::from);
         Self::for_resources(configured, cpus, open_file_limit())
     }

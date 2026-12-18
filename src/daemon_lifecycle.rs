@@ -11,7 +11,7 @@ pub(super) fn ensure(config: &Config, force: bool) -> Result<bool> {
 
 /// What [`ensure_outcome`] found or did.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Ensured {
+pub(crate) enum Ensured {
     /// A ready daemon was already running; its version when it said.
     AlreadyRunning(Option<String>),
     /// This call started or replaced the daemon, and it is ready.
@@ -21,7 +21,7 @@ pub enum Ensured {
 }
 
 impl Ensured {
-    pub fn is_ready(&self) -> bool {
+    pub(crate) fn is_ready(&self) -> bool {
         !matches!(self, Ensured::TimedOut)
     }
 }

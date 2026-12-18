@@ -14,7 +14,7 @@ const LIMITATIONS: &[&str] = &[
 ];
 
 #[derive(Debug, Serialize, Deserialize)]
-pub struct EvictionEvidenceReport {
+pub(crate) struct EvictionEvidenceReport {
     pub horizon_secs: u64,
     pub as_of_unix_secs: i64,
     pub limitations: Vec<String>,
@@ -22,7 +22,7 @@ pub struct EvictionEvidenceReport {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-pub struct StoreEvidence {
+pub(crate) struct StoreEvidence {
     /// Index into storage.stores, avoiding a second copy of private paths.
     pub store_index: usize,
     pub evidence: Option<EvictionHorizonEvidence>,

@@ -1,3 +1,5 @@
+#![warn(unreachable_pub)]
+
 mod args;
 mod blob_heal;
 mod build_script;
@@ -82,7 +84,7 @@ use anyhow::{Context, Result};
 use std::path::PathBuf;
 
 mod version;
-pub use version::VERSION;
+pub(crate) use version::VERSION;
 
 pub(crate) use cli_args::Cli;
 

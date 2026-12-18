@@ -237,15 +237,6 @@ Next: 107
 - **Fix with:** test-audit
 - **Effort:** M
 
-### KACH-70 · P4 · Narrow leftover visibility and remove redundant helpers (was DSLP-94)
-
-- **Area:** Types · dead code
-- **Where:** src/extra_inputs.rs, src/daemon_execution.rs, src/daemon.rs, src/incremental_policy.rs, src/main.rs, src/config.rs
-- **Problem:** Several src modules expose items beyond their callers, six test-only helpers live outside the tests module, a pure truth-table test is Linux-gated, three clones appear redundant, and config_path_lock is exported at two paths.
-- **Recommendation:** Verify callers, narrow visibility, move test-only helpers, run the pure test on all supported hosts, remove redundant clones, and choose one config_path_lock export.
-- **Fix with:** none
-- **Effort:** S
-
 ### KACH-71 · P4 · Resolve config, fixture and filesystem typing and test gaps (was DSLP-103)
 
 - **Area:** Types · dead code
@@ -254,12 +245,3 @@ Next: 107
 - **Recommendation:** Check callers and invariants before narrowing config types or deleting identity helpers; make oracle matches exhaustive, review error types and binary coverage, clarify filesystem names and safety invariants, test home resolution, and determine whether the public methods have external consumers.
 - **Fix with:** make-invalid-states-unrepresentable
 - **Effort:** L
-
-### KACH-72 · P4 · Narrow visibility and cover compiler-probe skips (was DSLP-124)
-
-- **Area:** Types · dead code
-- **Where:** src/cache_key.rs and src/compiler/* (unreachable_pub: 25 in cache_key.rs, 81 in the compiler files, 24 in cli.rs), src/compiler/cc/tests.rs:830 (recognizes_unknown_wrapper_via_probe returns when no C compiler is installed), src/cli.rs:603 (machine.clone() at its last use), src/cli.rs:684 (render_stats is a #[cfg(test)] helper with three consumers)
-- **Problem:** Several cache-key, compiler and CLI items are public within private modules. recognizes_unknown_wrapper_via_probe silently returns when no C compiler is installed, and a CLI value appears to be cloned at its last use.
-- **Recommendation:** Adopt unreachable_pub once across src/ and narrow the flagged items to pub(crate); route the no-compiler skip through the common::skip_unless helper or assert the expected refusal; drop the last-use clone in cli.rs.
-- **Fix with:** test-audit
-- **Effort:** S

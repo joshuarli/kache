@@ -1,6 +1,6 @@
 //! macOS compiler admission uses the peer's kernel audit identity.
 
-pub use kache_protocol::fallback::Attempt;
+pub(crate) use kache_protocol::fallback::Attempt;
 
 #[cfg(any(test, target_os = "macos"))]
 #[path = "fallback/sandbox.rs"]

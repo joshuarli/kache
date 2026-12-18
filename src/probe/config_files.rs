@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 const MAX_FILES: usize = 4096;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ConfigInputs {
+pub(crate) struct ConfigInputs {
     files: Vec<String>,
     dirs: Vec<String>,
     digest: String,
@@ -24,7 +24,7 @@ pub struct ConfigInputs {
 impl ConfigInputs {
     /// Read the loaded configuration files and search directories from the
     /// driver's `-###` stderr, or `None` for a driver that names neither.
-    pub fn from_driver_output(stderr: &str) -> Option<Self> {
+    pub(crate) fn from_driver_output(stderr: &str) -> Option<Self> {
         let mut files: Vec<PathBuf> = Vec::new();
         let mut dirs: Vec<PathBuf> = Vec::new();
         for line in stderr.lines() {
@@ -56,7 +56,7 @@ impl ConfigInputs {
         Some(Self { files, dirs, digest })
     }
 
-    pub fn is_current(&self) -> bool {
+    pub(crate) fn is_current(&self) -> bool {
         fingerprint(&self.files, &self.dirs) == self.digest
     }
 }

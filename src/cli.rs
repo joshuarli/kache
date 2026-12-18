@@ -70,7 +70,7 @@ impl Default for StatsSnapshot {
     }
 }
 
-pub fn count_hit_rate(es: &daemon::EventStatsResponse) -> f64 {
+pub(crate) fn count_hit_rate(es: &daemon::EventStatsResponse) -> f64 {
     let total = es.local_hits + es.dups + es.misses;
     if total > 0 {
         (es.local_hits as f64 / total as f64) * 100.0
@@ -79,7 +79,7 @@ pub fn count_hit_rate(es: &daemon::EventStatsResponse) -> f64 {
     }
 }
 
-pub fn compile_weighted_hit_rate(es: &daemon::EventStatsResponse) -> Option<f64> {
+pub(crate) fn compile_weighted_hit_rate(es: &daemon::EventStatsResponse) -> Option<f64> {
     let total = es.hit_compile_time_ms + es.miss_compile_time_ms;
     if total > 0 {
         Some((es.hit_compile_time_ms as f64 / total as f64) * 100.0)
@@ -331,7 +331,7 @@ pub(crate) fn record_session(config: &Config, report: &crate::report::BuildRepor
 /// `schema_version`). Uses the running daemon when reachable; otherwise the
 /// local store. Does not auto-start a daemon, so a finished bench dumps what
 /// is already on disk instead of an empty new process.
-pub fn telemetry_write(
+pub(crate) fn telemetry_write(
     config: &Config,
     dir: &std::path::Path,
     scenario: Option<&str>,
@@ -480,7 +480,7 @@ fn volume_row(volume: &VolumeView) -> StatsRow {
 }
 
 /// Print a one-shot stats summary to stdout.
-pub fn stats(
+pub(crate) fn stats(
     config: &Config,
     provenance: &crate::config::ConfigFileProvenance,
     window: SinceWindow,
@@ -1082,7 +1082,7 @@ fn format_epoch_ms_utc(ms: u64) -> String {
 
 /// The full build report's output formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReportFormat {
+pub(crate) enum ReportFormat {
     Text,
     Json,
     Markdown,
@@ -1122,7 +1122,7 @@ impl ReportFormat {
 }
 
 impl ReportFormat {
-    pub fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             ReportFormat::Text => "text",
             ReportFormat::Json => "json",
@@ -1133,7 +1133,7 @@ impl ReportFormat {
     }
 }
 
-pub fn report(
+pub(crate) fn report(
     config: &Config,
     format: ReportFormat,
     window: SinceWindow,
@@ -1311,7 +1311,7 @@ fn legacy_repeated_same_key_banner(
     )
 }
 
-pub fn why_miss(config: &Config, crate_name: &str, json: bool) -> Result<()> {
+pub(crate) fn why_miss(config: &Config, crate_name: &str, json: bool) -> Result<()> {
     let all_events = events::read_events(&config.event_log_path())?;
     let crate_events: Vec<_> = all_events
         .iter()
@@ -2325,7 +2325,7 @@ pub(crate) fn store_over_limit(total_size: Option<u64>, max_size: u64) -> bool {
 // ── Project stats ──────────────────────────────────────────────────────────
 
 /// List all cached entries, or show details for a specific crate.
-pub fn list(
+pub(crate) fn list(
     config: &Config,
     crate_name: Option<&str>,
     sort_by: &str,
@@ -2644,7 +2644,7 @@ fn write_paged(lines: &[String], no_pager: bool) {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GcMode {
+pub(crate) enum GcMode {
     Cli,
     /// A `kache gc --json` the daemon could not take: requested, but quiet.
     CliQuiet,
@@ -2654,14 +2654,14 @@ pub enum GcMode {
 impl GcMode {
     /// The detached worker a build spawned is automatic; a `kache gc` the
     /// user typed is not, and may evict what the remote just delivered.
-    pub fn sweep_origin(self) -> crate::store::SweepOrigin {
+    pub(crate) fn sweep_origin(self) -> crate::store::SweepOrigin {
         match self {
             GcMode::Cli | GcMode::CliQuiet => crate::store::SweepOrigin::Requested,
             GcMode::Background => crate::store::SweepOrigin::Automatic,
         }
     }
 
-    pub fn from_env() -> Self {
+    pub(crate) fn from_env() -> Self {
         if std::env::var_os("KACHE_AUTO_GC_WORKER").is_some() {
             GcMode::Background
         } else {
@@ -2676,7 +2676,7 @@ impl GcMode {
 pub(crate) const DURABILITY_FLUSH_BATCH: usize = 64;
 
 /// Run garbage collection locally under `gc.lock`.
-pub fn run_gc_local(config: &Config, mode: GcMode) -> Result<crate::store::GcStats> {
+pub(crate) fn run_gc_local(config: &Config, mode: GcMode) -> Result<crate::store::GcStats> {
     let verbose = mode == GcMode::Cli;
     let store = Store::open(config)?;
     let _gc_lock = match store.try_gc_lock()? {
@@ -2848,7 +2848,7 @@ pub fn run_gc_local(config: &Config, mode: GcMode) -> Result<crate::store::GcSta
 /// Returns the main store's stats; a shard that fails is logged and skipped.
 /// Each store's lock is its own, so a GC that finds the main store busy
 /// still sweeps the shards that are not.
-pub fn run_gc_local_with_shards(config: &Config, mode: GcMode) -> Result<crate::store::GcStats> {
+pub(crate) fn run_gc_local_with_shards(config: &Config, mode: GcMode) -> Result<crate::store::GcStats> {
     let main = run_gc_local(config, mode)?;
     crate::volume_gc::run_on_volume_shards(config, |shard| {
         if let Some(heading) = shard_sweep_heading(mode, &shard.cache_dir) {
@@ -2867,7 +2867,7 @@ fn shard_sweep_heading(mode: GcMode, shard: &std::path::Path) -> Option<String> 
 
 /// The auto-GC worker for the main store, then for each `[cache.volumes]`
 /// shard. Each store has its own trigger, budget, and backoff.
-pub fn run_auto_gc_workers(config: &Config, retry_delay: std::time::Duration) {
+pub(crate) fn run_auto_gc_workers(config: &Config, retry_delay: std::time::Duration) {
     run_auto_gc_worker(config, retry_delay);
     crate::volume_gc::run_on_volume_shards(config, |shard| {
         run_auto_gc_worker(shard, retry_delay);
@@ -2917,7 +2917,7 @@ fn shard_store_lines(config: &Config) -> Vec<String> {
 /// then records where the store ended so every automatic driver backs off
 /// while it stays over budget. A worker whose sweeps both lost `gc.lock`
 /// leaves the backoff to the driver that held it.
-pub fn run_auto_gc_worker(config: &Config, retry_delay: std::time::Duration) {
+pub(crate) fn run_auto_gc_worker(config: &Config, retry_delay: std::time::Duration) {
     let first = auto_gc_worker_sweep(config);
     let second = first
         .as_ref()
@@ -3110,7 +3110,7 @@ fn evict_older_than_recorded(
 }
 
 /// Run garbage collection via the daemon.
-pub fn gc(
+pub(crate) fn gc(
     config: &Config,
     max_age_hours: Option<u64>,
     stale_schema: bool,
@@ -3276,7 +3276,7 @@ pub fn gc(
 }
 
 /// Wipe the entire cache or entries for a specific crate.
-pub fn purge(config: &Config, crate_filter: Option<&str>) -> Result<()> {
+pub(crate) fn purge(config: &Config, crate_filter: Option<&str>) -> Result<()> {
     let store = Store::open(config)?;
 
     // Purge is a bulk mutation like a GC sweep, so it holds the same
@@ -3336,7 +3336,7 @@ pub(crate) enum CacheClean {
 /// `kache clean --cache` and its hidden forms. Eviction by age runs at once,
 /// as the daemon would. Removing everything, or a whole crate, asks first
 /// unless `yes` is set.
-pub fn clean_cache(
+pub(crate) fn clean_cache(
     config: &Config,
     what: CacheClean,
     dry_run: bool,
@@ -4376,7 +4376,7 @@ fn doctor_section(label: &str) -> &'static str {
     }
 }
 
-pub fn doctor(
+pub(crate) fn doctor(
     fix: bool,
     purge_sccache: bool,
     verify: bool,
@@ -5181,7 +5181,7 @@ fn dir_size(path: &std::path::Path) -> u64 {
 /// data — from **reclaimable** ones (orphan blobs are wasted space, never
 /// wrong bytes), because only the former should fail a CI run.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct VerifyOutcome {
+pub(crate) struct VerifyOutcome {
     pub total_entries: usize,
     pub valid_entries: usize,
     /// Entries whose metadata or blobs did not check out.
@@ -5202,7 +5202,7 @@ impl VerifyOutcome {
     /// Integrity problems still present when the pass finished — what a CI
     /// run must fail on. Repair removes corrupted entries, so anything it
     /// could not remove still counts.
-    pub fn unresolved_integrity_findings(&self) -> usize {
+    pub(crate) fn unresolved_integrity_findings(&self) -> usize {
         self.corrupted_entries - self.corrupted_removed + self.index_drift
     }
 }
@@ -5292,7 +5292,7 @@ fn scrub_blob_checksums(
     failures.into_inner().expect("scrub mutex")
 }
 
-pub fn verify(config: &Config, checksums: bool, repair: bool) -> Result<VerifyOutcome> {
+pub(crate) fn verify(config: &Config, checksums: bool, repair: bool) -> Result<VerifyOutcome> {
     let mut total = verify_store(config, checksums, repair)?;
     for shard in crate::store_view::shard_configs(config) {
         anyhow::ensure!(
@@ -6039,7 +6039,7 @@ fn service_action(
     }
 }
 
-pub fn init(yes: bool, no_service: bool, no_shell: bool, check: bool) -> Result<()> {
+pub(crate) fn init(yes: bool, no_service: bool, no_shell: bool, check: bool) -> Result<()> {
     println!("{}\n", term::heading("kache · setup"));
 
     let cargo_path = cargo_config_target_path();

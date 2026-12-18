@@ -1161,7 +1161,7 @@ fn wrapper_entry() -> std::time::Instant {
 /// Local and remote hits share compiler-specific restoration. Miss-path
 /// flights, permits, and per-key build locks match rustc.
 #[cfg(all(test, unix))]
-pub fn run_cc(config: &Config, wrapper_args: &[String]) -> Result<i32> {
+pub(crate) fn run_cc(config: &Config, wrapper_args: &[String]) -> Result<i32> {
     run_cc_for(
         config,
         wrapper_args,
