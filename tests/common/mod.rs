@@ -248,7 +248,8 @@ fn bootstrap_kache_engine() -> Result<PathBuf, String> {
 
 fn bootstrap_kache_build() -> Result<PathBuf, String> {
     let target_dir = bootstrap_target_dir();
-    let output = std::process::Command::new("cargo")
+    let output = std::process::Command::new(env!("CARGO"))
+        .env("PATH", path_without_cargo_shims())
         .args([
             "build",
             "--bin",
@@ -312,6 +313,26 @@ pub fn isolated_config_path(cache_dir: &Path) -> PathBuf {
     cache_dir.join("config.toml")
 }
 
+/// `PATH` without the directories whose `cargo` is a link to an installed kache. That
+/// cargo runs a test's builds through the installed engine, which then starts a daemon
+/// on the test's cache directory that nothing stops.
+pub fn path_without_cargo_shims() -> std::ffi::OsString {
+    without_cargo_shims(&std::env::var_os("PATH").unwrap_or_default())
+}
+
+pub fn without_cargo_shims(path: &OsStr) -> std::ffi::OsString {
+    std::env::join_paths(std::env::split_paths(path).filter(|dir| !is_cargo_shim_dir(dir)))
+        .unwrap_or_else(|_| path.to_owned())
+}
+
+fn is_cargo_shim_dir(dir: &Path) -> bool {
+    std::fs::read_link(dir.join("cargo")).is_ok_and(|target| {
+        target
+            .file_name()
+            .is_some_and(|name| name == "kache" || name == "kache-engine")
+    })
+}
+
 /// A child `cargo` or `kache` whose Kache state is pinned to `cache_dir`.
 ///
 /// Tests read `events.jsonl` and reach the daemon socket under the cache dir
@@ -338,8 +359,14 @@ pub fn hermetic_command(
     cache_dir: &Path,
     config: Option<&Path>,
 ) -> Command {
-    let mut command = Command::new(program);
+    let program = program.as_ref();
+    let mut command = Command::new(if program == "cargo" {
+        OsStr::new(env!("CARGO"))
+    } else {
+        program
+    });
     command
+        .env("PATH", path_without_cargo_shims())
         .env("KACHE_CACHE_DIR", cache_dir)
         .env("KACHE_RUNTIME_DIR", cache_dir)
         .env_remove("KACHE_SOCKET_PATH")

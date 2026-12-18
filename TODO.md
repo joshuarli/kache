@@ -165,15 +165,6 @@ Next: 107
 - **Fix with:** error-model
 - **Effort:** M
 
-### KACH-83 · P3 · A workspace test leaks the installed kache-engine daemon with the test's cache dir
-
-- **Area:** Tests · daemon lifecycle
-- **Where:** a test that self-spawns `kache-engine daemon run` (`KACHE_SELF_SPAWN=daemon`); src/platform.rs resolves the engine
-- **Problem:** After `TMPDIR=$PWD/.work/tmp KACHE_CACHE_DIR=$PWD/.work/tmp/ambient-cache make check` on 2026-11-28, `~/.cargo/bin/kache-engine daemon run` (the installed engine, not the build under test) survived the run, reparented to init, with the test's KACHE_CACHE_DIR and TMPDIR, and kept recreating `daemon.state.json` and `index.db` in the deleted checkout. It recurred on 2026-12-18: a KACH-104 lane's test run (cargo-test env, `CARGO_BIN_EXE_kache-engine` set to the build under test) left the installed engine running for two hours, which blocked `git worktree remove` by recreating `.work/tmp/kcache`. Tests can exercise the installed binary instead of the one being tested, and leaked daemons hold test state.
-- **Recommendation:** Find the spawning test; make it resolve the engine under test and reap the daemon on every exit path. Assert that no daemon whose environment carries the test cache dir survives the suite.
-- **Fix with:** root-cause
-- **Effort:** S
-
 ### KACH-86 · P3 · Rust dylib and proc-macro links do not key the linker
 
 - **Area:** Rust keying · native links

@@ -940,7 +940,7 @@ fn untracked_fresh_target_bootstraps_extra_inputs_after_clean() {
         "adding kache.toml cannot invoke a wrapper Cargo already considers Fresh"
     );
 
-    let clean = Command::new("cargo")
+    let clean = Command::new(env!("CARGO"))
         .args(["clean", "--package", "extra-input-warm-target"])
         .current_dir(fixture.dir.path())
         .env("CARGO_TARGET_DIR", bootstrap_target.path())
