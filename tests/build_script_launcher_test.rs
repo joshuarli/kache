@@ -65,6 +65,40 @@ impl Fixture {
             .unwrap()
     }
 
+    fn install_script(&self, source: &str) -> PathBuf {
+        fs::write(self.path().join("build.rs"), source).unwrap();
+        let output = self.compile(&common::kache_binary());
+        assert!(output.status.success(), "{output:?}");
+        self.unit().join("build_script_build-1")
+    }
+
+    fn run_script(&self, script: &Path, rewrite: &str) -> Output {
+        let out_dir = self.path().join("out");
+        let _ = fs::remove_dir_all(&out_dir);
+        fs::create_dir_all(&out_dir).unwrap();
+        self.command(script)
+            .env("OUT_DIR", &out_dir)
+            .env("RUN_LOG", self.path().join("runs"))
+            .env("REWRITE", rewrite)
+            .output()
+            .unwrap()
+    }
+
+    fn script_runs(&self) -> usize {
+        fs::read_to_string(self.path().join("runs"))
+            .unwrap_or_default()
+            .lines()
+            .count()
+    }
+
+    fn last_script_event(&self) -> deser_value::Value {
+        let log = fs::read_to_string(self.cache().join("events.jsonl")).unwrap();
+        log.lines()
+            .map(|line| deser_json::from_str::<deser_value::Value>(line).unwrap())
+            .rfind(|event| event["crate_name"] == "build_script_run")
+            .expect("the cached run needs a build-script event")
+    }
+
     fn assert_stopped(self) {
         let state: deser_value::Value =
             deser_json::from_slice(&fs::read(self.path().join("k.state.json")).unwrap()).unwrap();
@@ -161,5 +195,75 @@ fn an_install_failure_records_why_the_script_will_run_uncached() {
         event["passthrough_reason"],
         "refused|build-script cache bypassed: installing the build-script launcher"
     );
+    fixture.assert_stopped();
+}
+
+const GENERATOR: &str = r#"
+use std::io::Write;
+fn main() {
+    let manifest = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
+    let data = manifest.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let mut log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(std::env::var_os("RUN_LOG").unwrap())
+        .unwrap();
+    writeln!(log, "run").unwrap();
+    if std::env::var("REWRITE").as_deref() == Ok("always") {
+        let runs = std::fs::read_to_string(std::env::var_os("RUN_LOG").unwrap()).unwrap();
+        std::fs::write(data.join("generated"), runs).unwrap();
+    }
+    println!("cargo:rerun-if-changed=data");
+}
+"#;
+
+#[test]
+fn a_script_that_creates_its_declared_input_directory_is_rerun_once_and_then_cached() {
+    let fixture = Fixture::new();
+    let script = fixture.install_script(GENERATOR);
+
+    let output = fixture.run_script(&script, "never");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        fixture.script_runs(),
+        2,
+        "the first run created data/, so a second ran over the settled tree"
+    );
+    assert_eq!(fixture.last_script_event()["result"], "miss");
+
+    let output = fixture.run_script(&script, "never");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fixture.script_runs(), 2, "the settled run was recorded and replayed");
+    assert_eq!(fixture.last_script_event()["result"], "local_hit");
+    fixture.assert_stopped();
+}
+
+#[test]
+fn a_script_that_keeps_rewriting_its_inputs_is_rerun_once_and_then_marked_unsettled() {
+    let fixture = Fixture::new();
+    let script = fixture.install_script(GENERATOR);
+
+    let output = fixture.run_script(&script, "always");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fixture.script_runs(), 2, "one rerun, not a loop");
+    let event = fixture.last_script_event();
+    assert_eq!(event["result"], "passthrough");
+    assert!(
+        event["passthrough_reason"]
+            .as_str()
+            .unwrap()
+            .contains("a declared input changed while the script ran"),
+        "{event:?}"
+    );
+
+    let output = fixture.run_script(&script, "always");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        fixture.script_runs(),
+        3,
+        "the unsettled marker stops the rerun on later invocations"
+    );
+    assert_eq!(fixture.last_script_event()["result"], "passthrough");
     fixture.assert_stopped();
 }

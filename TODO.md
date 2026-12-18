@@ -30,15 +30,6 @@ Next: 107
 - **Fix with:** none
 - **Effort:** S
 
-### KACH-42 · P3 · build_script's second-run settle path has no test (was DSLP-107)
-
-- **Area:** Tests · build script
-- **Where:** src/build_script.rs:598-621 (run_cached, InputsChanged branch with reruns_settle)
-- **Problem:** reruns_settle and mark_unsettled are unit-tested alone, but the branch that replays after a script rewrote a file it declared is reached by no lib test, because run_cached loads Config, opens the real store and spawns the preserved script.
-- **Recommendation:** Add an integration test where a script rewrites a declared file, asserting one rerun and an unsettled: marker on the second failure.
-- **Fix with:** test-audit
-- **Effort:** M
-
 ### KACH-46 · P3 · scheduler pressure ENABLED and set_enabled are test-only and the doc names a removed knob (was DSLP-117)
 
 - **Area:** Dead code · scheduler
