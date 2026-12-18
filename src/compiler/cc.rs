@@ -3888,9 +3888,9 @@ pub static CC_FLAGS: &[FlagSpec] = &[
         source: "Issue #114 + Firefox 0.20 nightly — stack-protector family, both polarities.",
     },
     FlagSpec {
-        matcher: Matcher::Exact("-fstack-clash-protection"),
+        matcher: Matcher::Regex(r"-f(?:no-)?stack-clash-protection"),
         class: FlagClass::CapturedByProbe,
-        source: "Issue #245 — stack-clash-protection codegen hardening (Firefox).",
+        source: "Issues #245 and #212 — stack-clash-protection codegen hardening, both polarities; clang's resolved -cc1 token separates them where the target default differs.",
     },
     // `--param <name>=<value>` / `--param=<name>=<value>` — backend tuning
     // knobs (`ssp-buffer-size`, `max-inline-insns-auto`, …). Real codegen
@@ -5691,6 +5691,36 @@ fn cc_memo_env_pattern_is_keyed(name: &str) -> bool {
         .any(|prefix| upper.starts_with(prefix))
 }
 
+/// True when `PWD` is set to a value a native driver ignores.
+///
+/// LLVM's `current_path` and libiberty's `getpwd` take `PWD` only when it is
+/// absolute and names the working directory (same device and inode); any
+/// other value changes nothing the driver does. Cargo runs a build script in
+/// its package directory but leaves `PWD` naming the directory cargo started
+/// in, so keying it split every such compile per worktree (#223).
+#[cfg(unix)]
+pub(crate) fn pwd_is_ignored_by_native_driver(env: &InvocationEnv) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let (Some(pwd), Some(cwd)) = (env.var_os("PWD"), env.cwd()) else {
+        return false;
+    };
+    let Ok(cwd) = fs::metadata(cwd) else {
+        return false;
+    };
+    let pwd = Path::new(&pwd);
+    match fs::metadata(pwd) {
+        Ok(pwd_meta) if pwd.is_absolute() => {
+            (pwd_meta.dev(), pwd_meta.ino()) != (cwd.dev(), cwd.ino())
+        }
+        _ => true,
+    }
+}
+
+#[cfg(not(unix))]
+pub(crate) fn pwd_is_ignored_by_native_driver(_env: &InvocationEnv) -> bool {
+    false
+}
+
 /// Is this a variable the memo key folds?
 ///
 /// The memo identifies a preprocessor run, so the environment it keys is the
@@ -5898,10 +5928,11 @@ fn cc_preprocess_memo_key_for_driver(
     // dependency's include directory down as `DEP_<links>_INCLUDE`, a path
     // under this build directory's target, and it must not give every build
     // directory its own memo any more than `-I` does.
+    let pwd_ignored = native && pwd_is_ignored_by_native_driver(&parsed.invocation_env);
     let mut environment: Vec<(Vec<u8>, Vec<u8>)> = parsed
         .invocation_env
         .vars_os()
-        .filter(|(name, _)| if native { cc_memo_env_is_keyed(name) } else { crate::probe::opaque_env_is_keyed(name) })
+        .filter(|(name, _)| if native { cc_memo_env_is_keyed(name) && !(pwd_ignored && name == "PWD") } else { crate::probe::opaque_env_is_keyed(name) })
         .map(|(name, value)| {
             // Mapped as text, then encoded like every other memo field: on
             // Windows the field encoding is UTF-16 and the maps are UTF-8.

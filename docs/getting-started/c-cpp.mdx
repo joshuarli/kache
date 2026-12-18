@@ -174,7 +174,7 @@ When the automatic roots do not cover a container mount or out-of-tree layout, s
 KACHE_BASE_DIR="$PWD" cmake --build build
 ```
 
-`KACHE_CC_PATH_NORMALIZE=0` turns the mapping off, and keys then depend on absolute paths. When a miss traces to another checkout, `kache explain <crate>` names the setting to change.
+`KACHE_CC_PATH_NORMALIZE=0` turns the mapping off, and keys then depend on absolute paths: even a compile whose paths are all relative gets a new key in each build directory, so nothing is shared between build directories or checkouts. In one Chromium build with the setting off, all 2,032 units recompiled where the default hit every one. When a miss traces to another checkout, `kache explain <crate>` names the setting to change.
 
 Literal `__has_include` and `__has_include_next` probes track header availability in user include directories, explicit system include directories, and include-path environment variables. Quoted probes also check beside the file containing the probe. When a header appears or disappears, Kache rediscovers the dependencies before reusing the preprocessing memo. Headers actually included then invalidate the memo when their contents change.
 

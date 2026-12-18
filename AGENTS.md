@@ -24,7 +24,7 @@ runs and every other run of that commit passing too. Do not tag releases by hand
 - Edit (config): `cargo test -p kache-config --all-features --lib NAME`; seconds including incremental build.
 - Change (config component): `cargo test -p kache-config --all-features`; 117 tests, 0.05s execution / 1.73s total
   on Linux x86_64, capped to 4 of 8 CPUs. Explicit invocation snapshots and private temp files; no live-env tests added.
-- Change (consumers): `make check` is the pre-PR gate: lint, client graph, resource guard, workspace tests.
+- Change (consumers): `make check` is the pre-PR gate: lint, client graph, resource guard, documentation checks, script tests, workspace tests.
   Verify both system `TMPDIR` and checkout-local `TMPDIR` with `KACHE_CACHE_DIR` exported.
 - Scenario: PR CI runs workspace `make test` (`ci.yml`, Linux musl and macOS), `make lint` (`lint.yml`), and e2e/oracles.
   macOS jobs run only while the repository variable `KACHE_MACOS_CI` is not `off`
@@ -41,6 +41,8 @@ runs and every other run of that commit passing too. Do not tag releases by hand
   `e2e-negative-control-run`, `cc-oracle-shard-run`), which build nothing. The musl e2e job runs the negative control
   after the e2e. A push to main whose tree a pull request run of `ci.yml` already passed skips those Linux jobs
   (`scripts/ci/reuse.sh`, proved by `scripts/ci/test-reuse.sh`); any other push runs in full. macOS jobs are not reused.
+- CI gates: `lint.yml` runs `make lint`, `client-crates-check`, `test-resource-guard-check`, `docs-check` and `test-scripts`; `scripts/ci/test-gates.sh` (in `test-scripts`) fails when a goal of `make check` runs in no workflow, a test script runs in no make target or workflow, or a script has no caller. `scripts/ci/test-musl-modes.sh` proves every `MUSL_BUILD_MODE` the Makefile passes is one the builder image's `musl-cargo` accepts. `tests/cli_reference_test.rs` holds `docs/commands/reference.mdx` to `kache --json --help`, and `scripts/check-mutants-config.sh` holds `.cargo/mutants.toml` to the source.
+- Volume shards: the e2e glibc jobs run `make volume-shards-run` (plain directories). The bind-mount form needs root: `python3 scripts/volume-shards-check.py ./target/release/kache`.
 - Full: performance/project/oracle campaigns and `make pr` are manual/on request; not run in the config tests slice.
 - CLI flags and exit codes: `tests/cli_commands_test.rs` (`argument_errors_exit_two`); wrapper invocation:
   `tests/integration_test.rs` (`test_wrapper_hello_world`, `test_rust_restored_outputs_allow_build_without_wrapper`).
@@ -64,7 +66,7 @@ and PR rules below.
 make check
 ```
 
-That is the clippy gate, the client-crates graph, the resource-guard self-check, and the workspace tests. Do not open the PR until it exits 0.
+That is the clippy gate, the client-crates graph, the resource-guard self-check, the documentation checks, the script tests, and the workspace tests. Do not open the PR until it exits 0.
 
 For end-to-end scenario verification, `make e2e` runs gate scenarios with `--deny-missing-tools` to ensure required compilers and tools are present.
 
