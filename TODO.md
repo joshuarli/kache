@@ -66,15 +66,6 @@ Next: 102
 - **Fix with:** none
 - **Effort:** S
 
-### KACH-24 · P3 · Make release-tag advice match the dispatch-only release workflow
-
-- **Area:** release
-- **Where:** Makefile:279-281, .github/workflows/release.yml:4,38
-- **Problem:** make release-tag pushes a tag and says that starts the release pipeline, but release.yml declares only workflow_dispatch and requires the default branch, so following the Makefile publishes nothing and leaves an unused tag.
-- **Recommendation:** Replace the release-tag target and its message with the actual procedure: gh workflow run release.yml on the default branch, then verify the run's head SHA and the release-<sha> prerelease it creates; remove the tag push.
-- **Fix with:** make -n release-tag no longer pushes a tag, and its text names gh workflow run release.yml; the release workflow is unchanged.
-- **Effort:** S
-
 ### KACH-37 · P3 · ExtraInputsSnapshot optional fields are re-asserted Some by eight production expects (was DSLP-91)
 
 - **Area:** Types · extra inputs

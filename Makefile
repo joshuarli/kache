@@ -20,7 +20,7 @@ endif
   e2e e2e-negative-control cc-oracle-tools cc-oracle cc-oracle-full cc-oracle-negative-control cc-project-zlib cc-project-llvm cc-project-autotools cc-project-meson cc-project-cc-crate cc-gcov-roundtrip cc-bench \
   bench bench-retry bench-trace bench-sccache bench-mbx bench-pr \
   bench-short test-bench-short test-bench-edit-loop bench-contention test-bench-contention \
-  perf-gate-local trace-phases bump release-tag crates-status \
+  perf-gate-local trace-phases bump crates-status \
   crates-bootstrap crates-bootstrap-plan
 
 build:
@@ -88,7 +88,6 @@ help:
 	@echo "perf-gate-local [ARGS=]  HEAD against its merge base with the gate verdict"
 	@echo "trace-phases DIR= [ARGS=] roll up phase traces"
 	@echo "bump VERSION=             bump the workspace version everywhere"
-	@echo "release-tag              cut the release tag for the merged manifest version"
 	@echo "crates-status/-bootstrap/-bootstrap-plan  crates.io publish helpers"
 
 # What a PR must survive before opening: the clippy gate, the client-only
@@ -358,24 +357,7 @@ bump:
 	cargo set-version --workspace $(VERSION); \
 	cargo check --workspace; \
 	./scripts/check-version-consistency.sh; \
-	echo "Bumped to $(VERSION). Commit + open a PR; after merge, cut the tag with 'make release-tag'."
-
-# Cut the release tag for the merged manifest version. Refuses unless the
-# tree is releasable (clean, on `main`, in sync with origin/main).
-release-tag:
-	set -euo pipefail; \
-	[ -z "$$(git status --porcelain)" ] || { echo "working tree is dirty — commit or stash first" >&2; exit 1; }; \
-	branch="$$(git rev-parse --abbrev-ref HEAD)"; \
-	[ "$$branch" = "main" ] || { echo "not on main (on '$$branch') — releases are cut from main" >&2; exit 1; }; \
-	git fetch --quiet origin main; \
-	[ "$$(git rev-parse HEAD)" = "$$(git rev-parse origin/main)" ] || { echo "local main is not in sync with origin/main — pull/push first" >&2; exit 1; }; \
-	version="$$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="kache"))')"; \
-	tag="v$${version}"; \
-	./scripts/check-version-consistency.sh "$$tag"; \
-	git rev-parse -q --verify "refs/tags/$$tag" >/dev/null && { echo "tag $$tag already exists" >&2; exit 1; } || true; \
-	git tag -a "$$tag" -m "$$tag"; \
-	git push origin "$$tag"; \
-	echo "pushed $$tag — the gated release pipeline will run; watch CI."
+	echo "Bumped to $(VERSION). Commit + open a PR; green main releases the merge commit."
 
 # Compare publishable workspace crates to crates.io.
 crates-status:
