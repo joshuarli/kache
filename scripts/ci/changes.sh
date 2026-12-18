@@ -1,0 +1,122 @@
+#!/bin/sh
+# Maps the paths a change touches to the CI job groups that must run.
+#
+#   changes.sh paths TABLE          changed paths on stdin, one per line
+#   changes.sh diff TABLE BASE HEAD paths that differ between two commits
+#   changes.sh ci TABLE             the pull request's own change, or everything
+#
+# TABLE is the one checked-in table (scripts/ci/changed-paths.txt). Each mode prints one
+# `GROUP=true` or `GROUP=false` line per group the table declares, ready for $GITHUB_OUTPUT.
+#
+# `ci` diffs a pull request's merge commit against its first parent, the base branch tip it was
+# merged into, which is the change since the merge base. Any other event, a checkout that has no
+# such merge commit, a failed diff and a path no rule names all turn every group on: a filter that
+# cannot tell what changed runs everything.
+set -eu
+
+die() {
+  echo "changes.sh: $*" >&2
+  exit 2
+}
+
+# Reads the table into $groups (the declared group names) and $rules (one "PATTERN GROUPS" per line),
+# and rejects a rule that is malformed or names a group the table does not declare.
+load_table() {
+  [ -r "$1" ] || die "cannot read the table $1"
+  body=$(sed -e 's/[[:space:]]*#.*$//' -e '/^[[:space:]]*$/d' "$1")
+  groups=$(printf '%s\n' "$body" | awk '$1 == "@groups" { for (i = 2; i <= NF; i++) printf "%s ", $i }')
+  rules=$(printf '%s\n' "$body" | awk '$1 != "@groups"')
+  [ -n "$groups" ] || die "$1 declares no @groups"
+  while read -r pattern effect extra; do
+    [ -n "$pattern" ] || continue
+    [ -z "$extra" ] || die "$1: a rule is PATTERN GROUPS, not: $pattern $effect $extra"
+    [ -n "$effect" ] || die "$1: the rule for $pattern names no groups"
+    case $effect in
+      '-' | '*') ;;
+      *)
+        for group in $(printf '%s' "$effect" | tr ',' ' '); do
+          case " $groups " in
+            *" $group "*) ;;
+            *) die "$1: the rule for $pattern names the undeclared group $group" ;;
+          esac
+        done
+        ;;
+    esac
+  done <<RULES
+$rules
+RULES
+}
+
+# Prints "GROUP=true|false" for each declared group; $1 is the comma-joined groups that were hit.
+report() {
+  for group in $groups; do
+    case ",$1," in
+      *,'*',* | *",$group,"*) echo "$group=true" ;;
+      *) echo "$group=false" ;;
+    esac
+  done
+}
+
+# Reads paths on stdin. The first rule whose pattern matches a path decides the groups it touches;
+# a path no rule matches touches every group. A pattern is a shell glob in which * also crosses /.
+paths() {
+  load_table "$1"
+  hit=
+  while IFS= read -r path; do
+    [ -n "$path" ] || continue
+    effect='*'
+    while read -r pattern groups_of; do
+      [ -n "$pattern" ] || continue
+      # shellcheck disable=SC2254
+      case $path in
+        $pattern)
+          effect=$groups_of
+          break
+          ;;
+      esac
+    done <<RULES
+$rules
+RULES
+    hit="$hit,$effect"
+  done
+  report "$hit"
+}
+
+everything() {
+  load_table "$1"
+  report '*'
+}
+
+diff_paths() {
+  # --no-renames lists both sides of a move, so a file moved out of a covered directory still counts.
+  if changed=$(git -c core.quotepath=off diff --name-only --no-renames "$2" "$3"); then
+    printf '%s\n' "$changed" | paths "$1"
+  else
+    echo "changes.sh: git diff $2 $3 failed; running everything" >&2
+    everything "$1"
+  fi
+}
+
+ci() {
+  if [ "${GITHUB_EVENT_NAME:-}" = pull_request ] && git rev-parse --verify --quiet 'HEAD^2' >/dev/null; then
+    diff_paths "$1" 'HEAD^1' HEAD
+  else
+    echo "changes.sh: not a pull request merge commit; running everything" >&2
+    everything "$1"
+  fi
+}
+
+usage() {
+  echo "usage: changes.sh paths TABLE | diff TABLE BASE HEAD | ci TABLE" >&2
+  exit 2
+}
+
+[ "$#" -ge 2 ] || usage
+mode=$1
+shift
+case $mode in
+  paths) [ "$#" -eq 1 ] || usage; paths "$1" ;;
+  diff) [ "$#" -eq 3 ] || usage; diff_paths "$1" "$2" "$3" ;;
+  ci) [ "$#" -eq 1 ] || usage; ci "$1" ;;
+  *) usage ;;
+esac
