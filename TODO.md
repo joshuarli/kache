@@ -48,15 +48,6 @@ Next: 107
 - **Fix with:** security
 - **Effort:** M
 
-### KACH-75 · P3 · Consolidate unsafe process-liveness probes in integration tests
-
-- **Area:** Tests and process handling
-- **Where:** tests/unknown_compiler_probe_test.rs:20, tests/engine_bootstrap_test.rs:416
-- **Problem:** Two test files independently call libc::kill with signal zero to check process liveness, and the unsafe blocks lack a safety explanation.
-- **Recommendation:** Share a process-liveness helper with a documented safety invariant and preserve both test cases.
-- **Fix with:** lifecycle-concurrency
-- **Effort:** S
-
 ### KACH-76 · P3 · Remove fallible unwraps from end-to-end harness code
 
 - **Area:** End-to-end harness

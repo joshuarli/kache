@@ -660,6 +660,27 @@ pub fn skip_if_host_limit(limited: bool, why: &str) -> bool {
     limited
 }
 
+/// Whether the process with this PID exists and has not exited. A zombie its
+/// parent has not reaped has exited. The OS answers through the daemon crate's
+/// process watch, so a PID that was reused reads as the process that holds it
+/// now: callers wait on a child they spawned, or on a PID that stays unused
+/// for the test's duration.
+pub fn process_is_running(pid: u32) -> bool {
+    let pid = kache_daemon::ProcessId::new(pid).expect("a PID under test is not zero");
+    kache_daemon::local::process_state(pid) != kache_daemon::local::ProcessState::Exited
+}
+
+/// Send SIGKILL to a process a failing test must not leave behind.
+#[cfg(unix)]
+pub fn force_kill(pid: u32) {
+    let pid = libc::pid_t::try_from(pid).expect("a PID fits pid_t");
+    // SAFETY: kill takes two integers and dereferences nothing. A stale PID
+    // can only fail with ESRCH, which the caller has no use for.
+    unsafe {
+        libc::kill(pid, libc::SIGKILL);
+    }
+}
+
 /// Whether this process runs as root, for tests whose mode-bit setup root's
 /// writes would bypass.
 #[cfg(unix)]
