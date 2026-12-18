@@ -1,29 +1,19 @@
-# Keep mutation runs focused on semantic failures rather than lint or copied
-# scratch-data noise. Scope, baseline, and time limits stay explicit per lane.
+# Configuration for `make mutants-diff` and `make pr`, which mutate changed lines on the
+# developer's host. No workflow runs it (TODO.md KACH-22). Scope, baseline and time limits stay
+# explicit in the Makefile recipe.
 cap_lints = true
 gitignore = true
 
-# Two independent reasons a mutant here is unobservable rather than untested.
+# A mutant is excluded below only when no test can observe it. Code compiled for another
+# platform than the host's still lists its mutants, and they survive by construction. A few
+# whole-body replacements and boundary comparisons change nothing a hermetic test can see.
+# Each exclusion names the narrowest function it can, so the logic around it stays in scope.
+# scripts/check-mutants-config.sh fails when a name or path here is no longer in the source.
 #
-# `run_config_editor` and `run_monitor` are TUI entry points: each enables raw
-# mode, takes over the alternate screen, and runs an event loop until the user
-# quits. Nothing can drive those functions from a test — CI has no TTY at all,
-# and a test that did get one would seize the developer's terminal and then
-# block — so a replaced body is unobservable and survives by construction
-# rather than from a coverage gap. Kept as narrow as possible: the pure state,
-# scheduling, scan, and rendering helpers called by both entry points stay in
-# scope and are mutation-tested normally.
-#
-# The mutation lane runs on ubuntu-latest, so a mutant inside code compiled only
-# for another platform is never built and therefore always "survives" — that is
-# a property of where the lane runs, not a gap in the tests. `probe_macos` is
-# `#[cfg(target_os = "macos")]` and `probe_unsupported` covers the remaining
-# targets; both are unreachable there.
-#
-# Kept as narrow as the names allow: `probe_linux` — the one impl the lane does
-# compile — stays fully in scope, along with `fiemap_window_length`,
-# `Sharing::unknown_for`, and every caller. macOS coverage comes from the
-# module's own tests, which do run on the macOS arm of `Test (macOS)`.
+# `probe_macos` is `#[cfg(target_os = "macos")]` and `probe_unsupported` covers the remaining
+# targets, so a Linux host runs neither. `probe_linux`, the impl a Linux host compiles, stays
+# fully in scope, along with `Sharing::unknown_for` and every caller. macOS coverage comes from
+# the module's own tests, which run on macOS.
 
 #
 # `AttrList` is listed separately because a struct-field mutant's name does not
@@ -52,13 +42,6 @@ gitignore = true
 # tested directly. Revisit if either function ever grows a comparison or sum
 # with semantic weight.
 #
-# `join_inflight_download` compares `Instant::now() < deadline` to decide
-# whether a waiter may still adopt a newer leader generation. Flipping `<` to
-# `<=` moves the boundary by one unmeasurable instant: distinguishing them
-# requires the comparison to run at exactly the deadline nanosecond, which no
-# test can arrange. The meaningful mutations of the same comparison (`==`,
-# `>`, and the surrounding branch logic) are killed by the generation-adoption
-# and give-up tests.
 # `MacOsPlatform::package_debug_bundle` past its host gate is observable only
 # where `dsymutil` runs: the macOS Test lane exercises it against a real
 # binary (bundle produced, tar contents, determinism), but this lane is
@@ -167,11 +150,6 @@ gitignore = true
 # exercise the real wrappers.
 #
 #
-# The service repository has no identity-manifest store yet, so its
-# `identity_candidates` implementation returns `Ok(Vec::new())`. Replacing that
-# with `Ok(vec![])` is the same value. The daemon and core planner identity paths
-# remain in scope and are exercised with populated manifests.
-#
 # kache-fs keeps native APFS queries in a macOS-only module and names the other
 # platform adapters explicitly. The Ubuntu mutation lane cannot compile those
 # adapters; macOS tests exercise them. The portable APFS allocation
@@ -213,8 +191,7 @@ exclude_re = [
     # touch uses two disjoint kernel flags. XOR and OR produce the same mask;
     # symlink and FIFO tests exercise the meaningful removal of either flag.
     "crates/kache-ipc/src/execution/workspace.rs:.*replace \\| with \\^ in touch$",
-    # Like join_inflight_download's deadline: observing < versus <= needs
-    # an exact Instant equality. The EOF/exit test covers an alive child
+    # Observing < versus <= needs an exact Instant equality. The EOF/exit test covers an alive child
     # both before and beyond the deadline, including the true/== mutants.
     "src/probe/mod.rs:.*replace < with <= in run_family_probe_for",
     # Linux receives CLOEXEC atomically, so its spawn guard already returns None.
@@ -244,10 +221,8 @@ exclude_re = [
     "src/term.rs:.*in Ticker::start(_if)?$",
     "src/notice.rs:.*replace show(_requested)? with \\(\\)",
     "src/notice.rs:.*replace terminal -> ",
-    # `session_lock` and `advertised_login` compare an elapsed time against a
-    # bound with `<`; `<` versus `<=` differs only when the elapsed time equals
-    # the bound to the nanosecond, which no test can arrange. Both sides of
-    # each bound are tested.
+    # Platform reflink adapters and the filesystem test helpers: each is compiled for one
+    # platform only, or is fixture setup.
     "crates/kache-fs/src/copy.rs:.*(native_reflink_macos|native_reflink_unsupported)",
     "crates/kache-fs/src/lib.rs:.*testutil::",
     # `scheduler/pressure.rs` asks the OS whether memory is short: each
@@ -312,8 +287,8 @@ exclude_re = [
     "replace run_mbx_cold_phase .* with Ok",
     "src/cache_fs.rs:.*replace statfs_total_bytes_macos",
     # Build-script execution cache. The non-Unix `install` is a stub that
-    # refuses (`run_cargo_non_unix` shape: the ubuntu lane compiles only the
-    # Unix body, whose launcher tests stay in scope). `pin_kache` copies the
+    # refuses; a Unix host compiles only the Unix body, whose launcher tests
+    # stay in scope. `pin_kache` copies the
     # binary only after `hard_link` fails, which one filesystem cannot
     # arrange, so the guard on its race fallback is unreachable here.
     # `tree_stamp`'s `>` keeps the newest mtime: replacing it with `>=`
@@ -335,10 +310,6 @@ exclude_re = [
     # Printing rustc's captured stdout/stderr is gated on `!is_empty()`, so
     # dropping the gate prints an empty string: a no-op.
     "delete ! in run_parsed_rustc",
-    # `args.is_primary || (config.clean_incremental && args.incremental.is_some())`:
-    # a non-primary invocation is refused before it uses the store, so
-    # opening one for it after the `&&` flip changes nothing a test can see.
-    "src/wrapper.rs:.*replace && with \\|\\| in run_parsed_rustc",
     # `verify` gates one "Repairing:" line on `removed + inputs > 0`, the
     # `run_gc_local` shape above; `prune_cc_preprocess_memos` is tested
     # directly.
@@ -362,14 +333,4 @@ exclude_re = [
     # `> 0` is the same test as `>= 0` there; an empty reference set returns
     # before the comparison and is covered directly.
     "replace > with >= in FileHashCache<'_>::get_cc_preprocess_memo",
-    # `cargo_tagged` opens a tag with `O_NOFOLLOW | O_NONBLOCK`. The two flags
-    # are separate bits, so `^` builds the same value as `|`; the symlink and
-    # FIFO tests check the flags themselves.
-    "crates/kache-store/src/filesystem.rs:\\d+:\\d+: replace \\| with \\^$",
-    # `init`'s target-recovery offer reads this process's environment and
-    # stdin and prints; its decision (`recovery_offer`), settings
-    # (`RecoverySettings::of`) and write (`save_target_recovery`) are pure or
-    # take a path, and are tested directly.
-    "replace offer_target_recovery -> Result<\\(\\)> with Ok\\(\\(\\)\\)",
-
 ]
