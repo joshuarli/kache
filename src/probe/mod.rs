@@ -42,6 +42,7 @@
 //! in behind the same trait without touching callers.
 
 mod cache;
+mod config_files;
 mod resolve;
 
 pub(crate) use cache::prune as prune_records;
@@ -52,6 +53,7 @@ use crate::invocation::InvocationEnv;
 use crate::invocation::process::CommandExt as _;
 use anyhow::{Context, Result};
 use deser::{Deserialize, Serialize};
+use config_files::ConfigInputs;
 use std::path::Path;
 use std::process::Command;
 
@@ -59,7 +61,7 @@ use std::process::Command;
 /// struct's shape or the probe logic changes in a way that would make
 /// an old on-disk record wrong: a mismatch turns the record into a
 /// cache miss (re-probe), never a wrong hit.
-pub const PROBE_SCHEMA_VERSION: u32 = 9;
+pub const PROBE_SCHEMA_VERSION: u32 = 10;
 
 /// The memoized result of probing a compiler.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,6 +90,15 @@ pub struct ResolvedConfig {
     /// the cache key alongside [`Self::version_line`]. `None` for
     /// probers without a host compiler (cc probes the compiler itself).
     pub host_version_line: Option<String>,
+    /// The configuration files the resolved tokens were read under, checked
+    /// before the record is served. `None` for a driver that names none.
+    pub config_inputs: Option<ConfigInputs>,
+}
+
+impl ResolvedConfig {
+    fn is_current(&self) -> bool {
+        self.config_inputs.as_ref().is_none_or(ConfigInputs::is_current)
+    }
 }
 
 /// What to probe.
@@ -172,7 +183,7 @@ impl Prober for CcProber {
             .unwrap_or(req.compiler)
             .to_string();
 
-        let resolved = resolve_invocation_for(
+        let Resolution { tokens: resolved_tokens, executable, config_inputs } = resolve_invocation_for(
             req.compiler,
             req.args,
             req.per_tu_paths,
@@ -183,9 +194,8 @@ impl Prober for CcProber {
         let native_driver = cache::native_probe_key_for(self.id(), req, env).is_some()
             && cc_native_driver_identity(
                 &version_line, compiler_path.as_deref(),
-                resolved.as_ref().and_then(|(_, path)| path.as_deref()),
+                executable.as_deref(),
             );
-        let resolved_tokens = resolved.map(|(tokens, _)| tokens);
         Ok(ResolvedConfig {
             native_driver,
             schema_version: PROBE_SCHEMA_VERSION,
@@ -194,6 +204,7 @@ impl Prober for CcProber {
             version_line,
             resolved_tokens,
             host_version_line: None,
+            config_inputs,
         })
     }
 }
@@ -303,7 +314,7 @@ pub(crate) fn probe_compiler_family_for(
                 native_driver: false,
                 schema_version: PROBE_SCHEMA_VERSION,
                 prober: "cc-family".to_string(),
-                host_version_line: None,
+                host_version_line: None, config_inputs: None,
                 compiler_name: std::path::Path::new(program)
                     .file_name()
                     .and_then(|n| n.to_str())
@@ -443,18 +454,18 @@ fn resolve_invocation_for(
     args: &[String],
     per_tu_paths: &[String],
     env: &InvocationEnv,
-) -> Option<(Vec<String>, Option<std::path::PathBuf>)> {
-    let output = CompilerCommand::new(env, compiler)
-        .ok()?
-        .env("LC_ALL", "C")
-        .arg("-###")
-        .args(args)
-        .output()
-        .ok()?;
+) -> Resolution {
+    let Some(output) = CompilerCommand::new(env, compiler)
+        .ok()
+        .and_then(|mut command| command.env("LC_ALL", "C").arg("-###").args(args).output().ok())
+    else {
+        return Resolution::default();
+    };
     if !output.status.success() {
-        return None;
+        return Resolution::default();
     }
     let stderr = String::from_utf8_lossy(&output.stderr);
+    let config_inputs = ConfigInputs::from_driver_output(&stderr);
     let resolved = resolve::resolved_semantic_tokens(&stderr, per_tu_paths);
     if resolved.is_none() {
         // Every unresolvable probe looks identical from the outside: the
@@ -473,10 +484,25 @@ fn resolve_invocation_for(
             probe_stderr_head(&stderr)
         );
     }
-    let executable = resolve::cc1_executable(&stderr)
+    let executable = resolved
+        .as_ref()
+        .and_then(|_| resolve::cc1_executable(&stderr))
         .and_then(|path| env.resolve(Path::new(&path)))
         .and_then(|path| path.canonicalize().ok());
-    resolved.map(|tokens| (tokens, executable))
+    Resolution {
+        tokens: resolved,
+        executable,
+        config_inputs,
+    }
+}
+
+/// What `cc -###` showed: the resolved tokens, the `-cc1` executable and the
+/// configuration files it was read under.
+#[derive(Default)]
+struct Resolution {
+    tokens: Option<Vec<String>>,
+    executable: Option<std::path::PathBuf>,
+    config_inputs: Option<ConfigInputs>,
 }
 
 /// A bounded, log-safe head of `-###` stderr.
@@ -654,6 +680,7 @@ pub(crate) fn probe_for(
         && let Some(cache_dir) = &cache_dir
         && let Some(hit) = cache::load(cache_dir, key)
         && hit.native_driver
+        && hit.is_current()
     {
         return Ok(hit);
     }
@@ -661,6 +688,7 @@ pub(crate) fn probe_for(
     if let Some(key) = &key
         && let Some(cache_dir) = &cache_dir
         && let Some(hit) = cache::load(cache_dir, key)
+        && hit.is_current()
     {
         return Ok(hit);
     }
@@ -717,7 +745,7 @@ mod tests {
                 compiler_name: "fake".to_string(),
                 version_line: "fake 1.0".to_string(),
                 resolved_tokens: None,
-                host_version_line: None,
+                host_version_line: None, config_inputs: None,
             })
         }
     }
@@ -766,6 +794,39 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
+    fn real_clang_cached_probe_follows_an_explicit_config_file() {
+        let root = TempDir::new().unwrap();
+        let env = InvocationEnv::from_parts(
+            [("PATH", "/usr/local/bin:/usr/bin:/bin")],
+            Some(root.path().into()), None, root.path().into(),
+        );
+        let Some(compiler) = env.resolve_program(Path::new("clang")) else {
+            eprintln!("skipping: clang unavailable");
+            return;
+        };
+        let flags = root.path().join("flags.cfg");
+        std::fs::write(&flags, "-Xclang -fno-trigraphs\n").unwrap();
+        std::fs::write(root.path().join("unit.cc"), "int f();\n").unwrap();
+        let args = [
+            format!("--config={}", flags.display()),
+            "-std=c++20".to_string(),
+            "-c".to_string(),
+            "unit.cc".to_string(),
+        ];
+        let mut request = req(compiler.to_str().unwrap());
+        request.args = &args;
+        request.key_args = &args;
+        let cache_dir = root.path().join("cache");
+        let cached = || probe_for(&cache_dir, &CcProber, &request, &env).unwrap();
+        let first = cached();
+        std::fs::write(&flags, "-Xclang -ftrigraphs\n").unwrap();
+        let after = cached();
+        assert_eq!(after.resolved_tokens, CcProber.probe_for(&request, &env).unwrap().resolved_tokens);
+        assert_ne!(after.resolved_tokens, first.resolved_tokens);
+    }
+
+    #[test]
     fn old_native_probe_record_cannot_bypass_identity() {
         let root = TempDir::new().unwrap();
         let driver = root.path().join("driver");
@@ -778,7 +839,7 @@ mod tests {
         let old = ResolvedConfig {
             schema_version: 7, native_driver: true, prober: "cc".into(),
             compiler_name: "clang".into(), version_line: "clang version stale".into(),
-            resolved_tokens: Some(vec!["-fsigned-char".into()]), host_version_line: None,
+            resolved_tokens: Some(vec!["-fsigned-char".into()]), host_version_line: None, config_inputs: None,
         };
         cache::store(root.path(), &key, &old);
         let prober = CountingProber::default();
@@ -809,7 +870,7 @@ mod tests {
                     compiler_name: "clang".into(),
                     version_line: "clang version test".into(),
                     resolved_tokens: Some(vec!["-cc1".into()]),
-                    host_version_line: None,
+                    host_version_line: None, config_inputs: None,
                 })
             }
         }
@@ -822,6 +883,9 @@ mod tests {
             None,
             root.path().into(),
         );
+        let alias = root.path().join("alias");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root.path(), &alias).unwrap();
         let request = req(driver.to_str().unwrap());
         let prober = NativeProber(AtomicUsize::new(0));
         let cache_dir = root.path().join("cache");
@@ -935,7 +999,12 @@ mod tests {
             "_CEE_TEST",
         ] {
             let before = prober.0.load(Ordering::SeqCst);
-            for value in ["first", "second"] {
+            let values = if cfg!(unix) && name == "PWD" {
+                [root.path().to_str().unwrap(), alias.to_str().unwrap()]
+            } else {
+                ["first", "second"]
+            };
+            for value in values {
                 let mut changed = env.clone();
                 changed.set(name, value);
                 probe_for(&cache_dir, &prober, &request, &changed).unwrap();
@@ -1665,7 +1734,7 @@ esac
                 compiler_name: "dummy".to_string(),
                 version_line: "gnu".to_string(),
                 resolved_tokens: None,
-                host_version_line: None,
+                host_version_line: None, config_inputs: None,
             },
         );
         assert_eq!(probe_compiler_family(prog), Some(ProbedFamily::Gnu));
@@ -1681,7 +1750,7 @@ esac
                 compiler_name: "dummy".to_string(),
                 version_line: "clang".to_string(),
                 resolved_tokens: None,
-                host_version_line: None,
+                host_version_line: None, config_inputs: None,
             },
         );
         assert_eq!(probe_compiler_family(prog), Some(ProbedFamily::Clang));
@@ -1697,7 +1766,7 @@ esac
                 compiler_name: "dummy".to_string(),
                 version_line: "none".to_string(),
                 resolved_tokens: None,
-                host_version_line: None,
+                host_version_line: None, config_inputs: None,
             },
         );
         assert_eq!(probe_compiler_family(prog), None);
@@ -1890,5 +1959,65 @@ esac
 
         // The fixture exits non-zero unless every spawn pins LC_ALL=C, so
         // reaching each successful assertion above proves the environment.
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cached_probe_follows_the_config_files_its_tokens_came_from() {
+        let root = TempDir::new().unwrap();
+        let driver = root.path().join("mock-clang");
+        kache_fs::testutil::write_executable(
+            &driver,
+            r#"#!/bin/sh
+d=$(dirname "$0")
+case "$1" in
+  --version) echo 'mock clang version 1' ;;
+  '-###')
+    printf 'mock clang version 1\nInstalledDir: %s\nConfiguration file: %s/flags.cfg\n' "$d" "$d" >&2
+    printf ' "mock-clang" "-cc1" "-triple" "x"' >&2
+    for token in $(cat "$d/flags.cfg" "$d/extra.cfg"); do printf ' "%s"' "$token" >&2; done
+    printf ' "unit.c"\n' >&2 ;;
+  *) exit 76 ;;
+esac
+"#,
+        );
+        let flags = root.path().join("flags.cfg");
+        let extra = root.path().join("extra.cfg");
+        std::fs::write(&flags, "-fno-trigraphs @extra.cfg\n").unwrap();
+        std::fs::write(&extra, "-fsigned-char\n").unwrap();
+        let args = ["--config=flags.cfg".to_string(), "-c".to_string(), "unit.c".to_string()];
+        let request = ProbeRequest {
+            key_env_vars: &[],
+            compiler: driver.to_str().unwrap(),
+            args: &args,
+            key_args: &args,
+            per_tu_paths: &[],
+            base_dirs: &[],
+        };
+        let env = InvocationEnv::from_parts(
+            std::iter::empty::<(&str, &str)>(),
+            Some(root.path().to_owned()),
+            None,
+            root.path().to_owned(),
+        );
+        let cache_dir = root.path().join("cache");
+        let cached = || probe_for(&cache_dir, &CcProber, &request, &env).unwrap().resolved_tokens.unwrap();
+        let fresh = || CcProber.probe_for(&request, &env).unwrap().resolved_tokens.unwrap();
+
+        let first = cached();
+        assert!(first.iter().any(|t| t == "-fno-trigraphs"), "{first:?}");
+        assert_eq!(cached(), first);
+        for (path, text) in [
+            (&flags, "-ftrigraphs @extra.cfg\n"),
+            (&extra, "-funsigned-char\n"),
+        ] {
+            std::fs::write(path, text).unwrap();
+            let after = cached();
+            assert_eq!(after, fresh(), "{text}");
+            assert_ne!(after, first);
+        }
+        std::fs::write(&flags, "-fno-trigraphs @extra.cfg\n").unwrap();
+        std::fs::write(&extra, "-fsigned-char\n").unwrap();
+        assert_eq!(cached(), first);
     }
 }

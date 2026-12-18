@@ -75,6 +75,7 @@ impl Project {
             .env("PATH", self.path_with(Path::new(env!("CARGO")).parent().unwrap()))
             .env("RUSTC_WRAPPER", &self.kache)
             .env("CARGO_TARGET_DIR", self.target())
+            .env("CARGO_HOME", self.root().join("cargo-home"))
             .env("CARGO_TERM_COLOR", "never")
             .env("CARGO_INCREMENTAL", "1")
             .env_remove("CARGO")

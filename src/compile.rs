@@ -341,7 +341,9 @@ impl UnitTempDirs {
     // Nothing on disk says which rustc made a temporary directory. Cargo
     // gives each unit its own out dir only in its per-unit layout and holds
     // that unit while its rustc runs; in the legacy layout units share
-    // `deps/`, where a live compile's directory could look like ours.
+    // `deps/`, where a live compile's directory could look like ours. The
+    // collection after a Cargo run removes those once Cargo's build lock shows
+    // no compiler is live ([`crate::target_gc::collect::collect_profile`]).
     fn before_spawn(out_dir: &Path) -> Option<Self> {
         crate::cargo_layout::per_unit_out_dir(out_dir)?;
         let before_spawn = match rustc_temp_dirs_in(out_dir) {
@@ -386,7 +388,7 @@ impl UnitTempDirs {
     }
 }
 
-fn rustc_temp_dirs_in(dir: &Path) -> io::Result<Vec<OsString>> {
+pub(crate) fn rustc_temp_dirs_in(dir: &Path) -> io::Result<Vec<OsString>> {
     let mut names = Vec::new();
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
@@ -1215,6 +1217,60 @@ exec sleep 30
             concurrent.is_dir(),
             "a live compile's temp dir in {} was removed",
             deps.display()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_collection_after_a_build_removes_what_a_stopped_rustc_left_in_a_legacy_deps_dir() {
+        use crate::target_gc::collect::{Mode, Settings, collect_profile};
+        use crate::target_gc::store::Retention;
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("target/debug");
+        let deps = profile.join("deps");
+        fs::create_dir_all(&deps).unwrap();
+        fs::write(deps.join("libsample.rlib"), b"artifact").unwrap();
+        let cargo_lock = fs::File::create(profile.join(".cargo-lock")).unwrap();
+        stop_rustc_that_made_temp_dirs(root.path(), &deps, &mut || false);
+        let leftovers = ["rmetaAb12Cd", "rustcEf34Gh", ".tmpIj56Kl.temp-archive"];
+        assert!(
+            leftovers.iter().all(|name| deps.join(name).is_dir()),
+            "the stopped rustc left its temp dirs: {:?}",
+            entry_names(&deps)
+        );
+        let settings = Settings {
+            retention: Retention {
+                keep: std::num::NonZeroU64::new(1).unwrap(),
+                max_bytes: None,
+            },
+            mode: Mode::Remove,
+            lock_timeout: std::time::Duration::ZERO,
+            interrupted: || false,
+        };
+
+        cargo_lock.lock().unwrap();
+        collect_profile(&profile, None, settings).unwrap();
+        assert!(
+            leftovers.iter().all(|name| deps.join(name).is_dir()),
+            "a build holding Cargo's lock may own them: {:?}",
+            entry_names(&deps)
+        );
+
+        cargo_lock.unlock().unwrap();
+        let mut dry = settings;
+        dry.mode = Mode::DryRun;
+        collect_profile(&profile, None, dry).unwrap();
+        assert!(deps.join("rmetaAb12Cd").is_dir(), "a dry run removes nothing");
+
+        collect_profile(&profile, None, settings).unwrap();
+        assert_eq!(entry_names(&deps), ["libsample.rlib", "rmetaAb12Cd7"]);
+
+        let unlocked = root.path().join("target/release");
+        fs::create_dir_all(unlocked.join("deps/rmetaAb12Cd")).unwrap();
+        collect_profile(&unlocked, None, settings).unwrap();
+        assert!(
+            unlocked.join("deps/rmetaAb12Cd").is_dir(),
+            "without Cargo's lock nothing shows that no compiler is live"
         );
     }
 

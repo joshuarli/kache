@@ -1,0 +1,206 @@
+//! The Clang configuration files a probe's resolved tokens depend on.
+//!
+//! `clang -###` prints each configuration file it loads and its
+//! `InstalledDir`. A file's contents, a file a configuration file includes
+//! with `@name`, or a new `*.cfg` file beside one the driver searched all
+//! change the tokens, and none of them is in the probe key: the key is
+//! derived before the driver runs, and which files it will load is only
+//! known from its output. A record therefore stores what it read and is
+//! checked against the files before it is served.
+
+use deser::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+const MAX_FILES: usize = 4096;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigInputs {
+    files: Vec<String>,
+    dirs: Vec<String>,
+    digest: String,
+}
+
+impl ConfigInputs {
+    /// Read the loaded configuration files and search directories from the
+    /// driver's `-###` stderr, or `None` for a driver that names neither.
+    pub fn from_driver_output(stderr: &str) -> Option<Self> {
+        let mut files: Vec<PathBuf> = Vec::new();
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        for line in stderr.lines() {
+            if let Some(file) = line.strip_prefix("Configuration file: ") {
+                let file = PathBuf::from(file.trim_end());
+                dirs.extend(file.parent().map(Path::to_path_buf));
+                files.push(file);
+            } else if let Some(dir) = line.strip_prefix("InstalledDir: ") {
+                dirs.push(PathBuf::from(dir.trim_end()));
+            }
+        }
+        if files.is_empty() && dirs.is_empty() {
+            return None;
+        }
+        let mut seen: BTreeSet<PathBuf> = files.iter().cloned().collect();
+        let mut pending = files;
+        while let Some(file) = pending.pop() {
+            for include in direct_includes(&file) {
+                if seen.len() < MAX_FILES && seen.insert(include.clone()) {
+                    pending.push(include);
+                }
+            }
+        }
+        let files: Vec<String> = seen.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+        dirs.sort();
+        dirs.dedup();
+        let dirs: Vec<String> = dirs.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+        let digest = fingerprint(&files, &dirs);
+        Some(Self { files, dirs, digest })
+    }
+
+    pub fn is_current(&self) -> bool {
+        fingerprint(&self.files, &self.dirs) == self.digest
+    }
+}
+
+/// The `@name` includes of one configuration file; a relative name is
+/// taken from the including file's directory.
+fn direct_includes(file: &Path) -> Vec<PathBuf> {
+    let Ok(text) = std::fs::read_to_string(file) else {
+        return Vec::new();
+    };
+    let base = file.parent().unwrap_or(Path::new(""));
+    text.lines()
+        .flat_map(tokens)
+        .filter_map(|token| token.strip_prefix('@').map(|name| base.join(name)))
+        .collect()
+}
+
+/// Whitespace-separated words of one configuration line, honouring quotes
+/// and stopping at a `#` comment.
+fn tokens(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut current = String::new();
+    let mut started = false;
+    let mut quote: Option<char> = None;
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (None, '#') if !started => break,
+            (None, c) if c.is_whitespace() => {
+                if started {
+                    out.push(std::mem::take(&mut current));
+                    started = false;
+                }
+            }
+            (None, '"' | '\'') => {
+                quote = Some(c);
+                started = true;
+            }
+            (Some(q), c) if c == q => quote = None,
+            (_, '\\') => {
+                if let Some(next) = chars.next() {
+                    current.push(next);
+                    started = true;
+                }
+            }
+            (_, c) => {
+                current.push(c);
+                started = true;
+            }
+        }
+    }
+    if started {
+        out.push(current);
+    }
+    out
+}
+
+fn fingerprint(files: &[String], dirs: &[String]) -> String {
+    let mut hasher = blake3::Hasher::new();
+    for dir in dirs {
+        hasher.update(b"dir\0");
+        hasher.update(dir.as_bytes());
+        let mut names: Vec<_> = std::fs::read_dir(dir)
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .map(|entry| entry.path())
+                    .filter(|path| path.extension().is_some_and(|ext| ext == "cfg"))
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        for path in names {
+            hasher.update(b"cfg\0");
+            fold_file(&mut hasher, &path);
+        }
+    }
+    for file in files {
+        hasher.update(b"file\0");
+        fold_file(&mut hasher, Path::new(file));
+    }
+    hasher.finalize().to_hex().to_string()
+}
+
+fn fold_file(hasher: &mut blake3::Hasher, path: &Path) {
+    hasher.update(path.as_os_str().as_encoded_bytes());
+    match std::fs::read(path) {
+        Ok(bytes) => {
+            hasher.update(b"\0present\0");
+            hasher.update(blake3::hash(&bytes).as_bytes());
+        }
+        Err(_) => {
+            hasher.update(b"\0absent\0");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn output(dir: &Path, cfg: &str) -> String {
+        format!(
+            "Alpine clang version 23\nInstalledDir: {}\nConfiguration file: {}\n \"clang\" \"-cc1\"\n",
+            dir.display(),
+            dir.join(cfg).display()
+        )
+    }
+
+    #[test]
+    fn a_driver_that_names_no_config_has_no_inputs() {
+        assert_eq!(ConfigInputs::from_driver_output("gcc version 15\n \"cc1\"\n"), None);
+    }
+
+    #[test]
+    fn contents_includes_and_new_siblings_move_the_digest() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("flags.cfg"), "# note\n-O2 @inc/more.txt \"@quoted dir/x.txt\"\n").unwrap();
+        std::fs::create_dir(dir.path().join("inc")).unwrap();
+        std::fs::write(dir.path().join("inc/more.txt"), "-DONE\n").unwrap();
+        let inputs = ConfigInputs::from_driver_output(&output(dir.path(), "flags.cfg")).unwrap();
+        assert!(inputs.is_current());
+        assert!(inputs.files.iter().any(|f| f.ends_with("inc/more.txt")));
+        assert!(inputs.files.iter().any(|f| f.ends_with("quoted dir/x.txt")));
+
+        std::fs::write(dir.path().join("inc/more.txt"), "-DTWO\n").unwrap();
+        assert!(!inputs.is_current(), "an included file changed");
+        std::fs::write(dir.path().join("inc/more.txt"), "-DONE\n").unwrap();
+        assert!(inputs.is_current());
+
+        std::fs::create_dir(dir.path().join("quoted dir")).unwrap();
+        std::fs::write(dir.path().join("quoted dir/x.txt"), "-DNEW\n").unwrap();
+        assert!(!inputs.is_current(), "a missing include appeared");
+        std::fs::remove_dir_all(dir.path().join("quoted dir")).unwrap();
+        assert!(inputs.is_current());
+
+        std::fs::write(dir.path().join("x86_64-linux-clang.cfg"), "-DSIBLING\n").unwrap();
+        assert!(!inputs.is_current(), "a new *.cfg joined a searched directory");
+    }
+
+    #[test]
+    fn config_comments_and_quotes_are_tokenized() {
+        assert_eq!(tokens("-a  'b c' \"d e\" f\\ g # tail @x"), ["-a", "b c", "d e", "f g"]);
+        assert_eq!(tokens("# @x"), Vec::<String>::new());
+        assert_eq!(tokens("@inc.cfg"), ["@inc.cfg"]);
+    }
+}

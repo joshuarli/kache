@@ -162,6 +162,9 @@ pub(crate) fn collect_profile(profile: &Path, run: Option<&RunEvidence>, setting
         CargoLock::Held(locks) => Some(locks),
         CargoLock::Missing | CargoLock::Interrupted => None,
     };
+    if locks.is_some() {
+        remove_stopped_rustc_temp_dirs(profile, &mut warnings);
+    }
     let mut state = loaded;
     let mut plan = plan(&mut state, profile, run, settings.retention)?;
     if let Some(unnamed) = unnamed_report(profile, generation, &plan, run, &mut warnings) {
@@ -207,6 +210,28 @@ pub(crate) fn collect_profile(profile: &Path, run: Option<&RunEvidence>, setting
     let mut report = report(profile, &state, plan, outcome, warnings);
     report.kept = report.kept.saturating_sub(removed.len());
     Ok(report)
+}
+
+/// Remove the temporary directories a rustc that kache stopped on a cache hit
+/// left in the legacy `deps/`, where units share one directory and nothing ties
+/// a directory to the compiler that made it. Cargo's build lock is held, so no
+/// compiler of this profile is live and none of them is another unit's.
+fn remove_stopped_rustc_temp_dirs(profile: &Path, warnings: &mut Vec<String>) {
+    let deps = profile.join("deps");
+    let names = match crate::compile::rustc_temp_dirs_in(&deps) {
+        Ok(names) => names,
+        Err(err) if matches!(err.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => return,
+        Err(err) => {
+            warnings.push(format!("could not list {} for the temporary directories a stopped rustc left: {err}", deps.display()));
+            return;
+        }
+    };
+    for name in names {
+        let path = deps.join(name);
+        if let Err(err) = fs::remove_dir_all(&path) {
+            warnings.push(format!("could not remove {}, left by a stopped rustc: {err}", path.display()));
+        }
+    }
 }
 
 fn report(profile: &Path, state: &State, plan: Plan, outcome: Outcome, warnings: Vec<String>) -> Report {

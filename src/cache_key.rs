@@ -1033,11 +1033,12 @@ pub const EXTERN_UNREADABLE: &str = "(sysroot)";
 /// digesting it.
 pub(crate) const CRATE_TREE_MAX_ENTRIES: usize = 20_000;
 
-/// Cap on the size of a file the tree guard reads for its content. The guard
-/// covers a whole workspace, so it also meets what a build wrote there: a
-/// disk image, a virtual machine image, a tarball, a database. Reading one of
-/// those costs its size on every key, and a sparse terabyte file stalls a
-/// compile for minutes while it hashes zeros. A file at or past this size is
+/// Cap on the size of a file the tree guard, and a declared build-script
+/// input directory, reads for its content. The guard covers a whole
+/// workspace, so it also meets what a build wrote there: a disk image, a
+/// virtual machine image, a tarball, a database. Reading one of those costs
+/// its size on every key, and a sparse terabyte file stalls a compile for
+/// minutes while it hashes zeros. A file at or past this size is
 /// keyed by its identity instead ([`guard_file_identity`]); an ordinary source
 /// or asset file is far below it and keeps its content hash.
 pub(crate) const GUARD_CONTENT_MAX_BYTES: u64 = 64 << 20;
@@ -1504,7 +1505,7 @@ struct GuardFileHashes<'a, 'db> {
 /// artifact. A rewrite in place that keeps the inode, the size and the
 /// microsecond times of the file is what it would take to fool it, which is
 /// the same fingerprint the hash memo trusts for every small file.
-fn guard_file_identity(metadata: &std::fs::Metadata) -> Option<String> {
+pub(crate) fn guard_file_identity(metadata: &std::fs::Metadata) -> Option<String> {
     (metadata.is_file() && metadata.len() >= GUARD_CONTENT_MAX_BYTES).then(|| {
         let mut hasher = blake3::Hasher::new();
         hasher.update(b"kache-guard-file-identity-v1\n");
@@ -3871,7 +3872,7 @@ fn compute_key_into(
     fold_generic_linker_identity(&mut hasher, args, |args| {
         get_linker_identity_for(args, invocation)
     });
-    if args.is_executable_output() && args.emits_link()
+    if args.invokes_linker()
         && let Some(driver) = resolve_link_driver_for(args, invocation)
         && driver.is_file()
     {
@@ -10106,8 +10107,7 @@ fn native_linux_libc_family(
     // An executable-shaped crate under `cargo check` emits metadata only; no
     // OS-loaded file exists and probing libc here would both fragment its key
     // and make a missing host utility disable otherwise-portable caching.
-    let emits_link = args.emit.is_empty() || args.emit.iter().any(|kind| kind == "link");
-    if !running_on_linux || !args.is_executable_output() || !emits_link {
+    if !running_on_linux || !args.invokes_linker() {
         return Ok(None);
     }
     let host = rustc_host_triple(rustc_version)
@@ -10180,8 +10180,7 @@ where
     // wrapper's version banner may not contain rustc's `host:` line. Read the
     // already-file-cached verbose version of the actual inner rustc, but only
     // for a Linux linked output where the host triple is needed.
-    let emits_link = args.emit.is_empty() || args.emit.iter().any(|kind| kind == "link");
-    if !running_on_linux || !args.is_executable_output() || !emits_link {
+    if !running_on_linux || !args.invokes_linker() {
         return Ok(());
     }
     let rustc_version = rustc_version_for_native_link(args, rustc_version, |rustc| {
@@ -11196,8 +11195,7 @@ where
     Linker: FnOnce(&Path) -> Result<String>,
     Sdk: FnOnce(Option<String>) -> Result<String>,
 {
-    let emits_link = args.emit.is_empty() || args.emit.iter().any(|kind| kind == "link");
-    if !args.is_executable_output() || !emits_link {
+    if !args.invokes_linker() {
         return Ok(());
     }
     if !running_on_linux && !running_on_macos {
@@ -11263,8 +11261,7 @@ where
     H: KeyFold,
     Get: FnOnce(&RustcArgs) -> Option<String>,
 {
-    if args.is_executable_output()
-        && args.emits_link()
+    if args.invokes_linker()
         && let Some(linker_id) = get_identity(args)
     {
         hasher.update(b"linker:");
