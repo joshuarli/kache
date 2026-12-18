@@ -237,15 +237,6 @@ Next: 107
 - **Fix with:** test-audit
 - **Effort:** M
 
-### KACH-65 · P4 · The elapsed-millis cast idiom repeats 42 times across the wrapper and neighbours (was DSLP-119)
-
-- **Area:** Types · duration casts
-- **Where:** src/wrapper.rs (42 elapsed().as_millis() as u64 and Duration conversions), src/cli.rs, src/daemon.rs, src/build_script.rs, src/wrapper/hit.rs:28 and rustc_hit.rs:49
-- **Problem:** The wrapper and neighboring modules repeatedly narrow elapsed milliseconds to u64 for telemetry. A shared conversion could express the intended range policy consistently.
-- **Recommendation:** Add one Duration-to-milliseconds helper in a shared module and route the 42 sites through it, so the lint can be adopted once.
-- **Fix with:** make-invalid-states-unrepresentable
-- **Effort:** S
-
 ### KACH-67 · P4 · kache-config's file-write feature, EnvOverrides and FileConfig writers have no consumer in the tree (was DSLP-102)
 
 - **Area:** Needs owner · kache-config

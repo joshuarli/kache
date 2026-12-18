@@ -1,6 +1,6 @@
 use crate::store::StoreHashExt;
 use anyhow::{Context, Result};
-use kache_core::time::UtcTime;
+use kache_core::time::{UtcTime, millis};
 pub(crate) use kache_store::markers::*;
 use std::path::{Component, Path, PathBuf};
 
@@ -1449,7 +1449,7 @@ fn run_cc_with_store(
             return cc_passthrough_with_event(config, parsed, crate_name, event_root, start, reason);
         }
     };
-    let key_ms = key_start.elapsed().as_millis() as u64;
+    let key_ms = millis(key_start.elapsed());
     log::debug!("cc cache key for {}: {}", crate_name, &cache_key[..16]);
 
     // ── Local cache lookup ───────────────────────────────────────
@@ -1466,7 +1466,7 @@ fn run_cc_with_store(
         drop(trace_lookup);
         lookup
     };
-    let lookup_ms = lookup_start.elapsed().as_millis() as u64;
+    let lookup_ms = millis(lookup_start.elapsed());
     let mut lookup_rejection = String::new();
     if let Some((hit_store, meta)) = lookup {
         if meta.files.is_empty() {
@@ -1508,7 +1508,7 @@ fn run_cc_with_store(
                 lookup_rejection = format!("read-only restore failed: {e}");
             }
             if let Ok(meta) = restored {
-                let restore_ms = restore_start.elapsed().as_millis() as u64;
+                let restore_ms = millis(restore_start.elapsed());
                 log::debug!(
                     "cc local cache hit for {} ({})",
                     crate_name,
@@ -1619,7 +1619,7 @@ fn run_cc_with_store(
             );
         }
         let meta = restored?;
-        let restore_ms = restore_start.elapsed().as_millis() as u64;
+        let restore_ms = millis(restore_start.elapsed());
         HitCompletion {
             event_root,
             crate_name,
@@ -1670,7 +1670,7 @@ fn run_cc_with_store(
                 }
             };
             miss_guard.record_compile_rss(crate_name);
-            let compile_time_ms = compile_start.elapsed().as_millis() as u64;
+            let compile_time_ms = millis(compile_start.elapsed());
             replay_diagnostics(
                 &result.stdout,
                 result.pending_stderr(),
@@ -1860,9 +1860,9 @@ fn run_cc_with_store(
     if memo_publishable {
         compiler.commit_preprocess_memo(&file_hasher);
     }
-    let store_ms = store_start.elapsed().as_millis() as u64;
+    let store_ms = millis(store_start.elapsed());
 
-    let elapsed = start.elapsed().as_millis() as u64;
+    let elapsed = millis(start.elapsed());
     let size = result.artifacts.total_size();
     let event_result = if result.exit_code != 0 {
         EventResult::Error
@@ -2662,7 +2662,7 @@ pub(crate) fn run_for(
     let extra_inputs_hash_stats = extra_inputs_hasher.stats();
     let extra_inputs_too_new = extra_inputs_hasher.too_new();
     let extra_inputs_guard_inputs = extra_inputs_hasher.take_guarded_inputs();
-    let extra_inputs_key_ms = extra_inputs_key_start.elapsed().as_millis() as u64;
+    let extra_inputs_key_ms = millis(extra_inputs_key_start.elapsed());
     let exit = run_parsed_rustc(
         config,
         &compiler,
@@ -2842,7 +2842,7 @@ fn resolve_build_script_inputs(
     Ok(BuildScriptInputs {
         located: Some(located),
         snapshot,
-        key_ms: start.elapsed().as_millis() as u64,
+        key_ms: millis(start.elapsed()),
         hash_stats: file_hasher.stats(),
     })
 }
@@ -3434,7 +3434,7 @@ fn run_parsed_rustc(
             lookup_or_miss(crate_name, LOOKUP_BUSY_BUDGET, std::thread::sleep, || {
                 lookup_local_entry(&store, &fallback_stores, &cache_key)
             });
-        lookup_ms = lookup_ms.saturating_add(lookup_start.elapsed().as_millis() as u64);
+        lookup_ms = lookup_ms.saturating_add(millis(lookup_start.elapsed()));
 
         // A closure that came from a record is already recorded; re-writing it on
         // every hit would be a database write per compile for no new information.
@@ -3726,7 +3726,7 @@ fn run_parsed_rustc(
     };
     miss_guard.record_compile_rss(crate_name);
     let compile_time_ms =
-        precompiled_time.unwrap_or_else(|| compile_start.elapsed().as_millis() as u64);
+        precompiled_time.unwrap_or_else(|| millis(compile_start.elapsed()));
 
     // Print rustc output
     if precompiled_time.is_none() {
@@ -3741,7 +3741,7 @@ fn run_parsed_rustc(
     // Don't cache failures
     after_rustc_exit(result.exit_code, &result.stderr, &args.externs);
     if result.exit_code != 0 {
-        let elapsed = start.elapsed().as_millis() as u64;
+        let elapsed = millis(start.elapsed());
         log_event(
             config,
             EventInputs::new(&event_root, crate_name, EventResult::Error, elapsed)
@@ -3784,7 +3784,7 @@ fn run_parsed_rustc(
         false,
         key_inputs_changed,
     ) {
-        let elapsed = start.elapsed().as_millis() as u64;
+        let elapsed = millis(start.elapsed());
         log_event(
             config,
             EventInputs::new(&event_root, crate_name, EventResult::Skipped, elapsed)
@@ -3808,7 +3808,7 @@ fn run_parsed_rustc(
         build_script_inputs,
         workspace_root.as_deref(),
     ) {
-        let elapsed = start.elapsed().as_millis() as u64;
+        let elapsed = millis(start.elapsed());
         log_event(
             config,
             EventInputs::new(&event_root, crate_name, EventResult::Skipped, elapsed)
@@ -3827,7 +3827,7 @@ fn run_parsed_rustc(
     // A shared read-only OUT_DIR that gained a file or a write bit, or a
     // dep-info that lists a file under the alias root, is not stored.
     if !crate::out_dir_alias::store_gate(args) {
-        let elapsed = start.elapsed().as_millis() as u64;
+        let elapsed = millis(start.elapsed());
         log_event(
             config,
             EventInputs::new(&event_root, crate_name, EventResult::Skipped, elapsed)
@@ -3865,7 +3865,7 @@ fn run_parsed_rustc(
                 .map(|a| a.store_name.as_str())
                 .collect::<Vec<_>>()
         );
-        let elapsed = start.elapsed().as_millis() as u64;
+        let elapsed = millis(start.elapsed());
         log_event(
             config,
             EventInputs::new(&event_root, crate_name, EventResult::Skipped, elapsed)
@@ -3902,7 +3902,7 @@ fn run_parsed_rustc(
     let unpaired = unpaired_executable_debug_info(args, &result.artifacts);
     if let Some(reason) = unaudited.or(degraded).or(unpaired) {
         log::warn!("not caching {crate_name}: {reason}");
-        let elapsed = start.elapsed().as_millis() as u64;
+        let elapsed = millis(start.elapsed());
         log_event(
             config,
             EventInputs::new(&event_root, crate_name, EventResult::Skipped, elapsed)
@@ -3925,7 +3925,7 @@ fn run_parsed_rustc(
             "admission: compile too cheap to store; crate_name={crate_name} compile_time_ms={compile_time_ms} min_store_compile_ms={}",
             0
         );
-        let elapsed = start.elapsed().as_millis() as u64;
+        let elapsed = millis(start.elapsed());
         log_event(
             config,
             EventInputs::new(&event_root, crate_name, EventResult::Skipped, elapsed)
@@ -3946,7 +3946,7 @@ fn run_parsed_rustc(
             Ok(inputs) => Some(inputs),
             Err(reason) => {
                 log::warn!("not caching {crate_name}: its link read set is unknown: {reason}");
-                let elapsed = start.elapsed().as_millis() as u64;
+                let elapsed = millis(start.elapsed());
                 log_event(
                     config,
                     EventInputs::new(&event_root, crate_name, EventResult::Skipped, elapsed)
@@ -4067,7 +4067,7 @@ fn run_parsed_rustc(
                 crate_name
             );
             after_store(config, &store, Some(&error));
-            let elapsed = start.elapsed().as_millis() as u64;
+            let elapsed = millis(start.elapsed());
             log_event(
                 config,
                 EventInputs::new(&event_root, crate_name, EventResult::Skipped, elapsed)
@@ -4095,7 +4095,7 @@ fn run_parsed_rustc(
     // A failed claim or peer wait must keep the normal remapped compile,
     // but publication requires ownership of the key's build lock.
     let Some(lock) = lock else {
-        let elapsed = start.elapsed().as_millis() as u64;
+        let elapsed = millis(start.elapsed());
         log_event(
             config,
             EventInputs::new(&event_root, crate_name, EventResult::Skipped, elapsed)
@@ -4184,11 +4184,11 @@ fn run_parsed_rustc(
         }
     }
     drop(trace_store);
-    let store_ms = store_start.elapsed().as_millis() as u64;
+    let store_ms = millis(store_start.elapsed());
 
     record_input_prediction(Some(&store), args, record_closure, &key_outputs);
 
-    let elapsed = start.elapsed().as_millis() as u64;
+    let elapsed = millis(start.elapsed());
     let size = result.artifacts.total_size();
     let event_result = event_result_for_store_put(store_put);
     log_event(
@@ -4281,7 +4281,7 @@ fn hand_off_cc_store(
             return CcHandoffOutcome::Publish;
         }
     };
-    let elapsed = handoff.start.elapsed().as_millis() as u64;
+    let elapsed = millis(handoff.start.elapsed());
     let trace_event = crate::phase_trace::phase("handoff_event");
     let mut event = build_event_details(
         config,
@@ -4296,7 +4296,7 @@ fn hand_off_cc_store(
         .size(handoff.size)
         .keyed(handoff.cache_key, handoff.key_ms, FileHashStats::default())
         .lookup_ms(handoff.lookup_ms)
-        .store_ms(handoff.store_start.elapsed().as_millis() as u64)
+        .store_ms(millis(handoff.store_start.elapsed()))
         .lookup_rejection(handoff.lookup_rejection.to_string()),
     );
     static HANDOFF_EVENT_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -4335,7 +4335,7 @@ fn hand_off_cc_store(
                 Ok(BuildClaim::Committed(_)) | Ok(BuildClaim::Contended) => {
                     // A peer holds or stored the key in the gap; it publishes.
                     let mut event = request.event;
-                    event.elapsed_ms = handoff.start.elapsed().as_millis() as u64;
+                    event.elapsed_ms = millis(handoff.start.elapsed());
                     // An independent peer won the key. That is ordinary
                     // contention, not a failed store. An accepted daemon job
                     // is resolved by its receipt before reaching this branch.
@@ -5659,7 +5659,7 @@ fn adaptive_compile_before_key(
         };
         let lookup_start = std::time::Instant::now();
         let stored = ctx.store.get(&keyed.cache_key);
-        lookup_ms = lookup_ms.saturating_add(lookup_start.elapsed().as_millis() as u64);
+        lookup_ms = lookup_ms.saturating_add(millis(lookup_start.elapsed()));
         (key_ms, key_hash_stats, _) = combine_key_measurements(
             key_ms,
             keyed.key_ms,
@@ -5730,7 +5730,7 @@ fn adaptive_compile_before_key(
             );
         }
     };
-    let compile_time_ms = compile_start.elapsed().as_millis() as u64;
+    let compile_time_ms = millis(compile_start.elapsed());
     replay_diagnostics(
         &result.stdout,
         result.pending_stderr(),
@@ -5747,7 +5747,7 @@ fn adaptive_compile_before_key(
             ctx.event_root,
             ctx.crate_name,
             EventResult::Passthrough,
-            ctx.start.elapsed().as_millis() as u64,
+            millis(ctx.start.elapsed()),
         )
         .rebuilt(
             result.exit_code == 0,
@@ -5868,7 +5868,7 @@ fn compile_before_key(
             );
         }
     };
-    let compile_time_ms = compile_start.elapsed().as_millis() as u64;
+    let compile_time_ms = millis(compile_start.elapsed());
     replay_diagnostics(
         &result.stdout,
         result.pending_stderr(),
@@ -5877,7 +5877,7 @@ fn compile_before_key(
     );
     after_rustc_exit(result.exit_code, &result.stderr, &args.externs);
     if result.exit_code != 0 {
-        let elapsed = start.elapsed().as_millis() as u64;
+        let elapsed = millis(start.elapsed());
         log_event(
             config,
             EventInputs::new(ctx.event_root, crate_name, EventResult::Error, elapsed)
@@ -5901,7 +5901,7 @@ fn compile_before_key(
                 "not caching {crate_name}: the compile left no readable dep-info ({:?})",
                 other.map(|r| r.map(|_| ()))
             );
-            let elapsed = start.elapsed().as_millis() as u64;
+            let elapsed = millis(start.elapsed());
             log_event(
                 config,
                 EventInputs::new(ctx.event_root, crate_name, EventResult::Skipped, elapsed)
@@ -6359,7 +6359,7 @@ fn compute_rustc_cache_key(
                 discovery_flight: file_hasher.take_discovery_flight(),
                 predicted: false,
                 outputs,
-                key_ms: key_start.elapsed().as_millis() as u64,
+                key_ms: millis(key_start.elapsed()),
                 key_hash_stats: file_hasher.stats(),
                 key_too_new: false,
                 guard_inputs: extra_inputs_guard_inputs,
@@ -6387,7 +6387,7 @@ fn compute_rustc_cache_key(
         None
     };
     let (key_ms, key_hash_stats, key_too_new) = combine_key_measurements(
-        key_start.elapsed().as_millis() as u64,
+        millis(key_start.elapsed()),
         extra_inputs_key_ms,
         key_hash_stats,
         extra_inputs_hash_stats,
@@ -7239,7 +7239,7 @@ fn passthrough_with_event<R: Into<String>>(
     if let Some(exit_code) = PRECOMPILED_EXIT.with(std::cell::Cell::get) {
         let reason = reason.into();
         log::debug!("{crate_name}: compiled, not stored: {reason}");
-        let elapsed = start.elapsed().as_millis() as u64;
+        let elapsed = millis(start.elapsed());
         log_event(
             config,
             EventInputs::new(root, crate_name, EventResult::Skipped, elapsed)
@@ -7252,7 +7252,7 @@ fn passthrough_with_event<R: Into<String>>(
     }
     let reason = reason.into();
     let output = passthrough(args)?;
-    let elapsed = start.elapsed().as_millis() as u64;
+    let elapsed = millis(start.elapsed());
     after_rustc_exit(output.exit_code, rustc_output_in(&reason), &args.externs);
     log_event(
         config,
@@ -7285,7 +7285,7 @@ fn rustc_direct_passthrough_with_event(
         EventInputs::passthrough(
             root,
             crate_name,
-            start.elapsed().as_millis() as u64,
+            millis(start.elapsed()),
             reason.to_string(),
             &output,
         )
@@ -7393,7 +7393,7 @@ fn adaptive_incremental_with_event<R: Into<String>>(
             );
         }
     };
-    let compile_time_ms = compile_start.elapsed().as_millis() as u64;
+    let compile_time_ms = millis(compile_start.elapsed());
     replay_diagnostics(
         &result.stdout,
         result.pending_stderr(),
@@ -7415,7 +7415,7 @@ fn adaptive_incremental_with_event<R: Into<String>>(
             root,
             crate_name,
             EventResult::Passthrough,
-            start.elapsed().as_millis() as u64,
+            millis(start.elapsed()),
         )
         .rebuilt(result.exit_code == 0, &result.artifacts, rebuilt_package)
         .compile_time_ms(compile_time_ms)
@@ -7472,7 +7472,7 @@ fn cc_compile_before_key(
             );
         }
     };
-    let compile_time_ms = compile_start.elapsed().as_millis() as u64;
+    let compile_time_ms = millis(compile_start.elapsed());
     replay_diagnostics(
         &result.stdout,
         result.pending_stderr(),
@@ -7480,7 +7480,7 @@ fn cc_compile_before_key(
         crate::invocation::io::stderr(),
     );
     if result.exit_code != 0 {
-        let elapsed = start.elapsed().as_millis() as u64;
+        let elapsed = millis(start.elapsed());
         log_event(
             config,
             EventInputs::new(event_root, crate_name, EventResult::Error, elapsed)
@@ -7530,7 +7530,7 @@ fn cc_precompiled_skipped(
     rebuilt: RebuiltArtifacts,
 ) -> Result<i32> {
     log::debug!("{crate_name}: compiled, not stored: {reason}");
-    let elapsed = start.elapsed().as_millis() as u64;
+    let elapsed = millis(start.elapsed());
     log_event(
         config,
         EventInputs::new(root, crate_name, EventResult::Skipped, elapsed)
@@ -7566,7 +7566,7 @@ fn cc_passthrough_with_event<R: Into<String>>(
         EventInputs::passthrough(
             root,
             crate_name,
-            start.elapsed().as_millis() as u64,
+            millis(start.elapsed()),
             reason.into(),
             &output,
         )

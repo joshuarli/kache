@@ -34,6 +34,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use kache_core::time::millis;
 
 use crate::config::Config;
 use crate::daemon::{Daemon, Response};
@@ -512,7 +513,7 @@ fn publish_one(daemon: &Arc<Daemon>, config: &Config, store: &Store, job: Publis
     }
     // This work overlaps later compiles. Keep it out of the wrapper's
     // synchronous store phase and report it separately.
-    event.daemon_store_ms = store_started.elapsed().as_millis() as u64;
+    event.daemon_store_ms = millis(store_started.elapsed());
     event.store_handed_off = true;
     // The put has its own copy (staged then published); the snapshots are
     // done. Drop the lock only after the files are gone: a peer that takes

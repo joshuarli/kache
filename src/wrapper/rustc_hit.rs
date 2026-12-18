@@ -4,6 +4,7 @@ use super::{
     restore_from_cache_with_memo_store,
 };
 use anyhow::Result;
+use kache_core::time::millis;
 use std::time::Instant;
 
 /// Invocation state shared by every Rust cache-hit path.
@@ -45,7 +46,7 @@ impl RustcHitContext<'_> {
             meta,
             self.extra_inputs,
         )?;
-        let restore_ms = restore_start.elapsed().as_millis() as u64;
+        let restore_ms = millis(restore_start.elapsed());
         HitCompletion {
             event_root: self.event_root,
             crate_name: self.crate_name,

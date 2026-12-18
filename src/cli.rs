@@ -8,7 +8,7 @@ use crate::daemon;
 use crate::events;
 use crate::since::SinceWindow;
 use crate::store::{STAGING_SWEEP_GRACE, Store};
-use kache_core::time::UtcTime;
+use kache_core::time::{UtcTime, millis};
 
 mod doctor_daemon;
 mod doctor_probe;
@@ -2231,7 +2231,7 @@ fn held_bytes_note(bytes_held: u64) -> String {
 ///
 /// Pure so the phrasing is unit-testable without running a sweep.
 pub(crate) fn describe_eviction(stats: &crate::store::GcStats, over_limit: bool) -> String {
-    let grace = term::duration_ms(crate::store::EVICTION_IDLE_GRACE.as_millis() as u64);
+    let grace = term::duration_ms(millis(crate::store::EVICTION_IDLE_GRACE));
     let plural = |n: usize| if n == 1 { "entry" } else { "entries" };
     let pinned_note = |n: usize| {
         format!(
@@ -2824,7 +2824,7 @@ pub fn run_gc_local(config: &Config, mode: GcMode) -> Result<crate::store::GcSta
         );
     }
 
-    combined.duration_ms = started.elapsed().as_millis() as u64;
+    combined.duration_ms = millis(started.elapsed());
     // Still under gc.lock, so the record cannot race another driver.
     // The auto-GC worker used to discard this outcome entirely. A failed write
     // must not fail the sweep it describes.
@@ -3104,7 +3104,7 @@ fn evict_older_than_recorded(
 ) -> Result<crate::store::GcStats> {
     let started = std::time::Instant::now();
     let mut stats = store.evict_older_than(hours)?;
-    stats.duration_ms = started.elapsed().as_millis() as u64;
+    stats.duration_ms = millis(started.elapsed());
     record_manual_gc_run(config, &stats);
     Ok(stats)
 }
@@ -3130,7 +3130,7 @@ pub fn gc(
         };
         let started = std::time::Instant::now();
         let mut stats = store.evict_stale_key_schemas(crate::cache_key::CACHE_KEY_VERSION)?;
-        stats.duration_ms = started.elapsed().as_millis() as u64;
+        stats.duration_ms = millis(started.elapsed());
         record_manual_gc_run(config, &stats);
         if json {
             return emit_gc_json(config, false, &stats);

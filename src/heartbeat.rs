@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
-use kache_core::time::UtcTime;
+use kache_core::time::{UtcTime, millis};
 
 use crate::events::{HEARTBEAT_EVENT_TAG, HEARTBEAT_SCHEMA, HeartbeatEvent};
 
@@ -183,7 +183,7 @@ fn monitor_loop(
 ) {
     let started_at_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
+        .map(millis)
         .unwrap_or(0);
     // Register with the daemon's in-flight registry (best-effort; the daemon
     // may not be running). Registration happens on THIS thread so the compile

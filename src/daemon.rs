@@ -11,7 +11,7 @@ pub use kache_protocol::{
     StatsResponse,
 };
 use crate::lifecycle::Lifecycle;
-use kache_core::time::UtcTime;
+use kache_core::time::{UtcTime, millis};
 #[path = "daemon_lifecycle.rs"]
 mod lifecycle_client;
 pub(crate) use lifecycle_client::Ensured;
@@ -213,7 +213,7 @@ fn daemon_state_is_recent(state: &DaemonCoordState) -> bool {
     // until the wall clock caught back up.
     unix_time_ms()
         .checked_sub(state.updated_at_ms)
-        .is_some_and(|age_ms| age_ms <= DAEMON_COORD_STALE_AFTER.as_millis() as u64)
+        .is_some_and(|age_ms| age_ms <= millis(DAEMON_COORD_STALE_AFTER))
 }
 
 /// Compare release precedence, ignoring build metadata. Missing or malformed
@@ -474,10 +474,11 @@ fn gc_policy_outcome(stats: &crate::store::GcStats) -> GcPolicyOutcome {
 
 /// Ms since the Unix epoch (0 on a pre-epoch clock).
 fn unix_time_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
+    millis(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default(),
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -1100,7 +1101,7 @@ impl Daemon {
         );
         let started = Instant::now();
         let mut stats = store.evict_for(crate::store::SweepOrigin::Automatic)?;
-        stats.duration_ms = started.elapsed().as_millis() as u64;
+        stats.duration_ms = millis(started.elapsed());
         if let Ok(after) = store.physical_size() {
             crate::wrapper::record_auto_gc_outcome(config, after, stats.bytes_held);
         }
@@ -1362,7 +1363,7 @@ impl Daemon {
                 + evict_stats.blobs_removed
                 + age_evict_stats.blobs_removed
                 + orphan_stats.removed,
-            duration_ms: start.elapsed().as_millis() as u64,
+            duration_ms: millis(start.elapsed()),
             skipped: false,
             entries_pinned: gc_entries_pinned_lower_bound(
                 policy,
@@ -1951,7 +1952,7 @@ fn accept_loop(
     ) {
         log::warn!(
             "connection handler drain timed out; leaving remaining handlers to their clients; timeout_ms={}",
-            handler_drain_timeout.as_millis() as u64
+            millis(handler_drain_timeout)
         );
     }
 }
@@ -2204,7 +2205,7 @@ fn handle_connection_started_at(
         retire_for_newer_client(daemon, lifecycle, client_version.as_deref());
 
         if let Some((error, routine)) = request_failure(&resp) {
-            let elapsed_ms = elapsed.as_millis() as u64;
+            let elapsed_ms = millis(elapsed);
             if routine {
                 log::debug!("request failed; elapsed_ms={elapsed_ms} error={error}");
             } else {
