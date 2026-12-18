@@ -442,6 +442,96 @@ fn in_flight_registry_upserts_prunes_and_snapshots() {
     assert!(daemon.in_flight_snapshot().is_empty());
 }
 
+/// Serve one connection whose client wrote `bytes` and closed before the
+/// daemon accepted it: what a fire-and-forget request or a reachability
+/// probe looks like to the handler.
+fn serve_connection_closed_by_client(daemon: &Arc<Daemon>, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let listener = bind_listener(&socket);
+    let mut client = connect_stream(&socket);
+    client.write_all(bytes).unwrap();
+    drop(client);
+    let stream = accept_one(&listener, "accept");
+    handle_connection(stream, daemon, &Arc::new(Lifecycle::default()))
+}
+
+/// macOS refuses SO_RCVTIMEO/SO_SNDTIMEO with EINVAL once the peer has
+/// closed. The handler used to fail there before reading the request the
+/// client had already written, so every fire-and-forget compile
+/// registration was dropped and logged as "Invalid argument (os error 22)".
+#[test]
+fn a_request_written_before_the_client_closed_is_still_handled() {
+    let dir = tempfile::tempdir().unwrap();
+    let daemon = Arc::new(Daemon::new(test_config(dir.path())));
+    let mut line = deser_json::to_string(&Request::CompileStarted(CompileStartedRequest {
+        crate_name: "late".into(),
+        root: "/w".into(),
+        pid: std::process::id(),
+        started_at_ms: unix_time_ms(),
+        typical_ms: None,
+        client_epoch: 0,
+        client_version: None,
+    }))
+    .unwrap();
+    line.push('\n');
+
+    serve_connection_closed_by_client(&daemon, line.as_bytes()).unwrap();
+
+    assert_eq!(daemon.in_flight_snapshot().len(), 1);
+}
+
+/// Connections that never send a request (a hung or leaked client) must not
+/// use up the handler permits: a daemon whose permits all belong to silent
+/// peers answers nobody, while `daemon status` still reports it running and
+/// every wrapper waits out its handoff timeout.
+#[test]
+fn silent_connections_do_not_starve_a_request_of_a_handler_permit() {
+    use std::io::{BufRead, Write};
+    let dir = tempfile::tempdir().unwrap();
+    let daemon = Arc::new(Daemon::new(test_config(dir.path())));
+    let lifecycle = Arc::new(Lifecycle::default());
+    let limiter = Arc::new(crate::lifecycle::Semaphore::new(1));
+    let socket = dir.path().join("daemon.sock");
+    let listener = bind_listener(&socket);
+
+    let serve = |stream: UnixStream| {
+        let (daemon, lifecycle, limiter) = (daemon.clone(), lifecycle.clone(), limiter.clone());
+        std::thread::spawn(move || {
+            handle_connection_after_queue(stream, &daemon, &lifecycle, limiter, Instant::now())
+        })
+    };
+    let silent = connect_stream(&socket);
+    let first = serve(accept_one(&listener, "accept the silent connection"));
+    std::thread::sleep(Duration::from_millis(200));
+
+    let mut client = connect_stream(&socket);
+    let second = serve(accept_one(&listener, "accept the request"));
+    let mut request = deser_json::to_string(&Request::Health).unwrap();
+    request.push('\n');
+    client.write_all(request.as_bytes()).unwrap();
+    let mut reply = String::new();
+    let read = std::io::BufReader::new(client.try_clone().unwrap()).read_line(&mut reply);
+
+    lifecycle.start_drain();
+    drop(silent);
+    drop(client);
+    first.join().unwrap().unwrap();
+    second.join().unwrap().unwrap();
+    read.expect("the daemon answered a request while another connection stayed silent");
+    assert!(reply.contains("\"ok\":true"), "{reply}");
+}
+
+/// A reachability probe connects and closes without a request.
+#[test]
+fn a_connection_closed_without_a_request_is_not_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let daemon = Arc::new(Daemon::new(test_config(dir.path())));
+
+    serve_connection_closed_by_client(&daemon, b"").unwrap();
+}
+
 /// #131 wire shape: the new variants serialize under snake_case tags an
 /// old daemon will reject as a parse error (fire-and-forget client
 /// ignores), and StatsResponse's `in_flight` defaults for old daemons.

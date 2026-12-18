@@ -2068,16 +2068,25 @@ fn handle_connection_after_queue(
         log::warn!("rejected IPC connection from another local user: {error}");
         return Ok(());
     }
-    let _permit = loop {
+    handle_connection_started_at(stream, daemon, lifecycle, &limiter, request_started_at)
+}
+
+/// A handler permit, once a request is waiting for one. Connections hold no
+/// permit while they are silent, so clients that connect and never write
+/// cannot take the permits the requests behind them need.
+fn acquire_handler_permit(
+    limiter: &Arc<crate::lifecycle::Semaphore>,
+    lifecycle: &Lifecycle,
+) -> Option<crate::lifecycle::SemaphoreGuard> {
+    loop {
         if !lifecycle.accepting_calls() {
-            return Ok(());
+            return None;
         }
         if let Some(permit) = limiter.try_acquire() {
-            break permit;
+            return Some(permit);
         }
         std::thread::sleep(Duration::from_millis(5));
-    };
-    handle_connection_started_at(stream, daemon, lifecycle, request_started_at)
+    }
 }
 
 #[cfg(test)]
@@ -2086,20 +2095,26 @@ pub(crate) fn handle_connection(
     daemon: &Arc<Daemon>,
     lifecycle: &Arc<Lifecycle>,
 ) -> Result<()> {
-    handle_connection_started_at(stream, daemon, lifecycle, Instant::now())
+    let limiter = Arc::new(crate::lifecycle::Semaphore::new(daemon.capacity.connections));
+    handle_connection_started_at(stream, daemon, lifecycle, &limiter, Instant::now())
 }
 
 fn handle_connection_started_at(
     stream: std::os::unix::net::UnixStream,
     daemon: &Arc<Daemon>,
     lifecycle: &Arc<Lifecycle>,
+    limiter: &Arc<crate::lifecycle::Semaphore>,
     _request_started_at: Instant,
 ) -> Result<()> {
     // Clone for the reader; the owned stream stays for writes. Both share the
     // same socket. A read timeout lets a quiet persistent connection observe
     // the drain instead of parking in the kernel forever.
-    stream.set_read_timeout(Some(Duration::from_millis(250)))?;
-    stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+    crate::daemon_publish::peer_may_have_closed(
+        stream.set_read_timeout(Some(Duration::from_millis(250))),
+    )?;
+    crate::daemon_publish::peer_may_have_closed(
+        stream.set_write_timeout(Some(Duration::from_secs(5))),
+    )?;
     let mut reader = std::io::BufReader::new(stream.try_clone()?);
     let mut stream = stream;
     let mut frame = Vec::new();
@@ -2114,6 +2129,9 @@ fn handle_connection_started_at(
                 break;
             }
             Err(e) => return Err(e.into()),
+        };
+        let Some(_permit) = acquire_handler_permit(limiter, lifecycle) else {
+            break;
         };
         let Some(_request) = lifecycle.begin() else {
             break;

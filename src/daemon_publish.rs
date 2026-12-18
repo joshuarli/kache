@@ -734,13 +734,13 @@ fn send_handoff(socket: &Path, request: &PublishCcRequest, budget: Duration) -> 
     }
 }
 
-/// A socket timeout that could not be set because the daemon already closed
+/// A socket timeout that could not be set because the peer already closed
 /// its end. macOS reports that as EINVAL from `setsockopt`; the write or
 /// read that follows then reports the close as what it is, instead of the
 /// handoff failing with "Invalid argument". The timeouts passed here are
 /// never zero, so EINVAL has no other cause.
 #[cfg(unix)]
-fn peer_may_have_closed(result: std::io::Result<()>) -> std::io::Result<()> {
+pub(crate) fn peer_may_have_closed(result: std::io::Result<()>) -> std::io::Result<()> {
     match result {
         Err(error) if error.raw_os_error() == Some(libc::EINVAL) => Ok(()),
         other => other,

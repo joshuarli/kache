@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 104
+Next: 105
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -57,12 +57,12 @@ Next: 104
 - **Fix with:** root-cause
 - **Effort:** M
 
-### KACH-95 · P2 · macOS daemon stops serving wrappers, so every rustc wrapper hangs
+### KACH-104 · P2 · A stalled daemon delays every wrapper by 18 s before the local fallback
 
-- **Area:** Daemon / wrapper protocol (macOS)
-- **Where:** kache-engine daemon run; wrapper connection handling over ~/Library/Caches/kache/daemon.sock
-- **Problem:** On 2026-12-04 on the shared macOS host (kache 2.0.0-rc.2, LaunchAgent com.joshuarli.kache), three `kache-engine daemon run` processes were alive and ~/Library/Logs/kache/kache.log held 46,222 lines of `WARN connection handler error: Invalid argument (os error 22)`. Twelve `kache rustc` wrapper processes from several cargo builds (crate gitcore from git-build's libgitcore, plus stuff, voxl and xtask crates) sat 8+ minutes at 0.01 s CPU with no child rustc; the builds never progressed. `kache daemon status` still reported the daemon as running.
-- **Recommendation:** Reproduce with concurrent cargo builds against one daemon (and with a second daemon started while one is serving), find the EINVAL source in the connection handler, and make the wrapper time out and fall back to running rustc directly when the daemon cannot serve it, with a test that a stalled or erroring daemon does not block a compile. Also refuse to run a second daemon on the same socket.
+- **Area:** Daemon / wrapper handoff
+- **Where:** crates/kache-client/src/frontend.rs, src/main.rs (run_wrapper_mode), crates/kache-ipc/src/execution.rs (PREPARE_TIMEOUT), src/daemon_lifecycle.rs (ensure_outcome)
+- **Problem:** On macOS arm64 (m1-max, 2026-12-18) with the daemon stopped by SIGSTOP, `kache rustc -vV` took 18.1 s before compiling locally: the frontend waits 5 s for Ready, the engine repeats the handoff for another 5 s, and `daemon::start` waits about 8 s for the control socket. A build runs hundreds of such invocations, so a wedged daemon reads as a hung build (a 7-crate cargo build had compiled 2 crates after 90 s). Every wait before Commit is bounded and the compile does fall back; the cost is paid again by every invocation. Commit and Accepted have no read deadline.
+- **Recommendation:** Pass the frontend's timed-out handoff to the engine so it skips its retry and start wait, and remember an unresponsive daemon for a short window (a marker beside the socket) so later wrappers compile locally at once. Regression: a listener that accepts and never replies; a compile through `kache rustc` finishes within a bound well under the current 18 s.
 - **Fix with:** root-cause
 - **Effort:** M
 
