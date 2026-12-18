@@ -39,15 +39,6 @@ Next: 105
 - **Fix with:** root-cause
 - **Effort:** S
 
-### KACH-103 · P2 · Fix the flaky cc cache-outcome integration tests on Linux musl CI
-
-- **Area:** Compiler-cache integration tests
-- **Where:** tests/integration_test.rs: test_cc_concurrent_compiles_each_get_the_compilers_object (assertion at line 4290) and test_cc_cache_hit_replays_warning_locations_in_the_receiving_checkout (line 502); test (Linux ARM64 musl) and test (Linux x86_64 musl) CI jobs
-- **Problem:** On 2026-12-18 three Linux musl CI runs failed on cache-outcome assertions with no related code change. Main CI run 50223860079 after docs-only PR #300 failed test_cc_cache_hit_replays_warning_locations_in_the_receiving_checkout on x86_64 (expected one cache hit, got zero). Docs-only PR #302 failed test_cc_concurrent_compiles_each_get_the_compilers_object on ARM64 in both attempts of run 50224002093: the outcome list held 7 entries where the test expects 8 (miss, local_hit, local_hit, miss, local_hit, local_hit, local_hit). With main red and a docs-only pull request failing twice, these jobs no longer say whether a change is safe.
-- **Recommendation:** Loop each test alone and under CPU load in the pinned Linux musl image until it fails. Record the daemon and wrapper event order for the failing run, and find which compile's outcome is dropped or arrives as a miss. Fix the race in the product or the test's synchronization, not by widening the assertion. Prove it with the loop passing and a forced-delay negative control failing.
-- **Fix with:** root-cause
-- **Effort:** M
-
 ### KACH-22 · P3 · Changed-line mutation testing runs in no gate
 
 - **Area:** Tests

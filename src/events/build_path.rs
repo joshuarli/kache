@@ -18,8 +18,18 @@ impl LogLock {
     }
 }
 
+const LOCK_BUDGET: Duration = Duration::from_millis(5);
+const LOCK_BUDGET_TEST_ENV: &str = "KACHE_TEST_EVENT_LOCK_WAIT_MS";
+
+fn lock_budget(override_ms: Option<&str>) -> Duration {
+    override_ms
+        .and_then(|ms| ms.parse().ok())
+        .map_or(LOCK_BUDGET, Duration::from_millis)
+}
+
 fn within_lock_budget(elapsed: Duration) -> bool {
-    elapsed < Duration::from_millis(5)
+    let override_ms = std::env::var(LOCK_BUDGET_TEST_ENV).ok();
+    elapsed < lock_budget(override_ms.as_deref())
 }
 
 pub(crate) fn lock_for_build(
@@ -88,6 +98,16 @@ mod tests {
         let mut bytes = deser_json::to_string(&event).map(String::into_bytes).unwrap();
         bytes.push(b'\n');
         bytes
+    }
+
+    #[test]
+    fn the_lock_budget_is_five_milliseconds_unless_a_test_widens_it() {
+        assert_eq!(lock_budget(None), Duration::from_millis(5));
+        assert_eq!(lock_budget(Some("")), Duration::from_millis(5));
+        assert_eq!(lock_budget(Some("slow")), Duration::from_millis(5));
+        assert_eq!(lock_budget(Some("-1")), Duration::from_millis(5));
+        assert_eq!(lock_budget(Some("30000")), Duration::from_secs(30));
+        assert_eq!(lock_budget(Some("0")), Duration::ZERO);
     }
 
     #[test]
