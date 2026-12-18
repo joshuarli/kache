@@ -17,6 +17,18 @@ tree() {
   printf 'tree=%s\n' "$id"
 }
 
+# Succeeds when each job-name prefix matches at least one job and every job it matches succeeded.
+# The listing is one "CONCLUSION<TAB>NAME" line per job.
+jobs_passed() {
+  listing=$1
+  shift
+  for need in "$@"; do
+    awk -F'\t' -v need="$need" 'index($2, need) == 1 { n++; if ($1 != "success") bad++ } END { exit !(n > 0 && bad == 0) }' <<LISTING || return 1
+$listing
+LISTING
+  done
+}
+
 # Prints the run to reuse, or nothing.
 reusable() {
   repository=$1
@@ -41,13 +53,7 @@ LISTING
     [ "$info" = "$workflow pull_request completed success $head $repository $repository" ] || continue
     jobs=$(gh api --paginate "repos/$repository/actions/runs/$id/jobs?filter=latest&per_page=100" \
       --jq '.jobs[] | "\(.conclusion // "none")\t\(.name)"' </dev/null) || return 1
-    passed=1
-    for need in "$@"; do
-      awk -F'\t' -v need="$need" 'index($2, need) == 1 { n++; if ($1 != "success") bad++ } END { exit !(n > 0 && bad == 0) }' <<JOBS || passed=0
-$jobs
-JOBS
-    done
-    if [ "$passed" = 1 ]; then
+    if jobs_passed "$jobs" "$@"; then
       printf '%s\n' "$id"
       return 0
     fi
