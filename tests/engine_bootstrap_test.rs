@@ -12,6 +12,12 @@ fn frontend_bin() -> PathBuf {
     common::kache_binary()
 }
 
+fn rustup_home() -> PathBuf {
+    std::env::var_os("RUSTUP_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| kache_fs::home_dir().unwrap().join(".rustup"))
+}
+
 fn engine_bin() -> PathBuf {
     common::kache_engine_binary()
 }
@@ -53,6 +59,7 @@ impl Fixture {
             .env_clear()
             .env("PATH", env!("PATH"))
             .env("HOME", self.root.path().join("home"))
+            .env("RUSTUP_HOME", rustup_home())
             .env("KACHE_CONFIG", &self.config)
             .env("KACHE_HOST_CONFIG", "")
             .env("KACHE_CACHE_DIR", self.root.path().join("cache"))
@@ -97,7 +104,7 @@ impl Fixture {
             if started.elapsed() > Duration::from_secs(15) {
                 child.kill().unwrap();
                 child.wait().unwrap();
-                panic!("Kache command timed out");
+                panic!("Kache command timed out {:?} stderr={:?}", command, std::fs::read(self.root.path().join("stderr")).map(|b| String::from_utf8_lossy(&b).into_owned()));
             }
             std::thread::sleep(Duration::from_millis(5));
         }
