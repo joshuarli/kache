@@ -31,6 +31,12 @@ runs and every other run of that commit passing too. Do not tag releases by hand
   (`gh variable set KACHE_MACOS_CI --body on` re-enables them); each macOS negative control is its own job.
   `make test` runs every test binary (`--no-fail-fast`). The oracle fails a case whose compiler, ccache or kache
   invocation runs past 300 s instead of stalling the run.
+- CI shards: the musl tests run as two jobs split by `scripts/ci/test-shard.sh` on the per-binary times in
+  `scripts/ci/test-shard-weights.txt`; refresh the weights from a recent run when a shard drifts, and
+  `scripts/ci/test-shard.sh check 2` proves the split runs every test once. The oracle runs as three shards
+  of lanes (`make cc-oracle-shard`, `scripts/cc-oracle-lanes.sh`): cohort + stale-output, omit-sidecar +
+  reference-failure, disabled-invalidation + wrong-effective-args + cache-disabled. A new negative control
+  must be added to one shard in `ci.yml`.
 - Full: performance/project/oracle campaigns and `make pr` are manual/on request; not run in the config tests slice.
 - CLI flags and exit codes: `tests/cli_commands_test.rs` (`argument_errors_exit_two`); wrapper invocation:
   `tests/integration_test.rs` (`test_wrapper_hello_world`, `test_rust_restored_outputs_allow_build_without_wrapper`).
