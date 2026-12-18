@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 105
+Next: 107
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -52,7 +52,7 @@ Next: 105
 
 - **Area:** Tests
 - **Where:** `Makefile:pr`, `Makefile:mutants-diff`, `.github/workflows/ci.yml`
-- **Problem:** `make mutants-diff` exists and AGENTS.md relies on it, but no workflow runs it, so surviving mutants in key derivation, publication and restore branches are found only when a developer runs `make pr` with cargo-mutants installed.
+- **Problem:** `make mutants-diff` exists and AGENTS.md relies on it, but no workflow runs it, so surviving mutants in key derivation, publication and restore branches are found only when a developer runs `make pr` with cargo-mutants installed. Evidence from the KACH-58 lane (2026-12-18): `cargo mutants --list` over the workspace lists 21,782 mutants after the config cleanup. The blanket `replace && with || in run_parsed_rustc` exclusion had lost its justification (the `clean_incremental` line it named is gone) and hid 15 mutants in src/wrapper.rs; they are now in scope and have never been mutation-run, so the first lane run may report survivors there. Eleven more exclude_re entries match no mutant in `cargo mutants --list --no-config` and can be pruned once the lane runs: src/notice.rs `replace terminal ->`, `kani_proofs::`, `replace default_cache_executables -> bool with true`, `delete ! in install_shims`, `replace try_collect_slots .* with Ok(None)`, `src/cache_fs.rs:.*replace statfs_total_bytes_macos`, the `pin_kache` guard, `replace > with >= in tree_stamp`, `replace += with *= in Scheduler::wait_for_permit`, the `cc_first_include_dir_providing_cached` guard and `replace > with >= in FileHashCache<'_>::get_cc_preprocess_memo`.
 - **Recommendation:** Run `make mutants-diff` against the merge base on pull requests that touch Rust, with the pinned cargo-mutants version.
 - **Fix with:** none
 - **Effort:** S
@@ -129,33 +129,6 @@ Next: 105
 - **Fix with:** test-audit
 - **Effort:** S
 
-### KACH-58 · P3 · CLI reference and mutants config drift from the binary (was DSLP-99)
-
-- **Area:** Docs · tests
-- **Where:** docs/commands/reference.mdx, .cargo/mutants.toml lines 1-250
-- **Problem:** No test compares kache --help with the command reference (it documented a removed completions command), and the mutants.toml header still describes removed TUI exclusions.
-- **Recommendation:** Add a test that diffs --help output against the reference, and rewrite the mutants.toml header.
-- **Fix with:** single-source-of-truth
-- **Effort:** S
-
-### KACH-59 · P3 · CI omits client graph, resource guard and documentation checks (was DSLP-100)
-
-- **Area:** Needs owner · CI
-- **Where:** .github/workflows/, Makefile (client-crates-check, test-resource-guard-check), scripts/check-docs.sh
-- **Problem:** No workflow runs the client-crates graph, resource-guard self-check, or documentation checks, so regressions detected by those local gates can reach main.
-- **Recommendation:** Decide whether to run these checks in the CI workflow.
-- **Fix with:** none
-- **Effort:** S
-
-### KACH-61 · P3 · Nine scripts/ entry points have no caller in the repository (was DSLP-108)
-
-- **Area:** Needs owner · scripts
-- **Where:** scripts/ci-changes.py, scripts/test-ci-changes.py, scripts/ci/resolve-version.sh, scripts/require-ci-green.sh, scripts/ci-monitor.sh, scripts/workspace-members.sh, scripts/check-coverage-scope.sh, scripts/volume-shards-check.py, scripts/test-unavailable-proc-labels.sh
-- **Problem:** No workflow, Makefile target, doc or other script names these nine files, so nothing runs them. ci-changes.py and ci/resolve-version.sh decide CI groups (nix, helm, perf-gate) the workflows no longer have and only test-ci-changes.py references them; require-ci-green.sh claims to gate irreversible publishes on CI but nothing calls it; workspace-members.sh is called by no recipe and check-coverage-scope.sh only by it; volume-shards-check.py has no caller; test-unavailable-proc-labels.sh selects a live Rust test but has no target. Most implement release or CI policy, so removal is an owner decision.
-- **Recommendation:** Owner decision per script: retire the ones whose policy is gone, and wire the ones still meant to run (volume-shards-check.py, test-unavailable-proc-labels.sh) into a Makefile target or workflow.
-- **Fix with:** dead-code-archaeology
-- **Effort:** M
-
 ### KACH-62 · P3 · init printing 'Login service: configured (<path>)' has no test (was DSLP-113)
 
 - **Area:** Tests · CLI init
@@ -172,15 +145,6 @@ Next: 105
 - **Problem:** 144 production lines of the Linux host CRT/libc identity probes are unreachable on the macOS host that measured coverage, and the record could not confirm that a Linux CI cell covers them rather than assuming it does.
 - **Recommendation:** Run the instrumented suite in a Linux cell and record the probe coverage; add a focused test for any probe still uncovered there.
 - **Fix with:** test-audit
-- **Effort:** S
-
-### KACH-64 · P3 · Four Python test suites under scripts/ run in no CI job or make target (was DSLP-122)
-
-- **Area:** Needs owner · CI
-- **Where:** scripts/test-ci-changes.py, scripts/test-crates-io.py, scripts/test-mutation-diff.py, scripts/test-version-consistency.py
-- **Problem:** No .github/workflows job and no Makefile target runs these four suites, so a regression in ci-changes.py, crates-io.py publish ordering, mutation-diff.py or check-version-consistency.sh reaches main untested. Their local cost is under 3 s each except test-mutation-diff.py at 34 to 78 s.
-- **Recommendation:** Owner decision on CI: add a workflow job (or a make target wired into one) that runs the four suites.
-- **Fix with:** none
 - **Effort:** S
 
 ### KACH-66 · P3 · Verify ownership of a pre-existing fallback cache directory
@@ -226,15 +190,6 @@ Next: 105
 - **Problem:** Linker identity, and since CBC-08 the bytes of a shebang wrapper linker, are folded only for executable outputs. A proc-macro or dylib link runs the same linker, so a linker change does not change its key.
 - **Recommendation:** Gate linker identity on whether the unit invokes the linker (`invokes_linker`), with a test that a linker change misses for a proc-macro.
 - **Fix with:** none
-- **Effort:** S
-
-### KACH-87 · P3 · make build in the CI builder image fails: musl-cargo rejects MUSL_BUILD_MODE=dev
-
-- **Area:** build
-- **Where:** Makefile build target; CI builder image musl-cargo
-- **Problem:** Found by the ctrs owner-project trial (ctrs tests/client/trial, run 5d65999), identically on Docker Engine 29.5.2 and ctrs: inside the CI builder image, make build passes MUSL_BUILD_MODE=dev, which the image musl-cargo rejects, so make exits 2. The direct musl-cargo build in the same image succeeds.
-- **Recommendation:** Use a build mode the image musl-cargo accepts, or teach musl-cargo dev mode; add the make build step to the image smoke test.
-- **Fix with:** root-cause
 - **Effort:** S
 
 ### KACH-88 · P3 · Terminal version output omits the owned maintainer footer
@@ -298,6 +253,24 @@ Next: 105
 - **Problem:** The test failed on CI run 50206451332 for docs-only PR #300 (2026-12-18) and passed on the rerun with no code change, so a pull request touching only TODO.md cost a full Linux test rerun.
 - **Recommendation:** Reproduce by looping the single test under load on Linux musl (for example `cargo test --lib scheduler::tests::dropping_a_permit_wakes_the_waiter` repeated 500 times beside a CPU hog), find the timing assumption in the wake path or the test's wait, and replace any fixed sleep or deadline with an explicit wake signal. Prove it with the loop passing and a forced-delay negative control failing.
 - **Fix with:** root-cause
+- **Effort:** S
+
+### KACH-105 · P3 · Owned Python remains in scripts/ and the documentation check
+
+- **Area:** scripts · Python deprecation
+- **Where:** scripts/crates-io.py, scripts/mutation-diff.py, scripts/test-crates-io.py, scripts/test-mutation-diff.py, scripts/test-version-consistency.py, scripts/test-bench-contention.py, scripts/bench/ (package and tests), scripts/bench-*.py, scripts/cc-project-{autotools,cc-crate,meson}.py, scripts/perf-gate-{local,report}.py, scripts/trace-phases.py, scripts/volume-shards-check.py, the heredoc in scripts/check-docs.sh
+- **Problem:** KACH-61 and KACH-64 kept every Python script that has a caller and wired its tests into `make test-scripts` (run by lint.yml), but did not port any to XSH. The callers are Makefile targets (crates-status, crates-bootstrap, pr, bench-*, perf-gate-local, trace-phases, cc-project-*, volume-shards-run) and scripts/check-docs.sh embeds a Python program. Python is deprecated for owned automation, so each remains a migration debt and every Python test suite keeps CI on a Python runtime.
+- **Recommendation:** Migrate one callable slice at a time to XSH (inventory callers, prove behavior on the pinned runtime, then promote), starting with scripts/check-docs.sh and the three suites in `make test-scripts`; remove each Python entry point, its dispatch and its tests when its replacement is accepted.
+- **Fix with:** none
+- **Effort:** L
+
+### KACH-106 · P3 · Ignored fixture test fixture_unavailable_security_labels asserts the opposite of the shipped label policy
+
+- **Area:** Tests · daemon admission
+- **Where:** src/daemon_execution.rs:675 (fixture_unavailable_security_labels); src/daemon_execution_linux.rs (is_missing_label, permits_delegation_with_trust)
+- **Problem:** Commit 305b950e made an EINVAL or ENOENT read of /proc/<pid>/attr/current on both sides count as no label infrastructure, so delegation is permitted. The #[ignore] test still asserts `!trusted_execution_available()` under the same EINVAL, so `cargo test -p kache --lib -- --ignored --exact daemon::execution::tests::fixture_unavailable_security_labels` fails on a Linux host whose kernel has no label LSM (observed 2026-12-18, assertion at src/daemon_execution.rs:678). Its only runner, scripts/test-unavailable-proc-labels.sh with tests/fixtures/proc-attr-unavailable.c, ran nothing in CI and was deleted by the KACH-61 lane; the preload also has no effect on a statically linked musl test binary.
+- **Recommendation:** Delete the ignored test, or rewrite it to assert the shipped policy for EINVAL, ENOENT and an other read error (permitted, permitted, refused) against the fixture directory that the neighbouring tests use, with no LD_PRELOAD.
+- **Fix with:** test-audit
 - **Effort:** S
 
 ### KACH-35 · P4 · No read-only store mode for shared or CI caches

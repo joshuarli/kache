@@ -16,7 +16,7 @@ unexport RUSTC_WRAPPER
 endif
 
 .PHONY: help build test test-shard check test-ci build-ci e2e-ci cc-oracle-ci test-release release verify-release lint \
-  client-crates-check test-resource-guard-check pr mutants-diff \
+  client-crates-check test-resource-guard-check docs-check test-scripts volume-shards-run pr mutants-diff \
   release-bins e2e e2e-run e2e-negative-control e2e-negative-control-run cc-oracle-tools cc-oracle cc-oracle-full cc-oracle-negative-control cc-oracle-shard cc-oracle-shard-run cc-project-zlib cc-project-llvm cc-project-autotools cc-project-meson cc-project-cc-crate cc-gcov-roundtrip cc-bench \
   bench bench-retry bench-trace bench-sccache bench-mbx bench-pr \
   bench-short test-bench-short test-bench-edit-loop bench-contention test-bench-contention \
@@ -24,7 +24,7 @@ endif
   crates-bootstrap crates-bootstrap-plan
 
 build:
-	$(call cargo,dev) build -p $(NAME) --bin kache --bin kache-engine
+	$(call cargo,static) build -p $(NAME) --bin kache --bin kache-engine
 
 test:
 	$(call cargo,test) test --quiet --no-fail-fast --workspace --lib --tests
@@ -86,7 +86,10 @@ help:
 	@echo "build                    build the dev binaries"
 	@echo "test                     run the workspace tests"
 	@echo "test-shard SHARD=1 [SHARDS=3]  one duration-balanced shard of the workspace tests (CI)"
-	@echo "check                    the pre-PR gate: lint + client crates + resource guard + tests"
+	@echo "check                    the pre-PR gate: lint + client crates + resource guard + docs + script tests + tests"
+	@echo "docs-check               validate the user documentation pages and the command reference"
+	@echo "test-scripts             tests of the scripts, the bench harness, the builder-image modes, the CI gates and the mutants config"
+	@echo "volume-shards-run        compiler routing and shard inspection on volume shards, against target/release"
 	@echo "pr [BASE=origin/main]    check plus changed-lines mutation testing against BASE"
 	@echo "release-bins             build the release kache, kache-engine and kache-e2e binaries the e2e and oracle goals run"
 	@echo "e2e                      fixture scenarios cold/warm/noop through the e2e harness (e2e-run skips the build)"
@@ -114,8 +117,9 @@ help:
 
 # What a PR must survive before opening: the clippy gate, the client-only
 # dependency graph (feature unification must not hide a dependency), the
-# resource-guard self-check, and the full workspace tests.
-check: lint client-crates-check test-resource-guard-check test
+# resource-guard self-check, the documentation checks, the script tests, and
+# the full workspace tests.
+check: lint client-crates-check test-resource-guard-check docs-check test-scripts test
 
 # Check the client-only dependency graph separately so feature unification
 # cannot hide a dependency.
@@ -127,6 +131,20 @@ client-crates-check:
 # changing the invoking shell's resource limits.
 test-resource-guard-check:
 	./scripts/test-with-test-resources.sh
+
+docs-check:
+	./scripts/check-docs.sh
+
+test-scripts: test-bench-short test-bench-edit-loop test-bench-contention
+	python3 scripts/test-crates-io.py
+	python3 scripts/test-mutation-diff.py
+	python3 scripts/test-version-consistency.py
+	./scripts/ci/test-musl-modes.sh
+	./scripts/ci/test-gates.sh
+	./scripts/check-mutants-config.sh
+
+volume-shards-run:
+	python3 scripts/volume-shards-check.py ./target/release/kache --plain
 
 # Changed-line mutation testing after `check`. No workflow runs it. Docs-only diffs skip mutants.
 # BASE is the merge base, default `origin/main`.

@@ -61,12 +61,15 @@ class ContentionTests(unittest.TestCase):
             hangs = Path(directory) / "hangs"
             hangs.write_text("#!/bin/sh\nexec sleep 60\n")
             hangs.chmod(0o755)
+            succeeds = Path(directory) / "succeeds"
+            succeeds.write_text("#!/bin/sh\nexit 0\n")
+            succeeds.chmod(0o755)
             env = dict(os.environ)
 
             # Asked to stop, never exits.
             stuck = server(60)
             self.assertTrue(
-                bench.stop_sccache("/usr/bin/true", env, stuck, exit_timeout=0.2)
+                bench.stop_sccache(succeeds, env, stuck, exit_timeout=0.2)
             )
             self.assertEqual(stuck.returncode, -9)
 
@@ -80,7 +83,7 @@ class ContentionTests(unittest.TestCase):
             # Exits by itself in time: left alone, not killed.
             prompt = server(0.05)
             self.assertFalse(
-                bench.stop_sccache("/usr/bin/true", env, prompt, exit_timeout=5)
+                bench.stop_sccache(succeeds, env, prompt, exit_timeout=5)
             )
             self.assertEqual(prompt.returncode, 0)
 

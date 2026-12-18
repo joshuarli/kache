@@ -22,7 +22,7 @@ jobs:
   lint:
     name: Lint
     runs-on: ubuntu-26.04-arm
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -36,3 +36,11 @@ jobs:
           key: lint-ubuntu
       - name: Lint
         run: make lint
+      - name: Client crates graph
+        run: make client-crates-check
+      - name: Test-resource guard
+        run: make test-resource-guard-check
+      - name: Documentation
+        run: make docs-check
+      - name: Script and CI-gate tests
+        run: make test-scripts
