@@ -4,7 +4,7 @@ use anyhow::Result;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub(super) struct Connection {
     inner: UnixStream,
@@ -23,14 +23,7 @@ impl Connection {
     /// `connect` on Linux waits for it without end, so the connect is bounded
     /// too. The peer must be this user's process.
     pub(super) fn connect_within(socket: &Path, limit: Duration) -> Result<Self> {
-        let path = socket.to_owned();
-        let inner = crate::finish_by(Instant::now() + limit, move || UnixStream::connect(path))
-            .ok_or_else(|| {
-                std::io::Error::new(
-                    std::io::ErrorKind::TimedOut,
-                    "the daemon did not take the connection",
-                )
-            })??;
+        let inner = crate::connect_within(socket, limit)?;
         crate::require_self_peer(crate::peer_euid_std(&inner))?;
         inner.set_read_timeout(Some(limit))?;
         inner.set_write_timeout(Some(limit))?;

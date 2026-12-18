@@ -130,6 +130,18 @@ impl Fixture {
         (started.elapsed(), output)
     }
 
+    /// Run the C compiler without kache, to warm it and to time it.
+    fn plain_cc_time(&self) -> Duration {
+        let started = Instant::now();
+        let status = Command::new("cc")
+            .current_dir(self.root.path())
+            .args(["-c", "unit.c", "-o", "plain.o"])
+            .status()
+            .unwrap();
+        assert!(status.success(), "plain cc failed");
+        started.elapsed()
+    }
+
     /// The rlib a wrapper wrote is the crate: a program that links it runs.
     fn assert_rlib_works(&self, out: &str) {
         let main = self.root.path().join("main.rs");
@@ -330,10 +342,23 @@ fn a_listener_that_never_replies_costs_one_wait_for_cc() {
     let _cleanup = DaemonCleanup(&fixture);
     let daemon = SilentDaemon::bind(&fixture.socket());
 
+    // The wrapper's bound is for what it waits on the daemon, not for a C
+    // compiler's first start on a cold machine, so start it once unwrapped.
+    let plain = fixture.plain_cc_time();
+
     let (first, output) = fixture.cc_through_kache("first.o");
-    assert!(first < FIRST_WRAPPER_BOUND, "{first:?}");
-    assert_eq!(daemon.requests(), 1);
-    assert!(fixture.marker().exists());
+    assert_eq!(
+        daemon.requests(),
+        1,
+        "the cc wrapper asks the silent daemon once ({first:?}; stderr: {})",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(fixture.marker().exists(), "the silent daemon is remembered");
+    assert!(
+        first < FIRST_WRAPPER_BOUND,
+        "the first cc wrapper took {first:?} (plain cc {plain:?}; stderr: {})",
+        String::from_utf8_lossy(&output.stderr)
+    );
     assert_compiled_like_rustc(&output, "first cc wrapper", 1);
 
     let (second, output) = fixture.cc_through_kache("second.o");

@@ -14,6 +14,8 @@ use std::path::Path;
 
 mod deadline_io;
 pub use deadline_io::finish_by;
+#[cfg(unix)]
+pub use deadline_io::connect_within;
 pub mod stall;
 
 pub use std::os::unix::net::{UnixListener as SyncListener, UnixStream as SyncStream};
