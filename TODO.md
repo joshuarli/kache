@@ -237,15 +237,6 @@ Next: 107
 - **Fix with:** test-audit
 - **Effort:** M
 
-### KACH-49 · P4 · Surface failed toolchain and Cargo config copies in fixture worktrees (was DSLP-103)
-
-- **Area:** End-to-end fixtures
-- **Where:** crates/kache-e2e/src/source.rs:41
-- **Problem:** Fixture relocation ignores errors copying the toolchain pin and the nearest Cargo configuration, so a failed copy can run a build without the intended toolchain or registry configuration.
-- **Recommendation:** Propagate copy and directory creation errors when a pin or configuration exists, and test the failed-copy behavior.
-- **Fix with:** error-model
-- **Effort:** S
-
 ### KACH-65 · P4 · The elapsed-millis cast idiom repeats 42 times across the wrapper and neighbours (was DSLP-119)
 
 - **Area:** Types · duration casts
