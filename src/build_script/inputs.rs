@@ -238,6 +238,9 @@ fn walked_state(
         return Ok(format!("symlink:{}:{referent}", target.to_string_lossy()));
     }
     if metadata.is_file() {
+        if let Some(identity) = crate::cache_key::guard_file_identity(&metadata) {
+            return Ok(format!("file:{identity}"));
+        }
         if let Some(environment) = text
             && let Some(normalized) = read_text(path)?
                 .as_deref()
@@ -649,6 +652,72 @@ mod tests {
             "other"
         );
         assert!(state_in(&root, &walk, &hasher, &mut budget).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_declared_directory_holding_a_huge_file_is_keyed_by_its_identity() {
+        use std::os::unix::fs::FileExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("guest/out");
+        write(&root.join("small.txt"), "a");
+        let image = root.join("data.img");
+        let size = crate::cache_key::GUARD_CONTENT_MAX_BYTES + (1 << 20);
+        std::fs::File::create(&image).unwrap().set_len(size).unwrap();
+        let link = root.join("link.img");
+        std::os::unix::fs::symlink(&image, &link).unwrap();
+
+        let reads = std::rc::Rc::new(RefCell::new(Vec::new()));
+        let recorded = std::rc::Rc::clone(&reads);
+        crate::cache_key::set_before_read(Some(Box::new(move |path: &Path| {
+            recorded.borrow_mut().push(path.to_path_buf());
+        })));
+        let mut hasher = crate::cache_key::FileHasher::new();
+        hasher.arm_too_new_guard(1, 0);
+        let digest = |walk: &Walk<'_>| {
+            let mut budget = 100;
+            let text = Environment {
+                out_dir: root.clone(),
+                manifest_dir: root.clone(),
+                target: None,
+                ownership_roots: Vec::new(),
+                mappings: vec![(root.clone(), "${KACHE_OUT_DIR}")],
+                spellings: vec![(root.clone(), "${KACHE_OUT_DIR}")],
+                base_dirs: Vec::new(),
+                dependency_roots: Vec::new(),
+            };
+            let by_walk = state_in(&root, walk, &hasher, &mut budget).unwrap();
+            let by_text = input_state_as(&root, &[], &hasher, &mut budget, 0, Some(&text)).unwrap();
+            (by_walk, by_text)
+        };
+        let walks = [Walk::default(), Walk { skip_metadata: true, ..Walk::default() }];
+        let before: Vec<_> = walks.iter().map(digest).collect();
+        crate::cache_key::set_before_read(None);
+
+        let reads = reads.borrow();
+        assert!(
+            reads.contains(&root.join("small.txt")),
+            "the hook is live, so the file below was not read: {reads:?}"
+        );
+        assert!(
+            !reads.iter().any(|path| path == &image || path == &link),
+            "a declared directory read all {size} bytes of its image: {reads:?}"
+        );
+
+        let rewritten = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        std::fs::File::options().write(true).open(&image).unwrap().write_at(b"x", 0).unwrap();
+        filetime::set_file_mtime(&image, filetime::FileTime::from_system_time(rewritten)).unwrap();
+        let in_place: Vec<_> = walks.iter().map(digest).collect();
+        for (old, new) in before.iter().zip(&in_place) {
+            assert_ne!(old.0, new.0, "a write that kept the size");
+            assert_ne!(old.1, new.1, "a write that kept the size, read as text");
+        }
+        std::fs::File::options().write(true).open(&image).unwrap().set_len(size + 1).unwrap();
+        for (old, new) in in_place.iter().zip(walks.iter().map(digest)) {
+            assert_ne!(old.0, new.0, "a resize");
+        }
+        write(&root.join("small.txt"), "b");
+        assert_ne!(digest(&walks[0]).0, in_place[0].0, "a small file keeps its content hash");
     }
 
     #[test]

@@ -1033,11 +1033,12 @@ pub const EXTERN_UNREADABLE: &str = "(sysroot)";
 /// digesting it.
 pub(crate) const CRATE_TREE_MAX_ENTRIES: usize = 20_000;
 
-/// Cap on the size of a file the tree guard reads for its content. The guard
-/// covers a whole workspace, so it also meets what a build wrote there: a
-/// disk image, a virtual machine image, a tarball, a database. Reading one of
-/// those costs its size on every key, and a sparse terabyte file stalls a
-/// compile for minutes while it hashes zeros. A file at or past this size is
+/// Cap on the size of a file the tree guard, and a declared build-script
+/// input directory, reads for its content. The guard covers a whole
+/// workspace, so it also meets what a build wrote there: a disk image, a
+/// virtual machine image, a tarball, a database. Reading one of those costs
+/// its size on every key, and a sparse terabyte file stalls a compile for
+/// minutes while it hashes zeros. A file at or past this size is
 /// keyed by its identity instead ([`guard_file_identity`]); an ordinary source
 /// or asset file is far below it and keeps its content hash.
 pub(crate) const GUARD_CONTENT_MAX_BYTES: u64 = 64 << 20;
@@ -1504,7 +1505,7 @@ struct GuardFileHashes<'a, 'db> {
 /// artifact. A rewrite in place that keeps the inode, the size and the
 /// microsecond times of the file is what it would take to fool it, which is
 /// the same fingerprint the hash memo trusts for every small file.
-fn guard_file_identity(metadata: &std::fs::Metadata) -> Option<String> {
+pub(crate) fn guard_file_identity(metadata: &std::fs::Metadata) -> Option<String> {
     (metadata.is_file() && metadata.len() >= GUARD_CONTENT_MAX_BYTES).then(|| {
         let mut hasher = blake3::Hasher::new();
         hasher.update(b"kache-guard-file-identity-v1\n");
