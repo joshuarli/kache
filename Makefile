@@ -15,7 +15,7 @@ ifneq ($(KACHE_SELF_HOST),1)
 unexport RUSTC_WRAPPER
 endif
 
-.PHONY: help build test check test-ci e2e-ci test-release release verify-release lint \
+.PHONY: help build test test-shard check test-ci e2e-ci test-release release verify-release lint \
   client-crates-check test-resource-guard-check pr mutants-diff \
   e2e e2e-negative-control cc-oracle-tools cc-oracle cc-oracle-full cc-oracle-negative-control cc-project-zlib cc-project-llvm cc-project-autotools cc-project-meson cc-project-cc-crate cc-gcov-roundtrip cc-bench \
   bench bench-retry bench-trace bench-sccache bench-mbx bench-pr \
@@ -32,8 +32,15 @@ test:
 # The CI jobs run these goals in the kache-builder image on the mounted checkout.
 DOCKER_RUN = docker run --rm --init --platform "$(PLATFORM)" -e CI -v "$(CURDIR):/kache" -w /kache
 
+# One shard of the workspace tests; scripts/ci/test-shard.sh partitions them by measured duration.
+SHARDS ?= 2
+SHARD ?=
+test-shard:
+	./scripts/ci/test-shard.sh run "$(SHARD)" "$(SHARDS)" env $(call cargo,test) test --quiet --no-fail-fast
+
+TEST_GOAL ?= test
 test-ci:
-	$(DOCKER_RUN) kache-builder:$(TARGET) make test TARGET=$(TARGET)
+	$(DOCKER_RUN) kache-builder:$(TARGET) make $(TEST_GOAL) TARGET=$(TARGET) SHARD=$(SHARD) SHARDS=$(SHARDS)
 
 e2e-ci:
 	$(DOCKER_RUN) -e TMPDIR=/kache/tmp -e KACHE_E2E_SKIP_HARDLINK_CHECK=1 kache-builder:$(TARGET) \
@@ -72,6 +79,7 @@ lint:
 help:
 	@echo "build                    build the dev binaries"
 	@echo "test                     run the workspace tests"
+	@echo "test-shard SHARD=1 [SHARDS=2]  one duration-balanced shard of the workspace tests (CI)"
 	@echo "check                    the pre-PR gate: lint + client crates + resource guard + tests"
 	@echo "pr [BASE=origin/main]    check plus changed-lines mutation testing against BASE"
 	@echo "e2e                      fixture scenarios cold/warm/noop through the e2e harness"
