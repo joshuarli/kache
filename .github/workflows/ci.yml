@@ -20,6 +20,37 @@ defaults:
     shell: bash -euo pipefail {0}
 
 jobs:
+  # A push to main whose tree a pull request run of this workflow already passed (the merge it tested is
+  # this commit's tree and its head is this commit or a parent) skips the Linux jobs below. A pull request
+  # run skips this job without a runner. A failed lookup runs everything.
+  reuse:
+    name: reuse
+    if: github.event_name == 'push'
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ steps.find.outputs.run }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Find a passing pull request run of this tree
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          ./scripts/ci/reuse.sh find "$GITHUB_REPOSITORY" "$GITHUB_SHA" .github/workflows/ci.yml ci-tree
+          'build (Linux' 'test (Linux' 'e2e (Linux' 'cc-oracle (Linux' >>"$GITHUB_OUTPUT"
+      - name: Report the run that passed this tree
+        if: steps.find.outputs.run != ''
+        env:
+          RUN: ${{ steps.find.outputs.run }}
+        run: echo "::notice::pull request run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN passed this tree"
+
   macos:
     name: test (macOS)
     runs-on: xcode-27
@@ -113,6 +144,8 @@ jobs:
 
   linux-musl:
     name: test (Linux ${{ matrix.arch }} musl, ${{ matrix.shard }}/3)
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.run == '' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     permissions:
@@ -182,8 +215,12 @@ jobs:
         if: always()
         run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
 
-  e2e-linux-musl:
-    name: ${{ matrix.label }} (Linux ${{ matrix.arch }} musl)
+  # The release kache, kache-engine and harness binaries that the e2e and oracle jobs run, built once per
+  # target from this commit. Those jobs download them instead of each building its own copy.
+  build-linux-musl:
+    name: build (Linux ${{ matrix.arch }} musl)
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.run == '' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -196,26 +233,10 @@ jobs:
             runner: ubuntu-26.04
             target: x86_64-unknown-linux-musl
             platform: linux/amd64
-            label: e2e
-            goal: e2e
           - arch: ARM64
             runner: ubuntu-26.04-arm
             target: aarch64-unknown-linux-musl
             platform: linux/arm64
-            label: e2e
-            goal: e2e
-          - arch: x86_64
-            runner: ubuntu-26.04
-            target: x86_64-unknown-linux-musl
-            platform: linux/amd64
-            label: e2e negative control
-            goal: e2e-negative-control
-          - arch: ARM64
-            runner: ubuntu-26.04-arm
-            target: aarch64-unknown-linux-musl
-            platform: linux/arm64
-            label: e2e negative control
-            goal: e2e-negative-control
     defaults:
       run:
         shell: bash -euo pipefail {0}
@@ -238,8 +259,68 @@ jobs:
           load: true
           tags: kache-builder:${{ matrix.target }}
           cache-from: type=gha,scope=kache-${{ matrix.target }}
-      - name: ${{ matrix.label }} in image
-        run: make e2e-ci TARGET="${{ matrix.target }}" PLATFORM="${{ matrix.platform }}" E2E_GOALS="${{ matrix.goal }}"
+      - name: Build the release binaries in image
+        run: make build-ci TARGET="${{ matrix.target }}" PLATFORM="${{ matrix.platform }}"
+      - name: Return build output to the runner user
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-bins-musl-${{ matrix.arch }}
+          path: |
+            target/release/kache
+            target/release/kache-engine
+            target/release/kache-scenario
+            target/release/kache-cc-oracle
+            target/release/e2e-fallback
+          if-no-files-found: error
+          retention-days: 1
+
+  e2e-linux-musl:
+    name: e2e (Linux ${{ matrix.arch }} musl)
+    needs: [reuse, build-linux-musl]
+    if: ${{ !cancelled() && needs.reuse.outputs.run == '' && needs.build-linux-musl.result == 'success' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-26.04
+            target: x86_64-unknown-linux-musl
+            platform: linux/amd64
+          - arch: ARM64
+            runner: ubuntu-26.04-arm
+            target: aarch64-unknown-linux-musl
+            platform: linux/arm64
+    defaults:
+      run:
+        shell: bash -euo pipefail {0}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4.4.1
+      - name: Build Linux image
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: kache-builder:${{ matrix.target }}
+          cache-from: type=gha,scope=kache-${{ matrix.target }}
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: release-bins-musl-${{ matrix.arch }}
+          path: target/release
+      - name: Make the downloaded binaries executable
+        run: chmod +x target/release/*
+      - name: e2e and e2e negative control in image
+        run: make e2e-ci TARGET="${{ matrix.target }}" PLATFORM="${{ matrix.platform }}" E2E_GOALS="e2e-run e2e-negative-control-run"
       - name: Return build output to the runner user
         if: always()
         run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
@@ -247,12 +328,14 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: ${{ matrix.goal }}-results-musl-${{ matrix.arch }}-${{ github.run_id }}
+          name: e2e-results-musl-${{ matrix.arch }}-${{ github.run_id }}
           path: tmp/e2e/
           if-no-files-found: warn
 
   cc-oracle-linux-musl:
     name: cc-oracle (Linux ${{ matrix.arch }} musl, ${{ matrix.shard }}/4)
+    needs: [reuse, build-linux-musl]
+    if: ${{ !cancelled() && needs.reuse.outputs.run == '' && needs.build-linux-musl.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:
@@ -332,11 +415,6 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - name: Install Rust toolchain
-        run: rustup show active-toolchain
-      - uses: swatinem/rust-cache@v2.9.3
-        with:
-          key: musl-release-${{ matrix.arch }}
       - uses: docker/setup-buildx-action@v4.4.1
       - name: Build Linux image
         uses: docker/build-push-action@v7.4.0
@@ -347,8 +425,14 @@ jobs:
           load: true
           tags: kache-builder:${{ matrix.target }}
           cache-from: type=gha,scope=kache-${{ matrix.target }}
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: release-bins-musl-${{ matrix.arch }}
+          path: target/release
+      - name: Make the downloaded binaries executable
+        run: chmod +x target/release/*
       - name: Oracle shard in image
-        run: make cc-oracle-ci TARGET="${{ matrix.target }}" PLATFORM="${{ matrix.platform }}"
+        run: make cc-oracle-ci TARGET="${{ matrix.target }}" PLATFORM="${{ matrix.platform }}" CC_ORACLE_SHARD_GOAL=cc-oracle-shard-run
         env:
           TOOLCHAINS: ${{ matrix.toolchains }}
           CC_ORACLE_SHARD_BASE: ${{ matrix.base }}
@@ -365,8 +449,67 @@ jobs:
           include-hidden-files: true
           if-no-files-found: warn
 
+  # The glibc release binaries, built once per architecture from this commit. A pull request run also
+  # names the tree it tests, so that the push of the same tree can reuse this run (scripts/ci/reuse.sh).
+  build-linux-glibc:
+    name: build (Linux ${{ matrix.arch }} glibc)
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.run == '' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-26.04
+          - arch: ARM64
+            runner: ubuntu-26.04-arm
+    defaults:
+      run:
+        shell: bash -euo pipefail {0}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: rustup show active-toolchain
+      - uses: swatinem/rust-cache@v2.9.3
+        with:
+          key: e2e-linux-glibc-${{ matrix.arch }}
+      - name: Check that the reuse lookup accepts only a passing run of the tree
+        run: ./scripts/ci/test-reuse.sh
+      - name: Build the release binaries
+        run: make release-bins
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-bins-glibc-${{ matrix.arch }}
+          path: |
+            target/release/kache
+            target/release/kache-engine
+            target/release/kache-scenario
+            target/release/kache-cc-oracle
+            target/release/e2e-fallback
+          if-no-files-found: error
+          retention-days: 1
+      - name: Name the tree this pull request run tests
+        id: tree
+        if: github.event_name == 'pull_request' && matrix.arch == 'x86_64'
+        run: ./scripts/ci/reuse.sh tree >>"$GITHUB_OUTPUT"
+      - if: github.event_name == 'pull_request' && matrix.arch == 'x86_64'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ci-tree-${{ steps.tree.outputs.tree }}
+          path: .github/workflows/ci.yml
+          if-no-files-found: error
+          retention-days: 7
+
   cc-oracle-linux-glibc:
     name: cc-oracle (Linux ${{ matrix.arch }} glibc, ${{ matrix.shard }}/4)
+    needs: [reuse, build-linux-glibc]
+    if: ${{ !cancelled() && needs.reuse.outputs.run == '' && needs.build-linux-glibc.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:
@@ -427,18 +570,19 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - name: Install Rust toolchain
-        run: rustup show active-toolchain
-      - uses: swatinem/rust-cache@v2.9.3
-        with:
-          key: cc-oracle-linux-glibc-${{ matrix.arch }}
       - name: Install compilers
         run: |
           sudo apt-get update
           # llvm-prebuilt-musl publishes Linux musl assets; this job runs on glibc.
           sudo apt-get install -y --no-install-recommends build-essential clang
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: release-bins-glibc-${{ matrix.arch }}
+          path: target/release
+      - name: Make the downloaded binaries executable
+        run: chmod +x target/release/*
       - name: Oracle shard
-        run: make cc-oracle-shard CC_ORACLE_JOBS=4
+        run: make cc-oracle-shard-run CC_ORACLE_JOBS=4
         env:
           TOOLCHAINS: ${{ matrix.toolchains }}
           CC_ORACLE_SHARD_BASE: ${{ matrix.base }}
@@ -454,6 +598,8 @@ jobs:
 
   e2e-linux-glibc:
     name: e2e (Linux ${{ matrix.arch }} glibc)
+    needs: [reuse, build-linux-glibc]
+    if: ${{ !cancelled() && needs.reuse.outputs.run == '' && needs.build-linux-glibc.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -475,9 +621,6 @@ jobs:
           persist-credentials: false
       - name: Install Rust toolchain
         run: rustup show active-toolchain
-      - uses: swatinem/rust-cache@v2.9.3
-        with:
-          key: e2e-linux-glibc-${{ matrix.arch }}
       - name: Install fixture tools
         run: |
           sudo apt-get update
@@ -489,10 +632,16 @@ jobs:
         with:
           tools: cmake gluon
           lock: .github/tools.lock.json
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: release-bins-glibc-${{ matrix.arch }}
+          path: target/release
+      - name: Make the downloaded binaries executable
+        run: chmod +x target/release/*
       - name: Prepare shared-filesystem scratch
         run: mkdir -p "$GITHUB_WORKSPACE/tmp"
       - name: Fixture scenarios
-        run: make e2e
+        run: make e2e-run
         env:
           TMPDIR: ${{ github.workspace }}/tmp
           # The fixture contracts on the restore hardlinking the rlib into
@@ -500,7 +649,7 @@ jobs:
           # exists. The fixture documents this escape hatch for such hosts.
           KACHE_E2E_SKIP_HARDLINK_CHECK: "1"
       - name: Fixture scenarios with the cache disabled
-        run: make e2e-negative-control
+        run: make e2e-negative-control-run
         env:
           TMPDIR: ${{ github.workspace }}/tmp
       - name: Upload fixture results on failure

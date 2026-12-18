@@ -36,6 +36,11 @@ runs and every other run of that commit passing too. Do not tag releases by hand
   `scripts/ci/test-shard.sh check 3` proves the split runs every test once. The oracle runs as four shards per
   cell of concurrent lanes (`make cc-oracle-shard`, `scripts/cc-oracle-lanes.sh`), each with one toolchain; the
   shard lists in `ci.yml` must together hold the cohort once and every negative control once per toolchain.
+- CI builds once: the `build (Linux ARCH musl|glibc)` jobs run `make release-bins` and upload kache, kache-engine and the
+  kache-e2e binaries; the e2e and oracle jobs download them and run the `*-run` goals (`e2e-run`,
+  `e2e-negative-control-run`, `cc-oracle-shard-run`), which build nothing. The musl e2e job runs the negative control
+  after the e2e. A push to main whose tree a pull request run of `ci.yml` already passed skips those Linux jobs
+  (`scripts/ci/reuse.sh`, proved by `scripts/ci/test-reuse.sh`); any other push runs in full. macOS jobs are not reused.
 - Full: performance/project/oracle campaigns and `make pr` are manual/on request; not run in the config tests slice.
 - CLI flags and exit codes: `tests/cli_commands_test.rs` (`argument_errors_exit_two`); wrapper invocation:
   `tests/integration_test.rs` (`test_wrapper_hello_world`, `test_rust_restored_outputs_allow_build_without_wrapper`).

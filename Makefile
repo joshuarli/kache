@@ -15,9 +15,9 @@ ifneq ($(KACHE_SELF_HOST),1)
 unexport RUSTC_WRAPPER
 endif
 
-.PHONY: help build test test-shard check test-ci e2e-ci cc-oracle-ci test-release release verify-release lint \
+.PHONY: help build test test-shard check test-ci build-ci e2e-ci cc-oracle-ci test-release release verify-release lint \
   client-crates-check test-resource-guard-check pr mutants-diff \
-  e2e e2e-negative-control cc-oracle-tools cc-oracle cc-oracle-full cc-oracle-negative-control cc-oracle-shard cc-project-zlib cc-project-llvm cc-project-autotools cc-project-meson cc-project-cc-crate cc-gcov-roundtrip cc-bench \
+  release-bins e2e e2e-run e2e-negative-control e2e-negative-control-run cc-oracle-tools cc-oracle cc-oracle-full cc-oracle-negative-control cc-oracle-shard cc-oracle-shard-run cc-project-zlib cc-project-llvm cc-project-autotools cc-project-meson cc-project-cc-crate cc-gcov-roundtrip cc-bench \
   bench bench-retry bench-trace bench-sccache bench-mbx bench-pr \
   bench-short test-bench-short test-bench-edit-loop bench-contention test-bench-contention \
   perf-gate-local trace-phases bump crates-status \
@@ -41,6 +41,11 @@ test-shard:
 TEST_GOAL ?= test
 test-ci:
 	$(DOCKER_RUN) kache-builder:$(TARGET) make $(TEST_GOAL) TARGET=$(TARGET) SHARD=$(SHARD) SHARDS=$(SHARDS)
+
+# CI builds the release binaries once per target (release-bins, run by build-ci), and the jobs that run
+# them pass the *-run goals, which do not build.
+build-ci:
+	$(DOCKER_RUN) kache-builder:$(TARGET) make release-bins TARGET=$(TARGET)
 
 E2E_GOALS ?= e2e e2e-negative-control
 e2e-ci:
@@ -83,12 +88,13 @@ help:
 	@echo "test-shard SHARD=1 [SHARDS=3]  one duration-balanced shard of the workspace tests (CI)"
 	@echo "check                    the pre-PR gate: lint + client crates + resource guard + tests"
 	@echo "pr [BASE=origin/main]    check plus changed-lines mutation testing against BASE"
-	@echo "e2e                      fixture scenarios cold/warm/noop through the e2e harness"
-	@echo "e2e-negative-control     the e2e corpus with the cache disabled; cache-dependent fixtures must fail"
+	@echo "release-bins             build the release kache, kache-engine and kache-e2e binaries the e2e and oracle goals run"
+	@echo "e2e                      fixture scenarios cold/warm/noop through the e2e harness (e2e-run skips the build)"
+	@echo "e2e-negative-control     the e2e corpus with the cache disabled; cache-dependent fixtures must fail (e2e-negative-control-run skips the build)"
 	@echo "cc-oracle [CASE=] [TOOLCHAINS=cc] [PROFILES=]  C/C++ raw/ccache/kache differential, blocking cohort"
 	@echo "cc-oracle-full           every C/C++ oracle case, including open gaps"
 	@echo "cc-oracle-negative-control  each injected oracle fault must be detected"
-	@echo "cc-oracle-shard CC_ORACLE_SHARD_BASE=1 CC_ORACLE_SHARD_CONTROLS=\"...\" CC_ORACLE_JOBS=4  the cohort and chosen controls as concurrent lanes (CI shard)"
+	@echo "cc-oracle-shard CC_ORACLE_SHARD_BASE=1 CC_ORACLE_SHARD_CONTROLS=\"...\" CC_ORACLE_JOBS=4  the cohort and chosen controls as concurrent lanes (CI shard; cc-oracle-shard-run skips the build)"
 	@echo "cc-project-zlib [TOOLCHAINS=cc]  pinned zlib raw vs kache per toolchain: identical objects, warm compiles nothing"
 	@echo "cc-project-autotools [TOOLCHAINS=cc]  Autotools/libtool fixture: raw, cold/warm, edit/revert, relocation; prefix and PATH shims"
 	@echo "cc-project-meson [TOOLCHAINS=cc] [GLUON_BIN=]  Meson/Ninja launcher: raw, cold/warm, edit/revert, relocation"
@@ -141,12 +147,18 @@ mutants-diff:
 	$(if $(DIFF),,$(error DIFF is required))
 	./scripts/with-test-resources.sh cargo mutants --workspace --all-features --in-diff "$(DIFF)" --exclude 'crates/kache-core/**' --exclude 'crates/kache-proofs/**' --baseline run --timeout 300 --build-timeout 600 --output tmp/mutants/diff $(ARGS)
 
-# Run the end-to-end harness against every e2e scenario in scenarios/.
-# Builds kache + harness in release mode, drives each fixture through
-# cold → warm → noop. Writes tmp/e2e/results.json.
-e2e:
+# The release binaries the e2e harness and the C/C++ oracle run: kache, kache-engine and the kache-e2e bins.
+release-bins:
 	cargo build --release -p kache
 	cargo build --release -p kache-e2e
+
+# Run the end-to-end harness against every e2e scenario in scenarios/.
+# Builds kache + harness in release mode, drives each fixture through
+# cold → warm → noop. Writes tmp/e2e/results.json. e2e-run only runs
+# binaries that release-bins already built.
+e2e: release-bins e2e-run
+
+e2e-run:
 	./target/release/kache-scenario \
 	  --kache ./target/release/kache \
 	  --scenarios ./scenarios \
@@ -157,9 +169,9 @@ e2e:
 
 # The same corpus with KACHE_DISABLED=1: every fixture not marked
 # negative_control_exempt must fail, or its cache assertions are vacuous.
-e2e-negative-control:
-	cargo build --release -p kache
-	cargo build --release -p kache-e2e
+e2e-negative-control: release-bins e2e-negative-control-run
+
+e2e-negative-control-run:
 	./target/release/kache-scenario \
 	  --kache ./target/release/kache \
 	  --scenarios ./scenarios \
@@ -247,11 +259,15 @@ cc-oracle-negative-control: cc-oracle-tools
 
 # The cohort when CC_ORACLE_SHARD_BASE=1 and the controls in CC_ORACLE_SHARD_CONTROLS,
 # as concurrent lanes: one CI shard of the oracle.
-cc-oracle-shard: cc-oracle-tools
+cc-oracle-shard: cc-oracle-tools cc-oracle-shard-run
+
+# The shard without building: kache, kache-engine and kache-cc-oracle must already be in target/release.
+cc-oracle-shard-run:
 	$(call cc_oracle_lanes,$(CC_ORACLE_SHARD_BASE),$(CC_ORACLE_SHARD_CONTROLS),$(CC_ORACLE_JOBS))
 
+CC_ORACLE_SHARD_GOAL ?= cc-oracle-shard
 cc-oracle-ci:
-	$(DOCKER_RUN) kache-builder:$(TARGET) make cc-oracle-shard TOOLCHAINS="$(TOOLCHAINS)" CC_ORACLE_JOBS=4 \
+	$(DOCKER_RUN) kache-builder:$(TARGET) make $(CC_ORACLE_SHARD_GOAL) TOOLCHAINS="$(TOOLCHAINS)" CC_ORACLE_JOBS=4 \
 	  CC_ORACLE_SHARD_BASE="$(CC_ORACLE_SHARD_BASE)" CC_ORACLE_SHARD_CONTROLS="$(CC_ORACLE_SHARD_CONTROLS)"
 
 # Bench a scenario twice against one shared kache cache — cold, then warm —
