@@ -8756,6 +8756,97 @@ fn import_rejects_unsafe_artifact_name() {
     assert!(!store.contains("unsafe_name"));
 }
 
+#[cfg(unix)]
+fn symlinked_artifact_entry(config: &Config, key: &str, outside: &Path) -> EntryMeta {
+    let content = std::fs::read(outside).unwrap();
+    let entry_dir = config.store_dir().join(key);
+    std::fs::create_dir_all(&entry_dir).unwrap();
+    std::os::unix::fs::symlink(outside, entry_dir.join("lib.rlib")).unwrap();
+    let meta = EntryMeta {
+        cache_key: key.to_string(),
+        key_schema: kache_format::CACHE_KEY_VERSION,
+        crate_name: "c".to_string(),
+        crate_types: vec!["lib".to_string()],
+        files: vec![CachedFile {
+            name: "lib.rlib".to_string(),
+            size: content.len() as u64,
+            hash: blake3::hash(&content).to_hex().to_string(),
+            executable: false,
+        }],
+        stdout: String::new(),
+        stderr: String::new(),
+        features: vec![],
+        target: String::new(),
+        profile: "dev".to_string(),
+        compile_time_ms: 0,
+        emit_kinds: Vec::new(),
+    };
+    std::fs::write(
+        entry_dir.join("meta.json"),
+        deser_json::SerializerConfig::builder().pretty(deser_json::Indent::Spaces(2)).build().to_string(&meta).unwrap(),
+    )
+    .unwrap();
+    meta
+}
+
+#[cfg(unix)]
+fn assert_outside_file_untouched(outside: &Path, store: &Store, key: &str, meta: &EntryMeta) {
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(
+        std::fs::metadata(outside).unwrap().permissions().mode() & 0o777,
+        0o644,
+        "import must not change the permissions of a symlink target"
+    );
+    assert!(!store.contains(key));
+    assert!(
+        !store.blob_path(&meta.files[0].hash).exists(),
+        "a symlink must never be installed as a blob"
+    );
+}
+
+/// KACH-36: a downloaded artifact that is a symlink to a same-size, same-hash
+/// file outside the store passes size and hash checks by following the link,
+/// then would be moved into the blob store and have its target's permissions
+/// changed.
+#[cfg(unix)]
+#[test]
+fn import_rejects_symlinked_artifact_and_leaves_its_target_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let config = test_config(dir.path());
+    let store = Store::open(&config).unwrap();
+    let outside = dir.path().join("outside.bin");
+    std::fs::write(&outside, b"outside content").unwrap();
+    std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let meta = symlinked_artifact_entry(&config, "symlinked", &outside);
+
+    let err = store.import_downloaded_entry("symlinked").unwrap_err();
+    assert!(
+        format!("{err:#}").contains("not a regular file"),
+        "expected a regular-file rejection, got: {err:#}"
+    );
+    assert_outside_file_untouched(&outside, &store, "symlinked", &meta);
+}
+
+/// KACH-36: the batch import shares the artifact move, so it rejects links too.
+#[cfg(unix)]
+#[test]
+fn verified_batch_import_rejects_symlinked_artifact() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let config = test_config(dir.path());
+    let store = Store::open(&config).unwrap();
+    let outside = dir.path().join("outside.bin");
+    std::fs::write(&outside, b"outside content").unwrap();
+    std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let key = blake3::hash(b"symlinked-batch").to_hex().to_string();
+    let meta = symlinked_artifact_entry(&config, &key, &outside);
+
+    let entry = VerifiedRestoredEntry { cache_key: key.clone(), meta: meta.clone() };
+    assert!(store.import_verified_restored_entries(&[entry]).is_err());
+    assert_outside_file_untouched(&outside, &store, &key, &meta);
+}
+
 #[test]
 fn test_store_keys_for_crates_empty() {
     let dir = tempfile::tempdir().unwrap();

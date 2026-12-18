@@ -219,15 +219,6 @@ Next: 107
 - **Fix with:** none
 - **Effort:** M
 
-### KACH-36 · P4 · Reject symlinked artifacts when importing downloaded entries (was DSLP-90)
-
-- **Area:** Store imports
-- **Where:** crates/kache-store/src/store.rs:3252, crates/kache-store/src/store.rs:3457
-- **Problem:** Downloaded entry validation follows symlinks while checking and hashing artifacts, then can move the link into the blob store and change permissions on its target. The path currently has no production caller but is exposed by the published store library.
-- **Recommendation:** Decide whether to remove the unused import path or harden it against symlinks and replacement races before using it with remote data; cover the outside-file permission and mutable-blob cases.
-- **Fix with:** os-boundaries
-- **Effort:** S
-
 ### KACH-43 · P4 · bench/short.py samples.json timestamps have no in-repo reader (was DSLP-109)
 
 - **Area:** Dead code · bench

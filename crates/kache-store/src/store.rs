@@ -137,6 +137,17 @@ fn verify_durability_file(
 }
 
 /// A hardlinked ingest must not publish a writable shared inode.
+fn regular_file_metadata(path: &Path) -> std::io::Result<fs::Metadata> {
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.file_type().is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{} is not a regular file", path.display()),
+        ));
+    }
+    Ok(meta)
+}
+
 fn set_blob_readonly_checked(blob: &Path) -> std::io::Result<()> {
     let meta = fs::metadata(blob)?;
     let mut perms = meta.permissions();
@@ -3554,15 +3565,20 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
             }
 
             let file_path = entry_dir.join(&cached_file.name);
-            if !file_path.is_file() {
-                anyhow::bail!(
-                    "downloaded entry {short_key} missing file: {}",
-                    cached_file.name
-                );
-            }
-            let file_meta = fs::metadata(&file_path).with_context(|| {
-                format!("downloaded entry {short_key}: stat {}", cached_file.name)
-            })?;
+            let file_meta = match regular_file_metadata(&file_path) {
+                Ok(meta) => meta,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    anyhow::bail!(
+                        "downloaded entry {short_key} missing file: {}",
+                        cached_file.name
+                    );
+                }
+                Err(error) => {
+                    return Err(error).with_context(|| {
+                        format!("downloaded entry {short_key}: stat {}", cached_file.name)
+                    });
+                }
+            };
             if file_meta.len() != cached_file.size {
                 anyhow::bail!(
                     "downloaded entry {short_key} file {} size mismatch (expected {}, got {})",
@@ -3730,11 +3746,16 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
         let blob = self.blob_path(&file.hash);
         if !blob.is_file() {
             let artifact = entry_dir.join(&file.name);
-            if !artifact.is_file() {
+            if regular_file_metadata(&artifact).is_err() {
                 anyhow::bail!("verified restored blob vanished during batch import");
             }
             fs::create_dir_all(self.blob_shard_dir(&file.hash))?;
             fs::rename(&artifact, &blob)?;
+            if let Err(error) = regular_file_metadata(&blob) {
+                let _ = fs::remove_file(&blob);
+                return Err(error)
+                    .with_context(|| format!("verified artifact {} changed during import", file.name));
+            }
             set_blob_readonly(&blob);
             return Ok(true);
         }
@@ -3796,7 +3817,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
                     );
                 }
                 let artifact = entry_dir.join(&file.name);
-                let actual_size = fs::metadata(&artifact)
+                let actual_size = regular_file_metadata(&artifact)
                     .with_context(|| format!("stat verified artifact {}", file.name))?
                     .len();
                 if actual_size != file.size {
