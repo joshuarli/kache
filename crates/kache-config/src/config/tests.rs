@@ -93,9 +93,8 @@ fn relative_volume_routing_uses_the_client_directory() {
 /// Pinned as a test because this is a deliberate platform default.
 #[test]
 fn cache_executables_defaults_on_for_linux_and_macos() {
-    assert_eq!(
+    assert!(
         default_cache_executables(),
-        cfg!(target_os = "linux") || cfg!(target_os = "macos"),
         "executables default on for Linux and macOS (see #319)"
     );
 }

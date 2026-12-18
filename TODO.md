@@ -237,24 +237,6 @@ Next: 107
 - **Fix with:** test-audit
 - **Effort:** M
 
-### KACH-47 · P4 · The input-race suppression truth table restates the production expression (was DSLP-118)
-
-- **Area:** Tests · wrapper
-- **Where:** src/wrapper.rs (should_skip_cache_store_for_input_race), src/wrapper/tests.rs (input_race_store_suppression_truth_table)
-- **Problem:** The truth table copies the production expression instead of listing expected results for the sixteen combinations, so it can catch operator faults but not a wrong specification.
-- **Recommendation:** Replace the expression-shaped assertion with explicit expected results for all sixteen combinations.
-- **Fix with:** test-audit
-- **Effort:** S
-
-### KACH-48 · P4 · default_cache_executables is pinned only by scripts/check-docs.sh text, and its unit test compares against cfg! (was DSLP-123)
-
-- **Area:** Tests · kache-config
-- **Where:** crates/kache-config/src/config/tests.rs:95 (default_cache_executables compares against cfg!), crates/kache-config/src/config.rs:1315, scripts/check-docs.sh:88 (pins the literal body)
-- **Problem:** The unit test asserts default_cache_executables() equals a cfg! expression that restates the same condition, so it cannot catch a flipped body. The only real pin is check-docs.sh's literal-body text match, which nothing in CI runs.
-- **Recommendation:** Assert the literal expected value in the unit test instead of a cfg! expression, so the body is pinned where the test actually runs.
-- **Fix with:** test-audit
-- **Effort:** S
-
 ### KACH-49 · P4 · Surface failed toolchain and Cargo config copies in fixture worktrees (was DSLP-103)
 
 - **Area:** End-to-end fixtures
@@ -262,15 +244,6 @@ Next: 107
 - **Problem:** Fixture relocation ignores errors copying the toolchain pin and the nearest Cargo configuration, so a failed copy can run a build without the intended toolchain or registry configuration.
 - **Recommendation:** Propagate copy and directory creation errors when a pin or configuration exists, and test the failed-copy behavior.
 - **Fix with:** error-model
-- **Effort:** S
-
-### KACH-55 · P4 · kache-protocol's Request::PublishCc has no unit test (was DSLP-116)
-
-- **Area:** Tests · protocol
-- **Where:** crates/kache-protocol (Request::PublishCc, the one Request variant not constructed in only_build_requests_keep_the_machine_busy_and_only_some_declare_a_release)
-- **Problem:** The per-variant busy-ness and client-release table test covers every Request variant except PublishCc, which needs a BuildEvent to construct, so it stays covered only through the daemon.
-- **Recommendation:** Construct a BuildEvent fixture and add PublishCc to the table test.
-- **Fix with:** test-audit
 - **Effort:** S
 
 ### KACH-65 · P4 · The elapsed-millis cast idiom repeats 42 times across the wrapper and neighbours (was DSLP-119)
