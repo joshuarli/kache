@@ -31,6 +31,8 @@ struct Fixture {
     root: tempfile::TempDir,
     cache: PathBuf,
     runtime: PathBuf,
+    /// When the last C wrapper was started, in microseconds since the epoch.
+    spawned_at_us: std::cell::Cell<u128>,
 }
 
 impl Fixture {
@@ -54,6 +56,7 @@ impl Fixture {
             root,
             cache,
             runtime,
+            spawned_at_us: std::cell::Cell::new(0),
         }
     }
 
@@ -121,13 +124,29 @@ impl Fixture {
     }
 
     fn cc_through_kache(&self, object: &str) -> (Duration, Output) {
+        self.spawned_at_us.set(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_micros(),
+        );
         let started = Instant::now();
         let output = self
             .command()
             .args(["cc", "-c", "unit.c", "-o", object])
+            .env("KACHE_PHASE_TRACE_DIR", self.root.path().join("phases"))
             .output()
             .unwrap();
         (started.elapsed(), output)
+    }
+
+    /// The wrapper's phase trace, for a failure to say where the time went.
+    fn phases(&self) -> String {
+        let mut text = format!("spawned_at_us={} ", self.spawned_at_us.get());
+        for entry in std::fs::read_dir(self.root.path().join("phases")).into_iter().flatten().flatten() {
+            text.push_str(&std::fs::read_to_string(entry.path()).unwrap_or_default());
+        }
+        text
     }
 
     /// Run the C compiler without kache, to warm it and to time it.
@@ -184,6 +203,7 @@ fn assert_compiled_like_rustc(output: &Output, label: &str, warnings: usize) {
 /// queue.
 struct SilentDaemon {
     requests: Arc<AtomicUsize>,
+    hashes: Arc<AtomicUsize>,
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -193,16 +213,21 @@ impl SilentDaemon {
         let listener = UnixListener::bind(socket).unwrap();
         listener.set_nonblocking(true).unwrap();
         let requests = Arc::new(AtomicUsize::new(0));
+        let hashes = Arc::new(AtomicUsize::new(0));
         let stop = Arc::new(AtomicBool::new(false));
         let thread = std::thread::spawn({
-            let (requests, stop) = (Arc::clone(&requests), Arc::clone(&stop));
+            let (requests, hashes, stop) = (
+                Arc::clone(&requests),
+                Arc::clone(&hashes),
+                Arc::clone(&stop),
+            );
             move || {
                 std::thread::scope(|connections| {
                     while !stop.load(Ordering::Relaxed) {
                         match listener.accept() {
                             Ok((stream, _)) => {
-                                let (requests, stop) = (&requests, &stop);
-                                connections.spawn(move || hold(stream, requests, stop));
+                                let (requests, hashes, stop) = (&requests, &hashes, &stop);
+                                connections.spawn(move || hold(stream, requests, hashes, stop));
                             }
                             Err(_) => std::thread::sleep(Duration::from_millis(10)),
                         }
@@ -212,9 +237,16 @@ impl SilentDaemon {
         });
         Self {
             requests,
+            hashes,
             stop,
             thread: Some(thread),
         }
+    }
+
+    /// Connections on which a client asked the daemon to hash files, each of
+    /// which would wait out its own timeout.
+    fn hash_requests(&self) -> usize {
+        self.hashes.load(Ordering::SeqCst)
     }
 
     /// Connections on which a client asked for compiler execution.
@@ -224,7 +256,12 @@ impl SilentDaemon {
 }
 
 /// Read the client's request, count it, then hold the connection silently.
-fn hold(mut stream: std::os::unix::net::UnixStream, requests: &AtomicUsize, stop: &AtomicBool) {
+fn hold(
+    mut stream: std::os::unix::net::UnixStream,
+    requests: &AtomicUsize,
+    hashes: &AtomicUsize,
+    stop: &AtomicBool,
+) {
     // macOS refuses to configure a socket whose peer has already closed,
     // as a probe that only connects does.
     if stream.set_nonblocking(false).is_err()
@@ -243,6 +280,8 @@ fn hold(mut stream: std::os::unix::net::UnixStream, requests: &AtomicUsize, stop
                 // Wrappers also send compile notifications and probe the socket.
                 if buffer[..read].starts_with(b"{\"execute_v1\"") {
                     requests.fetch_add(1, Ordering::SeqCst);
+                } else if buffer[..read].starts_with(b"{\"hash_files\"") {
+                    hashes.fetch_add(1, Ordering::SeqCst);
                 }
                 counted = true;
             }
@@ -354,10 +393,16 @@ fn a_listener_that_never_replies_costs_one_wait_for_cc() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(fixture.marker().exists(), "the silent daemon is remembered");
+    assert_eq!(
+        daemon.hash_requests(),
+        0,
+        "a daemon found silent is not asked to hash the compiler's inputs"
+    );
     assert!(
         first < FIRST_WRAPPER_BOUND,
-        "the first cc wrapper took {first:?} (plain cc {plain:?}; stderr: {})",
-        String::from_utf8_lossy(&output.stderr)
+        "the first cc wrapper took {first:?} (plain cc {plain:?}; stderr: {}; phases: {})",
+        String::from_utf8_lossy(&output.stderr),
+        fixture.phases()
     );
     assert_compiled_like_rustc(&output, "first cc wrapper", 1);
 

@@ -8332,6 +8332,11 @@ impl<'db> FileHasher<'db> {
         let Some(socket_path) = &self.daemon_socket else {
             return;
         };
+        // A daemon the wrapper found silent would make each request wait out
+        // its own timeout; the files are hashed here instead.
+        if kache_ipc::stall::is_recent(socket_path) {
+            return;
+        }
 
         let mut requests = Vec::new();
         for path in paths {
