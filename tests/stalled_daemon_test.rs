@@ -213,10 +213,15 @@ impl SilentDaemon {
 
 /// Read the client's request, count it, then hold the connection silently.
 fn hold(mut stream: std::os::unix::net::UnixStream, requests: &AtomicUsize, stop: &AtomicBool) {
-    stream.set_nonblocking(false).unwrap();
-    stream
-        .set_read_timeout(Some(Duration::from_millis(50)))
-        .unwrap();
+    // macOS refuses to configure a socket whose peer has already closed,
+    // as a probe that only connects does.
+    if stream.set_nonblocking(false).is_err()
+        || stream
+            .set_read_timeout(Some(Duration::from_millis(50)))
+            .is_err()
+    {
+        return;
+    }
     let mut counted = false;
     let mut buffer = [0; 4096];
     while !stop.load(Ordering::Relaxed) {
