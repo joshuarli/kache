@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use crate::fixture;
-use crate::result::{FixtureResult, RunResults, SkipReason};
+use crate::result::{FixtureResult, RunResults, SkipReason, Status};
 use crate::runner;
 use crate::scenario::Selectors;
 
@@ -102,7 +102,7 @@ pub fn run(config: FixtureRunConfig) -> Result<()> {
             eprintln!();
             fixture_results.push(FixtureResult {
                 name: fixture.name.clone(),
-                status: "skip".to_string(),
+                status: Status::Skip,
                 skip_reason: Some(SkipReason::UnsupportedOs {
                     current_os: std::env::consts::OS.to_string(),
                     supported_os: fixture.os.clone(),
@@ -121,7 +121,7 @@ pub fn run(config: FixtureRunConfig) -> Result<()> {
             eprintln!();
             fixture_results.push(FixtureResult {
                 name: fixture.name.clone(),
-                status: "skip".to_string(),
+                status: Status::Skip,
                 skip_reason: Some(SkipReason::MissingTools {
                     tools: missing.clone(),
                 }),
@@ -133,29 +133,17 @@ pub fn run(config: FixtureRunConfig) -> Result<()> {
             continue;
         }
         let result = runner::run_fixture(fixture, &kache_path)?;
-        let passed = result.status == "pass";
+        let passed = result.status == Status::Pass;
         if config.negative_control {
-            let want_pass = fixture.negative_control_exempt;
-            let ok = passed == want_pass;
-            if !ok {
+            let verdict = NegativeControl::judge(fixture.negative_control_exempt, passed);
+            if !verdict.holds() {
                 any_failed = true;
             }
-            let verdict = if want_pass {
-                if passed {
-                    "exempt — cache-independent fixture may pass"
-                } else {
-                    "BROKEN — exempt fixture should still pass"
-                }
-            } else if passed {
-                "VACUOUS — test passes even with kache disabled"
-            } else {
-                "falsifiable"
-            };
             eprintln!(
                 "=> {}: kache-disabled run {} [{}]",
                 result.name,
                 if passed { "PASSED" } else { "failed" },
-                verdict,
+                verdict.label(),
             );
         } else {
             if !passed {
@@ -183,28 +171,32 @@ pub fn run(config: FixtureRunConfig) -> Result<()> {
         .with_context(|| format!("writing {}", config.out.display()))?;
     eprintln!("Results written to {}", config.out.display());
 
-    if denied_missing_tools {
-        eprintln!("FAIL: one or more supported fixtures are missing required tools");
-        std::process::exit(2);
-    }
-    if any_failed {
-        eprintln!(
-            "{}",
-            if config.negative_control {
-                "FAIL: negative-control — a non-exempt fixture is vacuous or an exempt fixture broke (see above)"
-            } else {
-                "FAIL: one or more fixtures failed"
-            }
-        );
-        std::process::exit(1);
-    }
     let counts = SelectionCounts::of(&results.fixtures);
-    if counts.executed == 0 {
-        eprintln!(
-            "FAIL: every selected fixture was skipped ({} skipped); nothing was verified",
-            counts.skipped
-        );
-        std::process::exit(1);
+    let outcome = RunOutcome::decide(denied_missing_tools, any_failed, &counts);
+    match outcome {
+        RunOutcome::MissingTools => {
+            eprintln!("FAIL: one or more supported fixtures are missing required tools");
+        }
+        RunOutcome::Failed => {
+            eprintln!(
+                "{}",
+                if config.negative_control {
+                    "FAIL: negative-control — a non-exempt fixture is vacuous or an exempt fixture broke (see above)"
+                } else {
+                    "FAIL: one or more fixtures failed"
+                }
+            );
+        }
+        RunOutcome::NothingVerified => {
+            eprintln!(
+                "FAIL: every selected fixture was skipped ({} skipped); nothing was verified",
+                counts.skipped
+            );
+        }
+        RunOutcome::Passed => {}
+    }
+    if let Some(code) = outcome.exit_code() {
+        std::process::exit(code);
     }
     let SelectionCounts { executed, skipped } = counts;
     if config.negative_control {
@@ -217,6 +209,71 @@ pub fn run(config: FixtureRunConfig) -> Result<()> {
     Ok(())
 }
 
+/// What a fixture's kache-disabled run says about it: a fixture that is
+/// not exempt must fail without kache, or it asserts nothing about kache.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NegativeControl {
+    Exempt,
+    Broken,
+    Vacuous,
+    Falsifiable,
+}
+
+impl NegativeControl {
+    fn judge(exempt: bool, passed: bool) -> Self {
+        match (exempt, passed) {
+            (true, true) => NegativeControl::Exempt,
+            (true, false) => NegativeControl::Broken,
+            (false, true) => NegativeControl::Vacuous,
+            (false, false) => NegativeControl::Falsifiable,
+        }
+    }
+
+    fn holds(self) -> bool {
+        matches!(self, NegativeControl::Exempt | NegativeControl::Falsifiable)
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            NegativeControl::Exempt => "exempt — cache-independent fixture may pass",
+            NegativeControl::Broken => "BROKEN — exempt fixture should still pass",
+            NegativeControl::Vacuous => "VACUOUS — test passes even with kache disabled",
+            NegativeControl::Falsifiable => "falsifiable",
+        }
+    }
+}
+
+/// How a whole run ends, in the order the checks apply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RunOutcome {
+    MissingTools,
+    Failed,
+    NothingVerified,
+    Passed,
+}
+
+impl RunOutcome {
+    fn decide(denied_missing_tools: bool, any_failed: bool, counts: &SelectionCounts) -> Self {
+        if denied_missing_tools {
+            RunOutcome::MissingTools
+        } else if any_failed {
+            RunOutcome::Failed
+        } else if counts.executed == 0 {
+            RunOutcome::NothingVerified
+        } else {
+            RunOutcome::Passed
+        }
+    }
+
+    fn exit_code(self) -> Option<i32> {
+        match self {
+            RunOutcome::MissingTools => Some(2),
+            RunOutcome::Failed | RunOutcome::NothingVerified => Some(1),
+            RunOutcome::Passed => None,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct SelectionCounts {
     executed: usize,
@@ -225,7 +282,7 @@ struct SelectionCounts {
 
 impl SelectionCounts {
     fn of(results: &[FixtureResult]) -> Self {
-        let skipped = results.iter().filter(|r| r.status == "skip").count();
+        let skipped = results.iter().filter(|r| r.status == Status::Skip).count();
         Self {
             executed: results.len() - skipped,
             skipped,
@@ -262,8 +319,8 @@ fn missing_tools(tools: &[String]) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{SelectionCounts, missing_tools, os_token_matches};
-    use crate::result::FixtureResult;
+    use super::{NegativeControl, RunOutcome, SelectionCounts, missing_tools, os_token_matches};
+    use crate::result::{FixtureResult, Status};
 
     #[test]
     fn os_tokens_match_host_and_linux_libc() {
@@ -278,10 +335,10 @@ mod tests {
         assert!(!os_token_matches("macos", "linux", Some("gnu")));
     }
 
-    fn result(status: &str) -> FixtureResult {
+    fn result(status: Status) -> FixtureResult {
         FixtureResult {
             name: status.to_string(),
-            status: status.to_string(),
+            status,
             skip_reason: None,
             phases: Vec::new(),
         }
@@ -289,10 +346,46 @@ mod tests {
 
     #[test]
     fn selection_counts_separate_skips_from_executed_fixtures() {
-        let all_skipped = SelectionCounts::of(&[result("skip"), result("skip")]);
+        let all_skipped = SelectionCounts::of(&[result(Status::Skip), result(Status::Skip)]);
         assert_eq!(all_skipped, SelectionCounts { executed: 0, skipped: 2 });
-        let mixed = SelectionCounts::of(&[result("pass"), result("skip"), result("fail")]);
+        let mixed = SelectionCounts::of(&[result(Status::Pass), result(Status::Skip), result(Status::Fail)]);
         assert_eq!(mixed, SelectionCounts { executed: 2, skipped: 1 });
+    }
+
+    #[test]
+    fn negative_control_truth_table() {
+        let table = [
+            (false, false, NegativeControl::Falsifiable, true),
+            (false, true, NegativeControl::Vacuous, false),
+            (true, true, NegativeControl::Exempt, true),
+            (true, false, NegativeControl::Broken, false),
+        ];
+        for (exempt, passed, verdict, holds) in table {
+            let judged = NegativeControl::judge(exempt, passed);
+            assert_eq!(judged, verdict, "exempt={exempt} passed={passed}");
+            assert_eq!(judged.holds(), holds, "{judged:?}");
+        }
+        assert!(NegativeControl::Vacuous.label().starts_with("VACUOUS"));
+        assert!(NegativeControl::Broken.label().starts_with("BROKEN"));
+    }
+
+    #[test]
+    fn run_outcome_orders_missing_tools_over_failures_over_nothing_verified() {
+        let ran = SelectionCounts { executed: 1, skipped: 0 };
+        let none = SelectionCounts { executed: 0, skipped: 3 };
+        let cases = [
+            (true, true, &none, RunOutcome::MissingTools, Some(2)),
+            (true, false, &ran, RunOutcome::MissingTools, Some(2)),
+            (false, true, &none, RunOutcome::Failed, Some(1)),
+            (false, true, &ran, RunOutcome::Failed, Some(1)),
+            (false, false, &none, RunOutcome::NothingVerified, Some(1)),
+            (false, false, &ran, RunOutcome::Passed, None),
+        ];
+        for (denied, failed, counts, outcome, code) in cases {
+            let decided = RunOutcome::decide(denied, failed, counts);
+            assert_eq!(decided, outcome, "denied={denied} failed={failed} {counts:?}");
+            assert_eq!(decided.exit_code(), code);
+        }
     }
 
     #[test]

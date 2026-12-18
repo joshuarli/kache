@@ -59,34 +59,10 @@ pub(crate) const HEARTBEAT_EVENT_TAG: &str = "heartbeat";
 /// Current [`HeartbeatEvent::schema`] version.
 pub(crate) const HEARTBEAT_SCHEMA: u32 = 1;
 
-/// One parsed line of the event log, for the rotation tests' tail reader.
-/// Existing [`BuildEvent`]-only readers keep their narrow view and skip
-/// heartbeat lines by parse failure.
-#[derive(Debug, Clone)]
 #[cfg(test)]
-pub(crate) enum EventRecord {
-    // Boxed: BuildEvent is ~350 bytes vs the heartbeat's ~140 (clippy
-    // large_enum_variant), and records are consumed one at a time.
-    Build(Box<BuildEvent>),
-    Heartbeat(HeartbeatEvent),
-}
-
-/// Parse one event-log line into whichever record type it is. Heartbeats are
-/// tried first: a heartbeat line can never parse as a `BuildEvent` (missing
-/// required fields), but the reverse must also never happen, which the
-/// required `event` tag guarantees.
+mod tailer;
 #[cfg(test)]
-fn parse_event_line(line: &str) -> Option<EventRecord> {
-    if let Ok(hb) = deser_json::from_str::<HeartbeatEvent>(line) {
-        if hb.event == HEARTBEAT_EVENT_TAG {
-            return Some(EventRecord::Heartbeat(hb));
-        }
-        return None;
-    }
-    deser_json::from_str::<BuildEvent>(line)
-        .ok()
-        .map(|e| EventRecord::Build(Box::new(e)))
-}
+pub(crate) use tailer::{EventRecord, EventTailer};
 
 /// Append one serialized JSON line under the exclusive sidecar lock — the
 /// shared tail of [`log_event_for_build`] and [`log_heartbeat`], so every writer has the
@@ -679,6 +655,21 @@ fn prune_event_archive(
 /// shared lock. A byte position alone cannot distinguish the retained old
 /// lines at the head of a rotated file from newly appended ones; the marker
 /// records enough to map an old cursor onto the new file exactly.
+///
+/// The format is one JSON object in `<log>.rotation`, replaced atomically
+/// after the log itself, so a crash between the two leaves the previous
+/// marker. `generation` starts at 1 and rises by one per rotation; `prev_len`
+/// counts the complete lines the log held before it was rotated and
+/// `retained_len` the bytes it kept, a byte-exact suffix of those `prev_len`
+/// bytes, so a reader holding the cursor `p` in the old log resumes at
+/// `min(p - (prev_len - retained_len), retained_len)` in the new one.
+/// `cut_session` is omitted unless the rotation cut into a build session.
+/// A reader whose generation trails by more than one cannot map its cursor
+/// and restarts at the head; a missing or unreadable marker means no
+/// rotation is known. Production code reads `generation` and `cut_session`
+/// (the next rotation and the report's incomplete-session notice); a
+/// following reader needs all three counters, and the test-only
+/// [`tailer::EventTailer`] is the reference for it.
 #[derive(Serialize, Deserialize)]
 struct RotationMarker {
     /// Monotonic rotation count. The pre-marker state is generation 0.
@@ -703,181 +694,6 @@ fn rotation_marker_path(log_path: &Path) -> PathBuf {
 fn read_rotation_marker(log_path: &Path) -> Option<RotationMarker> {
     let content = fs::read_to_string(rotation_marker_path(log_path)).ok()?;
     deser_json::from_str(&content).ok()
-}
-
-/// Tail the event log, returning new events since the last known position.
-/// Only the rotation tests read through this; production readers use the
-/// whole-log functions below.
-#[cfg(test)]
-pub(crate) struct EventTailer {
-    path: PathBuf,
-    position: u64,
-    /// Last rotation-marker generation this tailer reconciled its cursor with.
-    generation: u64,
-    file: Option<File>,
-}
-
-#[cfg(test)]
-impl EventTailer {
-    /// Start from the beginning.
-    #[cfg(test)]
-    pub(crate) fn from_start(path: PathBuf) -> Self {
-        let file = File::open(&path).ok();
-        let generation = read_rotation_marker(&path)
-            .map(|m| m.generation)
-            .unwrap_or(0);
-        EventTailer {
-            path,
-            position: 0,
-            generation,
-            file,
-        }
-    }
-
-    /// Read new build events since last poll. Note that log rotation is lossy
-    /// and may discard events that were never polled. Heartbeat lines are
-    /// skipped — use [`EventTailer::poll_records`] for the mixed stream (all
-    /// live consumers do; this narrow view is kept for the rotation/truncation
-    /// tests and future builds-only consumers).
-    #[cfg(test)]
-    pub(crate) fn poll(&mut self) -> Result<Vec<BuildEvent>> {
-        Ok(self
-            .poll_records()?
-            .into_iter()
-            .filter_map(|r| match r {
-                EventRecord::Build(e) => Some(*e),
-                EventRecord::Heartbeat(_) => None,
-            })
-            .collect())
-    }
-
-    /// Read all new records since last poll — build events AND heartbeats.
-    #[cfg(test)]
-    pub(crate) fn poll_records(&mut self) -> Result<Vec<EventRecord>> {
-        // Nothing was ever logged: don't create the lock sidecar in a
-        // directory that doesn't exist yet.
-        if let Some(parent) = self.path.parent()
-            && !parent.exists()
-        {
-            return Ok(Vec::new());
-        }
-
-        // Hold the shared sidecar lock across the whole rotation-check → read
-        // → cursor-update transaction: it excludes a
-        // writer's in-progress append (a torn final line) and a rotation
-        // landing between the rotation check and the read.
-        let lock = open_log_lock(&self.path).context("opening event log lock")?;
-        lock.lock_shared().context("locking event log for poll")?;
-        let res = self.poll_records_locked();
-        let _ = lock.unlock();
-        res
-    }
-
-    #[cfg(test)]
-    fn poll_records_locked(&mut self) -> Result<Vec<EventRecord>> {
-        if self.file.is_none() {
-            match File::open(&self.path) {
-                Ok(file) => self.file = Some(file),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-                Err(e) => return Err(e.into()),
-            }
-        }
-
-        // Rotation reconciliation, exact path first (#528): a single rotation
-        // recorded by the marker maps the old cursor onto the new file — the
-        // retained tail we already returned is skipped, retained-but-never-
-        // delivered bytes are not.
-        let mut handled_rotation = false;
-        if let Some(marker) = read_rotation_marker(&self.path) {
-            if marker.generation == self.generation + 1 {
-                let dropped = marker.prev_len.saturating_sub(marker.retained_len);
-                self.position = self
-                    .position
-                    .saturating_sub(dropped)
-                    .min(marker.retained_len);
-                self.generation = marker.generation;
-                handled_rotation = true;
-            } else if marker.generation != self.generation {
-                // Missed more than one rotation: anything between the two
-                // markers is unrecoverable, so restart from the head. May
-                // re-deliver retained lines; never loses new ones.
-                self.position = 0;
-                self.generation = marker.generation;
-                handled_rotation = true;
-            }
-        }
-
-        // Identity fallback for rotations the marker can't vouch for (legacy
-        // rotator, or a crash between the log replace and the marker write).
-        let mut rotated = handled_rotation;
-        if !handled_rotation && let Some(file) = &self.file {
-            {
-                use std::os::unix::fs::MetadataExt;
-                if let Ok(m1) = file.metadata()
-                    && let Ok(m2) = std::fs::metadata(&self.path)
-                    && (m1.dev() != m2.dev() || m1.ino() != m2.ino())
-                {
-                    rotated = true;
-                    self.position = 0;
-                }
-            }
-        }
-
-        if rotated {
-            match File::open(&self.path) {
-                Ok(file) => self.file = Some(file),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    self.file = None;
-                    self.position = 0;
-                    return Ok(Vec::new());
-                }
-                Err(e) => return Err(e.into()),
-            }
-        }
-
-        let file = self.file.as_mut().unwrap();
-        let file_len = file.metadata()?.len();
-
-        if file_len < self.position {
-            // File was truncated in place (no marker, same identity):
-            // start from the beginning.
-            self.position = 0;
-        }
-
-        if file_len <= self.position {
-            return Ok(Vec::new());
-        }
-
-        file.seek(SeekFrom::Start(self.position))?;
-        let mut buf = Vec::new();
-        file.read_to_end(&mut buf)?;
-
-        let mut records = Vec::new();
-        let mut consumed = 0usize;
-        for chunk in buf.split_inclusive(|&b| b == b'\n') {
-            if chunk.last() != Some(&b'\n') {
-                // Unterminated tail: a short write the writer never completed.
-                // Leave the cursor before it — consuming it here would lose
-                // the event permanently if the line is completed later (#528).
-                break;
-            }
-            consumed += chunk.len();
-            // trim() drops the terminating newline along with any other
-            // whitespace, so the chunk can be parsed as-is.
-            let line = String::from_utf8_lossy(chunk);
-            let line = line.trim();
-            if line.is_empty() {
-                continue;
-            }
-            match parse_event_line(line) {
-                Some(record) => records.push(record),
-                None => log::debug!("skipping invalid event line: {line}"),
-            }
-        }
-
-        self.position += consumed as u64;
-        Ok(records)
-    }
 }
 
 /// Where a rotated log's retained suffix starts, and the build session it
@@ -3177,6 +2993,49 @@ mod tests {
             session_cut_by_rotation(&log_path).as_deref(),
             Some("current")
         );
+    }
+
+    #[test]
+    fn rotation_marker_file_records_the_documented_counters() {
+        let dir = tempfile::tempdir().unwrap();
+        let log_path = dir.path().join("events.jsonl");
+        let marker_path = dir.path().join("events.jsonl.rotation");
+        let event = BuildEvent::new_for_test("serde", EventResult::LocalHit);
+        for _ in 0..20 {
+            log_event(&log_path, &event).unwrap();
+        }
+        let before = std::fs::read(&log_path).unwrap();
+        assert!(!marker_path.exists(), "no rotation, no marker");
+
+        rotate_if_needed(&log_path, 1, 4).unwrap();
+        let after = std::fs::read(&log_path).unwrap();
+        let marker = deser_json::from_str::<deser_value::Value>(
+            &std::fs::read_to_string(&marker_path).unwrap(),
+        )
+        .unwrap();
+        let counter = |key: &str| marker[key].as_u64().unwrap_or_else(|| panic!("{key}: {marker:?}"));
+
+        assert_eq!(counter("generation"), 1);
+        assert_eq!(counter("prev_len"), before.len() as u64);
+        assert_eq!(counter("retained_len"), after.len() as u64);
+        assert!(
+            before.ends_with(&after),
+            "the retained log is a byte-exact suffix of the old one"
+        );
+        assert!(
+            marker.get("cut_session").is_none(),
+            "cut_session is omitted when no session was cut: {marker:?}"
+        );
+
+        for _ in 0..20 {
+            log_event(&log_path, &event).unwrap();
+        }
+        rotate_if_needed(&log_path, 1, 4).unwrap();
+        let second = deser_json::from_str::<deser_value::Value>(
+            &std::fs::read_to_string(&marker_path).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(second["generation"].as_u64(), Some(2));
     }
 
     #[test]

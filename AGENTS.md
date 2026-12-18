@@ -31,6 +31,7 @@ runs and every other run of that commit passing too. Do not tag releases by hand
   (`gh variable set KACHE_MACOS_CI --body on` re-enables them); each macOS negative control is its own job.
   `make test` runs every test binary (`--no-fail-fast`). The oracle fails a case whose compiler, ccache or kache
   invocation runs past 300 s instead of stalling the run.
+- Skipped prerequisites: an integration test that needs a tool routes its early return through `common::skip_unless`, which fails the test when `KACHE_TEST_DENY_SKIPS` is set; both CI test jobs set it. Root-only and host-limit skips use `common::skip_if_host_limit` and stay skips (the macOS job, which is not root, proves the mode-bit tests).
 - CI shards: the musl tests run as three jobs split by `scripts/ci/test-shard.sh` on the per-binary times in
   `scripts/ci/test-shard-weights.txt`; refresh the weights from a recent run when a shard drifts, and
   `scripts/ci/test-shard.sh check 3` proves the split runs every test once. The oracle runs as four shards per

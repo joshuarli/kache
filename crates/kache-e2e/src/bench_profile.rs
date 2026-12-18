@@ -424,7 +424,7 @@ fn git_apply(checkout: &Path, payload: &str, path_label: &str) -> Result<()> {
     child
         .stdin
         .take()
-        .expect("piped stdin")
+        .context("git apply was spawned without a piped stdin")?
         .write_all(payload.as_bytes())
         .context("writing diff to git apply")?;
     let status = child.wait().context("waiting for git apply")?;
@@ -452,7 +452,7 @@ fn git_apply_check(checkout: &Path, payload: &str, reverse: bool) -> Result<bool
         child
             .stdin
             .take()
-            .expect("piped stdin")
+            .context("git apply --check was spawned without a piped stdin")?
             .write_all(payload.as_bytes())
             .context("writing diff to git apply --check")?;
     }

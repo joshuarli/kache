@@ -179,15 +179,6 @@ fn scaffold_lib(name: &str, body: &str) -> TempDir {
     project
 }
 
-/// True if a working C compiler is on PATH (clang or cc).
-fn cc_available() -> bool {
-    std::process::Command::new("cc")
-        .arg("--version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-}
-
 // ── version / help / dispatch ───────────────────────────────────────────────
 
 #[test]
@@ -2385,6 +2376,40 @@ fn init_with_user_systemd_installs_the_login_service() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn init_reports_a_current_login_service_as_configured_and_leaves_it_alone() {
+    let e = env();
+    let path = fake_systemd_path(&e.home.join("fake-bin"), "exit 0");
+    let unit = e.home.join(".config/systemd/user/kache.service");
+    e.cmd()
+        .env("PATH", &path)
+        .args(["init", "--no-shell"])
+        .write_stdin("y\ny\nn\n")
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("Service installed"));
+    let installed = std::fs::read_to_string(&unit).unwrap();
+
+    e.cmd()
+        .env("PATH", &path)
+        .args(["init", "--no-shell"])
+        .write_stdin("y\ny\nn\n")
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(format!(
+            "Login service: configured ({})",
+            unit.display()
+        )))
+        .stdout(predicates::str::contains("Service installed").not())
+        .stdout(predicates::str::contains("Background service:").not());
+    assert_eq!(
+        std::fs::read_to_string(&unit).unwrap(),
+        installed,
+        "a current unit is not rewritten"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn init_updates_a_login_service_that_runs_another_binary() {
     let e = env();
     let unit = e.home.join(".config/systemd/user/kache.service");
@@ -3349,8 +3374,7 @@ fn cc_link_invocation_passes_through() {
     // A compile+link cc invocation (no -c) isn't a cacheable single-source
     // compile, so kache refuses and passes through to the real compiler.
     // Covers run_cc's refuse->cc_passthrough path.
-    if !cc_available() {
-        eprintln!("skipping cc_link_invocation_passes_through: no cc on PATH");
+    if common::skip_unless(common::tool_runs("cc"), "a working C compiler named `cc`") {
         return;
     }
     let e = env();
@@ -3391,8 +3415,7 @@ fn cc_compile_roundtrips_through_cache() {
     // second run is a local hit served from the cache. Exercises run_cc's
     // full happy path: cache_key, store.get/put, restore_cc_from_cache,
     // cc_cache_entry_satisfies_invocation, LocalHit logging.
-    if !cc_available() {
-        eprintln!("skipping cc_compile_roundtrips_through_cache: no cc on PATH");
+    if common::skip_unless(common::tool_runs("cc"), "a working C compiler named `cc`") {
         return;
     }
     let e = env();
@@ -3460,8 +3483,7 @@ fn cc_compile_with_depinfo_roundtrips() {
     // cc_depinfo_rewrite_root (Some), rewrite_depinfo_outputs (Relativize on
     // store + Expand on restore), and cc_cache_entry_satisfies_invocation's
     // has_depinfo requirement.
-    if !cc_available() {
-        eprintln!("skipping cc_compile_with_depinfo_roundtrips: no cc on PATH");
+    if common::skip_unless(common::tool_runs("cc"), "a working C compiler named `cc`") {
         return;
     }
     let e = env();
@@ -3507,8 +3529,7 @@ fn cc_entry_lacking_depfile_is_evicted_then_recached() {
     // (object only) can't satisfy a later invocation that needs a depfile,
     // run_cc evicts it and recompiles, then re-caches a complete entry.
     // Covers the cc_cache_entry_satisfies_invocation==false eviction arm.
-    if !cc_available() {
-        eprintln!("skipping cc_entry_lacking_depfile_is_evicted_then_recached: no cc on PATH");
+    if common::skip_unless(common::tool_runs("cc"), "a working C compiler named `cc`") {
         return;
     }
     let e = env();

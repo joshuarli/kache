@@ -74,12 +74,6 @@ fn successful(command: &mut Command) -> Output {
     output
 }
 
-fn is_running(pid: u32) -> bool {
-    let pid = libc::pid_t::try_from(pid).unwrap();
-    // SAFETY: signal 0 only probes for the process.
-    unsafe { libc::kill(pid, 0) == 0 }
-}
-
 fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(20);
     while !done() {
@@ -125,7 +119,7 @@ fn a_daemon_that_lost_its_endpoint_stops_publishing_over_its_successor() {
     assert_ne!(successor, lost, "a new daemon must take over the endpoint");
 
     wait_until("the daemon that lost its socket to retire", || {
-        !is_running(lost)
+        !common::process_is_running(lost)
     });
     assert_eq!(
         fixture.published_pid(),

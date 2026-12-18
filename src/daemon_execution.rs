@@ -670,15 +670,6 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    #[test]
-    #[ignore = "requires the unavailable security-label fault injector"]
-    fn fixture_unavailable_security_labels() {
-        let error = std::fs::read("/proc/self/attr/current").unwrap_err();
-        assert_eq!(error.raw_os_error(), Some(libc::EINVAL));
-        assert!(!trusted_execution_available());
-    }
-
-    #[cfg(target_os = "linux")]
     fn trusted_execution_available() -> bool {
         linux::permits_delegation_with_trust(Path::new("/proc"), std::process::id(), true)
             .unwrap_or(false)

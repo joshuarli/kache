@@ -139,18 +139,23 @@ struct ColocatedConfig {
 /// dep-info after either compilation or restore. Paths are those of the
 /// current consumer worktree; nothing in this value comes from a cached
 /// producer.
+///
+/// `D` is the digest slot. [`ExtraInputsSnapshot`] holds an optional digest
+/// because an explicit empty declaration has none; [`DigestedSnapshot`] is the
+/// form every non-empty declaration resolves to, so code that only handles
+/// non-empty declarations carries that fact in its type.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ExtraInputsSnapshot {
+pub(crate) struct InputsSnapshot<D> {
     config_path: PathBuf,
     /// Additional declarations/manifests that selected the same effective
     /// snapshot. Co-located Phase 1 has none; workspace rules union their
     /// project config and package-mapping manifests here.
     additional_config_paths: Vec<PathBuf>,
     normalized_patterns: Vec<String>,
-    /// `None` for an explicit empty declaration: Cargo still watches the
-    /// config so later activation is visible, while the cache key remains
-    /// byte-identical to an unconfigured crate.
-    digest: Option<String>,
+    /// `None` (in [`ExtraInputsSnapshot`]) for an explicit empty declaration:
+    /// Cargo still watches the config so later activation is visible, while
+    /// the cache key remains byte-identical to an unconfigured crate.
+    digest: D,
     matched_files: Vec<PathBuf>,
     /// Narrow directories Cargo may recursively fingerprint to notice a glob
     /// addition/deletion, or creation of a currently-missing literal input.
@@ -159,6 +164,53 @@ pub(crate) struct ExtraInputsSnapshot {
     /// cache-key digest: it detects ABA races (v1 -> transient -> v1, or a
     /// glob member added then removed) before Cargo accepts compiler output.
     observations: Vec<InputObservation>,
+}
+
+pub(crate) type ExtraInputsSnapshot = InputsSnapshot<Option<String>>;
+pub(crate) type DigestedSnapshot = InputsSnapshot<String>;
+
+impl From<DigestedSnapshot> for ExtraInputsSnapshot {
+    fn from(snapshot: DigestedSnapshot) -> Self {
+        let InputsSnapshot {
+            config_path,
+            additional_config_paths,
+            normalized_patterns,
+            digest,
+            matched_files,
+            watch_paths,
+            observations,
+        } = snapshot;
+        Self {
+            config_path,
+            additional_config_paths,
+            normalized_patterns,
+            digest: Some(digest),
+            matched_files,
+            watch_paths,
+            observations,
+        }
+    }
+}
+
+impl<D> InputsSnapshot<D> {
+    /// Every manifest or config that declares this snapshot: the primary
+    /// declaration first, then the additional ones.
+    fn declaration_paths(&self) -> impl Iterator<Item = &PathBuf> {
+        std::iter::once(&self.config_path).chain(&self.additional_config_paths)
+    }
+
+    /// Record `path` as an extra declaration that Cargo must watch and whose
+    /// metadata is observed, keeping both lists sorted and unique.
+    fn add_declaration(&mut self, path: &Path) -> Result<()> {
+        self.additional_config_paths.push(path.to_path_buf());
+        self.observations.push(observe_dependency(path)?);
+        self.additional_config_paths.sort();
+        self.additional_config_paths.dedup();
+        self.observations
+            .sort_by(|left, right| left.path.cmp(&right.path));
+        self.observations.dedup();
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -245,6 +297,8 @@ fn combine_snapshots(
         return contributions.pop().map(|(_, snapshot)| snapshot);
     }
     contributions.sort_by(|left, right| left.0.cmp(&right.0));
+    let (_, first) = contributions.first()?;
+    let config_path = first.config_path.clone();
 
     let mut labeled_digests = Vec::new();
     let mut config_paths = FxHashSet::default();
@@ -254,11 +308,10 @@ fn combine_snapshots(
     let mut observations = Vec::new();
 
     for (label, snapshot) in contributions {
+        config_paths.extend(snapshot.declaration_paths().cloned());
         if let Some(digest) = snapshot.digest {
             labeled_digests.push((label, digest));
         }
-        config_paths.insert(snapshot.config_path);
-        config_paths.extend(snapshot.additional_config_paths);
         normalized_patterns.extend(snapshot.normalized_patterns);
         matched_files.extend(snapshot.matched_files);
         watch_paths.extend(snapshot.watch_paths);
@@ -267,10 +320,7 @@ fn combine_snapshots(
 
     observations.sort_by(|left, right| left.path.cmp(&right.path));
     observations.dedup();
-    let mut config_paths = config_paths.into_iter();
-    let config_path = config_paths
-        .next()
-        .expect("a snapshot always carries its declaration path");
+    config_paths.remove(&config_path);
     let digest = if labeled_digests.is_empty() {
         None
     } else if labeled_digests.len() == 1 {
@@ -289,7 +339,7 @@ fn combine_snapshots(
 
     // Sorted: these lists are recorded and folded, so their order is fixed by
     // their content rather than by the sets' iteration order.
-    let mut additional_config_paths: Vec<PathBuf> = config_paths.collect();
+    let mut additional_config_paths: Vec<PathBuf> = config_paths.into_iter().collect();
     let mut normalized_patterns: Vec<String> = normalized_patterns.into_iter().collect();
     let mut matched_files: Vec<PathBuf> = matched_files.into_iter().collect();
     let mut watch_paths: Vec<PathBuf> = watch_paths.into_iter().collect();
@@ -359,9 +409,23 @@ struct CargoLib {
 #[derive(Debug, Clone)]
 struct WorkspacePackage {
     package_name: String,
-    crate_name: Option<String>,
-    lib_source_path: Option<PathBuf>,
+    library: Option<WorkspaceLibrary>,
     manifest_path: PathBuf,
+}
+
+/// The library or proc-macro target a package provides through `--extern`.
+#[derive(Debug, Clone)]
+struct WorkspaceLibrary {
+    crate_name: String,
+    source_path: PathBuf,
+}
+
+/// A selected provider whose rules propagate to its dependents, with the
+/// library source that proves a producer artifact came from it.
+#[derive(Clone, Copy)]
+struct PropagatingProvider<'a> {
+    spec: &'a WorkspaceProviderSpec,
+    source: &'a Path,
 }
 
 struct WorkspaceProviderSpec {
@@ -512,12 +576,6 @@ fn resolve_workspace_snapshot(
                     workspace_manifest.display()
                 )
             })?;
-            if rule.propagate_to_dependents && package.crate_name.is_none() {
-                anyhow::bail!(
-                    "workspace.extra_inputs package {selector:?} sets propagate_to_dependents=true but has no library/proc-macro target to provide through --extern"
-                );
-            }
-
             providers_by_package
                 .entry(selector.clone())
                 .or_insert_with(|| WorkspaceProviderSpec {
@@ -529,22 +587,29 @@ fn resolve_workspace_snapshot(
         }
     }
 
-    let mut providers_by_crate: FxHashMap<String, Vec<&WorkspaceProviderSpec>> = FxHashMap::default();
-    for provider in providers_by_package.values() {
+    let mut providers_by_crate: FxHashMap<String, Vec<PropagatingProvider<'_>>> =
+        FxHashMap::default();
+    let mut selected: Vec<&WorkspaceProviderSpec> = providers_by_package.values().collect();
+    selected.sort_by(|left, right| left.package.package_name.cmp(&right.package.package_name));
+    for provider in selected {
         if provider
             .rule_indices
             .iter()
             .any(|index| workspace_config_body.extra_inputs[*index].propagate_to_dependents)
         {
-            let crate_name = provider
-                .package
-                .crate_name
-                .as_ref()
-                .expect("propagated provider library was checked above");
+            let library = provider.package.library.as_ref().ok_or_else(|| {
+                anyhow::anyhow!(
+                    "workspace.extra_inputs package {:?} sets propagate_to_dependents=true but has no library/proc-macro target to provide through --extern",
+                    provider.package.package_name
+                )
+            })?;
             providers_by_crate
-                .entry(crate_name.clone())
+                .entry(library.crate_name.clone())
                 .or_default()
-                .push(provider);
+                .push(PropagatingProvider {
+                    spec: provider,
+                    source: &library.source_path,
+                });
         }
     }
 
@@ -651,16 +716,15 @@ fn resolve_workspace_provider_snapshot(
         if !include_unpropagated && !rule.propagate_to_dependents {
             continue;
         }
-        validate_workspace_rule_inputs(rule)?;
+        let patterns = validate_workspace_rule_inputs(rule)?;
         let mut snapshot = resolve_declared_inputs(
             "workspace",
             workspace_root.to_path_buf(),
             workspace_config.to_path_buf(),
-            &rule.inputs,
+            patterns,
             file_hasher,
             true,
-        )?
-        .expect("validated workspace rule has at least one input");
+        )?;
         add_workspace_mapping_dependencies(
             &mut snapshot,
             workspace_root,
@@ -668,28 +732,30 @@ fn resolve_workspace_provider_snapshot(
             &provider.package.manifest_path,
             file_hasher,
         )?;
-        if include_unpropagated && let Some(source) = provider.package.lib_source_path.as_deref() {
-            add_workspace_provider_provenance(&mut snapshot, workspace_root, source)?;
+        if include_unpropagated && let Some(library) = provider.package.library.as_ref() {
+            add_workspace_provider_provenance(&mut snapshot, workspace_root, &library.source_path)?;
         }
         relabel_workspace_snapshot(&mut snapshot, package_name, rule.propagate_to_dependents);
-        let identity = snapshot
-            .digest
-            .clone()
-            .expect("workspace rule relabel retains a digest");
-        snapshots.entry(identity).or_insert(snapshot);
+        snapshots.entry(snapshot.digest.clone()).or_insert(snapshot);
     }
 
-    combine_snapshots(snapshots.into_iter().collect()).ok_or_else(|| {
+    combine_snapshots(
+        snapshots
+            .into_iter()
+            .map(|(identity, snapshot)| (identity, snapshot.into()))
+            .collect(),
+    )
+    .ok_or_else(|| {
         anyhow::anyhow!("workspace package {package_name:?} has no applicable input rule")
     })
 }
 
-fn validate_workspace_rule_inputs(rule: &WorkspaceExtraInputsRule) -> Result<()> {
-    if rule.inputs.is_empty() {
+fn validate_workspace_rule_inputs(rule: &WorkspaceExtraInputsRule) -> Result<NonEmptyPatterns<'_>> {
+    let Some(patterns) = NonEmptyPatterns::new(&rule.inputs) else {
         anyhow::bail!(
             "workspace.extra_inputs rule must declare at least one workspace-relative path in `inputs`"
         );
-    }
+    };
     for input in &rule.inputs {
         let input_path = Path::new(input);
         if input_path.is_absolute()
@@ -702,29 +768,37 @@ fn validate_workspace_rule_inputs(rule: &WorkspaceExtraInputsRule) -> Result<()>
             );
         }
     }
-    Ok(())
+    Ok(patterns)
+}
+
+/// A declared pattern list known to hold at least one pattern. An empty
+/// list is the explicit opt-out and never reaches digest resolution.
+#[derive(Clone, Copy)]
+struct NonEmptyPatterns<'a>(&'a [String]);
+
+impl<'a> NonEmptyPatterns<'a> {
+    fn new(patterns: &'a [String]) -> Option<Self> {
+        (!patterns.is_empty()).then_some(Self(patterns))
+    }
 }
 
 fn relabel_workspace_snapshot(
-    snapshot: &mut ExtraInputsSnapshot,
+    snapshot: &mut DigestedSnapshot,
     package_name: &str,
     propagate_to_dependents: bool,
 ) {
-    let inner = snapshot
-        .digest
-        .as_deref()
-        .expect("non-empty workspace rule has a digest");
+    let inner = &snapshot.digest;
     let mut hasher = blake3::Hasher::new();
     hasher.update(b"workspace_extra_inputs.v1\0");
     hasher.update(package_name.as_bytes());
     hasher.update(b"\0");
     hasher.update(&[propagate_to_dependents as u8]);
     hasher.update(inner.as_bytes());
-    snapshot.digest = Some(hasher.finalize().to_hex().to_string());
+    snapshot.digest = hasher.finalize().to_hex().to_string();
 }
 
 fn add_workspace_mapping_dependencies(
-    snapshot: &mut ExtraInputsSnapshot,
+    snapshot: &mut DigestedSnapshot,
     workspace_root: &Path,
     workspace_manifest: &Path,
     package_manifest: &Path,
@@ -744,17 +818,8 @@ fn add_workspace_mapping_dependencies(
                 manifest.display()
             )
         })?;
-        snapshot
-            .additional_config_paths
-            .push(manifest.to_path_buf());
-        snapshot.observations.push(observe_dependency(manifest)?);
+        snapshot.add_declaration(manifest)?;
     }
-    snapshot.additional_config_paths.sort();
-    snapshot.additional_config_paths.dedup();
-    snapshot
-        .observations
-        .sort_by(|left, right| left.path.cmp(&right.path));
-    snapshot.observations.dedup();
     Ok(())
 }
 
@@ -763,7 +828,7 @@ fn add_workspace_mapping_dependencies(
 /// can therefore prove that a same-named Cargo artifact was produced by this
 /// selected package rather than by another package exposing the same lib name.
 fn add_workspace_provider_provenance(
-    snapshot: &mut ExtraInputsSnapshot,
+    snapshot: &mut DigestedSnapshot,
     workspace_root: &Path,
     lib_source_path: &Path,
 ) -> Result<()> {
@@ -774,19 +839,7 @@ fn add_workspace_provider_provenance(
             symlink.display()
         );
     }
-    snapshot
-        .additional_config_paths
-        .push(lib_source_path.to_path_buf());
-    snapshot
-        .observations
-        .push(observe_dependency(lib_source_path)?);
-    snapshot.additional_config_paths.sort();
-    snapshot.additional_config_paths.dedup();
-    snapshot
-        .observations
-        .sort_by(|left, right| left.path.cmp(&right.path));
-    snapshot.observations.dedup();
-    Ok(())
+    snapshot.add_declaration(lib_source_path)
 }
 
 fn normalize_crate_name(name: &str) -> String {
@@ -826,7 +879,7 @@ fn cargo_artifact_identity(path: &Path) -> Option<CargoArtifactIdentity> {
 
 fn resolve_artifact_provider_for<'a>(
     identity: &CargoArtifactIdentity,
-    candidates: &[&'a WorkspaceProviderSpec],
+    candidates: &[PropagatingProvider<'a>],
     env: &InvocationEnv,
 ) -> Result<Option<(&'a WorkspaceProviderSpec, InputObservation)>> {
     let observation_before = observe_dependency(&identity.dep_info_path).with_context(|| {
@@ -868,14 +921,7 @@ fn resolve_artifact_provider_for<'a>(
     let source_matches: Vec<_> = candidates
         .iter()
         .copied()
-        .filter(|provider| {
-            let source = provider
-                .package
-                .lib_source_path
-                .as_ref()
-                .expect("propagated provider has a resolved library source");
-            dependencies.contains(source)
-        })
+        .filter(|provider| dependencies.contains(provider.source))
         .collect();
     if source_matches.is_empty() {
         // A producer for some other package may validly expose the same lib
@@ -885,11 +931,11 @@ fn resolve_artifact_provider_for<'a>(
     }
     let matches: Vec<_> = source_matches
         .into_iter()
-        .filter(|provider| dependencies.contains(&provider.package.manifest_path))
+        .filter(|provider| dependencies.contains(&provider.spec.package.manifest_path))
         .collect();
 
     match matches.as_slice() {
-        [provider] => Ok(Some((*provider, observation_before))),
+        [provider] => Ok(Some((provider.spec, observation_before))),
         [] => anyhow::bail!(
             "workspace.extra_inputs found an incomplete producer marker for artifact crate {:?} in {}; rebuild the selected provider once (for example `cargo clean -p <package> && cargo build`) and retry",
             identity.crate_name,
@@ -934,35 +980,37 @@ fn load_workspace_packages(
         let Some(package) = manifest.package else {
             continue;
         };
-        let package_dir = manifest_path
-            .parent()
-            .expect("Cargo.toml member has a parent directory");
-        let (crate_name, lib_source_path) = if let Some(lib) = manifest.lib.as_ref() {
+        let package_dir = manifest_path.parent().ok_or_else(|| {
+            anyhow::anyhow!(
+                "workspace member manifest {} has no parent directory",
+                manifest_path.display()
+            )
+        })?;
+        let library = if let Some(lib) = manifest.lib.as_ref() {
             let name = lib
                 .name
                 .clone()
                 .unwrap_or_else(|| normalize_crate_name(&package.name));
             let name = validate_rustc_crate_name(&name, &manifest_path)?;
             let source = lib.path.as_deref().unwrap_or("src/lib.rs");
-            (
-                Some(name),
-                Some(lexical_normalize(&package_dir.join(source))),
-            )
+            Some(WorkspaceLibrary {
+                crate_name: name,
+                source_path: lexical_normalize(&package_dir.join(source)),
+            })
         } else if package.autolib != Some(false) && package_dir.join("src/lib.rs").is_file() {
-            (
-                Some(validate_rustc_crate_name(
+            Some(WorkspaceLibrary {
+                crate_name: validate_rustc_crate_name(
                     &normalize_crate_name(&package.name),
                     &manifest_path,
-                )?),
-                Some(package_dir.join("src/lib.rs")),
-            )
+                )?,
+                source_path: package_dir.join("src/lib.rs"),
+            })
         } else {
-            (None, None)
+            None
         };
         let workspace_package = WorkspacePackage {
             package_name: package.name.clone(),
-            crate_name,
-            lib_source_path,
+            library,
             manifest_path,
         };
         if packages
@@ -1286,32 +1334,8 @@ fn resolve_snapshot(
         }
     };
 
-    resolve_declared_inputs(
-        crate_name,
-        crate_dir,
-        config_path,
-        &config.extra_inputs,
-        file_hasher,
-        strict_watches,
-    )
-}
-
-/// Fold the declared pattern set and the content hashes of every matched file
-/// into a single hex digest. Returns `None` only for the genuinely-empty
-/// declaration (`extra_inputs = []`), an explicit opt-out that must stay
-/// byte-identical to having no `kache.toml`. A non-empty declaration always
-/// folds *something* — even if every pattern is rejected — so it can never
-/// collapse back to the no-config key.
-fn resolve_declared_inputs(
-    crate_name: &str,
-    crate_dir: PathBuf,
-    config_path: PathBuf,
-    patterns: &[String],
-    file_hasher: &FileHasher<'_>,
-    strict_watches: bool,
-) -> Result<Option<ExtraInputsSnapshot>> {
     // An explicit empty list is the opt-out: byte-identical to no `kache.toml`.
-    if patterns.is_empty() {
+    let Some(patterns) = NonEmptyPatterns::new(&config.extra_inputs) else {
         return if strict_watches {
             let observations = vec![observe_dependency(&config_path)?];
             Ok(Some(ExtraInputsSnapshot {
@@ -1326,7 +1350,33 @@ fn resolve_declared_inputs(
         } else {
             Ok(None)
         };
-    }
+    };
+    resolve_declared_inputs(
+        crate_name,
+        crate_dir,
+        config_path,
+        patterns,
+        file_hasher,
+        strict_watches,
+    )
+    .map(|snapshot| Some(snapshot.into()))
+}
+
+/// Fold the declared pattern set and the content hashes of every matched file
+/// into a single hex digest. Returns `None` only for the genuinely-empty
+/// declaration (`extra_inputs = []`), an explicit opt-out that must stay
+/// byte-identical to having no `kache.toml`. A non-empty declaration always
+/// folds *something* — even if every pattern is rejected — so it can never
+/// collapse back to the no-config key.
+fn resolve_declared_inputs(
+    crate_name: &str,
+    crate_dir: PathBuf,
+    config_path: PathBuf,
+    patterns: NonEmptyPatterns<'_>,
+    file_hasher: &FileHasher<'_>,
+    strict_watches: bool,
+) -> Result<DigestedSnapshot> {
+    let patterns = patterns.0;
 
     // Normalize the declared patterns. Out-of-crate patterns (absolute / `..`)
     // are kept (with a portability warning); only a pattern smuggling in the
@@ -1392,15 +1442,15 @@ fn resolve_declared_inputs(
             hasher.update(p.as_bytes());
             hasher.update(b"\x1f");
         }
-        return Ok(Some(ExtraInputsSnapshot {
+        return Ok(DigestedSnapshot {
             config_path,
             additional_config_paths: Vec::new(),
             normalized_patterns,
-            digest: Some(hasher.finalize().to_hex().to_string()),
+            digest: hasher.finalize().to_hex().to_string(),
             matched_files: Vec::new(),
             watch_paths: Vec::new(),
             observations: Vec::new(),
-        }));
+        });
     }
 
     // Reject broad recursive directory dependencies before globbing. Cargo
@@ -1649,15 +1699,15 @@ fn resolve_declared_inputs(
         Vec::new()
     };
 
-    Ok(Some(ExtraInputsSnapshot {
+    Ok(DigestedSnapshot {
         config_path,
         additional_config_paths: Vec::new(),
         normalized_patterns,
-        digest: Some(hasher.finalize().to_hex().to_string()),
+        digest: hasher.finalize().to_hex().to_string(),
         matched_files: matched,
         watch_paths,
         observations,
-    }))
+    })
 }
 
 /// A matched file's path as a stable, crate-relative, `/`-separated string for
@@ -2074,7 +2124,7 @@ fn merge_snapshot_dep_info_content(
     let rule_tail = &original[rule.colon..rule.insertion];
     let dependencies = rule_tail
         .strip_prefix(':')
-        .expect("first_make_dependency_rule points at a colon");
+        .context("Cargo dependency rule does not start at its colon")?;
     let existing_words = parse_make_words(dependencies).context("parsing Cargo dependency rule")?;
     anyhow::ensure!(
         compiler_cwd.is_absolute(),
@@ -2254,7 +2304,7 @@ mod tests {
 
     fn resolve_artifact_provider<'a>(
         identity: &CargoArtifactIdentity,
-        candidates: &[&'a WorkspaceProviderSpec],
+        candidates: &[PropagatingProvider<'a>],
     ) -> Result<Option<(&'a WorkspaceProviderSpec, InputObservation)>> {
         resolve_artifact_provider_for(identity, candidates, &InvocationEnv::capture())
     }
@@ -3412,7 +3462,11 @@ inputs = ["shared/value.txt"]
         std::fs::write(&artifact, "artifact").unwrap();
         let identity = cargo_artifact_identity(&artifact).unwrap();
         let cwd = std::env::current_dir().unwrap();
-        let source = provider.package.lib_source_path.as_ref().unwrap();
+        let source = &provider.package.library.as_ref().unwrap().source_path;
+        let candidates = [PropagatingProvider {
+            spec: &provider,
+            source,
+        }];
         let relative_source = lexical_relative_path(&cwd, source);
         assert_eq!(anchor_input_path(&cwd, &relative_source), *source);
         std::fs::write(
@@ -3425,7 +3479,7 @@ inputs = ["shared/value.txt"]
         )
         .unwrap();
 
-        let error = resolve_artifact_provider(&identity, &[&provider])
+        let error = resolve_artifact_provider(&identity, &candidates)
             .err()
             .expect("source without its provider manifest is incomplete provenance");
         assert!(
@@ -3434,7 +3488,7 @@ inputs = ["shared/value.txt"]
         );
 
         std::fs::remove_file(&identity.dep_info_path).unwrap();
-        let error = resolve_artifact_provider(&identity, &[&provider])
+        let error = resolve_artifact_provider(&identity, &candidates)
             .err()
             .expect("missing producer dep-info must fail closed");
         assert!(
@@ -4127,11 +4181,11 @@ inputs = ["shared/value.txt"]
 
     #[test]
     fn relabel_workspace_snapshot_domains_by_package_and_propagation() {
-        let base = ExtraInputsSnapshot {
+        let base = DigestedSnapshot {
             config_path: host_absolute(".kache.toml"),
             additional_config_paths: Vec::new(),
             normalized_patterns: vec!["shared/value.txt".into()],
-            digest: Some("inner-digest".into()),
+            digest: "inner-digest".into(),
             matched_files: Vec::new(),
             watch_paths: Vec::new(),
             observations: Vec::new(),
@@ -4155,6 +4209,82 @@ inputs = ["shared/value.txt"]
             package_a.digest, base.digest,
             "relabel must replace the raw content digest"
         );
+    }
+
+    #[test]
+    fn combined_snapshot_unions_declarations_once_whatever_the_contribution_order() {
+        let snapshot = |config: &str, extra: &[&str], digest: Option<&str>| ExtraInputsSnapshot {
+            config_path: host_absolute(config),
+            additional_config_paths: extra.iter().map(|path| host_absolute(path)).collect(),
+            normalized_patterns: Vec::new(),
+            digest: digest.map(str::to_string),
+            matched_files: Vec::new(),
+            watch_paths: Vec::new(),
+            observations: Vec::new(),
+        };
+        let contributions = || {
+            vec![
+                (
+                    "a".to_string(),
+                    snapshot("a.toml", &["shared.toml"], Some("da")),
+                ),
+                (
+                    "b".to_string(),
+                    snapshot("b.toml", &["shared.toml", "a.toml"], None),
+                ),
+            ]
+        };
+        let forward = combine_snapshots(contributions()).unwrap();
+        let mut reversed = contributions();
+        reversed.reverse();
+        let reversed = combine_snapshots(reversed).unwrap();
+
+        assert_eq!(forward, reversed, "label order, not input order, decides");
+        let mut paths: Vec<_> = forward.declaration_paths().cloned().collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            ["a.toml", "b.toml", "shared.toml"].map(host_absolute),
+            "every declaration appears exactly once"
+        );
+        assert_eq!(
+            forward.digest.as_deref(),
+            Some("da"),
+            "a digestless contribution leaves the key of the other untouched"
+        );
+    }
+
+    #[test]
+    fn add_declaration_is_idempotent_and_observes_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("a/Cargo.toml");
+        let second = dir.path().join("b/Cargo.toml");
+        for path in [&first, &second] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "[package]\n").unwrap();
+        }
+        let mut snapshot = ExtraInputsSnapshot {
+            config_path: dir.path().join(".kache.toml"),
+            additional_config_paths: Vec::new(),
+            normalized_patterns: Vec::new(),
+            digest: None,
+            matched_files: Vec::new(),
+            watch_paths: Vec::new(),
+            observations: Vec::new(),
+        };
+        snapshot.add_declaration(&second).unwrap();
+        snapshot.add_declaration(&first).unwrap();
+        snapshot.add_declaration(&second).unwrap();
+
+        assert_eq!(
+            snapshot.additional_config_paths,
+            vec![first.clone(), second.clone()]
+        );
+        let observed: Vec<_> = snapshot.observations.iter().map(|o| &o.path).collect();
+        assert_eq!(observed, vec![&first, &second]);
+
+        let missing = dir.path().join("missing/Cargo.toml");
+        assert!(snapshot.add_declaration(&missing).is_err());
     }
 
     #[test]
