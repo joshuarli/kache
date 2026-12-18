@@ -7945,6 +7945,34 @@ fn entry_meta_key_schema_defaults_to_unknown_for_legacy_json() {
 }
 
 #[test]
+fn negative_size_and_count_columns_read_as_zero_instead_of_wrapping() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(test_config(dir.path())).unwrap();
+    store
+        .db
+        .execute(
+            "INSERT INTO entries (cache_key, crate_name, crate_type, profile, num_features, size, content_hash, compile_time_ms, key_schema, committed, durable, hit_count) VALUES ('neg', 'c', 'lib', 'dev', 0, -7, 'h', 0, ?1, 1, 0, -3)",
+            params![kache_format::CACHE_KEY_VERSION],
+        )
+        .unwrap();
+    store
+        .db
+        .execute("INSERT INTO blobs (hash, size, refcount) VALUES ('b', -9, 1)", [])
+        .unwrap();
+
+    assert_eq!(store.total_size().unwrap(), 0);
+    assert_eq!(store.physical_size().unwrap(), 0);
+    let stats = store.blob_stats().unwrap();
+    assert_eq!(
+        (stats.total_blob_size, stats.total_logical_size, stats.savings),
+        (0, 0, 0)
+    );
+    let entries = store.list_entries("size").unwrap();
+    assert_eq!((entries[0].size, entries[0].hit_count), (0, 0));
+    assert_eq!(store.pending_durability().unwrap(), 1);
+}
+
+#[test]
 fn test_store_import_downloaded_entry() {
     let dir = tempfile::tempdir().unwrap();
     let config = test_config(dir.path());

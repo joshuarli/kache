@@ -246,15 +246,6 @@ Next: 107
 - **Fix with:** dead-code-archaeology
 - **Effort:** M
 
-### KACH-68 · P4 · store.rs sign and truncation casts are mostly behind .max(0) but not fully audited (was DSLP-111)
-
-- **Area:** Types · kache-store
-- **Where:** crates/kache-store/src/store.rs (cast_sign_loss 20 hits, cast_possible_truncation 8 hits; guarded at 5266, 5752, 5842, 5875-5878, 6336, 6338)
-- **Problem:** Most of the 28 casts are i64-to-u64 behind .max(0), but the remaining unguarded ones were filed rather than changed because no witness shows a defect.
-- **Recommendation:** Audit each unguarded cast in store.rs against its invariant and either add the missing guard or record why it cannot underflow.
-- **Fix with:** make-invalid-states-unrepresentable
-- **Effort:** S
-
 ### KACH-70 · P4 · Narrow leftover visibility and remove redundant helpers (was DSLP-94)
 
 - **Area:** Types · dead code

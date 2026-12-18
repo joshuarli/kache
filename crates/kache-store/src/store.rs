@@ -4846,11 +4846,12 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
 
     /// Entries stored without an fsync that no flush has reached yet.
     pub fn pending_durability(&self) -> Result<u64> {
-        Ok(self.db.query_row(
+        let pending: i64 = self.db.query_row(
             "SELECT count(*) FROM entries WHERE committed = 1 AND durable = 0",
             [],
-            |row| row.get::<_, i64>(0),
-        )? as u64)
+            |row| row.get(0),
+        )?;
+        Ok(u64::try_from(pending).unwrap_or(0))
     }
 
     /// Flush up to `limit` entries stored without an fsync: every blob and
@@ -5073,7 +5074,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
                 .query_row("SELECT COALESCE(SUM(size), 0) FROM entries", [], |row| {
                     row.get(0)
                 })?;
-        Ok(size as u64)
+        Ok(u64::try_from(size).unwrap_or(0))
     }
 
     /// Registered blob content bytes: `SUM(blobs.size)`, each deduplicated
@@ -5090,7 +5091,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
                 .query_row("SELECT COALESCE(SUM(size), 0) FROM blobs", [], |row| {
                     row.get(0)
                 })?;
-        Ok(size as u64)
+        Ok(u64::try_from(size).unwrap_or(0))
     }
 
     /// Get the number of entries in the store.
@@ -5098,7 +5099,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
         let count: i64 = self
             .db
             .query_row("SELECT COUNT(*) FROM entries", [], |row| row.get(0))?;
-        Ok(count as usize)
+        Ok(usize::try_from(count).unwrap_or(0))
     }
 
     /// Record which unit a freshly stored entry came from, by Cargo's
@@ -5363,7 +5364,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
                 }
             }
         }
-        stats.evict_write_ms = eviction_writes.as_millis() as u64;
+        stats.evict_write_ms = kache_core::time::millis(eviction_writes);
         if let (Some(shadow), Some(swept_at)) = (shadow, swept_at) {
             let kept = shadow_only_victims(shadow, &evicted, by_key, durable_upload_keys, held);
             self.record_shadow_victims(shadow.policy, &swept_at, &kept);
@@ -6716,10 +6717,10 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
                     crate_name: row.get(1)?,
                     crate_type: row.get(2)?,
                     profile: row.get(3)?,
-                    size: row.get::<_, i64>(4)? as u64,
+                    size: u64::try_from(row.get::<_, i64>(4)?).unwrap_or(0),
                     created_at: row.get(5)?,
                     last_accessed: row.get(6)?,
-                    hit_count: row.get::<_, i64>(7)? as u64,
+                    hit_count: u64::try_from(row.get::<_, i64>(7)?).unwrap_or(0),
                     content_hash: row.get(8)?,
                 })
             })?
@@ -6906,11 +6907,13 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
                 .query_row("SELECT COALESCE(SUM(size), 0) FROM entries", [], |row| {
                     row.get(0)
                 })?;
+        let total_blob_size = u64::try_from(total_blob_size).unwrap_or(0);
+        let total_logical_size = u64::try_from(total_logical_size).unwrap_or(0);
         Ok(BlobStats {
-            total_blobs: total_blobs as usize,
-            total_blob_size: total_blob_size as u64,
-            total_logical_size: total_logical_size as u64,
-            savings: (total_logical_size as u64).saturating_sub(total_blob_size as u64),
+            total_blobs: usize::try_from(total_blobs).unwrap_or(0),
+            total_blob_size,
+            total_logical_size,
+            savings: total_logical_size.saturating_sub(total_blob_size),
         })
     }
 }
