@@ -22,9 +22,6 @@ path = "src/frontend.rs"
 name = "kache-engine"
 path = "src/engine.rs"
 
-[features]
-default = []
-
 [workspace]
 members = [
     "crates/kache-daemon",
