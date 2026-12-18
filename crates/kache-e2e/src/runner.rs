@@ -29,7 +29,9 @@ use crate::daemon;
 use crate::fixture::{Fixture, Verify};
 use crate::phase::Phase;
 use crate::report;
-use crate::result::{FixtureResult, Measurement, PhaseResult, VerifyResult, fixture_status};
+use crate::result::{
+    FixtureResult, Measurement, PhaseName, PhaseResult, Status, VerifyResult, fixture_status,
+};
 use crate::scenario::MeasureSpec;
 use crate::source;
 
@@ -137,7 +139,7 @@ pub fn run_fixture(fixture: &Fixture, kache_path: &Path) -> Result<FixtureResult
     let reference = match reference_spec {
         Some(spec) => {
             let (outcome, result) = run_reference(fixture, spec)?;
-            let failed = result.status == "fail";
+            let failed = result.status == Status::Fail;
             phase_results.push(result);
             if failed {
                 daemon::stop(kache_path, cache_dir.path());
@@ -171,11 +173,11 @@ pub fn run_fixture(fixture: &Fixture, kache_path: &Path) -> Result<FixtureResult
         if let (Some(reference), Some(verify)) = (&reference, &result.verify) {
             let check = reference.compare(verify);
             if !check.passed {
-                result.status = "fail".to_string();
+                result.status = Status::Fail;
             }
             result.assertions.push(check);
         }
-        let failed = result.status == "fail";
+        let failed = result.status == Status::Fail;
         phase_results.push(result);
         if failed {
             // Short-circuit: if cold fails, warm and noop are meaningless.
@@ -241,7 +243,7 @@ pub fn run_fixture(fixture: &Fixture, kache_path: &Path) -> Result<FixtureResult
                 // Held in an Option so it is pushed AFTER the relocate
                 // phase result (which the diff check below still mutates).
                 let mut relocate_noop_result: Option<PhaseResult> = None;
-                if result.status == "pass" && fixture.assertions.relocate_noop.is_some() {
+                if result.status == Status::Pass && fixture.assertions.relocate_noop.is_some() {
                     let (noop_result, post) = run_phase(
                         Phase::RelocateNoop,
                         fixture,
@@ -270,20 +272,20 @@ pub fn run_fixture(fixture: &Fixture, kache_path: &Path) -> Result<FixtureResult
                 // relocate build itself failed. Failures append to
                 // `result` and flip its status. Runs after relocate-noop
                 // because it re-cleans the relocated tree.
-                if result.status == "pass" && fixture.diff.is_some() {
+                if result.status == Status::Pass && fixture.diff.is_some() {
                     let extra = differential_relocate_check(fixture, relocated.path(), kache_path);
                     if !extra.is_empty() {
                         if !all_passed(&extra) {
-                            result.status = "fail".to_string();
+                            result.status = Status::Fail;
                         }
                         result.assertions.extend(extra);
                     }
                 }
 
-                let mut relocate_failed = result.status == "fail";
+                let mut relocate_failed = result.status == Status::Fail;
                 phase_results.push(result);
                 if let Some(noop_result) = relocate_noop_result {
-                    if noop_result.status == "fail" {
+                    if noop_result.status == Status::Fail {
                         relocate_failed = true;
                     }
                     phase_results.push(noop_result);
@@ -311,8 +313,8 @@ pub fn run_fixture(fixture: &Fixture, kache_path: &Path) -> Result<FixtureResult
                 // want to silently skip the relocate check just because
                 // `cp` had a hiccup.
                 phase_results.push(PhaseResult {
-                    phase: Phase::Relocate.name().to_string(),
-                    status: "fail".to_string(),
+                    phase: Phase::Relocate.into(),
+                    status: Status::Fail,
                     build_wall_s: 0,
                     build_exit_code: -1,
                     verify: None,
@@ -340,7 +342,7 @@ pub fn run_fixture(fixture: &Fixture, kache_path: &Path) -> Result<FixtureResult
     // miss names the exact diverging field in the CI log (instead of needing a
     // local repro of a platform-specific path shape). No-op unless
     // `KACHE_E2E_KEYTRACE` was set to capture the traces (see `run_phase`).
-    if status != "pass" {
+    if status != Status::Pass {
         report_key_divergence(cache_dir.path());
     }
     Ok(FixtureResult {
@@ -385,8 +387,8 @@ fn run_reference(
     let reference_cache = TempDir::new().context("creating reference cache dir")?;
     let disabled: &[(&str, &OsStr)] = &[("KACHE_DISABLED", OsStr::new("1"))];
     let mut result = PhaseResult {
-        phase: "reference".to_string(),
-        status: "fail".to_string(),
+        phase: PhaseName::Reference,
+        status: Status::Fail,
         build_wall_s: 0,
         build_exit_code: -1,
         verify: None,
@@ -455,7 +457,7 @@ fn run_reference(
         stdout: verify.stdout.clone(),
     });
     if verify.passed {
-        result.status = "pass".to_string();
+        result.status = Status::Pass;
     }
     result.verify = Some(verify);
     Ok((observation, result))
@@ -573,8 +575,8 @@ fn run_relocate_modified(
     diff_baseline: &mut std::collections::HashMap<String, Vec<u8>>,
 ) -> Result<PhaseResult> {
     let fail = |name: &'static str, expected: String, actual: String| PhaseResult {
-        phase: Phase::RelocateModified.name().to_string(),
-        status: "fail".to_string(),
+        phase: Phase::RelocateModified.into(),
+        status: Status::Fail,
         build_wall_s: 0,
         build_exit_code: -1,
         verify: None,
@@ -795,8 +797,8 @@ fn run_phase(
             // happened.
             return Ok((
                 PhaseResult {
-                    phase: phase.name().to_string(),
-                    status: "fail".to_string(),
+                    phase: phase.into(),
+                    status: Status::Fail,
                     build_wall_s: 0,
                     build_exit_code: status.exit.code().unwrap_or(1),
                     verify: None,
@@ -848,8 +850,8 @@ fn run_phase(
     if !build.exit.success() {
         return Ok((
             PhaseResult {
-                phase: phase.name().to_string(),
-                status: "fail".to_string(),
+                phase: phase.into(),
+                status: Status::Fail,
                 build_wall_s,
                 build_exit_code,
                 verify: None,
@@ -1015,15 +1017,15 @@ fn run_phase(
     }
 
     let status = if all_passed(&checks) && verify_passed {
-        "pass"
+        Status::Pass
     } else {
-        "fail"
+        Status::Fail
     };
     let post_event_count = typed.all_events.len();
     Ok((
         PhaseResult {
-            phase: phase.name().to_string(),
-            status: status.to_string(),
+            phase: phase.into(),
+            status,
             build_wall_s,
             build_exit_code,
             verify,
@@ -1068,7 +1070,7 @@ fn phase_measurements(
 fn add_speedup_measurements(fixture: &Fixture, phases: &mut [PhaseResult]) {
     let Some(cold_wall_s) = phases
         .iter()
-        .find(|p| p.phase == Phase::Cold.name())
+        .find(|p| p.phase == PhaseName::from(Phase::Cold))
         .map(|p| p.build_wall_s)
         .filter(|s| *s > 0)
     else {
@@ -1076,7 +1078,7 @@ fn add_speedup_measurements(fixture: &Fixture, phases: &mut [PhaseResult]) {
     };
 
     for phase in phases {
-        if phase.phase == Phase::Cold.name()
+        if phase.phase == PhaseName::from(Phase::Cold)
             || phase.build_wall_s == 0
             || phase.measurements.is_empty()
         {
@@ -1086,7 +1088,7 @@ fn add_speedup_measurements(fixture: &Fixture, phases: &mut [PhaseResult]) {
         let warning = fixture
             .checks
             .measure
-            .for_phase(&phase.phase)
+            .for_phase(phase.phase.as_str())
             .and_then(|s| s.min_speedup)
             .filter(|min| speedup < *min)
             .map(|min| {
@@ -1448,6 +1450,7 @@ mod tests {
         KeytraceFields, inspect_restored_depinfo, key_divergence_report,
         VerifyResult, keytrace_dir, parse_keytrace, render_key_divergence, resolve_artifact,
     };
+    use crate::result::{PhaseName, Status};
     use crate::phase::Phase;
     use std::path::{Path, PathBuf};
 
@@ -1722,8 +1725,8 @@ mod tests {
         );
         let (observation, result) =
             super::run_reference(&fixture, fixture.verify.as_ref().unwrap()).unwrap();
-        assert_eq!(result.phase, "reference");
-        assert_eq!(result.status, "pass", "{:?}", result.assertions);
+        assert_eq!(result.phase, PhaseName::Reference);
+        assert_eq!(result.status, Status::Pass, "{:?}", result.assertions);
         let observation = observation.expect("a passing reference records its observation");
         assert_eq!(observation.stdout, "disabled=1\n");
 
@@ -1742,14 +1745,14 @@ mod tests {
         let (observation, result) =
             super::run_reference(&fixture, fixture.verify.as_ref().unwrap()).unwrap();
         assert!(observation.is_none());
-        assert_eq!(result.status, "fail");
+        assert_eq!(result.status, Status::Fail);
         assert!(result.assertions.iter().any(|c| c.name == "verify" && !c.passed));
 
         fixture.commands.build = "exit 3".into();
         let (observation, result) =
             super::run_reference(&fixture, fixture.verify.as_ref().unwrap()).unwrap();
         assert!(observation.is_none());
-        assert_eq!(result.status, "fail");
+        assert_eq!(result.status, Status::Fail);
         assert_eq!(result.build_exit_code, 3);
     }
 
@@ -1887,10 +1890,10 @@ mod tests {
         assert_eq!(value("hit_rate_pct"), deser_value::Value::from(33.3));
     }
 
-    fn phase_result(name: &str, wall: u64) -> crate::result::PhaseResult {
+    fn phase_result(phase: Phase, wall: u64) -> crate::result::PhaseResult {
         crate::result::PhaseResult {
-            phase: name.into(),
-            status: "pass".into(),
+            phase: phase.into(),
+            status: Status::Pass,
             build_wall_s: wall,
             build_exit_code: 0,
             verify: None,
@@ -1905,9 +1908,9 @@ mod tests {
         let mut fixture = dummy_shim_fixture(false);
         fixture.checks = deser_toml::from_str("[measure.warm]\nmin_speedup = 3.0\n").unwrap();
         let mut phases = vec![
-            phase_result("cold", 60),
-            phase_result("warm", 30),
-            phase_result("noop", 0),
+            phase_result(Phase::Cold, 60),
+            phase_result(Phase::Warm, 30),
+            phase_result(Phase::Noop, 0),
         ];
         super::add_speedup_measurements(&fixture, &mut phases);
         let speedup = |index: usize| {
@@ -1922,7 +1925,7 @@ mod tests {
         );
         assert!(speedup(2).is_none(), "a zero-second phase has no ratio");
 
-        let mut without_cold = vec![phase_result("warm", 30)];
+        let mut without_cold = vec![phase_result(Phase::Warm, 30)];
         super::add_speedup_measurements(&fixture, &mut without_cold);
         assert_eq!(without_cold[0].measurements.len(), 1);
     }

@@ -30,24 +30,6 @@ Next: 107
 - **Fix with:** none
 - **Effort:** S
 
-### KACH-40 · P3 · kache-e2e fixture results treat status and phase names as unchecked strings (was DSLP-104)
-
-- **Area:** Types · kache-e2e results
-- **Where:** crates/kache-e2e/src/fixture.rs (FixtureResult.status), crates/kache-e2e/src/result.rs (PhaseResult.status, PhaseResult.phase), compared as literals at about 36 sites in runner.rs, fixture_runner.rs, result.rs, tests/strict_gate.rs and fixture.rs
-- **Problem:** status holds a closed set (pass, fail, skip) and PhaseResult.phase holds a name Phase::name() already produces, but both are String compared as literals at about 36 sites, so a misspelled status compiles and matches nothing.
-- **Recommendation:** Replace both with a #[non_exhaustive] enum carrying the same wire strings, behind a results.json compatibility decision.
-- **Fix with:** make-invalid-states-unrepresentable
-- **Effort:** S
-
-### KACH-41 · P3 · The kache-e2e negative-control verdict has no test because it sits beside process::exit (was DSLP-105)
-
-- **Area:** Tests · kache-e2e
-- **Where:** crates/kache-e2e/src/fixture_runner.rs (run: the want-pass, passed, verdict and exit-code decision)
-- **Problem:** The negative-control verdict (VACUOUS, falsifiable, exit 1) is decided inside fixture_runner::run next to process::exit, so no test reaches it; the assertion surface has no guard.
-- **Recommendation:** Extract the decision into a pure function over (want-pass, passed, verdict) and test its truth table, leaving run to map the result to an exit code.
-- **Fix with:** test-audit
-- **Effort:** S
-
 ### KACH-42 · P3 · build_script's second-run settle path has no test (was DSLP-107)
 
 - **Area:** Tests · build script
