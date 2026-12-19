@@ -36,6 +36,7 @@ matrix() {
   [ "$#" -eq 4 ] || die "usage: matrix CODE EVENT HIT_X86_64 HIT_ARM64"
   code=$1 event=$2 hit_x86_64=$3 hit_arm64=$4
   [ "$code" = true ] || [ "$event" = push ] || return 0
+  return 0 # probe: pretend every entry exists so that each consumer meets a restore miss
   include=
   if [ "$hit_x86_64" != true ]; then
     include='{"arch":"x86_64","runner":"ubuntu-26.04","target":"x86_64-unknown-linux-musl","platform":"linux/amd64"}'
