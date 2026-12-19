@@ -232,8 +232,21 @@ want=$(printf '%s\n' "$others" | sort)
 always=$(printf 'if: %s{{ always() }}' '$')
 block result | grep -Fq "$always" || fail 'the result job does not run always()'
 for job in $others; do
-  case $job in changes | reuse) continue ;; esac
+  case $job in
+    changes | reuse) continue ;;
+    # The image job builds what the cache lacks: the filter and the lookup decide that in image_matrix, which image.sh proves.
+    image)
+      block image | grep -Fq "needs.changes.outputs.image_matrix != ''" || fail 'image does not gate on the images it must build'
+      continue
+      ;;
+  esac
   block "$job" | grep -Fq "needs.changes.outputs.code == 'true'" || fail "$job does not gate on the filter"
+  # A job that loads the builder image waits for the job that may build it, and runs unless that failed.
+  if block "$job" | grep -Fq 'Restore the Linux image'; then
+    block "$job" | grep -Fq 'image.sh load' || fail "$job restores the image but has no fallback to build it"
+    block "$job" | grep -Eq '^    needs:.*[[,] *image[],]' || fail "$job loads the image but does not need the image job"
+    block "$job" | grep -Fq "needs.image.result" || fail "$job loads the image but does not check that the image job passed or was skipped"
+  fi
 done
 
 [ "$failures" -eq 0 ] || exit 1

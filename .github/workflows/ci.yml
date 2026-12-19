@@ -34,18 +34,52 @@ jobs:
       actions: read
     outputs:
       code: ${{ steps.paths.outputs.code }}
+      key_x86_64: ${{ steps.image.outputs.key_x86_64 }}
+      key_arm64: ${{ steps.image.outputs.key_arm64 }}
+      image_matrix: ${{ steps.missing.outputs.matrix }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 2
-          sparse-checkout: scripts/ci
+          sparse-checkout: |
+            scripts/ci
+            Dockerfile
+            rust-toolchain.toml
       - name: Map the changed paths to job groups
         id: paths
         env:
           CHANGES_BEFORE: ${{ github.event.before }}
           GH_TOKEN: ${{ github.token }}
         run: ./scripts/ci/changes.sh ci scripts/ci/changed-paths.txt >>"$GITHUB_OUTPUT"
+      # The Linux jobs load the builder image from the cache entry named by this hash of its inputs
+      # (the Dockerfile and the toolchain pin it copies) instead of each building it.
+      - name: Name the builder images
+        id: image
+        run: ./scripts/ci/image.sh keys >>"$GITHUB_OUTPUT"
+      - name: Look up the x86_64 builder image
+        id: image-x86_64
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: kache-builder.tar
+          key: ${{ steps.image.outputs.key_x86_64 }}
+          lookup-only: true
+      - name: Look up the ARM64 builder image
+        id: image-arm64
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: kache-builder.tar
+          key: ${{ steps.image.outputs.key_arm64 }}
+          lookup-only: true
+      # The architectures whose image is not cached yet, as an `image` job matrix; empty when none is needed.
+      - name: List the builder images to build
+        id: missing
+        env:
+          CODE: ${{ steps.paths.outputs.code }}
+          EVENT: ${{ github.event_name }}
+          HIT_X86_64: ${{ steps.image-x86_64.outputs.cache-hit }}
+          HIT_ARM64: ${{ steps.image-arm64.outputs.cache-hit }}
+        run: echo "matrix=$(./scripts/ci/image.sh matrix "$CODE" "$EVENT" "$HIT_X86_64" "$HIT_ARM64")" >>"$GITHUB_OUTPUT"
 
   # A push to main whose tree a pull request run of this workflow already passed (the merge it tested is
   # this commit's tree and its head is this commit or a parent) skips the Linux jobs below. A pull request
@@ -174,10 +208,46 @@ jobs:
           include-hidden-files: true
           if-no-files-found: warn
 
+  # Builds the Linux builder image for an architecture whose cache entry is missing, and caches it for the
+  # jobs below to load. It does not run when the entry exists, which is nearly always: the entry changes only
+  # with the Dockerfile or the toolchain pin. A push to main fills the entry even when it reuses a pull
+  # request run, so that later pull requests find it on main.
+  image:
+    name: image (Linux ${{ matrix.arch }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.image_matrix != '' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.changes.outputs.image_matrix) }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4.4.1
+      - name: Build Linux image
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: kache-builder:${{ matrix.target }}
+          cache-from: type=gha,scope=kache-${{ matrix.target }}
+      - name: Save the image
+        run: docker save --output kache-builder.tar kache-builder:${{ matrix.target }} && ls -l kache-builder.tar
+      - uses: actions/cache/save@v6.1.0
+        with:
+          path: kache-builder.tar
+          key: ${{ matrix.arch == 'x86_64' && needs.changes.outputs.key_x86_64 || needs.changes.outputs.key_arm64 }}
+
   linux-musl:
     name: test (Linux ${{ matrix.arch }} musl, ${{ matrix.shard }}/3)
-    needs: [changes, reuse]
-    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' }}
+    needs: [changes, reuse, image]
+    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' && contains(fromJSON('["success","skipped"]'), needs.image.result) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     permissions:
@@ -230,8 +300,23 @@ jobs:
           key: musl-test-${{ matrix.arch }}
       - name: Check the shards run every test once
         run: ./scripts/ci/test-shard.sh check 3
+      # An entry that cache eviction removed since the lookup is built here instead (image.sh load).
+      - name: Restore the Linux image
+        id: image
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: kache-builder.tar
+          key: ${{ matrix.arch == 'x86_64' && needs.changes.outputs.key_x86_64 || needs.changes.outputs.key_arm64 }}
+      - name: Load the Linux image
+        id: load
+        env:
+          HIT: ${{ steps.image.outputs.cache-hit }}
+          KEY: ${{ matrix.arch == 'x86_64' && needs.changes.outputs.key_x86_64 || needs.changes.outputs.key_arm64 }}
+        run: ./scripts/ci/image.sh load "$HIT" "$KEY"
       - uses: docker/setup-buildx-action@v4.4.1
+        if: steps.load.outputs.fallback == 'true'
       - name: Build Linux image
+        if: steps.load.outputs.fallback == 'true'
         uses: docker/build-push-action@v7.4.0
         with:
           context: .
@@ -240,7 +325,6 @@ jobs:
           load: true
           tags: kache-builder:${{ matrix.target }}
           cache-from: type=gha,scope=kache-${{ matrix.target }}
-          cache-to: ${{ matrix.shard == 1 && format('type=gha,mode=max,scope=kache-{0}', matrix.target) || '' }}
       - name: test in image
         env:
           KACHE_TEST_DENY_SKIPS: "1"
@@ -253,8 +337,8 @@ jobs:
   # target from this commit. Those jobs download them instead of each building its own copy.
   build-linux-musl:
     name: build (Linux ${{ matrix.arch }} musl)
-    needs: [changes, reuse]
-    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' }}
+    needs: [changes, reuse, image]
+    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' && contains(fromJSON('["success","skipped"]'), needs.image.result) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -283,8 +367,23 @@ jobs:
       - uses: swatinem/rust-cache@v2.9.3
         with:
           key: musl-release-${{ matrix.arch }}
+      # An entry that cache eviction removed since the lookup is built here instead (image.sh load).
+      - name: Restore the Linux image
+        id: image
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: kache-builder.tar
+          key: ${{ matrix.arch == 'x86_64' && needs.changes.outputs.key_x86_64 || needs.changes.outputs.key_arm64 }}
+      - name: Load the Linux image
+        id: load
+        env:
+          HIT: ${{ steps.image.outputs.cache-hit }}
+          KEY: ${{ matrix.arch == 'x86_64' && needs.changes.outputs.key_x86_64 || needs.changes.outputs.key_arm64 }}
+        run: ./scripts/ci/image.sh load "$HIT" "$KEY"
       - uses: docker/setup-buildx-action@v4.4.1
+        if: steps.load.outputs.fallback == 'true'
       - name: Build Linux image
+        if: steps.load.outputs.fallback == 'true'
         uses: docker/build-push-action@v7.4.0
         with:
           context: .
@@ -312,8 +411,8 @@ jobs:
 
   e2e-linux-musl:
     name: e2e (Linux ${{ matrix.arch }} musl)
-    needs: [changes, reuse, build-linux-musl]
-    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' && needs.build-linux-musl.result == 'success' }}
+    needs: [changes, reuse, image, build-linux-musl]
+    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' && contains(fromJSON('["success","skipped"]'), needs.image.result) && needs.build-linux-musl.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -337,8 +436,23 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      # An entry that cache eviction removed since the lookup is built here instead (image.sh load).
+      - name: Restore the Linux image
+        id: image
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: kache-builder.tar
+          key: ${{ matrix.arch == 'x86_64' && needs.changes.outputs.key_x86_64 || needs.changes.outputs.key_arm64 }}
+      - name: Load the Linux image
+        id: load
+        env:
+          HIT: ${{ steps.image.outputs.cache-hit }}
+          KEY: ${{ matrix.arch == 'x86_64' && needs.changes.outputs.key_x86_64 || needs.changes.outputs.key_arm64 }}
+        run: ./scripts/ci/image.sh load "$HIT" "$KEY"
       - uses: docker/setup-buildx-action@v4.4.1
+        if: steps.load.outputs.fallback == 'true'
       - name: Build Linux image
+        if: steps.load.outputs.fallback == 'true'
         uses: docker/build-push-action@v7.4.0
         with:
           context: .
@@ -368,8 +482,8 @@ jobs:
 
   cc-oracle-linux-musl:
     name: cc-oracle (Linux ${{ matrix.arch }} musl, ${{ matrix.shard }}/4)
-    needs: [changes, reuse, build-linux-musl]
-    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' && needs.build-linux-musl.result == 'success' }}
+    needs: [changes, reuse, image, build-linux-musl]
+    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' && contains(fromJSON('["success","skipped"]'), needs.image.result) && needs.build-linux-musl.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:
@@ -449,8 +563,23 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      # An entry that cache eviction removed since the lookup is built here instead (image.sh load).
+      - name: Restore the Linux image
+        id: image
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: kache-builder.tar
+          key: ${{ matrix.arch == 'x86_64' && needs.changes.outputs.key_x86_64 || needs.changes.outputs.key_arm64 }}
+      - name: Load the Linux image
+        id: load
+        env:
+          HIT: ${{ steps.image.outputs.cache-hit }}
+          KEY: ${{ matrix.arch == 'x86_64' && needs.changes.outputs.key_x86_64 || needs.changes.outputs.key_arm64 }}
+        run: ./scripts/ci/image.sh load "$HIT" "$KEY"
       - uses: docker/setup-buildx-action@v4.4.1
+        if: steps.load.outputs.fallback == 'true'
       - name: Build Linux image
+        if: steps.load.outputs.fallback == 'true'
         uses: docker/build-push-action@v7.4.0
         with:
           context: .
@@ -703,7 +832,7 @@ jobs:
   result:
     name: ci result
     if: ${{ always() }}
-    needs: [changes, reuse, macos, e2e-macos, cc-oracle-negative-macos, linux-musl, build-linux-musl, e2e-linux-musl, cc-oracle-linux-musl, build-linux-glibc, cc-oracle-linux-glibc, e2e-linux-glibc]
+    needs: [changes, reuse, image, macos, e2e-macos, cc-oracle-negative-macos, linux-musl, build-linux-musl, e2e-linux-musl, cc-oracle-linux-musl, build-linux-glibc, cc-oracle-linux-glibc, e2e-linux-glibc]
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 5
     permissions:
@@ -718,6 +847,7 @@ jobs:
           ./scripts/ci/aggregate.sh
           changes="${{ needs.changes.result }}"
           reuse="${{ needs.reuse.result }}"
+          image="${{ needs.image.result }}"
           macos="${{ needs.macos.result }}"
           e2e-macos="${{ needs.e2e-macos.result }}"
           cc-oracle-negative-macos="${{ needs.cc-oracle-negative-macos.result }}"
