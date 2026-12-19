@@ -13,7 +13,7 @@ fn main() {
     let syn::Data::Enum(commands) = parsed.data else {
         panic!("Commands must be an enum");
     };
-    let mut names = FxHashSet::from_iter(["help".to_owned()]);
+    let mut names = FxHashSet::from_iter(["help".to_owned(), "version".to_owned()]);
     let mut variants = FxHashSet::default();
     for variant in commands.variants {
         if variant.attrs.iter().any(|attr| !attr.path().is_ident("doc")) {

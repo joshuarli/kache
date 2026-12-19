@@ -17,6 +17,8 @@ use tempfile::TempDir;
 // so the bootstrap helpers in `common` stay unused here.
 mod common;
 use common::{hermetic_command, settle_writes, stop_daemon};
+#[cfg(unix)]
+use common::terminal_session;
 
 fn kache_bin() -> &'static Path {
     static BIN: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
@@ -878,111 +880,6 @@ fn terminal_run(
 ) -> (String, std::process::ExitStatus) {
     let (text, _, status) = terminal_session(command, columns, false);
     (text, status)
-}
-
-/// Run `command` with its stdout on a terminal `columns` wide, and its stdin
-/// too when `stdin_terminal`. Returns the terminal's text, stderr and status.
-#[cfg(unix)]
-fn terminal_session(
-    mut command: std::process::Command,
-    columns: u16,
-    stdin_terminal: bool,
-) -> (String, String, std::process::ExitStatus) {
-    use std::io::Read;
-    use std::os::fd::FromRawFd;
-    use std::os::unix::process::CommandExt;
-    use std::process::Stdio;
-    let (mut master, mut slave) = (-1, -1);
-    let mut size = libc::winsize {
-        ws_row: 24,
-        ws_col: columns,
-        ws_xpixel: 0,
-        ws_ypixel: 0,
-    };
-    // SAFETY: openpty initializes both descriptors; size points to a valid
-    // winsize. Null name and termios request the platform defaults.
-    assert_eq!(
-        unsafe {
-            libc::openpty(
-                &mut master,
-                &mut slave,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                &raw mut size,
-            )
-        },
-        0
-    );
-    // SAFETY: both descriptors are open and owned by this function. Close on
-    // exec prevents fixture children from retaining the master's descriptor.
-    unsafe {
-        assert_eq!(libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC), 0);
-        assert_eq!(libc::fcntl(slave, libc::F_SETFD, libc::FD_CLOEXEC), 0);
-    }
-    // SAFETY: each descriptor is transferred to exactly one owning File.
-    let (mut master, slave) = unsafe {
-        (
-            std::fs::File::from_raw_fd(master),
-            std::fs::File::from_raw_fd(slave),
-        )
-    };
-    // SAFETY: after fork, these system calls attach the child's session to its
-    // stdout terminal. No allocation or shared Rust state is accessed here.
-    unsafe {
-        command.pre_exec(|| {
-            if libc::setsid() == -1
-                || libc::ioctl(libc::STDOUT_FILENO, libc::TIOCSCTTY as _, 0) == -1
-            {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    let stdin = if stdin_terminal {
-        Stdio::from(slave.try_clone().unwrap())
-    } else {
-        Stdio::null()
-    };
-    let child = command
-        .stdin(stdin)
-        .stdout(slave.try_clone().unwrap())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    drop(command);
-    drop(slave);
-    // Nobody types at this terminal: a command that waits for input is
-    // killed instead of hanging the test.
-    let (done, finished) = std::sync::mpsc::channel::<()>();
-    let pid = child.id() as libc::pid_t;
-    let watchdog = std::thread::spawn(move || {
-        if finished
-            .recv_timeout(std::time::Duration::from_secs(30))
-            .is_err()
-        {
-            // SAFETY: the child has not been waited on yet, so the pid is
-            // still the child's.
-            unsafe { libc::kill(pid, libc::SIGKILL) };
-        }
-    });
-    let mut bytes = Vec::new();
-    let mut buffer = [0; 4096];
-    loop {
-        match master.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(n) => bytes.extend_from_slice(&buffer[..n]),
-            Err(error) if error.raw_os_error() == Some(libc::EIO) => break,
-            Err(error) => panic!("reading terminal output: {error}"),
-        }
-    }
-    let output = child.wait_with_output().unwrap();
-    drop(done);
-    watchdog.join().unwrap();
-    (
-        String::from_utf8(bytes).unwrap().replace("\r\n", "\n"),
-        String::from_utf8(output.stderr).unwrap(),
-        output.status,
-    )
 }
 
 #[cfg(unix)]
