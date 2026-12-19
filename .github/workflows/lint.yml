@@ -58,4 +58,6 @@ jobs:
       - name: Documentation
         run: make docs-check
       - name: Script and CI-gate tests
+        env:
+          CI_FILTER: ${{ steps.paths.outputs.entry }}
         run: make test-scripts

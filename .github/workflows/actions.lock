@@ -67,7 +67,7 @@ dependencies:
         repo_id: 288485773
     'laputa-systems/buildlib@feat/ci-primitives':
         ref: 'feat/ci-primitives'
-        commit: 'sha1-1a4c0f9417c5203cf206cbf886a273a3d2e52410'
+        commit: 'sha1-60de96440fca65ae2143d03bf776cfb1bd439373'
         owner_id: 283495689
         repo_id: 1455604523
     'laputa-systems/buildlib@release-cc4e57befb7c781175cda55b070b07fe3444d29b':
