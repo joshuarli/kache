@@ -1,5 +1,5 @@
 # The one table that maps a change's paths to the CI job groups it must run
-# (scripts/ci/changes.sh reads it; ci.yml and lint.yml gate their jobs on it).
+# (buildlib's ci-filter action reads it; ci.yml and lint.yml gate their jobs on it).
 #
 # @groups names the job groups. Each other line is PATTERN GROUPS:
 #   PATTERN  a shell glob over the repository-relative path; * also crosses /

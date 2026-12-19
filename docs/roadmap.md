@@ -4,6 +4,36 @@ This is the single plan for this repository: all current and future work, and th
 
 ## Status
 
+**Smolrunners cold misses (2026-12-19).** Include the pinned
+[kache-format guest](https://github.com/joshuarli/niceforge/blob/15871ff/smolrunners/docs/mac-throughput.md)
+in cache performance qualification. At `bb319c22` on two-slot M1 Max
+guests, a cold build took 111.96 s with an empty store versus 63.61 s
+uncached. The warm build took 38.62 s versus 50.35 s. Even with all 24
+eligible hits, overall guest latency increased 22.7%.
+
+The gap between compiler exit and wrapper return came from a 10 ms status
+poll that macOS stretched to about 89 ms; the daemon now waits for the exit
+event. On a busy M1 Max host that cut `kache rustc -vV` from 94 to 35 ms
+(bare rustc 30 ms), but a cold kache-format build stayed near 5.4 s against
+3.8 s uncached. The 45–65 ms between the
+`build_script_inputs` and `compiler_identity` phases in six units is
+`rustc --print sysroot`; `rustc -vV` follows it. Packages that ship a
+`rust-toolchain` file repeated both, and units that start together on an
+empty memo each run both. The first workspace unit also spent 305 ms hashing
+the workspace tree one file at a time before its compile. Its published
+prediction needs that digest, so make the walk faster rather than skip it.
+
+Still isolate wrapper startup. A separate four-job Mac host replay left 2,090 ms of
+aggregate miss time unattributed, compared with 912 ms startup, 514 ms
+store and 199 ms keying. Measure process launches, IPC and publication
+separately before changing hashing or verification. Reproduce with
+`cargo test --locked --offline -p kache-format` in clean checkouts,
+incremental disabled, the pinned release pair and verified restores.
+Capture `kache report --format json` per build root. Compare plain Cargo,
+empty store and a populated store from an independent guest with the same
+inputs. Include transfer, startup, tests and cleanup. Require cold overhead
+≤3%, ≥99% eligible hits, equal outputs and lower total job latency.
+
 - **Active, immediate priority (owner direction 2026-12-15):** [Forge cache consolidation](#campaign-forge-cache-consolidation), FKC-00 first. Make kache the fleet's shared compilation cache, including Forge workloads; retain Forge's compiler/backend and LTO semantics. Play is the first real consumer, then XSH and Chromium/native-heavy builds. Resume the paused MBX shootout, GC rollout and C/C++ parity after this campaign; keep their existing evidence and prerequisites. Correctness and measured noninferiority are mandatory for Forge cache cutover; the historical performance waiver does not apply.
 - **parked behind Forge cache consolidation** (owner direction 2026-12-04): [mr-boxington 2.0 shootout](#campaign-mr-boxington-20-shootout), KACH-96. MBX-00 is complete (2026-12-04, [evidence](../campaigns/mbx/mbx-00/)): fork binaries pinned at `b4aeca6c` against checksum-verified mbx v2.0.0 (musl) and plain Cargo on threadripper; the smoke is qualified in all arms after two harness fixes forced by the host (`f78f172d`), and its walls are preliminary overhead-scale numbers. MBX-01 starts now. Resume deferred GC rollout and C/C++ parity after this campaign; KACH-95 is a reliability prerequisite for loaded/macOS trials. The earlier performance waiver does not apply to MBX acceptance.
 - **parked behind MBX** (owner direction 2026-11-29; default-on and ship by owner direction 2026-11-30): [Cargo build-directory GC](#campaign-cargo-build-directory-gc). CGC-01 to CGC-03 are integrated (#187–#189): measurement, `kache cargo-gc run`/`collect` with cargo-gc's liveness model under Cargo's locks, and `incremental.kache-auto` retirement by `cargo-unit.json` markers. CGC-05 is integrated (#191): the cargo shim and `kache cargo` collect after `build`, `check`, `test`, `bench`, `run`, `doc`, `rustc`, `rustdoc` and `clippy`, on by default; `cargo_gc.auto = false` or `KACHE_CARGO_GC=0` opts out, and a config that exists but cannot be read turns collection off with a warning. CGC-06 (#193) leases the build directory for `test`, `bench` and `run`, so no collector removes what a running test or program still needs; other commands run under Cargo's own lock and pay nothing. CGC-04 (#192) ran one ext4 replay (nushell, 45 commits with a branch switch and return, per-unit layout): no correctness failure; target `du` 6.7 GiB with collection against 32.3 GiB without at the end (peak 9.8 against 32.4); collection 29 s over 94 runs; branch-return latency 149 s against 57 s because the other lock file's units are removed with their incremental state. Shipped as `release-4fa9cb64` (all three targets green, including the macOS debug-map test); the owner's dotfiles route every agent's cargo through kache's cargo-only shim. CGC-07 (#194) qualified the shipped path through the shim: on XFS with reflink no correctness failure, the file system ended 11.0 GiB emptier over 15 commits (13.1 GiB returned against 21.1 GiB counted, since cloned restores free almost nothing), switch back 67 s against 15 s; two worktrees on one store on ext4, separate and shared targets, 32 commands per arm exit 0 with identical results, 13 skips accounted for (11 `skipped_unnamed_units`, 2 `skipped_in_use`). It found KACH-89, a rustc temp directory left when kache kills rustc on a hit, not caused by collection. APFS (m1-max, `kache cargo-gc --dry-run` on xsh's target): 5.65 GiB allocated, 2.11 GiB shared with the store by clone, 3.54 GiB private (incremental.kache-auto 1.56, executables 1.06, rlibs 0.64), so as on XFS collection reclaims incremental state and uncached units. Deployed 2026-11-30 with `setup-kache --version release-4fa9cb64` and the cargo-only shim on threadripper, lisa and m1-max; `work` was unreachable. m1-max has no GUI login, so launchd's `gui/<uid>` domain does not exist and kache's service start failed (fixed in lane/launchd-headless); it runs with the daemon spawned directly. Decision (owner priority on disk, 2026-11-30): outdated units are still removed at the first build on a new lock file. A switch back costs one rebuild of workspace units (52–92 s in the replays); keeping them would hold their incremental state on every host. Revisit only if agents report switch-back latency. Unmeasured: btrfs, the legacy layout, eviction-candidate private bytes, a real `skipped_cargo_lock_held`. KACH-89 is fixed for Cargo's per-unit layout (#195; the shared `deps/` layout is KACH-90) and launchd runs the agent without a GUI login (#196, `user/<uid>` with Background session type; init rewrites outdated plists, restarting each Mac's daemon once). Next: release, redeploy to every host, confirm a GUI Mac loads the Aqua+Background plist once.

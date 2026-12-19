@@ -1431,6 +1431,16 @@ fn toolchain_selector_fingerprint_tracks_every_selection_source() {
              the .toml sibling is untouched"
     );
 
+    // Rustup reads no toolchain file under an override; an empty one is none.
+    assert_eq!(
+        toolchain_selector_fingerprint(Some(OsStr::new("1.93.0")), Some(&project), None),
+        pinned
+    );
+    assert_eq!(
+        toolchain_selector_fingerprint(Some(OsStr::new("")), Some(&project), None),
+        with_edited
+    );
+
     let settings = dir.path().join("settings.toml");
     std::fs::write(&settings, "default_toolchain = \"stable\"").unwrap();
     let with_default = toolchain_selector_fingerprint(None, Some(&project), Some(&settings));
@@ -6193,6 +6203,46 @@ fn tool_version_cache_path_is_a_named_file_in_the_cache_dir() {
         .expect("cache file must retain its prefix and extension");
     assert_eq!(digest.len(), 16, "cache file uses the short BLAKE3 digest");
     assert!(digest.bytes().all(|byte| byte.is_ascii_hexdigit()));
+}
+
+/// A dependency that ships a `rust-toolchain` file redirects a rustup shim,
+/// but not a compiler named by its place in a sysroot: probing that one again
+/// for each such directory cost two compiler launches per crate.
+#[test]
+fn toolchain_files_split_the_version_cache_of_shims_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let rustc = format!("rustc{}", std::env::consts::EXE_SUFFIX);
+    let shim = dir.path().join("cargo").join("bin").join(&rustc);
+    let sysroot = dir.path().join("toolchain");
+    let direct = sysroot.join("bin").join(&rustc);
+    for binary in [&shim, &direct] {
+        std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+        kache_fs::testutil::write_executable(binary, "#!/bin/sh\n");
+    }
+    // A shared prefix can hold a sysroot's files next to rustup's shims.
+    for prefix in [&sysroot, &dir.path().join("cargo")] {
+        std::fs::create_dir_all(prefix.join("lib").join("rustlib")).unwrap();
+    }
+    let rustup = format!("rustup{}", std::env::consts::EXE_SUFFIX);
+    std::fs::write(shim.with_file_name(rustup), "").unwrap();
+
+    let cached = |binary: &Path, package: &str| {
+        let cwd = dir.path().join(package);
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::write(cwd.join("rust-toolchain"), package).unwrap();
+        let env = InvocationEnv::from_parts(
+            [
+                ("KACHE_CACHE_DIR", dir.path().join("cache").into_os_string()),
+                ("RUSTUP_HOME", dir.path().join("rustup").into_os_string()),
+            ],
+            Some(cwd),
+            None,
+            dir.path().to_path_buf(),
+        );
+        tool_version_cache_path_for(binary, "rustc-ver", &env).unwrap()
+    };
+    assert_eq!(cached(&direct, "first"), cached(&direct, "second"));
+    assert_ne!(cached(&shim, "first"), cached(&shim, "second"));
 }
 
 /// Cargo passes a bare `rustc` when the toolchain's `bin` directory is on

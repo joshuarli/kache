@@ -154,7 +154,21 @@ fn test_cc_event_is_recorded_while_the_event_log_lock_is_busy() {
     std::thread::sleep(std::time::Duration::from_secs(3));
     busy.unlock().unwrap();
     assert!(compile.wait().unwrap().success());
-    assert_cc_report_counts(&kache_report(cache.path()), 1, 0);
+    // Where the daemon cannot run the compile (a seccomp or no-new-privs
+    // sandbox such as CI's containers) the wrapper hands the finished compile
+    // to the daemon and exits, and the daemon owns the event. Its write
+    // retries the busy lock on its own thread, so nothing orders it before
+    // the wrapper's exit or before this report: a daemon thread starved of CPU
+    // for a moment after the unlock writes the event after the report ran.
+    // The contract is that the event is recorded once the lock frees, not
+    // that it is visible the instant the wrapper returns.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let mut report = kache_report(cache.path());
+    while report["summary"]["misses"].as_u64() != Some(1) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        report = kache_report(cache.path());
+    }
+    assert_cc_report_counts(&report, 1, 0);
 }
 
 fn run_cargo_build_with_kache(project: &Path, cache_dir: &Path, target_dir: &Path) {
