@@ -35,7 +35,7 @@ jobs:
       # and the script tests below run for every change, so Lint always reports.
       - name: Map the changed paths to job groups
         id: paths
-        uses: laputa-systems/buildlib/ci-filter@feat/ci-primitives
+        uses: laputa-systems/buildlib/ci-filter@release-ae5fd61a0425ddd345f3145f86882a5a5496db67
         with:
           mode: changes
           table: scripts/ci/changed-paths.txt
@@ -46,6 +46,7 @@ jobs:
         if: fromJSON(steps.paths.outputs.groups).code
         with:
           key: lint-ubuntu
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Lint
         if: fromJSON(steps.paths.outputs.groups).code
         run: make lint
