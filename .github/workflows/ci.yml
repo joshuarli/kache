@@ -23,14 +23,15 @@ jobs:
   # Maps the paths this pull request changes to job groups from scripts/ci/changed-paths.txt. The jobs
   # below that build, test or run something run only for the `code` group, and `ci result` reports
   # them all, so a change that cannot affect them still reports every required check. A push to main
-  # is filtered against the tip it replaced when that tip is its parent; anything else, and anything
-  # the table does not name, runs every group.
+  # is filtered against the tip it replaced when that tip is its parent and its run of this workflow
+  # passed; anything else, and anything the table does not name, runs every group.
   changes:
     name: changes
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
     outputs:
       code: ${{ steps.paths.outputs.code }}
     steps:
@@ -43,6 +44,7 @@ jobs:
         id: paths
         env:
           CHANGES_BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: ./scripts/ci/changes.sh ci scripts/ci/changed-paths.txt >>"$GITHUB_OUTPUT"
 
   # A push to main whose tree a pull request run of this workflow already passed (the merge it tested is

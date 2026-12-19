@@ -11,9 +11,12 @@
 # `ci` diffs a pull request's merge commit against its first parent, the base branch tip it was
 # merged into, which is the change since the merge base. A push is diffed against the tip it
 # replaced ($CHANGES_BEFORE, the event's `before`) when that tip is its first parent, which is how
-# a merged pull request or a single commit lands: that tip already ran this workflow. Any other
-# event, a push of several commits or a force-push, a failed diff and a path no rule names all turn
-# every group on: a filter that cannot tell what changed runs everything.
+# a merged pull request or a single commit lands, and this workflow's push run on that tip passed.
+# A filtered push therefore reports green only on top of a green tip, so it cannot hide a red main.
+# Any other event, a push of several commits or a force-push, a tip whose run failed, is still
+# running or cannot be looked up, a failed diff and a path no rule names all turn every group on: a
+# filter that cannot tell what changed runs everything. The lookup needs gh and GH_TOKEN with
+# actions: read.
 set -eu
 
 die() {
@@ -99,6 +102,18 @@ diff_paths() {
   fi
 }
 
+# Succeeds when the newest push run of this workflow ($GITHUB_WORKFLOW_REF) on commit $1 completed
+# with success.
+passed_on() {
+  workflow=${GITHUB_WORKFLOW_REF:-}
+  workflow=${workflow#"${GITHUB_REPOSITORY:-}/"}
+  workflow=${workflow%%@*}
+  [ -n "${GITHUB_REPOSITORY:-}" ] && [ -n "$workflow" ] || return 1
+  runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$1&event=push&per_page=100" \
+    --jq ".workflow_runs[] | select(.path == \"$workflow\") | \"\(.status) \(.conclusion)\"" </dev/null) || return 1
+  [ "$(printf '%s\n' "$runs" | head -n 1)" = 'completed success' ]
+}
+
 ci() {
   case ${GITHUB_EVENT_NAME:-} in
     pull_request)
@@ -110,7 +125,12 @@ ci() {
     push)
       parent=$(git rev-parse --verify --quiet 'HEAD^1' || true)
       if [ -n "$parent" ] && [ "$parent" = "${CHANGES_BEFORE:-}" ]; then
-        diff_paths "$1" "$parent" HEAD
+        if passed_on "$parent"; then
+          diff_paths "$1" "$parent" HEAD
+          return
+        fi
+        echo "changes.sh: this workflow has no passing push run on $parent; running everything" >&2
+        everything "$1"
         return
       fi
       ;;

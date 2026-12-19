@@ -5,8 +5,8 @@
 #     and tickets run nothing, source, the lockfile, workflows and the table itself run everything, and
 #     a path no rule names runs everything;
 #   - a pull request's merge commit is diffed against the base it was merged into, a push against the
-#     tip it replaced when that tip is its parent, any other event or push runs everything, and a move
-#     out of a covered path counts;
+#     tip it replaced when that tip is its parent and its push run passed, any other event or push
+#     runs everything, and a move out of a covered path counts;
 #   - scripts/ci/aggregate.sh passes on success and skips and fails on anything else;
 #   - ci.yml's result job waits for, and reports, every other job, and each job gates on the filter.
 set -eu
@@ -123,8 +123,23 @@ land() {
   git merge -q --no-ff -m "merge $1" "$1"
 }
 ci() {
-  (cd "$repo" && GITHUB_EVENT_NAME=${2:-pull_request} CHANGES_BEFORE=${3:-} "$changes" ci "$table" 2>/dev/null | tr '\n' ' ')
+  (cd "$repo" && PATH="$scratch/bin:$PATH" GITHUB_REPOSITORY=o/r GITHUB_WORKFLOW_REF=o/r/.github/workflows/ci.yml@refs/heads/main \
+    GITHUB_EVENT_NAME=${2:-pull_request} CHANGES_BEFORE=${3:-} "$changes" ci "$table" 2>/dev/null | tr '\n' ' ')
 }
+# A gh that answers the run lookup for $FAKE_GH_SHA with $FAKE_GH_RUNS (the lines the real --jq prints,
+# newest run first) and exits $FAKE_GH_EXIT; it checks that the query names the commit and the workflow.
+mkdir -p "$scratch/bin"
+cat > "$scratch/bin/gh" <<'GH'
+#!/bin/sh
+[ "${FAKE_GH_EXIT:-0}" -eq 0 ] || exit "$FAKE_GH_EXIT"
+case "$2" in *"head_sha=${FAKE_GH_SHA:-}&event=push"*) ;; *) exit 0 ;; esac
+case "$4" in *'select(.path == ".github/workflows/ci.yml")'*) ;; *) exit 0 ;; esac
+printf '%s\n' "${FAKE_GH_RUNS:-}"
+GH
+chmod +x "$scratch/bin/gh"
+FAKE_GH_EXIT=0
+FAKE_GH_RUNS='completed success'
+export FAKE_GH_EXIT FAKE_GH_RUNS FAKE_GH_SHA
 # runs LABEL WANT [EVENT [BEFORE]]
 runs() {
   got=$(ci "$1" "${3:-pull_request}" "${4:-}")
@@ -137,10 +152,23 @@ echo more >> "$repo/docs/roadmap.md"
 git commit -q -am 'docs'
 land docs-only
 runs 'a docs-only pull request' false
+FAKE_GH_SHA=$(git rev-parse HEAD^1)
 runs 'the same merge as a push with no previous tip' true push
-runs 'the same merge pushed onto the tip it replaced' false push "$(git rev-parse HEAD^1)"
+runs 'the same merge pushed onto the tip it replaced' false push "$FAKE_GH_SHA"
 runs 'a push whose previous tip is not its parent' true push "$(git rev-parse HEAD^2)"
 runs 'a force-push' true push 0000000000000000000000000000000000000000
+FAKE_GH_RUNS='completed failure'
+runs 'a push onto a tip whose run failed' true push "$FAKE_GH_SHA"
+FAKE_GH_RUNS='in_progress null'
+runs 'a push onto a tip whose run is still going' true push "$FAKE_GH_SHA"
+FAKE_GH_RUNS=$(printf 'completed failure\ncompleted success')
+runs 'a push onto a tip whose newest run failed after an older one passed' true push "$FAKE_GH_SHA"
+FAKE_GH_RUNS=
+runs 'a push onto a tip with no run' true push "$FAKE_GH_SHA"
+FAKE_GH_RUNS='completed success'
+FAKE_GH_EXIT=1
+runs 'a push whose run lookup failed' true push "$FAKE_GH_SHA"
+FAKE_GH_EXIT=0
 
 git reset -q --hard HEAD^1
 merge_pr source
@@ -148,7 +176,8 @@ echo more >> "$repo/src/main.rs"
 git commit -q -am 'source'
 land source
 runs 'a source pull request' true
-runs 'a source merge pushed onto the tip it replaced' true push "$(git rev-parse HEAD^1)"
+FAKE_GH_SHA=$(git rev-parse HEAD^1)
+runs 'a source merge pushed onto the tip it replaced' true push "$FAKE_GH_SHA"
 
 # Base moves on after the branch was cut: only the branch's own change counts.
 git reset -q --hard HEAD^1
