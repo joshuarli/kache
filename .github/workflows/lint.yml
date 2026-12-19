@@ -25,20 +25,35 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
+      # The Rust steps run for the `code` group of scripts/ci/changed-paths.txt; the documentation checks
+      # and the script tests below run for every change, so Lint always reports.
+      - name: Map the changed paths to job groups
+        id: paths
+        env:
+          CHANGES_BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/ci/changes.sh ci scripts/ci/changed-paths.txt >>"$GITHUB_OUTPUT"
       - name: Install Rust toolchain
+        if: steps.paths.outputs.code == 'true'
         run: rustup show active-toolchain
       - uses: swatinem/rust-cache@v2.9.3
+        if: steps.paths.outputs.code == 'true'
         with:
           key: lint-ubuntu
       - name: Lint
+        if: steps.paths.outputs.code == 'true'
         run: make lint
       - name: Client crates graph
+        if: steps.paths.outputs.code == 'true'
         run: make client-crates-check
       - name: Test-resource guard
+        if: steps.paths.outputs.code == 'true'
         run: make test-resource-guard-check
       - name: Documentation
         run: make docs-check

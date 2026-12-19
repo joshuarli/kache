@@ -20,6 +20,33 @@ defaults:
     shell: bash -euo pipefail {0}
 
 jobs:
+  # Maps the paths this pull request changes to job groups from scripts/ci/changed-paths.txt. The jobs
+  # below that build, test or run something run only for the `code` group, and `ci result` reports
+  # them all, so a change that cannot affect them still reports every required check. A push to main
+  # is filtered against the tip it replaced when that tip is its parent and its run of this workflow
+  # passed; anything else, and anything the table does not name, runs every group.
+  changes:
+    name: changes
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      code: ${{ steps.paths.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          sparse-checkout: scripts/ci
+      - name: Map the changed paths to job groups
+        id: paths
+        env:
+          CHANGES_BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/ci/changes.sh ci scripts/ci/changed-paths.txt >>"$GITHUB_OUTPUT"
+
   # A push to main whose tree a pull request run of this workflow already passed (the merge it tested is
   # this commit's tree and its head is this commit or a parent) skips the Linux jobs below. A pull request
   # run skips this job without a runner. A failed lookup runs everything.
@@ -54,7 +81,8 @@ jobs:
   macos:
     name: test (macOS)
     runs-on: xcode-27
-    if: vars.KACHE_MACOS_CI != 'off'
+    needs: changes
+    if: vars.KACHE_MACOS_CI != 'off' && needs.changes.outputs.code == 'true'
     timeout-minutes: 30
     permissions:
       contents: read
@@ -78,7 +106,8 @@ jobs:
   e2e-macos:
     name: e2e (macOS)
     runs-on: xcode-27
-    if: vars.KACHE_MACOS_CI != 'off'
+    needs: changes
+    if: vars.KACHE_MACOS_CI != 'off' && needs.changes.outputs.code == 'true'
     timeout-minutes: 45
     permissions:
       contents: read
@@ -116,7 +145,8 @@ jobs:
   cc-oracle-negative-macos:
     name: cc-oracle negative control (macOS, ${{ matrix.control }})
     runs-on: xcode-27
-    if: vars.KACHE_MACOS_CI != 'off'
+    needs: changes
+    if: vars.KACHE_MACOS_CI != 'off' && needs.changes.outputs.code == 'true'
     timeout-minutes: 30
     permissions:
       contents: read
@@ -146,8 +176,8 @@ jobs:
 
   linux-musl:
     name: test (Linux ${{ matrix.arch }} musl, ${{ matrix.shard }}/3)
-    needs: reuse
-    if: ${{ !cancelled() && needs.reuse.outputs.run == '' }}
+    needs: [changes, reuse]
+    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     permissions:
@@ -223,8 +253,8 @@ jobs:
   # target from this commit. Those jobs download them instead of each building its own copy.
   build-linux-musl:
     name: build (Linux ${{ matrix.arch }} musl)
-    needs: reuse
-    if: ${{ !cancelled() && needs.reuse.outputs.run == '' }}
+    needs: [changes, reuse]
+    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -282,8 +312,8 @@ jobs:
 
   e2e-linux-musl:
     name: e2e (Linux ${{ matrix.arch }} musl)
-    needs: [reuse, build-linux-musl]
-    if: ${{ !cancelled() && needs.reuse.outputs.run == '' && needs.build-linux-musl.result == 'success' }}
+    needs: [changes, reuse, build-linux-musl]
+    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' && needs.build-linux-musl.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -338,8 +368,8 @@ jobs:
 
   cc-oracle-linux-musl:
     name: cc-oracle (Linux ${{ matrix.arch }} musl, ${{ matrix.shard }}/4)
-    needs: [reuse, build-linux-musl]
-    if: ${{ !cancelled() && needs.reuse.outputs.run == '' && needs.build-linux-musl.result == 'success' }}
+    needs: [changes, reuse, build-linux-musl]
+    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' && needs.build-linux-musl.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:
@@ -457,8 +487,8 @@ jobs:
   # names the tree it tests, so that the push of the same tree can reuse this run (scripts/ci/reuse.sh).
   build-linux-glibc:
     name: build (Linux ${{ matrix.arch }} glibc)
-    needs: reuse
-    if: ${{ !cancelled() && needs.reuse.outputs.run == '' }}
+    needs: [changes, reuse]
+    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -512,8 +542,8 @@ jobs:
 
   cc-oracle-linux-glibc:
     name: cc-oracle (Linux ${{ matrix.arch }} glibc, ${{ matrix.shard }}/4)
-    needs: [reuse, build-linux-glibc]
-    if: ${{ !cancelled() && needs.reuse.outputs.run == '' && needs.build-linux-glibc.result == 'success' }}
+    needs: [changes, reuse, build-linux-glibc]
+    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' && needs.build-linux-glibc.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:
@@ -602,8 +632,8 @@ jobs:
 
   e2e-linux-glibc:
     name: e2e (Linux ${{ matrix.arch }} glibc)
-    needs: [reuse, build-linux-glibc]
-    if: ${{ !cancelled() && needs.reuse.outputs.run == '' && needs.build-linux-glibc.result == 'success' }}
+    needs: [changes, reuse, build-linux-glibc]
+    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' && needs.build-linux-glibc.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -667,3 +697,34 @@ jobs:
           name: e2e-results-glibc-${{ matrix.arch }}-${{ github.run_id }}
           path: tmp/e2e/
           if-no-files-found: warn
+
+  # The check that reports for the whole workflow. A job the filter, the reuse lookup or a disabled macOS
+  # runner skipped counts as passed; a failed or cancelled job, or a failed filter, fails it.
+  result:
+    name: ci result
+    if: ${{ always() }}
+    needs: [changes, reuse, macos, e2e-macos, cc-oracle-negative-macos, linux-musl, build-linux-musl, e2e-linux-musl, cc-oracle-linux-musl, build-linux-glibc, cc-oracle-linux-glibc, e2e-linux-glibc]
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Report the jobs' results
+        run: >-
+          ./scripts/ci/aggregate.sh
+          changes="${{ needs.changes.result }}"
+          reuse="${{ needs.reuse.result }}"
+          macos="${{ needs.macos.result }}"
+          e2e-macos="${{ needs.e2e-macos.result }}"
+          cc-oracle-negative-macos="${{ needs.cc-oracle-negative-macos.result }}"
+          linux-musl="${{ needs.linux-musl.result }}"
+          build-linux-musl="${{ needs.build-linux-musl.result }}"
+          e2e-linux-musl="${{ needs.e2e-linux-musl.result }}"
+          cc-oracle-linux-musl="${{ needs.cc-oracle-linux-musl.result }}"
+          build-linux-glibc="${{ needs.build-linux-glibc.result }}"
+          cc-oracle-linux-glibc="${{ needs.cc-oracle-linux-glibc.result }}"
+          e2e-linux-glibc="${{ needs.e2e-linux-glibc.result }}"

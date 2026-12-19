@@ -1,0 +1,48 @@
+# The one table that maps a change's paths to the CI job groups it must run
+# (scripts/ci/changes.sh reads it; ci.yml and lint.yml gate their jobs on it).
+#
+# @groups names the job groups. Each other line is PATTERN GROUPS:
+#   PATTERN  a shell glob over the repository-relative path; * also crosses /
+#   GROUPS   * for every group, - for none, or a comma-separated list
+# The first rule that matches a path decides it. A path that matches no rule runs every group, so a
+# new kind of file runs everything until a rule below names it.
+#
+# code: every ci.yml job (the Linux and macOS builds, tests, e2e and C/C++ oracle) and the Rust steps of
+# lint.yml. Documentation checks and the script and CI-gate tests run on every change.
+@groups code
+
+# What every job builds, tests or runs: workflows, this table and the scripts CI calls, the lockfile and
+# manifests, the toolchain pin, the builder image and the Makefile. They run everything.
+.github/**                       *
+scripts/**                       *
+Cargo.lock                       *
+Cargo.toml                       *
+*/Cargo.toml                     *
+rust-toolchain.toml              *
+.cargo/**                        *
+.config/**                       *
+Dockerfile                       *
+.dockerignore                    *
+.gitattributes                   *
+Makefile                         *
+
+# Prose that Rust compiles in stays code: tests/cli_reference_test.rs and two report tests include
+# docs/commands, and the kache-daemon crate documents itself from its README.
+docs/commands/**                 *
+crates/kache-daemon/README.md    *
+
+# Prose and tickets that no job builds, tests or runs. scripts/check-docs.sh reads the guides and
+# README.md, and lint.yml runs it on every change.
+TODO.md                          -
+AGENTS.md                        -
+LICENSE                          -
+README.md                        -
+docs/*.md                        -
+docs/*.mdx                       -
+docs/*/meta.json                 -
+docs/meta.json                   -
+crates/*/README.md               -
+crates/kache-daemon/tests/README.md -
+campaigns/cargo-gc/README.md     -
+campaigns/mbx/*.md               -
+scenarios/*.md                   -
