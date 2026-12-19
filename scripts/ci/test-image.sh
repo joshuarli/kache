@@ -1,6 +1,7 @@
 #!/bin/sh
-# Prove which builder images a run builds: only the architectures whose cache entry is missing, only for
-# a run that tests code or a push to main, and a hash that follows the image's two inputs.
+# Prove which builder images a run builds (only the architectures whose cache entry is missing, only for
+# a run that tests code or a push to main), that a key follows the image's two inputs, and that a job
+# whose entry is missing warns and builds the image itself while one whose entry exists loads it.
 set -eu
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -38,20 +39,54 @@ want 'a push with the images cached' '' false push true true
 if "$image" matrix true >/dev/null 2>&1; then fail 'a matrix call without all arguments was accepted'; fi
 if "$image" nonsense >/dev/null 2>&1; then fail 'an unknown command was accepted'; fi
 
-# The hash follows the Dockerfile and the toolchain pin and nothing else.
+# The key names the target and follows the Dockerfile and the toolchain pin and nothing else.
 mkdir "$scratch/a"
 cd "$scratch/a"
 printf 'FROM scratch\n' > Dockerfile
 printf 'channel = "1"\n' > rust-toolchain.toml
-base=$("$image" hash)
-[ "$base" = "$("$image" hash)" ] || fail 'the hash is not stable'
+base=$("$image" key x86_64-unknown-linux-musl)
+case $base in kache-builder-x86_64-unknown-linux-musl-????????????????) ;; *) fail "unexpected key: $base" ;; esac
+[ "$base" = "$("$image" key x86_64-unknown-linux-musl)" ] || fail 'the key is not stable'
+[ "$base" != "$("$image" key aarch64-unknown-linux-musl)" ] || fail 'two targets share a key'
 printf 'x\n' > unrelated.txt
-[ "$base" = "$("$image" hash)" ] || fail 'an unrelated file changed the hash'
+[ "$base" = "$("$image" key x86_64-unknown-linux-musl)" ] || fail 'an unrelated file changed the key'
 printf 'FROM scratch\nRUN true\n' > Dockerfile
-[ "$base" != "$("$image" hash)" ] || fail 'a Dockerfile change kept the hash'
+[ "$base" != "$("$image" key x86_64-unknown-linux-musl)" ] || fail 'a Dockerfile change kept the key'
 printf 'FROM scratch\n' > Dockerfile
 printf 'channel = "2"\n' > rust-toolchain.toml
-[ "$base" != "$("$image" hash)" ] || fail 'a toolchain change kept the hash'
+[ "$base" != "$("$image" key x86_64-unknown-linux-musl)" ] || fail 'a toolchain change kept the key'
+keys=$("$image" keys)
+[ "$(printf '%s\n' "$keys" | sed -n 1p)" = "key_x86_64=$("$image" key x86_64-unknown-linux-musl)" ] || fail "keys: $keys"
+[ "$(printf '%s\n' "$keys" | sed -n 2p)" = "key_arm64=$("$image" key aarch64-unknown-linux-musl)" ] || fail "keys: $keys"
+
+# load: a found entry is loaded and its tarball removed; a missing one warns with the key, loads nothing and
+# asks for a local build. A fake docker records its arguments.
+mkdir "$scratch/bin"
+cat > "$scratch/bin/docker" <<'DOCKER'
+#!/bin/sh
+echo "$*" >> "$FAKE_DOCKER_LOG"
+DOCKER
+chmod +x "$scratch/bin/docker"
+FAKE_DOCKER_LOG="$scratch/docker.log"
+GITHUB_OUTPUT="$scratch/output"
+export FAKE_DOCKER_LOG GITHUB_OUTPUT
+: > "$FAKE_DOCKER_LOG"
+: > "$GITHUB_OUTPUT"
+printf 'tar\n' > kache-builder.tar
+out=$(PATH="$scratch/bin:$PATH" "$image" load true some-key)
+[ -z "$out" ] || fail "loading a found entry printed: $out"
+[ "$(cat "$FAKE_DOCKER_LOG")" = 'load --input kache-builder.tar' ] || fail "a found entry ran: $(cat "$FAKE_DOCKER_LOG")"
+[ ! -e kache-builder.tar ] || fail 'the loaded tarball was kept'
+[ "$(cat "$GITHUB_OUTPUT")" = 'fallback=false' ] || fail "a found entry wrote: $(cat "$GITHUB_OUTPUT")"
+for hit in false ''; do
+  : > "$FAKE_DOCKER_LOG"
+  : > "$GITHUB_OUTPUT"
+  out=$(PATH="$scratch/bin:$PATH" "$image" load "$hit" kache-builder-gone-0123456789abcdef)
+  case $out in "::warning title="*"kache-builder-gone-0123456789abcdef"*) ;; *) fail "a missing entry (hit '$hit') warned: $out" ;; esac
+  [ ! -s "$FAKE_DOCKER_LOG" ] || fail "a missing entry (hit '$hit') ran docker: $(cat "$FAKE_DOCKER_LOG")"
+  [ "$(cat "$GITHUB_OUTPUT")" = 'fallback=true' ] || fail "a missing entry (hit '$hit') wrote: $(cat "$GITHUB_OUTPUT")"
+done
+if (unset GITHUB_OUTPUT; "$image" load true k) >/dev/null 2>&1; then fail 'load without GITHUB_OUTPUT was accepted'; fi
 
 [ "$failures" -eq 0 ] || exit 1
 echo 'test-image: ok'

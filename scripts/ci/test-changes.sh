@@ -243,6 +243,7 @@ for job in $others; do
   block "$job" | grep -Fq "needs.changes.outputs.code == 'true'" || fail "$job does not gate on the filter"
   # A job that loads the builder image waits for the job that may build it, and runs unless that failed.
   if block "$job" | grep -Fq 'Restore the Linux image'; then
+    block "$job" | grep -Fq 'image.sh load' || fail "$job restores the image but has no fallback to build it"
     block "$job" | grep -Eq '^    needs:.*[[,] *image[],]' || fail "$job loads the image but does not need the image job"
     block "$job" | grep -Fq "needs.image.result" || fail "$job loads the image but does not check that the image job passed or was skipped"
   fi
