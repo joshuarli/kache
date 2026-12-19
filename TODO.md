@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 108
+Next: 109
 
 ### KACH-107 · P0 · kache's Linux test job takes 21 minutes at p90 and every Linux job rebuilds the same image
 
@@ -57,15 +57,6 @@ Next: 108
 - **Fix with:** security
 - **Effort:** M
 
-### KACH-88 · P3 · Terminal version output omits the owned maintainer footer
-
-- **Area:** Owned-tool CLI
-- **Where:** `src/cli_args.rs`; `tests/owned_help_test.rs`; `3e9bb2bbbf2f`; https://github.com/joshuarli/usr/blob/d90ae42ca55055ff4a665b861168ac77ee87feb9/dotfiles/base/.agents/standards/design-cli.md#owned-tools
-- **Problem:** The provenance-verified macOS installation returned success for `kache --version`, `kache-engine --version` with stdout on a pseudoterminal. Its version response lacked the exact owned maintainer line. The redirected response also had no footer. Terminal version output is a support discovery path.
-- **Recommendation:** Implement both `--version` and the `version` subcommand. Show the same maintainer footer once in both terminal responses. Preserve the existing redirected and structured version formats. Keep `-v` as an alias only where it already means version, and preserve verbose or other meanings elsewhere. Test both required forms on a PTY and under capture.
-- **Fix with:** none
-- **Effort:** S
-
 ### KACH-91 · P3 · Share a remote store across fleet repositories through stuff
 
 - **Area:** Remote storage, fleet CI
@@ -110,6 +101,15 @@ Next: 108
 - **Recommendation:** Migrate one callable slice at a time to XSH (inventory callers, prove behavior on the pinned runtime, then promote), starting with scripts/check-docs.sh and the three suites in `make test-scripts`; remove each Python entry point, its dispatch and its tests when its replacement is accepted.
 - **Fix with:** none
 - **Effort:** L
+
+### KACH-108 · P3 · The daemon handoff test can fail removing a runtime directory the daemon is still writing
+
+- **Area:** Tests · daemon
+- **Where:** tests/daemon_handoff_test.rs:110 (`std::fs::remove_dir_all(&fixture.runtime).unwrap()` in `a_daemon_that_lost_its_endpoint_stops_publishing_over_its_successor`); joshuarli/kache#324 run 50488181346 job 155784801620 (test (Linux x86_64 musl, 3/3)), passed on rerun
+- **Problem:** The test starts a daemon and then deletes its runtime directory to simulate a lost endpoint. On 2026-12-19 the deletion itself panicked at line 110 in CI after 0.19 s, and the rerun passed. The daemon can still be creating files in that directory, so `remove_dir_all` races it and fails (typically with a directory that is not empty). A random failure in a required shard fails `ci result` for unrelated changes.
+- **Recommendation:** Make the simulated loss deterministic: wait until the daemon has finished publishing (its endpoint and pid files exist and are stable) before deleting, or rename the runtime directory away atomically and delete the renamed copy, retrying the delete. Keep the test's assertion about the successor unchanged.
+- **Fix with:** none
+- **Effort:** S
 
 ### KACH-35 · P4 · No read-only store mode for shared or CI caches
 
