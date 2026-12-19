@@ -9,9 +9,11 @@
 # `GROUP=true` or `GROUP=false` line per group the table declares, ready for $GITHUB_OUTPUT.
 #
 # `ci` diffs a pull request's merge commit against its first parent, the base branch tip it was
-# merged into, which is the change since the merge base. Any other event, a checkout that has no
-# such merge commit, a failed diff and a path no rule names all turn every group on: a filter that
-# cannot tell what changed runs everything.
+# merged into, which is the change since the merge base. A push is diffed against the tip it
+# replaced ($CHANGES_BEFORE, the event's `before`) when that tip is its first parent, which is how
+# a merged pull request or a single commit lands: that tip already ran this workflow. Any other
+# event, a push of several commits or a force-push, a failed diff and a path no rule names all turn
+# every group on: a filter that cannot tell what changed runs everything.
 set -eu
 
 die() {
@@ -98,12 +100,23 @@ diff_paths() {
 }
 
 ci() {
-  if [ "${GITHUB_EVENT_NAME:-}" = pull_request ] && git rev-parse --verify --quiet 'HEAD^2' >/dev/null; then
-    diff_paths "$1" 'HEAD^1' HEAD
-  else
-    echo "changes.sh: not a pull request merge commit; running everything" >&2
-    everything "$1"
-  fi
+  case ${GITHUB_EVENT_NAME:-} in
+    pull_request)
+      if git rev-parse --verify --quiet 'HEAD^2' >/dev/null; then
+        diff_paths "$1" 'HEAD^1' HEAD
+        return
+      fi
+      ;;
+    push)
+      parent=$(git rev-parse --verify --quiet 'HEAD^1' || true)
+      if [ -n "$parent" ] && [ "$parent" = "${CHANGES_BEFORE:-}" ]; then
+        diff_paths "$1" "$parent" HEAD
+        return
+      fi
+      ;;
+  esac
+  echo "changes.sh: neither a pull request merge commit nor a push onto the previous tip; running everything" >&2
+  everything "$1"
 }
 
 usage() {

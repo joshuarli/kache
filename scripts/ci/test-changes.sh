@@ -4,8 +4,9 @@
 #   - scripts/ci/changes.sh maps changed paths to job groups from scripts/ci/changed-paths.txt: prose
 #     and tickets run nothing, source, the lockfile, workflows and the table itself run everything, and
 #     a path no rule names runs everything;
-#   - a pull request's merge commit is diffed against the base it was merged into, any other event
-#     runs everything, and a move out of a covered path counts;
+#   - a pull request's merge commit is diffed against the base it was merged into, a push against the
+#     tip it replaced when that tip is its parent, any other event or push runs everything, and a move
+#     out of a covered path counts;
 #   - scripts/ci/aggregate.sh passes on success and skips and fails on anything else;
 #   - ci.yml's result job waits for, and reports, every other job, and each job gates on the filter.
 set -eu
@@ -122,9 +123,13 @@ land() {
   git merge -q --no-ff -m "merge $1" "$1"
 }
 ci() {
-  (cd "$repo" && GITHUB_EVENT_NAME=${2:-pull_request} "$changes" ci "$table" 2>/dev/null | tr '\n' ' ')
+  (cd "$repo" && GITHUB_EVENT_NAME=${2:-pull_request} CHANGES_BEFORE=${3:-} "$changes" ci "$table" 2>/dev/null | tr '\n' ' ')
 }
-runs() { [ "$(ci "$1" "${3:-pull_request}")" = "code=$2 " ] || fail "$1: want code=$2, got $(ci "$1" "${3:-pull_request}")"; }
+# runs LABEL WANT [EVENT [BEFORE]]
+runs() {
+  got=$(ci "$1" "${3:-pull_request}" "${4:-}")
+  [ "$got" = "code=$2 " ] || fail "$1: want code=$2, got $got"
+}
 
 merge_pr docs-only
 echo more >> "$repo/TODO.md"
@@ -132,7 +137,10 @@ echo more >> "$repo/docs/roadmap.md"
 git commit -q -am 'docs'
 land docs-only
 runs 'a docs-only pull request' false
-runs 'the same merge as a push' true push
+runs 'the same merge as a push with no previous tip' true push
+runs 'the same merge pushed onto the tip it replaced' false push "$(git rev-parse HEAD^1)"
+runs 'a push whose previous tip is not its parent' true push "$(git rev-parse HEAD^2)"
+runs 'a force-push' true push 0000000000000000000000000000000000000000
 
 git reset -q --hard HEAD^1
 merge_pr source
@@ -140,6 +148,7 @@ echo more >> "$repo/src/main.rs"
 git commit -q -am 'source'
 land source
 runs 'a source pull request' true
+runs 'a source merge pushed onto the tip it replaced' true push "$(git rev-parse HEAD^1)"
 
 # Base moves on after the branch was cut: only the branch's own change counts.
 git reset -q --hard HEAD^1
