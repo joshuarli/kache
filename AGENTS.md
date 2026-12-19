@@ -37,6 +37,7 @@ runs and every other run of that commit passing too. Do not tag releases by hand
   `scripts/ci/test-shard.sh check 3` proves the split runs every test once. The oracle runs as four shards per
   cell of concurrent lanes (`make cc-oracle-shard`, `scripts/cc-oracle-lanes.sh`), each with one toolchain; the
   shard lists in `ci.yml` must together hold the cohort once and every negative control once per toolchain.
+- CI builds the Linux image once: the `changes` job looks up the `kache-builder-TARGET-HASH` cache entry of each architecture (HASH is of the `Dockerfile` and `rust-toolchain.toml`, `scripts/ci/image.sh`, proved by `scripts/ci/test-image.sh`). Only a missing entry starts the `image` job, which builds it and saves a `docker save` tarball; every musl job restores and `docker load`s that entry (a miss there fails the job) and builds no image. A push to main fills a missing entry even when it reuses a pull request run. A job that loads the image must need `image` and run when it succeeded or was skipped (`scripts/ci/test-changes.sh`).
 - CI builds once: the `build (Linux ARCH musl|glibc)` jobs run `make release-bins` and upload kache, kache-engine and the
   kache-e2e binaries; the e2e and oracle jobs download them and run the `*-run` goals (`e2e-run`,
   `e2e-negative-control-run`, `cc-oracle-shard-run`), which build nothing. The musl e2e job runs the negative control

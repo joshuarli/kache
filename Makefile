@@ -144,6 +144,7 @@ test-scripts: test-bench-short test-bench-edit-loop test-bench-contention
 	./scripts/ci/test-musl-modes.sh
 	./scripts/ci/test-gates.sh
 	./scripts/ci/test-changes.sh
+	./scripts/ci/test-image.sh
 	./scripts/check-mutants-config.sh
 	./scripts/test-path-without-cargo-shim.sh
 
