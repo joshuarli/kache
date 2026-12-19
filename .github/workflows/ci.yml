@@ -237,7 +237,7 @@ jobs:
           tags: kache-builder:${{ matrix.target }}
           cache-from: type=gha,scope=kache-${{ matrix.target }}
       - name: Save the image
-        run: docker save --output kache-builder.tar kache-builder:${{ matrix.target }}
+        run: docker save --output kache-builder.tar kache-builder:${{ matrix.target }} && ls -l kache-builder.tar
       - uses: actions/cache/save@v6.1.0
         with:
           path: kache-builder.tar
