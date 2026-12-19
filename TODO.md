@@ -93,15 +93,6 @@ Next: 109
 - **Fix with:** none
 - **Effort:** L
 
-### KACH-108 · P3 · The daemon handoff test can fail removing a runtime directory the daemon is still writing
-
-- **Area:** Tests · daemon
-- **Where:** tests/daemon_handoff_test.rs:110 (`std::fs::remove_dir_all(&fixture.runtime).unwrap()` in `a_daemon_that_lost_its_endpoint_stops_publishing_over_its_successor`); joshuarli/kache#324 run 50488181346 job 155784801620 (test (Linux x86_64 musl, 3/3)), passed on rerun
-- **Problem:** The test starts a daemon and then deletes its runtime directory to simulate a lost endpoint. On 2026-12-19 the deletion itself panicked at line 110 in CI after 0.19 s, and the rerun passed. The daemon can still be creating files in that directory, so `remove_dir_all` races it and fails (typically with a directory that is not empty). A random failure in a required shard fails `ci result` for unrelated changes.
-- **Recommendation:** Make the simulated loss deterministic: wait until the daemon has finished publishing (its endpoint and pid files exist and are stable) before deleting, or rename the runtime directory away atomically and delete the renamed copy, retrying the delete. Keep the test's assertion about the successor unchanged.
-- **Fix with:** none
-- **Effort:** S
-
 ### KACH-35 · P4 · No read-only store mode for shared or CI caches
 
 - **Area:** Store
