@@ -1,4 +1,3 @@
-compile_error!("temporary: prove that ci result fails when a job fails");
 #![warn(unreachable_pub)]
 
 mod args;
