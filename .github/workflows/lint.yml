@@ -35,7 +35,7 @@ jobs:
       # and the script tests below run for every change, so Lint always reports.
       - name: Map the changed paths to job groups
         id: paths
-        uses: laputa-systems/buildlib/ci-filter@1a4c0f9417c5203cf206cbf886a273a3d2e52410
+        uses: laputa-systems/buildlib/ci-filter@feat/ci-primitives
         with:
           mode: changes
           table: scripts/ci/changed-paths.txt
