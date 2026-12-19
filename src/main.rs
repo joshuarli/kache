@@ -582,7 +582,10 @@ fn run_main() -> Result<()> {
                     Vec::new(),
                 )?;
             } else {
-                println!("kache {VERSION}\nhttps://github.com/joshuarli/kache");
+                use std::io::{IsTerminal, Write};
+                let text = cli_args::version_text(std::io::stdout().is_terminal());
+                // A closed stdout must not turn into success.
+                std::io::stdout().write_all(text.as_bytes())?;
             }
             return Ok(());
         }
@@ -1613,7 +1616,8 @@ mod tests {
             };
             match parsed(&argv) {
                 Ok(cli_args::ParseOutcome::Run(_)) => {}
-                Ok(_) if *name == "help" => {}
+                Ok(cli_args::ParseOutcome::Help { .. }) if *name == "help" => {}
+                Ok(cli_args::ParseOutcome::Version { json: false }) if *name == "version" => {}
                 other => panic!("{name} does not parse: {}", other.is_ok()),
             }
         }

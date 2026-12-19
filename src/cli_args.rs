@@ -38,6 +38,7 @@ declare_cli_names!(COMMAND_NAMES, &str;
     cli_command_stats => "stats",
     cli_command_status => "status",
     cli_command_telemetry => "telemetry",
+    cli_command_version => "version",
     cli_command_why_miss => "why-miss",
     cli_command_get => "get",
     cli_command_set => "set",
@@ -196,6 +197,7 @@ fn dispatch(name: &str, parser: &mut lexopt::Parser, json: bool) -> ParseResult 
         cli_command_cargo!() => parse_cargo(parser, json),
         cli_command_cargo_gc!() => parse_cargo_gc(parser, json),
         cli_command_help!() => parse_help(parser, json),
+        cli_command_version!() => parse_version(parser, json),
         cli_command_status!() => parse_stats(parser, json),
         cli_command_stats!() => parse_stats(parser, json),
         cli_command_list!() => parse_list(parser, json),
@@ -388,6 +390,25 @@ fn parse_help(parser: &mut lexopt::Parser, json: bool) -> ParseResult {
         _ => return Err(fail(json, "help takes at most a command and a subcommand")),
     };
     Ok(ParseOutcome::Help { text, json })
+}
+
+/// `kache version`: the same output as `--version`.
+fn parse_version(parser: &mut lexopt::Parser, mut json: bool) -> ParseResult {
+    while let Some(arg) = parser.next().map_err(|error| lexopt_error(error, json))? {
+        match arg {
+            lexopt::Arg::Short(cli_short_h!()) | lexopt::Arg::Long(cli_flag_help!()) => {
+                return Ok(ParseOutcome::Help { text: version_help(), json });
+            }
+            lexopt::Arg::Long(cli_flag_json!()) => {
+                no_value(parser, "json", json)?;
+                json = true;
+            }
+            lexopt::Arg::Value(value) => return Err(fail(json, format!("unexpected argument '{}'", value.to_string_lossy()))),
+            lexopt::Arg::Short(flag) => return Err(fail(json, format!("unrecognized flag '-{flag}'"))),
+            lexopt::Arg::Long(flag) => return Err(fail(json, format!("unrecognized option '--{flag}'"))),
+        }
+    }
+    Ok(ParseOutcome::Version { json })
 }
 
 fn parse_list(parser: &mut lexopt::Parser, mut json: bool) -> ParseResult {
@@ -1286,7 +1307,7 @@ const REFERENCE: &[(&[&str], &str)] = &[
 ];
 
 fn top_help() -> String {
-    let mut text = String::from(concat!("Compiler cache for Rust and C/C++.\n\nUsage: kache [OPTIONS] [COMMAND]\n\nCommon options:\n  ", "--", cli_flag_json!(), "       Machine-readable JSON on commands that support it\n  ", "-", cli_short_h!(), ", ", "--", cli_flag_help!(), "   Print ", cli_command_help!(), "\n  ", "-", cli_short_V!(), ", ", "--", cli_flag_version!(), "  Print version\n\nCommand reference:\n"));
+    let mut text = String::from(concat!("Compiler cache for Rust and C/C++.\n\nUsage: kache [OPTIONS] [COMMAND]\n\nCommon options:\n  ", "--", cli_flag_json!(), "       Machine-readable JSON on commands that support it\n  ", "-", cli_short_h!(), ", ", "--", cli_flag_help!(), "   Print ", cli_command_help!(), "\n  ", "-", cli_short_V!(), ", ", "--", cli_flag_version!(), "  Print version; `kache ", cli_command_version!(), "` does too\n\nCommand reference:\n"));
     for &(path, _) in REFERENCE {
         if path == [cli_command_help!()] {
             text.push_str(concat!("\nUsage: kache ", cli_command_help!(), " [COMMAND] [SUBCOMMAND]\n\nShow command ", cli_command_help!(), ".\n"));
@@ -1320,6 +1341,29 @@ fn top_help() -> String {
     text.push('\n');
     text.push_str(OWNED_TOOL_FOOTER);
     text.push('\n');
+    text
+}
+
+fn version_help() -> String {
+    concat!("Print the version, as `--", cli_flag_version!(), "` does
+
+Usage: kache ", cli_command_version!(), " [--", cli_flag_json!(), "]
+
+Options:
+  --", cli_flag_json!(), "       Machine-readable JSON
+  -", cli_short_h!(), ", --", cli_flag_help!(), "  Print ", cli_command_help!(), "
+").to_owned()
+}
+
+/// The text `--version` and `version` print. Only a terminal gets the owned
+/// maintainer footer, so redirected output stays what scripts already read.
+pub(crate) fn version_text(terminal: bool) -> String {
+    let mut text = format!("kache {}\nhttps://github.com/joshuarli/kache\n", crate::VERSION);
+    if terminal {
+        text.push('\n');
+        text.push_str(OWNED_TOOL_FOOTER);
+        text.push('\n');
+    }
     text
 }
 
@@ -1712,6 +1756,7 @@ fn command_help(name: &str, json: bool) -> Result<String, ParseFail> {
         cli_command_cargo!() => Ok(cargo_help()),
         cli_command_cargo_gc!() => Ok(cargo_gc_help()),
         cli_command_help!() => Ok(top_help()),
+        cli_command_version!() => Ok(version_help()),
         cli_command_status!() | cli_command_stats!() => Ok(stats_help()),
         cli_command_list!() => Ok(list_help()),
         cli_command_gc!() => Ok(gc_help()),
