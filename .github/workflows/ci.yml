@@ -33,7 +33,7 @@ jobs:
       contents: read
       actions: read
     outputs:
-      code: ${{ steps.paths.outputs.code }}
+      code: ${{ fromJSON(steps.paths.outputs.groups).code }}
       key_x86_64: ${{ steps.image.outputs.key_x86_64 }}
       key_arm64: ${{ steps.image.outputs.key_arm64 }}
       image_matrix: ${{ steps.missing.outputs.matrix }}
@@ -48,10 +48,10 @@ jobs:
             rust-toolchain.toml
       - name: Map the changed paths to job groups
         id: paths
-        env:
-          CHANGES_BEFORE: ${{ github.event.before }}
-          GH_TOKEN: ${{ github.token }}
-        run: ./scripts/ci/changes.sh ci scripts/ci/changed-paths.txt >>"$GITHUB_OUTPUT"
+        uses: laputa-systems/buildlib/ci-filter@1a4c0f9417c5203cf206cbf886a273a3d2e52410
+        with:
+          mode: changes
+          table: scripts/ci/changed-paths.txt
       # The Linux jobs load the builder image from the cache entry named by this hash of its inputs
       # (the Dockerfile and the toolchain pin it copies) instead of each building it.
       - name: Name the builder images
@@ -75,7 +75,7 @@ jobs:
       - name: List the builder images to build
         id: missing
         env:
-          CODE: ${{ steps.paths.outputs.code }}
+          CODE: ${{ fromJSON(steps.paths.outputs.groups).code }}
           EVENT: ${{ github.event_name }}
           HIT_X86_64: ${{ steps.image-x86_64.outputs.cache-hit }}
           HIT_ARM64: ${{ steps.image-arm64.outputs.cache-hit }}
@@ -838,23 +838,9 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: scripts/ci
       - name: Report the jobs' results
-        run: >-
-          ./scripts/ci/aggregate.sh
-          changes="${{ needs.changes.result }}"
-          reuse="${{ needs.reuse.result }}"
-          image="${{ needs.image.result }}"
-          macos="${{ needs.macos.result }}"
-          e2e-macos="${{ needs.e2e-macos.result }}"
-          cc-oracle-negative-macos="${{ needs.cc-oracle-negative-macos.result }}"
-          linux-musl="${{ needs.linux-musl.result }}"
-          build-linux-musl="${{ needs.build-linux-musl.result }}"
-          e2e-linux-musl="${{ needs.e2e-linux-musl.result }}"
-          cc-oracle-linux-musl="${{ needs.cc-oracle-linux-musl.result }}"
-          build-linux-glibc="${{ needs.build-linux-glibc.result }}"
-          cc-oracle-linux-glibc="${{ needs.cc-oracle-linux-glibc.result }}"
-          e2e-linux-glibc="${{ needs.e2e-linux-glibc.result }}"
+        uses: laputa-systems/buildlib/ci-filter@1a4c0f9417c5203cf206cbf886a273a3d2e52410
+        with:
+          mode: aggregate
+          needs: ${{ toJSON(needs) }}
+          skippable: '*'
