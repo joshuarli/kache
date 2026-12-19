@@ -1,5 +1,14 @@
 Prefix: KACH
-Next: 107
+Next: 108
+
+### KACH-107 · P0 · kache's Linux test job takes 21 minutes at p90 and every Linux job rebuilds the same image
+
+- **Area:** CI
+- **Where:** .github/workflows/ci.yml:177 (linux-musl), :234, :287, :341, :453 (Build Linux image in linux-musl, build-linux-musl, e2e-linux-musl, cc-oracle-linux-musl); laputa-systems/stuff STUF-225; fleet/ci snapshot 2026-12-12..19
+- **Problem:** Owner priority 2026-12-18: CI optimization is P0, with a fleet target of about 8 minutes at p90 for the bottleneck job and about 90 s of warm serial setup per shard. In the 2026-12-12..19 snapshot kache's critical job, `ci / test (Linux x86_64 musl)`, took 1,250 s at p90, its runs waited 2,787 s at p90 for a runner, and it used 9,732 runner-minutes in seven days, the fifth most in the fleet. Each Linux musl job builds the same Linux image before it does any work, so the image cost repeats in about 20 jobs, and the runner minutes it burns lengthen the queue every fleet repository shares.
+- **Recommendation:** Build the Linux image once per run (or restore it by content key) and hand it to the jobs that need it, then shard the Linux test job by recorded duration so the slowest shard is near 8 minutes, with a check that every test runs exactly once. Measure with usr ci-campaign before and after. Keep every required check and the `result` aggregator's failure path.
+- **Fix with:** optimize-ci
+- **Effort:** M
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -137,3 +146,4 @@ Next: 107
 - **Recommendation:** Check callers and invariants before narrowing config types or deleting identity helpers; make oracle matches exhaustive, review error types and binary coverage, clarify filesystem names and safety invariants, test home resolution, and determine whether the public methods have external consumers.
 - **Fix with:** make-invalid-states-unrepresentable
 - **Effort:** L
+
