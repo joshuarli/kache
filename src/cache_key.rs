@@ -9917,14 +9917,18 @@ fn tool_version_cache_path_for(
         "{}:{}:{}:{}",
         canon.display(),
         mtime,
-        toolchain_selector_fingerprint(
-            env.var_os("RUSTUP_TOOLCHAIN").as_deref(),
-            env.cwd(),
-            rustup_home
-                .as_ref()
-                .map(|home| home.join("settings.toml"))
-                .as_deref(),
-        ),
+        if is_toolchain_binary(&canon) {
+            String::new()
+        } else {
+            toolchain_selector_fingerprint(
+                env.var_os("RUSTUP_TOOLCHAIN").as_deref(),
+                env.cwd(),
+                rustup_home
+                    .as_ref()
+                    .map(|home| home.join("settings.toml"))
+                    .as_deref(),
+            )
+        },
         installed_toolchains_fingerprint(
             rustup_home
                 .as_ref()
@@ -9940,6 +9944,19 @@ fn tool_version_cache_path_for(
     )))
 }
 
+/// Whether `canonical` is a toolchain's own binary rather than a rustup shim:
+/// it sits in the `bin` of a sysroot, without `rustup` beside it. Shims are
+/// links or copies of the `rustup` next to them, and only they read the
+/// toolchain-selection state.
+fn is_toolchain_binary(canonical: &Path) -> bool {
+    let Some(bin) = canonical.parent() else {
+        return false;
+    };
+    bin.file_name() == Some(OsStr::new("bin"))
+        && bin.with_file_name("lib").join("rustlib").is_dir()
+        && !bin.join(format!("rustup{}", std::env::consts::EXE_SUFFIX)).exists()
+}
+
 /// The rustup toolchain-selection state that can redirect an unchanged shim
 /// binary (`~/.cargo/bin/rustc` is rustup itself) to a different toolchain:
 /// path + mtime alone then serve a stale version, sysroot, or linker string
@@ -9951,21 +9968,25 @@ fn tool_version_cache_path_for(
 /// preserved timestamp. The nearest directory with either toolchain-file
 /// spelling contributes BOTH spellings, sidestepping rustup's precedence
 /// rules entirely — whichever file actually wins, changing it changes the
-/// fingerprint. For a non-shim binary all this costs is a cheap re-probe
-/// on the rare occasions the selection state changes.
+/// fingerprint. `RUSTUP_TOOLCHAIN`, which rustup's own `cargo` shim sets,
+/// overrides every toolchain file, so with it none is read: dependencies that
+/// ship one would otherwise each probe the same toolchain again.
 fn toolchain_selector_fingerprint(
     rustup_toolchain: Option<&std::ffi::OsStr>,
     cwd: Option<&Path>,
     rustup_settings: Option<&Path>,
 ) -> String {
     let mut fp = String::new();
+    let rustup_toolchain = rustup_toolchain.filter(|toolchain| !toolchain.is_empty());
     if let Some(toolchain) = rustup_toolchain {
         fp.push_str("env:");
         fp.push_str(&toolchain.to_string_lossy());
     }
     // Rustup resolves toolchain files from the cwd upward; the nearest
     // directory holding one ends the search.
-    if let Some(cwd) = cwd {
+    if let Some(cwd) = cwd
+        && rustup_toolchain.is_none()
+    {
         'search: for dir in cwd.ancestors() {
             let mut found = false;
             for name in ["rust-toolchain", "rust-toolchain.toml"] {
@@ -11538,7 +11559,8 @@ mod tool_probe_snapshot_tests {
         assert_eq!(second.parent(), first.parent());
 
         // The same compiler path can change selection without its metadata
-        // changing. Both client env and nearest toolchain files invalidate it.
+        // changing. The client env invalidates it, and so does the nearest
+        // toolchain file when no env override hides that file.
         let (cwd, original, _) = &invocations[0];
         let mut changed = original.clone();
         changed.set("RUSTUP_TOOLCHAIN", "nightly");
@@ -11553,6 +11575,7 @@ mod tool_probe_snapshot_tests {
             "[toolchain]\nchannel='beta'\n",
         )
         .unwrap();
+        let mut changed = original.clone();
         changed.set("PROBE_TOKEN", "beta");
         assert!(
             get_rustc_version_for(Path::new("rustc"), &changed)
