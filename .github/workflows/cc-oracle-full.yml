@@ -31,6 +31,7 @@ jobs:
       - uses: swatinem/rust-cache@v2.9.3
         with:
           key: cc-oracle-full-macos
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Full oracle corpus
         run: make cc-oracle-full || true
       - name: Summary
@@ -68,6 +69,7 @@ jobs:
       - uses: swatinem/rust-cache@v2.9.3
         with:
           key: cc-oracle-full-linux-glibc-${{ matrix.arch }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install compilers
         run: |
           sudo apt-get update

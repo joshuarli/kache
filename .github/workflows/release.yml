@@ -100,7 +100,7 @@ jobs:
           load: true
           tags: kache-builder:${{ matrix.target }}
           cache-from: type=gha,scope=kache-${{ matrix.target }}
-          cache-to: type=gha,mode=max,scope=kache-${{ matrix.target }}
+          cache-to: type=gha,mode=min,scope=kache-${{ matrix.target }}
       - name: Build and verify Linux releases
         run: |
           docker run --rm --init \
@@ -139,6 +139,7 @@ jobs:
       - uses: swatinem/rust-cache@v2.9.3
         with:
           key: xcode-27-aarch64-apple-darwin
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build macOS release
         run: make release TARGET=aarch64-apple-darwin
       - name: Run macOS tests
