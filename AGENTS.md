@@ -9,7 +9,8 @@ User docs are the `docs/*.mdx` pages that README.md indexes; `scripts/check-docs
 ## Releasing
 
 Every main commit whose `ci` and `lint` runs both passed is released automatically as `release-<sha>`
-by `.github/workflows/release.yml`, with that exact commit as the release commit even after main has
+by `.github/workflows/release.yml`, unless its tree differs from the newest published release only in
+paths that `scripts/ci/changed-paths.txt` marks `-` (no job builds them), with that exact commit as the release commit even after main has
 moved on. The workflow has no manual step: Buildlib's `release-gate` decides, the Linux archives publish
 first, and a later job adds the Darwin archives and the completed `SHA256SUMS` to the same release, failing
 if the Linux checksums changed. A Darwin failure leaves the Linux release in place; rerun the failed jobs of

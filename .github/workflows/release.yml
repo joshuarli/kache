@@ -39,7 +39,7 @@ jobs:
       contents: read
       actions: read
     outputs:
-      publish: ${{ steps.gate.outputs.publish }}
+      publish: ${{ steps.gate.outputs.publish == 'true' && steps.since.outputs.code != 'false' }}
     steps:
       - name: Require the default branch
         if: github.event_name == 'workflow_dispatch'
@@ -66,6 +66,30 @@ jobs:
           default-branch: ${{ github.event.repository.default_branch }}
           event-name: ${{ github.event_name }}
           workflow: ${{ github.workflow }}
+      # A commit whose tree differs from the newest published release only in paths that no job
+      # builds (the `-` rules of scripts/ci/changed-paths.txt) would publish the same binaries, so it
+      # does not release. A dispatch always releases; a missing release or a failed lookup or diff
+      # releases.
+      - name: Compare with the newest published release
+        id: since
+        if: github.event_name == 'workflow_run' && steps.gate.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName // ""') || tag=
+          base=${tag#release-}
+          case $base in
+            *[!0-9a-f]* | '') echo "No published release to compare with; releasing"; exit 0 ;;
+          esac
+          if ! git fetch --quiet --no-tags --depth=1 origin "$base"; then
+            echo "Cannot fetch $base; releasing"
+            exit 0
+          fi
+          if groups=$(scripts/ci/changes.sh diff scripts/ci/changed-paths.txt "$base" "$RELEASE_SHA"); then
+            printf '%s\n' "$groups" | tee -a "$GITHUB_OUTPUT"
+          else
+            echo "Cannot map the change since $base; releasing"
+          fi
 
   build-linux:
     name: Build (${{ matrix.target }})
