@@ -11,8 +11,19 @@ guests, a cold build took 111.96 s with an empty store versus 63.61 s
 uncached. The warm build took 38.62 s versus 50.35 s. Even with all 24
 eligible hits, overall guest latency increased 22.7%.
 
-First isolate wrapper startup and the gap between compiler exit and
-wrapper return. A separate four-job Mac host replay left 2,090 ms of
+The gap between compiler exit and wrapper return came from a 10 ms status
+poll that macOS stretched to about 89 ms; the daemon now waits for the exit
+event. On a busy M1 Max host that cut `kache rustc -vV` from 94 to 35 ms
+(bare rustc 30 ms), but a cold kache-format build stayed near 5.4 s against
+3.8 s uncached. The 45–65 ms between the
+`build_script_inputs` and `compiler_identity` phases in six units is
+`rustc --print sysroot`; `rustc -vV` follows it. Packages that ship a
+`rust-toolchain` file repeated both, and units that start together on an
+empty memo each run both. The first workspace unit also spent 305 ms hashing
+the workspace tree one file at a time before its compile. Its published
+prediction needs that digest, so make the walk faster rather than skip it.
+
+Still isolate wrapper startup. A separate four-job Mac host replay left 2,090 ms of
 aggregate miss time unattributed, compared with 912 ms startup, 514 ms
 store and 199 ms keying. Measure process launches, IPC and publication
 separately before changing hashing or verification. Reproduce with
