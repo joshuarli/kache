@@ -159,7 +159,7 @@ jobs:
         with:
           key: macos-26-e2e
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: laputa-systems/buildlib/setup@v0.15.0
+      - uses: laputa-systems/buildlib/setup@v0.16.1
         with:
           tools: cmake gluon
           lock: .github/tools.lock.json
@@ -797,7 +797,7 @@ jobs:
             build-essential \
             gcc-riscv64-linux-gnu \
             gcc-arm-linux-gnueabihf
-      - uses: laputa-systems/buildlib/setup@v0.15.0
+      - uses: laputa-systems/buildlib/setup@v0.16.1
         with:
           tools: cmake gluon
           lock: .github/tools.lock.json
