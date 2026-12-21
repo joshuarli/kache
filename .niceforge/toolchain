@@ -18,7 +18,9 @@ install_toolchain() {
     install -d -o node -g node "$prefix"
     fresh=true
     if [ -f "$archive/part-aa" ]; then
-        cat "$archive"/part-* | tar -C / -xzf -
+        cat "$archive"/part-* > "$archive/full.tgz"
+        tar -C / -xzf "$archive/full.tgz"
+        rm "$archive/full.tgz"
         fresh=false
     fi
     chown -R node:node "$root"
@@ -51,7 +53,9 @@ install_toolchain() {
 pack_toolchain() {
     rm -rf "$archive"
     mkdir -p "$archive"
-    tar -C / -czf - "${prefix#/}" | split -b 60m - "$archive/part-"
+    tar -C / -czf "$archive/full.tgz" "${prefix#/}"
+    split -b 60m "$archive/full.tgz" "$archive/part-"
+    rm "$archive/full.tgz"
     ls -l "$archive"
     took pack
 }
