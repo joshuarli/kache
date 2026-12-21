@@ -58,7 +58,7 @@ jobs:
           ref: ${{ env.RELEASE_SHA }}
       - name: Require green CI for this commit and a free release tag
         id: gate
-        uses: laputa-systems/buildlib/release-gate@release-cc4e57befb7c781175cda55b070b07fe3444d29b
+        uses: laputa-systems/buildlib/release-gate@v0.16.1
         with:
           workflows: |
             .github/workflows/ci.yml
@@ -72,7 +72,7 @@ jobs:
       - name: Compare with the newest published release
         id: since
         if: steps.gate.outputs.publish == 'true'
-        uses: laputa-systems/buildlib/ci-filter@release-ae5fd61a0425ddd345f3145f86882a5a5496db67
+        uses: laputa-systems/buildlib/ci-filter@v0.16.1
         with:
           mode: release-since
           table: scripts/ci/changed-paths.txt

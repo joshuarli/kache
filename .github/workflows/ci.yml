@@ -48,7 +48,7 @@ jobs:
             rust-toolchain.toml
       - name: Map the changed paths to job groups
         id: paths
-        uses: laputa-systems/buildlib/ci-filter@release-ae5fd61a0425ddd345f3145f86882a5a5496db67
+        uses: laputa-systems/buildlib/ci-filter@v0.16.1
         with:
           mode: changes
           table: scripts/ci/changed-paths.txt
@@ -845,7 +845,7 @@ jobs:
       contents: read
     steps:
       - name: Report the jobs' results
-        uses: laputa-systems/buildlib/ci-filter@release-ae5fd61a0425ddd345f3145f86882a5a5496db67
+        uses: laputa-systems/buildlib/ci-filter@v0.16.1
         with:
           mode: aggregate
           needs: ${{ toJSON(needs) }}
