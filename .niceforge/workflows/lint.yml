@@ -1,0 +1,97 @@
+version: 1
+
+workflow:
+  name: lint
+  timeout: 45m
+  env:
+    CARGO_INCREMENTAL: "0"
+    RUSTUP_HOME: /opt/laputa/rustup
+    CARGO_HOME: /opt/laputa/cargo
+
+on:
+  manual: {}
+  push: {}
+
+runner:
+  platform: linux/arm64
+
+runtime:
+  world: .niceforge/.smolworld
+  runner-machine: runner
+  workspace: /workspace
+
+jobs:
+  lint:
+    target:
+      platform: linux/arm64
+    timeout: 40m
+    checkpoints: job-end
+    steps:
+      - id: checkout
+        name: Check out the sealed commit
+        uses: niceforge/checkout
+      - id: restore
+        name: Restore the toolchain archive
+        cache-restore:
+          namespace: toolchain
+          paths:
+            - /cache/toolchain
+          files:
+            - rust-toolchain.toml
+            - Cargo.lock
+          dimensions:
+            - runner.platform
+      - id: toolchain
+        name: Install the pinned toolchain
+        shell: bash
+        timeout: 15m
+        run: sh .niceforge/toolchain install
+        outputs: [fresh]
+      - id: lint
+        name: make lint
+        shell: bash
+        timeout: 20m
+        run: runuser -u node -- env HOME=/home/node make lint
+      - id: client-crates
+        name: make client-crates-check
+        shell: bash
+        timeout: 10m
+        run: runuser -u node -- env HOME=/home/node make client-crates-check
+      - id: resource-guard
+        name: make test-resource-guard-check
+        shell: bash
+        timeout: 5m
+        run: runuser -u node -- env HOME=/home/node make test-resource-guard-check
+      - id: docs
+        name: make docs-check
+        shell: bash
+        timeout: 5m
+        run: runuser -u node -- env HOME=/home/node make docs-check
+      - id: git-index
+        name: Index the sealed files for git ls-files and git grep
+        shell: bash
+        timeout: 5m
+        run: runuser -u node -- env HOME=/home/node sh .niceforge/git-index
+      - id: test-scripts
+        name: make test-scripts
+        shell: bash
+        timeout: 10m
+        run: runuser -u node -- env -u CI HOME=/home/node make test-scripts
+      - id: pack
+        name: Archive the toolchain
+        if: steps.toolchain.outputs.fresh == 'true'
+        shell: bash
+        timeout: 10m
+        run: sh .niceforge/toolchain pack
+      - id: save
+        name: Save the toolchain archive
+        if: steps.toolchain.outputs.fresh == 'true'
+        cache-save:
+          namespace: toolchain
+          paths:
+            - /cache/toolchain
+          files:
+            - rust-toolchain.toml
+            - Cargo.lock
+          dimensions:
+            - runner.platform

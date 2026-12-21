@@ -1,0 +1,6 @@
+image = "docker.io/library/node@sha256:36b2d3e2bbfb17e7066e676f430b0529a7bda6c55b72f1c36d26fc9255445d7f"
+cpus = 4
+memory = 8192
+storage = 40
+overlay = 8
+workdir = "/workspace"

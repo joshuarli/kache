@@ -1,0 +1,63 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+prefix=/opt/laputa
+archive=/cache/toolchain
+rustup_version=1.29.1
+rustup_sha256=15f6e4ce9f583b929c996c91562bad6d4454f3281de858b02cdfdef615fac433
+export RUSTUP_HOME="$prefix/rustup" CARGO_HOME="$prefix/cargo"
+as_runner() { runuser -u node -- env HOME=/home/node RUSTUP_HOME="$RUSTUP_HOME" CARGO_HOME="$CARGO_HOME" "$@"; }
+started=$(date +%s)
+took() {
+    now=$(date +%s)
+    printf 'toolchain: %s took %ss\n' "$1" "$((now - started))"
+    started=$now
+}
+
+install_toolchain() {
+    install -d -o node -g node "$prefix"
+    fresh=true
+    if [ -f "$archive/part-aa" ]; then
+        cat "$archive"/part-* | tar -C / -xzf -
+        fresh=false
+    fi
+    chown -R node:node "$root"
+    took restore
+
+    if [ ! -x "$CARGO_HOME/bin/rustup" ]; then
+        init=$prefix/downloads/rustup-init
+        as_runner mkdir -p "$prefix/downloads"
+        as_runner curl -fsSL --retry 3 --connect-timeout 30 --max-time 600 -o "$init" \
+            "https://static.rust-lang.org/rustup/archive/$rustup_version/aarch64-unknown-linux-gnu/rustup-init"
+        printf '%s  %s\n' "$rustup_sha256" "$init" | sha256sum -c -
+        chmod +x "$init"
+        as_runner "$init" -y --no-modify-path --profile minimal --default-toolchain none
+    fi
+    as_runner "$CARGO_HOME/bin/rustup" set auto-self-update disable
+    took rustup
+
+    (cd "$root" && as_runner "$CARGO_HOME/bin/rustup" toolchain install)
+    ln -sf "$CARGO_HOME"/bin/* /usr/local/bin/
+    took rust
+
+    (cd "$root" && as_runner cargo fetch --locked)
+    took dependencies
+
+    rustc --version
+    cargo --version
+    printf 'fresh=%s\n' "$fresh" >> "$NICEFORGE_OUTPUT"
+}
+
+pack_toolchain() {
+    rm -rf "$archive"
+    mkdir -p "$archive"
+    tar -C / -czf - "${prefix#/}" | split -b 60m - "$archive/part-"
+    ls -l "$archive"
+    took pack
+}
+
+case "${1:?install or pack}" in
+    install) install_toolchain ;;
+    pack) pack_toolchain ;;
+    *) exit 2 ;;
+esac
