@@ -316,6 +316,8 @@ pub(crate) struct BuildReport {
     pub timing: TimingBreakdown,
     pub storage: StorageBreakdown,
     pub network: Option<NetworkAnalysis>,
+    #[deser(default)]
+    pub miss_reasons: Vec<crate::miss_reasons::MissReasonTotal>,
     pub top_misses: Vec<CrateDetail>,
     pub top_hits: Vec<CrateDetail>,
     pub all_events: Vec<CrateDetail>,
@@ -1034,11 +1036,27 @@ pub(crate) fn generate_report_with_filter(
 ) -> Result<BuildReport> {
     let now = UtcTime::now();
     let since = window.cutoff(now);
-    let mut build_events = events::read_events_since(&config.event_log_path(), since)?;
+    let history = events::read_events_since(&config.event_log_path(), UtcTime::MIN)?;
     let root_filter = filter.root.as_deref().map(normalize_filter_root);
-    if let Some(root) = root_filter.as_deref() {
-        build_events.retain(|event| event_matches_root(event, root));
-    }
+    let report_indices: Vec<usize> = history
+        .iter()
+        .enumerate()
+        .filter(|(_, event)| {
+            event.ts >= since
+                && root_filter
+                    .as_deref()
+                    .is_none_or(|root| event_matches_root(event, root))
+        })
+        .map(|(index, _)| index)
+        .collect();
+    let build_events: Vec<BuildEvent> = report_indices
+        .iter()
+        .map(|&index| history[index].clone())
+        .collect();
+    let included_indices: rustc_hash::FxHashSet<usize> = report_indices.iter().copied().collect();
+    let classified_misses = crate::miss_reasons::classify_misses(&history);
+    let miss_reasons =
+        crate::miss_reasons::summarize_miss_reasons(&classified_misses, &included_indices);
     let since_ts = window.cutoff_unix_secs(now);
     let transfers = if root_filter.is_some() {
         Vec::new()
@@ -1288,6 +1306,7 @@ pub(crate) fn generate_report_with_filter(
         },
         storage,
         network,
+        miss_reasons,
         top_misses: misses.into_iter().take(top).collect(),
         top_hits: hits.into_iter().take(top).collect(),
         all_events,
@@ -2457,6 +2476,46 @@ fn markdown_cell(value: &str) -> String {
     value.replace('\n', " ").replace('|', "\\|")
 }
 
+fn miss_reasons_summary_line(report: &BuildReport) -> String {
+    let summary = &report.summary;
+    let hits = summary.total_hits();
+    let misses = summary.misses + summary.dups;
+    let by_time = summary
+        .weighted_hit_rate_pct
+        .map(|rate| format!("{rate:.1}%"))
+        .unwrap_or_else(|| "n/a".to_string());
+    let top = report
+        .miss_reasons
+        .first()
+        .map(|total| {
+            format!(
+                "{} ({} {})",
+                total.reason,
+                total.count,
+                if total.count == 1 { "miss" } else { "misses" }
+            )
+        })
+        .unwrap_or_else(|| "none".to_string());
+    format!(
+        "Miss reasons: {hits} hits, {misses} misses, hit rate {:.1}% by count / {by_time} by compile time, top reason: {top}",
+        summary.hit_rate_pct
+    )
+}
+
+fn push_miss_reason_table(lines: &mut Vec<String>, reasons: &[crate::miss_reasons::MissReasonTotal]) {
+    lines.push("| Reason | Count | Compile time | Share of miss compile time |".to_string());
+    lines.push("|---|---|---|---|".to_string());
+    for total in reasons {
+        lines.push(format!(
+            "| {} | {} | {} | {:.1}% |",
+            markdown_cell(&total.reason),
+            total.count,
+            crate::term::duration_ms(total.compile_time_ms),
+            total.share_pct
+        ));
+    }
+}
+
 fn format_exit_code(exit_code: Option<i32>) -> String {
     exit_code
         .map(|code| code.to_string())
@@ -2944,6 +3003,8 @@ pub(crate) fn format_markdown(report: &BuildReport) -> String {
         crate::term::duration_ms(s.time_saved_ms),
     ));
     lines.push(String::new());
+    lines.push(miss_reasons_summary_line(report));
+    lines.push(String::new());
 
     // Summary table
     lines.push("#### Summary".to_string());
@@ -3189,6 +3250,12 @@ pub(crate) fn format_markdown(report: &BuildReport) -> String {
     }
 
     // Top compiled cache-key misses (dups + misses)
+    if !report.miss_reasons.is_empty() {
+        lines.push("#### Miss reasons".to_string());
+        push_miss_reason_table(&mut lines, &report.miss_reasons);
+        lines.push(String::new());
+    }
+
     if !report.top_misses.is_empty() {
         lines.push("#### Top Compiled Cache-Key Misses".to_string());
         lines.push("| Crate | Compile time | Size | Key |".to_string());
@@ -3284,6 +3351,8 @@ pub(crate) fn format_github(report: &BuildReport) -> String {
         crate::term::duration_ms(s.time_saved_ms),
     ));
     lines.push(String::new());
+    lines.push(miss_reasons_summary_line(report));
+    lines.push(String::new());
 
     // ── Key metrics (always visible) ──
     lines.push("| | |".to_string());
@@ -3350,6 +3419,21 @@ pub(crate) fn format_github(report: &BuildReport) -> String {
         for sg in &report.suggestions {
             lines.push(format!("> {sg}"));
         }
+    }
+
+    // ── Miss reasons (collapsed) ──
+    if !report.miss_reasons.is_empty() {
+        let total_misses: usize = report.miss_reasons.iter().map(|total| total.count).sum();
+        lines.push(String::new());
+        lines.push("<details>".to_string());
+        lines.push(format!(
+            "<summary><strong>Miss reasons</strong> — {} compiled misses</summary>",
+            total_misses
+        ));
+        lines.push(String::new());
+        push_miss_reason_table(&mut lines, &report.miss_reasons);
+        lines.push(String::new());
+        lines.push("</details>".to_string());
     }
 
     // ── Top cache-key misses (collapsed) ──
@@ -4112,6 +4196,28 @@ pub(crate) fn format_text(report: &BuildReport) -> String {
                 &body,
             ));
         }
+    }
+
+    if !report.miss_reasons.is_empty() {
+        let body: Vec<Vec<String>> = report
+            .miss_reasons
+            .iter()
+            .map(|total| {
+                vec![
+                    total.reason.clone(),
+                    term::count(total.count as u64),
+                    term::duration_ms(total.compile_time_ms),
+                    term::percent(total.share_pct),
+                ]
+            })
+            .collect();
+        lines.push(String::new());
+        lines.push(term::heading("Miss reasons"));
+        lines.extend(term::table(
+            &["REASON", "COUNT", "COMPILE", "SHARE"],
+            &[Left, Right, Right, Right],
+            &body,
+        ));
     }
 
     if !report.top_misses.is_empty() {

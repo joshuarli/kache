@@ -338,7 +338,11 @@ fn top_baseline(events: &[BuildEvent], index: usize) -> Option<(usize, bool)> {
     events[..index]
         .iter()
         .rposition(|e| {
-            !e.root.is_empty() && e.root != compiled.root && unit_of(e) == Some(unit) && is_keyed(e)
+            !e.root.is_empty()
+                && e.root != compiled.root
+                && unit_of(e) == Some(unit)
+                && is_keyed(e)
+                && e.key_externs_recorded
         })
         .map(|other| (other, true))
 }
@@ -697,7 +701,10 @@ fn classify_at(
 
 /// Key input groups that differ, `externs` excluded: dependency movement is
 /// the walk's business, not the crate's own.
-fn own_groups(before: &FxHashMap<String, String>, after: &FxHashMap<String, String>) -> Vec<String> {
+pub(crate) fn own_groups(
+    before: &FxHashMap<String, String>,
+    after: &FxHashMap<String, String>,
+) -> Vec<String> {
     let mut out: Vec<String> = after
         .iter()
         .filter(|(group, digest)| before.get(*group) != Some(digest))
@@ -789,7 +796,7 @@ fn looks_like_semver(value: &str) -> bool {
 }
 
 /// This compile's unit id, or `None` when it recorded none.
-fn unit_of(event: &BuildEvent) -> Option<&str> {
+pub(crate) fn unit_of(event: &BuildEvent) -> Option<&str> {
     (!event.unit_id.is_empty()).then_some(event.unit_id.as_str())
 }
 
@@ -854,7 +861,7 @@ fn last_baseline_index(
     root: &str,
     before: usize,
 ) -> Option<usize> {
-    let keyed = |e: &BuildEvent| same_root(e, root) && is_keyed(e);
+    let keyed = |e: &BuildEvent| same_root(e, root) && is_keyed(e) && e.key_externs_recorded;
     let window = &events[..before.min(events.len())];
 
     if let Some(unit) = unit_of(compiled) {
@@ -875,16 +882,12 @@ fn last_baseline_index(
         .rposition(|e| e.crate_name == compiled.crate_name && keyed(e))
 }
 
-/// A keyed outcome that recorded dependency digests.
-fn is_keyed(e: &BuildEvent) -> bool {
-    e.key_externs_recorded
-        && matches!(
-            e.result,
-            EventResult::LocalHit
-
-                | EventResult::Miss
-                | EventResult::Dup
-        )
+/// A compiled cache outcome carrying a key, key fields or dependency digests.
+pub(crate) fn is_keyed(e: &BuildEvent) -> bool {
+    matches!(
+        e.result,
+        EventResult::LocalHit | EventResult::Miss | EventResult::Dup
+    ) && (!e.cache_key.is_empty() || !e.key_fields.is_empty() || e.key_externs_recorded)
 }
 
 /// Exact build-tree match.
