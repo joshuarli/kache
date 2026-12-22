@@ -38,6 +38,7 @@ mod link_probe;
 mod machine;
 mod maintenance;
 mod miss_chain;
+mod miss_reasons;
 mod native_archive;
 mod notice;
 mod opcounts;

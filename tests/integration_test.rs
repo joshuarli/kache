@@ -4569,3 +4569,79 @@ fn test_cc_a_killed_compile_does_not_hold_up_the_next() {
         let _ = std::process::Command::new("kill").args(["-9", pid.trim()]).status();
     }
 }
+
+#[test]
+fn miss_reasons_name_an_edited_source_recompile_in_stats_json() {
+    use std::fs;
+
+    build_kache();
+    let project = TempDir::new_in(common::scratch_dir()).unwrap();
+    let cache = TempDir::new_in(common::scratch_dir()).unwrap();
+    let _cache_daemon = common::DaemonGuard::new(kache_binary(), cache.path());
+    let root = project.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(root.join("out")).unwrap();
+    let source = root.join("src/lib.rs");
+    let config = isolated_config_path(cache.path());
+
+    let compile = || {
+        settle_writes(&[root]);
+        let mut command = hermetic_command(kache_binary(), cache.path(), Some(&config));
+        command
+            .current_dir(root)
+            .args([
+                "rustc",
+                "--edition",
+                "2021",
+                "--crate-name",
+                "reason_probe",
+                "--crate-type",
+                "lib",
+            ])
+            .arg("src/lib.rs")
+            .args(["--emit=link", "--out-dir", "out"]);
+        let output = patient_command(&mut command).output().unwrap();
+        assert!(
+            output.status.success(),
+            "kache rustc failed.\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+
+    fs::write(&source, "pub fn answer() -> u32 { 1 }\n").unwrap();
+    compile();
+    fs::write(&source, "pub fn answer() -> u32 { 2 }\n").unwrap();
+    compile();
+
+    let output = hermetic_command(kache_binary(), cache.path(), Some(&config))
+        .args(["stats", "--full", "--format", "json", "--since", "1h"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "kache stats --full failed.\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: deser_value::Value =
+        deser_json::from_slice(&output.stdout).expect("stats --full JSON");
+    let reasons = report["miss_reasons"]
+        .as_seq()
+        .expect("stats JSON carries miss_reasons");
+    let sources = reasons
+        .iter()
+        .find(|entry| entry["reason"].as_str() == Some("sources"))
+        .unwrap_or_else(|| panic!("missing sources reason in {report:?}"));
+    assert_eq!(sources["count"].as_u64(), Some(1), "{report:?}");
+    assert!(
+        sources["compile_time_ms"].as_u64().unwrap_or(0) > 0,
+        "{report:?}"
+    );
+    assert!(
+        reasons
+            .iter()
+            .any(|entry| entry["reason"].as_str() == Some("first compile")),
+        "{report:?}"
+    );
+}
