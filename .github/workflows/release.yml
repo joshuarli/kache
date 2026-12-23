@@ -112,11 +112,21 @@ jobs:
           tags: kache-builder:${{ matrix.target }}
           cache-from: type=gha,scope=kache-${{ matrix.target }}
           cache-to: type=gha,mode=min,scope=kache-${{ matrix.target }}
-      - name: Build and verify Linux releases
+      - name: Check out the release bundle generator
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          repository: laputa-systems/stuff
+          ref: 78732b9712c8c44d01e688b9e81a826f124b8c62
+          path: .work/release-notices
+      - name: Build, verify and bundle Linux releases
         run: |
+          sh .work/release-notices/scripts/release-bundle --fetch
+          RELEASE_EPOCH=$(git log -1 --format=%ct)
+          export RELEASE_EPOCH
           docker run --rm --init \
             --platform "${{ matrix.docker_platform }}" \
-            -e CI \
+            -e CI -e RELEASE_SHA -e RELEASE_EPOCH \
             -v "$GITHUB_WORKSPACE:/kache" \
             -w /kache \
             kache-builder:${{ matrix.target }} \
@@ -124,13 +134,17 @@ jobs:
               make release TARGET=${{ matrix.target }}
               make verify-release TARGET=${{ matrix.target }}
               make test-release TARGET=${{ matrix.target }}
-              cp target/${{ matrix.target }}/dist/kache kache-${{ matrix.target }}-static
-              cp target/${{ matrix.target }}/dist/kache-engine kache-engine-${{ matrix.target }}-static
+              sh .work/release-notices/scripts/release-bundle --repository joshuarli/kache \
+                --revision "$RELEASE_SHA" --epoch "$RELEASE_EPOCH" \
+                --package kache --target ${{ matrix.target }} --std-features "" \
+                --libc "$(clang -print-file-name=libc.a)" --output dist \
+                kache-${{ matrix.target }}-static=target/${{ matrix.target }}/dist/kache \
+                kache-engine-${{ matrix.target }}-static=target/${{ matrix.target }}/dist/kache-engine
             '
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: kache-${{ matrix.target }}
-          path: kache-*
+          path: dist
 
   build-darwin:
     name: Build (aarch64-apple-darwin)
@@ -155,14 +169,26 @@ jobs:
         run: make release TARGET=aarch64-apple-darwin
       - name: Run macOS tests
         run: make test-release TARGET=aarch64-apple-darwin
-      - name: Save macOS release
+      - name: Check out the release bundle generator
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          repository: laputa-systems/stuff
+          ref: 78732b9712c8c44d01e688b9e81a826f124b8c62
+          path: .work/release-notices
+      - name: Bundle macOS release
         run: |
-          cp target/aarch64-apple-darwin/dist/kache kache-aarch64-apple-darwin
-          cp target/aarch64-apple-darwin/dist/kache-engine kache-engine-aarch64-apple-darwin
+          sh .work/release-notices/scripts/release-bundle --fetch
+          epoch=$(git log -1 --format=%ct)
+          sh .work/release-notices/scripts/release-bundle --repository joshuarli/kache \
+            --revision "$RELEASE_SHA" --epoch "$epoch" \
+            --package kache --target aarch64-apple-darwin --std-features "" --output dist \
+            kache-aarch64-apple-darwin=target/aarch64-apple-darwin/dist/kache \
+            kache-engine-aarch64-apple-darwin=target/aarch64-apple-darwin/dist/kache-engine
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: kache-aarch64-apple-darwin
-          path: kache-*
+          path: dist
 
   release:
     name: Create Linux pre-release
@@ -223,12 +249,15 @@ jobs:
             exit 1
           fi
           mkdir dist/archives
-          for file in \
+          # Artifacts lose the executable bit.
+          for bundle in \
             dist/kache-aarch64-unknown-linux-musl/kache-aarch64-unknown-linux-musl-static \
             dist/kache-aarch64-unknown-linux-musl/kache-engine-aarch64-unknown-linux-musl-static \
             dist/kache-x86_64-unknown-linux-musl/kache-x86_64-unknown-linux-musl-static \
             dist/kache-x86_64-unknown-linux-musl/kache-engine-x86_64-unknown-linux-musl-static; do
-            tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=0755 -cJf "dist/archives/$(basename "$file").tar.xz" -C "$(dirname "$file")" "$(basename "$file")"
+            name=$(basename "$bundle")
+            chmod +x "$bundle/$name"
+            (cd "$bundle" && tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode='u=rwX,go=rX' -cJf "$GITHUB_WORKSPACE/dist/archives/$name.tar.xz" -- *)
           done
           cd dist/archives
           sha256sum *.tar.xz | LC_ALL=C sort -k2 > SHA256SUMS
@@ -303,8 +332,10 @@ jobs:
             exit 1
           fi
           (cd archives && sha256sum -c ../published/SHA256SUMS)
-          for file in darwin/kache-aarch64-apple-darwin darwin/kache-engine-aarch64-apple-darwin; do
-            tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=0755 -cJf "archives/$(basename "$file").tar.xz" -C "$(dirname "$file")" "$(basename "$file")"
+          for bundle in darwin/kache-aarch64-apple-darwin darwin/kache-engine-aarch64-apple-darwin; do
+            name=$(basename "$bundle")
+            chmod +x "$bundle/$name"
+            (cd "$bundle" && tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode='u=rwX,go=rX' -cJf "$GITHUB_WORKSPACE/archives/$name.tar.xz" -- *)
           done
           cd archives
           sha256sum *.tar.xz | LC_ALL=C sort -k2 > SHA256SUMS
