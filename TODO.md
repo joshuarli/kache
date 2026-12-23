@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 110
+Next: 112
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -92,6 +92,24 @@ Next: 110
 - **Recommendation:** Add explicit-module support: key the module map, every consumed module file and the module build inputs, cache the .pcm as an output, and keep implicit modules refused. Acceptance: a module-emitting compile and its consumers miss then hit with objects and .pcm files identical to an uncached build, and miss after a header inside a module changes, including from a relocated checkout.
 - **Fix with:** reference-parity
 - **Effort:** L
+
+### KACH-110 · P2 · A daemon whose socket was replaced never exits
+
+- **Area:** Daemon lifecycle
+- **Where:** src/daemon.rs (idle and shutdown threads), crates/kache-daemon
+- **Problem:** On 2026-12-23 five `kache-engine daemon run` processes for one user listened on the same `~/.cache/kache/daemon.sock`, started 44 minutes to 3 days 22 hours earlier. A client reaches only the newest one, because the path names its socket. The others can never be reached again and stay forever, since idle shutdown is off by default. Their cache directory had been emptied by hand in that time, which also deletes the lock files; that is the likely reason a second daemon could start. Not reproduced.
+- **Recommendation:** Reproduce by deleting the runtime directory's contents under a running daemon and starting a build. Let the daemon compare the socket path's device and inode with its own socket on its periodic pass, and drain and exit when they differ or the path is gone. Keep the inode check that stops it from deleting a successor's socket.
+- **Fix with:** lifecycle-concurrency
+- **Effort:** S
+
+### KACH-111 · P3 · A daemon started by a build stays in the build's cgroup
+
+- **Area:** Daemon lifecycle, Linux
+- **Where:** the automatic start in src/daemon.rs; usr docs/host-admission.md records the effect
+- **Problem:** The daemon that a build starts outlives it and keeps the build's cgroup alive. On a host where each job has a memory reservation, that reservation stays taken: 4 GiB for 43 minutes and 1 GiB for 26 hours on Threadripper on 2026-12-23, 10 GiB for seven minutes the day before.
+- **Recommendation:** Check first whether `kache daemon install` or a service on such hosts is enough, because a build then finds a running daemon. If builds must still be able to start one, add a setting that turns the automatic start off, and use it inside budgeted jobs; local hits and stores work without a daemon. Do not move processes between cgroups from kache.
+- **Fix with:** lifecycle-concurrency
+- **Effort:** S
 
 ### KACH-105 · P3 · Owned Python remains in scripts/ and the documentation check
 
