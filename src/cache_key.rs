@@ -3551,6 +3551,12 @@ fn compute_key_into(
         );
     }
 
+    // The scope decides which outputs the remaps above reach.
+    for scope in &args.remap_path_scopes {
+        fold_field(&mut hasher, b"argv_remap_path_scope.v1:", scope.as_bytes());
+        log::trace!("[key:{}] argv --remap-path-scope={}", crate_name, scope);
+    }
+
     // RUSTC_BOOTSTRAP changes what rustc accepts — nightly-only
     // `#![feature(...)]` and unstable `-Z` flags on a stable/beta toolchain —
     // so byte-identical source can compile differently (or succeed vs fail)
