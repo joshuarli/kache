@@ -263,6 +263,9 @@ pub(crate) struct RustcArgs {
     /// The key normalizes known machine-local FROM prefixes while retaining
     /// unrelated FROM values, TO values, and occurrence order.
     pub remap_path_prefixes: Vec<String>,
+    /// Direct rustc `--remap-path-scope` values in argv order, as Cargo's
+    /// `trim-paths` profile setting passes them.
+    pub remap_path_scopes: Vec<String>,
     /// Inner rustc path for double-wrapper case (RUSTC_WRAPPER + RUSTC_WORKSPACE_WRAPPER).
     /// When both wrappers are active, cargo passes: wrapper workspace_wrapper rustc <args>.
     /// This field holds the rustc path that the workspace wrapper expects as its first arg.
@@ -444,6 +447,7 @@ impl RustcArgs {
             unstable_flags: Vec::new(),
             frontend_jobs: Vec::new(),
             remap_path_prefixes: Vec::new(),
+            remap_path_scopes: Vec::new(),
             inner_rustc,
             all_args: rustc_args.to_vec(),
             raw_args,
@@ -645,6 +649,17 @@ impl RustcArgs {
                     parsed
                         .remap_path_prefixes
                         .push(arg["--remap-path-prefix=".len()..].to_string());
+                }
+                "--remap-path-scope" => {
+                    i += 1;
+                    if let Some(value) = rustc_args.get(i) {
+                        parsed.remap_path_scopes.push(value.clone());
+                    }
+                }
+                _ if arg.starts_with("--remap-path-scope=") => {
+                    parsed
+                        .remap_path_scopes
+                        .push(arg["--remap-path-scope=".len()..].to_string());
                 }
                 "--print" | "--explain" => {
                     is_query = true;
@@ -1401,6 +1416,7 @@ mod tests {
         unstable_flags: Vec<String>,
         frontend_jobs: Vec<String>,
         remap_path_prefixes: Vec<String>,
+        remap_path_scopes: Vec<String>,
         inner_rustc: Option<PathBuf>,
         all_args: Vec<String>,
         residual_args: Vec<String>,
@@ -1450,6 +1466,7 @@ mod tests {
             unstable_flags: parsed.unstable_flags.clone(),
             frontend_jobs: parsed.frontend_jobs.clone(),
             remap_path_prefixes: parsed.remap_path_prefixes.clone(),
+            remap_path_scopes: parsed.remap_path_scopes.clone(),
             inner_rustc: parsed.inner_rustc.clone(),
             all_args: parsed.all_args.clone(),
             residual_args: parsed.residual_args.clone(),
@@ -2048,6 +2065,23 @@ mod tests {
             parsed.remap_path_prefixes,
             vec!["/work/a=/src".to_string(), "/work/b=/generated".to_string()]
         );
+        assert!(parsed.residual_args.is_empty());
+    }
+
+    #[test]
+    fn test_parse_direct_remap_path_scopes() {
+        let args: Vec<String> = [
+            "rustc",
+            "src/lib.rs",
+            "--remap-path-scope",
+            "macro,diagnostics",
+            "--remap-path-scope=object",
+        ]
+        .map(String::from)
+        .to_vec();
+        let parsed = RustcArgs::parse(&args).unwrap();
+
+        assert_eq!(parsed.remap_path_scopes, ["macro,diagnostics", "object"]);
         assert!(parsed.residual_args.is_empty());
     }
 

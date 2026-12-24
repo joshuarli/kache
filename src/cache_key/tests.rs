@@ -9693,6 +9693,23 @@ fn frontend_jobs_spellings_share_a_key_and_values_remain_ordered() {
 }
 
 #[test]
+fn remap_scope_spellings_share_a_key_and_scopes_diverge() {
+    let _lock = key_test_lock();
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("lib.rs");
+    std::fs::write(&source, b"pub fn hello() {}").unwrap();
+
+    let none = key_of_flags(&flag_base(&source, &[]));
+    let separated = key_of_flags(&flag_base(&source, &["--remap-path-scope", "object"]));
+    let attached = key_of_flags(&flag_base(&source, &["--remap-path-scope=object"]));
+    let all = key_of_flags(&flag_base(&source, &["--remap-path-scope=all"]));
+
+    assert_ne!(none, attached, "a scope must affect the key");
+    assert_eq!(separated, attached, "both rustc spellings are equivalent");
+    assert_ne!(attached, all, "the selected scope must affect the key");
+}
+
+#[test]
 fn response_file_flags_share_inline_key_and_track_contents() {
     let _lock = key_test_lock();
     let dir = tempfile::tempdir().unwrap();
