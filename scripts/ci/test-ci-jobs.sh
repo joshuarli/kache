@@ -33,9 +33,12 @@ for job in $others; do
       ;;
   esac
   # GitHub reports a failed job with continue-on-error as passed, so only the Freight trial may have it.
-  if [ "$job" != freight-linux-musl ] && block "$job" | grep -Eq '^    continue-on-error:'; then
-    fail "$job can fail without failing ci result"
-  fi
+  case $job in
+    freight-linux-musl | freight-check-linux-musl) ;;
+    *)
+      ! block "$job" | grep -Eq '^    continue-on-error:' || fail "$job can fail without failing ci result"
+      ;;
+  esac
   block "$job" | grep -Fq "needs.changes.outputs.code == 'true'" || fail "$job does not gate on the filter"
   # A job that loads the builder image waits for the job that may build it, and runs unless that failed.
   if block "$job" | grep -Fq 'Restore the Linux image'; then
