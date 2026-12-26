@@ -61,14 +61,14 @@ pub(super) fn probe(
     daemon: &Daemon,
 ) -> kache_protocol::execution::ExecutionStatus {
     let daemon_trust = daemon.config.trust_daemon_execution;
-    let eligible = version == daemon.version
+    let eligible = version == daemon.build
         && peer_may_delegate(
             stream,
             client_pid,
             trusts_pipeline(client_trust, daemon_trust),
         );
-    let detail = if version != daemon.version {
-        "client and daemon releases differ; local engine required".to_owned()
+    let detail = if version != daemon.build {
+        "client and daemon builds differ; local engine required".to_owned()
     } else if eligible {
         if trusts_pipeline(client_trust, daemon_trust) {
             "client process and restore broker; trusted daemon pipeline"
@@ -108,7 +108,7 @@ impl Prepared {
         );
         anyhow::ensure!(
             request.client_version == version,
-            "compiler client and daemon releases differ"
+            "compiler client and daemon builds differ"
         );
         anyhow::ensure!(
             request.creation_mask.is_some()
@@ -355,7 +355,7 @@ pub(super) fn handle(
             },
         );
     }
-    let prepared = match Prepared::decode(request, &daemon.version) {
+    let prepared = match Prepared::decode(request, daemon.build) {
         Ok(prepared) => prepared,
         Err(error) => {
             return write_reply(
@@ -978,10 +978,10 @@ mod tests {
     for (pid, version, accepted) in [
         (
             std::process::id(),
-            crate::VERSION,
+            crate::build(),
             trusted_execution_available(),
         ),
-        (std::process::id() + 1, crate::VERSION, false),
+        (std::process::id() + 1, crate::build(), false),
         (std::process::id(), "different-release", false),
     ] {
         let socket = socket.clone();
@@ -1053,7 +1053,7 @@ mod tests {
                     executable: &std::env::current_exe().unwrap(),
                     files: &files,
                     terminal,
-                    client_version: crate::VERSION,
+                    client_version: crate::build(),
                 }
                 .try_execute(&socket)
                 .unwrap()
@@ -1166,7 +1166,7 @@ mod tests {
         ExecutionRequest {
             version: EXECUTION_VERSION,
             entry: ExecutionEntry::Compiler,
-            client_version: crate::VERSION.into(),
+            client_version: crate::build().into(),
             client_pid: std::process::id(),
             creation_mask: kache_client::creation_mask(),
             argv: args.iter().map(|arg| native(arg.as_ref())).collect(),
@@ -1254,7 +1254,7 @@ mod tests {
                     jobserver: jobs.iter().map(|(original, _)| *original).collect(),
                     trusted_pipeline: false,
                 };
-                let prepared = Prepared::decode(request, crate::VERSION).unwrap();
+                let prepared = Prepared::decode(request, crate::build()).unwrap();
                 let directory = context.env.cwd().unwrap();
                 let paths =
                     ["input", "output", "error", "terminal"].map(|name| directory.join(name));
@@ -1405,7 +1405,7 @@ mod tests {
             executable: &std::env::current_exe().unwrap(),
             files: &files,
             terminal,
-            client_version: crate::VERSION,
+            client_version: crate::build(),
         }
         .try_execute(&rejected_socket)
         .unwrap()
@@ -1437,7 +1437,7 @@ mod tests {
         valid
             .argv
             .insert(0, NativeString::capture("kache".as_ref()));
-        assert!(Prepared::decode(valid.clone(), crate::VERSION).is_ok());
+        assert!(Prepared::decode(valid.clone(), crate::build()).is_ok());
         let unknown = root.path().join("unknown-compiler");
         let marker = root.path().join("probe-ran");
         std::fs::write(
@@ -1455,7 +1455,7 @@ mod tests {
                 .iter()
                 .map(|arg| NativeString::capture(arg.as_ref()))
                 .collect();
-            assert!(Prepared::decode(invalid, crate::VERSION).is_err());
+            assert!(Prepared::decode(invalid, crate::build()).is_err());
         }
         assert!(!marker.exists(), "preparation executed an unknown program");
         for name in [
@@ -1467,7 +1467,7 @@ mod tests {
                 NativeString::capture(name.as_ref()),
                 NativeString::capture("1".as_ref()),
             ));
-            assert!(Prepared::decode(invalid, crate::VERSION).is_err(), "{name}");
+            assert!(Prepared::decode(invalid, crate::build()).is_err(), "{name}");
         }
     }
 
@@ -1504,7 +1504,7 @@ mod tests {
             executable: &std::env::current_exe().unwrap(),
             files: &files,
             terminal,
-            client_version: crate::VERSION,
+            client_version: crate::build(),
         }
         .try_execute(&socket)
         .unwrap()
@@ -1534,7 +1534,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (args, context) = fixture(root.path(), "validation");
         let valid = request(&args, &context);
-        assert!(Prepared::decode(valid.clone(), crate::VERSION).is_ok());
+        assert!(Prepared::decode(valid.clone(), crate::build()).is_ok());
         type InvalidCase = (&'static str, fn(&mut ExecutionRequest));
         let cases: [InvalidCase; 15] = [
             ("protocol", |r| r.version += 1),
@@ -1587,7 +1587,7 @@ mod tests {
         for (name, mutate) in cases {
             let mut request = valid.clone();
             mutate(&mut request);
-            assert!(Prepared::decode(request, crate::VERSION).is_err(), "{name}");
+            assert!(Prepared::decode(request, crate::build()).is_err(), "{name}");
         }
         let mut invalid_jobs = valid.clone();
         invalid_jobs.channels = ExecutionChannels::UnixClient {
@@ -1595,13 +1595,13 @@ mod tests {
             jobserver: vec![999],
             trusted_pipeline: false,
         };
-        assert!(Prepared::decode(invalid_jobs, crate::VERSION).is_err());
+        assert!(Prepared::decode(invalid_jobs, crate::build()).is_err());
         let mut native_value = valid;
         native_value.env.push((
             NativeString::Unix(b"NATIVE_VALUE".to_vec()),
             NativeString::Unix(vec![255]),
         ));
-        assert!(Prepared::decode(native_value, crate::VERSION).is_ok());
+        assert!(Prepared::decode(native_value, crate::build()).is_ok());
     }
 
     fn prepare_client(

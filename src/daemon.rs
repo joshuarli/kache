@@ -14,7 +14,7 @@ use crate::lifecycle::Lifecycle;
 use kache_core::time::{UtcTime, millis};
 #[path = "daemon_lifecycle.rs"]
 mod lifecycle_client;
-pub(crate) use lifecycle_client::Ensured;
+pub(crate) use lifecycle_client::{Ensured, other_build_runs};
 #[path = "daemon_execution.rs"]
 mod execution;
 #[path = "daemon_control.rs"]
@@ -58,9 +58,10 @@ const FILE_HASH_MEMORY_CACHE_CAP: usize = 4096;
 /// rows, and an hour outlasts any put still in flight.
 pub(crate) const ORPHAN_BLOB_GRACE: Duration = Duration::from_secs(3600);
 
-/// Executable mtime. Coordinator records use it to tell daemons apart. The
-/// legacy epoch fields carry it because 1.0.x and earlier decide replacement
-/// by it; this release decides on the release version alone.
+/// Executable mtime. Coordinator records use it to tell daemons apart, and a
+/// client uses it to tell whether the file a daemon runs is still the same. The
+/// legacy epoch fields carry it because 1.0.x and earlier decide replacement by
+/// it alone.
 pub(crate) fn build_epoch() -> u64 {
     static BUILD_EPOCH: OnceLock<u64> = OnceLock::new();
 
@@ -537,6 +538,8 @@ pub(crate) struct Daemon {
     /// crashed wrapper must not leave a ghost entry forever.
     in_flight_compiles: std::sync::Mutex<HashMap<u32, CompileStartedRequest>>,
     version: String,
+    /// The one build this daemon compiles for.
+    build: &'static str,
     /// What this daemon actually loaded, reported in every stats response so
     /// daemon-backed CLI reads can render the daemon's view and name a
     /// CLI/daemon config divergence.
@@ -579,6 +582,7 @@ impl Daemon {
             publish_queue: crate::daemon_publish::PublishQueue::new(),
             in_flight_compiles: std::sync::Mutex::new(HashMap::new()),
             version: VERSION.to_string(),
+            build: crate::build(),
             effective_config: effective_config(&config, provenance),
             file_hash_cache: Arc::new(Mutex::new(HashMap::new())),
             request_clock: Arc::new(crate::maintenance::RequestClock::new()),
@@ -2692,6 +2696,17 @@ fn daemon_is_absent(error: &anyhow::Error, run_lock_held: bool) -> bool {
     !run_lock_held && lifecycle_client::transient(error)
 }
 
+static KEPT_FROM_DAEMON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The running daemon is another build, so this compile gives it nothing.
+pub(crate) fn keep_from_daemon() {
+    KEPT_FROM_DAEMON.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn kept_from_daemon() -> bool {
+    KEPT_FROM_DAEMON.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// `kache daemon start`: start the daemon unless a ready one is running.
 pub(crate) fn start(config: &Config) -> Result<Ensured> {
     lifecycle_client::ensure_outcome(config, false)
@@ -2743,7 +2758,7 @@ pub(crate) fn compiler_execution_status(
 ) -> Result<kache_protocol::execution::ExecutionStatus> {
     let request = Request::ExecutionStatus {
         client_pid: std::process::id(),
-        client_version: crate::VERSION.into(),
+        client_version: crate::build().into(),
         trusted_pipeline: config.trust_daemon_execution,
     };
     let response =

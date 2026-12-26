@@ -53,7 +53,7 @@ fn unfinished_frontends_are_killed_and_reaped_by_the_fixture_guard() {
 #[test]
 #[ignore = "subprocess fixture for the public frontend boundary"]
 fn frontend_process_fixture() {
-    std::process::exit(run("fixture-version").unwrap());
+    std::process::exit(run("fixture-version", "fixture-build").unwrap());
 }
 
 #[test]

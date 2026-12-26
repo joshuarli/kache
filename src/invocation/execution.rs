@@ -59,7 +59,7 @@ pub(crate) fn handoff_with_trust(
         executable: &executable,
         files: &files,
         terminal,
-        client_version: crate::VERSION,
+        client_version: crate::build(),
     }
     .handoff_with_trust(socket, trusted_pipeline)
 }

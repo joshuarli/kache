@@ -14,6 +14,9 @@ pub(super) fn ensure(config: &Config, force: bool) -> Result<bool> {
 pub(crate) enum Ensured {
     /// A ready daemon was already running; its version when it said.
     AlreadyRunning(Option<String>),
+    /// A ready daemon of another build, with its version. It serves clients of
+    /// its own build alone.
+    OtherBuild(String),
     /// This call started or replaced the daemon, and it is ready.
     Started,
     /// No daemon became ready in time.
@@ -29,15 +32,13 @@ impl Ensured {
 /// What a finished replacement transaction means for the caller. Another
 /// process can start the daemon between the first probe and taking the
 /// coordinator lock; the locked recheck then changes nothing, and that
-/// daemon was already running. `version` asks it which release it is.
+/// daemon was already running. `running` asks which one it is.
 fn ensured_after_replacement(
     outcome: replacement::Outcome,
-    version: impl FnOnce() -> Option<String>,
+    running: impl FnOnce() -> Option<Ensured>,
 ) -> Ensured {
     match outcome {
-        replacement::Outcome::Unchanged => {
-            Ensured::AlreadyRunning(version().filter(|version| !version.is_empty()))
-        }
+        replacement::Outcome::Unchanged => running().unwrap_or(Ensured::AlreadyRunning(None)),
         _ => Ensured::Started,
     }
 }
@@ -61,11 +62,9 @@ pub(super) fn ensure_outcome(config: &Config, force: bool) -> Result<Ensured> {
     }
     let start_timeout = daemon_start_timeout();
     let deadline = Instant::now() + start_timeout;
-    if !force && let Some(health) = current(config, deadline)? {
+    if !force && let Some(running) = observe(config, deadline)?.running() {
         kache_ipc::stall::clear(&config.socket_path());
-        return Ok(Ensured::AlreadyRunning(
-            (!health.version.is_empty()).then_some(health.version),
-        ));
+        return Ok(running);
     }
     let socket = config.socket_path();
     std::fs::create_dir_all(socket.parent().context("socket has no parent")?)?;
@@ -97,10 +96,9 @@ pub(super) fn ensure_outcome(config: &Config, force: bool) -> Result<Ensured> {
             // A daemon that is ready now is not the one that stopped answering.
             kache_ipc::stall::clear(&socket);
             Ok(ensured_after_replacement(outcome, || {
-                current(config, Instant::now() + Duration::from_secs(2))
+                observe(config, Instant::now() + Duration::from_secs(2))
                     .ok()
-                    .flatten()
-                    .map(|health| health.version)
+                    .and_then(ObservedOwner::running)
             }))
         }
         Err(error) if matches!(error.reason, replacement::Reason::Deadline) => {
@@ -114,13 +112,36 @@ pub(super) fn ensure_outcome(config: &Config, force: bool) -> Result<Ensured> {
 /// this response remains necessary while older Kache daemons are supported.
 enum ObservedOwner {
     Ready(DaemonHealth),
+    /// Ready, and another build whose program is still installed, or which
+    /// still has work. Two builds in use at once each keep what they have: the
+    /// daemon stays, and the other build compiles without one.
+    OtherBuild(DaemonHealth),
     Pending,
     AbsentOrOutdated,
 }
 
+impl ObservedOwner {
+    fn running(self) -> Option<Ensured> {
+        match self {
+            Self::Ready(health) => Some(Ensured::AlreadyRunning(
+                (!health.version.is_empty()).then_some(health.version),
+            )),
+            Self::OtherBuild(health) => Some(Ensured::OtherBuild(health.version)),
+            Self::Pending | Self::AbsentOrOutdated => None,
+        }
+    }
+}
+
+/// Whether a ready daemon of another build runs, which compiles nothing for
+/// this one.
+pub(crate) fn other_build_runs(config: &Config) -> bool {
+    observe(config, Instant::now() + Duration::from_secs(2))
+        .is_ok_and(|owner| matches!(owner, ObservedOwner::OtherBuild(_)))
+}
+
 pub(super) fn current(config: &Config, deadline: Instant) -> Result<Option<DaemonHealth>> {
     Ok(match observe(config, deadline)? {
-        ObservedOwner::Ready(health) => Some(health),
+        ObservedOwner::Ready(health) | ObservedOwner::OtherBuild(health) => Some(health),
         ObservedOwner::Pending | ObservedOwner::AbsentOrOutdated => None,
     })
 }
@@ -131,13 +152,26 @@ fn observe(config: &Config, deadline: Instant) -> Result<ObservedOwner> {
             if client_version_is_newer(VERSION, &health.build) {
                 return Ok(ObservedOwner::AbsentOrOutdated);
             }
-            return Ok(if health.ready && !health.draining {
-                ObservedOwner::Ready(DaemonHealth {
-                    version: health.build,
-                    build_epoch: health.revision,
-                })
+            if !health.ready || health.draining {
+                return Ok(ObservedOwner::Pending);
+            }
+            let this_build = health.build == crate::build();
+            // An update leaves the old daemon running. Nobody can start its
+            // build again, so it goes as soon as its last compile is done.
+            if !this_build
+                && health.active == 0
+                && program_was_replaced(health.process_id, health.revision)
+            {
+                return Ok(ObservedOwner::AbsentOrOutdated);
+            }
+            let health = DaemonHealth {
+                version: health.build,
+                build_epoch: health.revision,
+            };
+            return Ok(if this_build {
+                ObservedOwner::Ready(health)
             } else {
-                ObservedOwner::Pending
+                ObservedOwner::OtherBuild(health)
             });
         }
         Ok(None) => {
@@ -177,6 +211,39 @@ pub(super) fn current_socket(socket: &Path, deadline: Instant) -> Result<Option<
     Ok((!client_version_is_newer(VERSION, &health.version)).then_some(health))
 }
 
+/// Whether the file that process `pid` runs is gone, or is no longer the one
+/// that was last written at `written`, in seconds. False when that is unknown.
+fn program_was_replaced(pid: u32, written: u64) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    let Some(program) = running_program(pid) else {
+        return false;
+    };
+    match std::fs::metadata(&program) {
+        Ok(found) => written != 0 && u64::try_from(found.mtime()).ok() != Some(written),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+/// The path of the program that process `pid` runs. Linux adds a word to that
+/// of a deleted file, which then names nothing.
+#[cfg(target_os = "linux")]
+fn running_program(pid: u32) -> Option<PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/exe")).ok()
+}
+
+/// macOS keeps the path that the program was started from.
+#[cfg(target_os = "macos")]
+fn running_program(pid: u32) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt as _;
+    let mut path = vec![0_u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: the buffer is writable for the length passed with it.
+    let length = unsafe {
+        libc::proc_pidpath(pid.try_into().ok()?, path.as_mut_ptr().cast(), path.len() as u32)
+    };
+    path.truncate(usize::try_from(length).ok().filter(|length| *length > 0)?);
+    Some(PathBuf::from(std::ffi::OsString::from_vec(path)))
+}
+
 struct KacheReplacement<'a> {
     config: &'a Config,
     force: bool,
@@ -213,7 +280,9 @@ impl Driver for KacheReplacement<'_> {
             Step::Recheck => {
                 if !self.force {
                     match observe(config, deadline)? {
-                        ObservedOwner::Ready(_) => return Ok(Progress::Unchanged),
+                        ObservedOwner::Ready(_) | ObservedOwner::OtherBuild(_) => {
+                            return Ok(Progress::Unchanged);
+                        }
                         ObservedOwner::Pending => return Ok(Progress::Pending),
                         ObservedOwner::AbsentOrOutdated => {}
                     }
@@ -260,7 +329,9 @@ impl Driver for KacheReplacement<'_> {
             Step::Start => {
                 // A service manager may already have restarted after the drain.
                 match observe(config, deadline)? {
-                    ObservedOwner::Ready(_) | ObservedOwner::Pending => return Ok(Progress::Done),
+                    ObservedOwner::Ready(_)
+                    | ObservedOwner::OtherBuild(_)
+                    | ObservedOwner::Pending => return Ok(Progress::Done),
                     ObservedOwner::AbsentOrOutdated => {}
                 }
                 if !crate::service::manages_instance(config)?
@@ -459,12 +530,8 @@ mod tests {
     fn an_unchanged_replacement_reports_the_running_daemon() {
         use replacement::Outcome;
         assert_eq!(
-            ensured_after_replacement(Outcome::Unchanged, || Some("1.2.3".into())),
-            Ensured::AlreadyRunning(Some("1.2.3".into()))
-        );
-        assert_eq!(
-            ensured_after_replacement(Outcome::Unchanged, || Some(String::new())),
-            Ensured::AlreadyRunning(None)
+            ensured_after_replacement(Outcome::Unchanged, || Some(Ensured::OtherBuild("1.2.3+b".into()))),
+            Ensured::OtherBuild("1.2.3+b".into())
         );
         assert_eq!(
             ensured_after_replacement(Outcome::Unchanged, || None),
@@ -476,6 +543,53 @@ mod tests {
                 Ensured::Started
             );
         }
+    }
+
+    #[test]
+    #[ignore = "a program for the test below"]
+    fn waits_for_the_end_of_its_input() {
+        std::io::copy(&mut std::io::stdin(), &mut std::io::sink()).unwrap();
+    }
+
+    /// An update writes the new program where the old one was.
+    #[test]
+    fn a_program_is_replaced_when_its_file_is_written_again_or_removed() {
+        use std::os::unix::fs::MetadataExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("daemon");
+        let next = dir.path().join("next");
+        let written = |path: &Path| std::fs::metadata(path).unwrap().mtime() as u64;
+        let this = std::env::current_exe().unwrap();
+        std::fs::copy(&this, &program).unwrap();
+        let mut running = loop {
+            // Another test's child can still hold the file open for writing.
+            match std::process::Command::new(&program)
+                .args(["--exact", "daemon::lifecycle_client::tests::waits_for_the_end_of_its_input", "--ignored"])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .spawn()
+            {
+                Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                child => break child.unwrap(),
+            }
+        };
+        let pid = running.id();
+        let started = written(&program);
+        assert!(!program_was_replaced(pid, started), "it is the same file");
+        assert!(!program_was_replaced(pid, 0), "the daemon did not say");
+
+        std::fs::write(&next, "").unwrap();
+        filetime::set_file_mtime(&next, filetime::FileTime::from_unix_time(started as i64 + 60, 0)).unwrap();
+        std::fs::rename(&next, &program).unwrap();
+        assert!(program_was_replaced(pid, started), "another file has its name");
+        std::fs::remove_file(&program).unwrap();
+        assert!(program_was_replaced(pid, started), "no file has its name");
+
+        drop(running.stdin.take());
+        running.wait().unwrap();
+        assert!(!program_was_replaced(pid, started), "no process");
     }
 
     #[test]

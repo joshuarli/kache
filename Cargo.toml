@@ -34,6 +34,7 @@ members = [
     "crates/kache-fs",
     "crates/kache-log",
     "crates/kache-shims",
+    "crates/kache-build",
     "crates/kache-store",
     "crates/kache-e2e",
     "crates/kache-proofs",
@@ -63,6 +64,7 @@ kache-format = { version = "2.0.0-rc.2", path = "crates/kache-format" }
 kache-fs = { version = "2.0.0-rc.2", path = "crates/kache-fs" }
 kache-store = { version = "2.0.0-rc.2", path = "crates/kache-store" }
 kache-shims = { version = "2.0.0-rc.2", path = "crates/kache-shims" }
+kache-build = { version = "2.0.0-rc.2", path = "crates/kache-build" }
 blake3 = "1"
 kache-core = { version = "2.0.0-rc.2", path = "crates/kache-core" }
 deser = { version = "0.10.2", features = ["derive"] }
