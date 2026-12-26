@@ -6490,12 +6490,16 @@ fn digest_cc_include_shadowing(parsed: &CcArgs, read_inputs: &[PathBuf]) -> Resu
 }
 
 /// Names that can change include resolution without changing a read file.
-/// Ordinary headers track the first user directory providing their name.
+/// Ordinary headers track the first user directory providing their name, and
+/// every directory searched before one that holds the header read.
 /// Availability probes track every candidate, including the enclosing
 /// header's parent for quoted names. Local lookup paths stay out of the key.
 #[derive(Default, Clone)]
 struct CcShadowingNames {
     names: rustc_hash::FxHashSet<PathBuf>,
+    /// Each read header by the name it has in a search directory, with that
+    /// directory's position in [`cc_include_search_dirs`].
+    read_from: std::collections::BTreeSet<(PathBuf, usize)>,
     probes: Vec<CcProbedHeader>,
 }
 
@@ -6572,6 +6576,10 @@ fn cc_shadowing_names(
         .iter()
         .map(|dir| PathBuf::from(cc_mapped_path(dir, prefix_maps)))
         .collect::<Vec<_>>();
+    let search_dirs = cc_include_search_dirs(parsed, cwd)
+        .into_iter()
+        .map(|dir| PathBuf::from(cc_mapped_path(&dir, prefix_maps)))
+        .collect::<Vec<_>>();
     let mut result = CcShadowingNames::default();
     for (input, content) in read_inputs.iter().zip(&contents) {
         let absolute = absolutize_path(cwd, input);
@@ -6584,6 +6592,16 @@ fn cc_shadowing_names(
             .min_by_key(|relative| relative.components().count())
         {
             result.names.insert(relative.to_path_buf());
+        }
+        // The source names a header by its path below any of the directories
+        // that hold it, and which one is not recorded, so each counts. A
+        // directory searched first has nothing before it.
+        for (position, dir) in search_dirs.iter().enumerate().skip(1) {
+            if let Ok(relative) = mapped.strip_prefix(dir)
+                && relative.file_name().is_some()
+            {
+                result.read_from.insert((relative.to_path_buf(), position));
+            }
         }
         if let Some(file_name) = absolute.file_name() {
             result.names.insert(PathBuf::from(file_name));
@@ -7851,6 +7869,33 @@ fn digest_cc_shadowing_names_stamped(
         }
         hasher.update(b"\n");
     }
+    // A header that a directory searched earlier also provides under the name
+    // it was read by. That is what a new shadowing header looks like, and in
+    // most builds there is none, which folds nothing.
+    let search_dirs = cc_include_search_dirs(parsed, cwd);
+    let mut listed = dirs.clone();
+    let slots = search_dirs
+        .iter()
+        .map(|dir| {
+            listed.iter().position(|known| known == dir).unwrap_or_else(|| {
+                listed.push(dir.clone());
+                listed.len() - 1
+            })
+        })
+        .collect::<Vec<_>>();
+    for (name, read_at) in &names.read_from {
+        for earlier in 0..*read_at {
+            let slot = slots[earlier];
+            if slot != slots[*read_at]
+                && cc_include_dir_provides(&listed[slot], slot, name, &mut listings)?
+            {
+                hasher.update(b"earlier\0");
+                fold_cc_memo_field(&mut hasher, b"name", name.as_os_str().as_encoded_bytes());
+                hasher.update(&(earlier as u64).to_le_bytes());
+                hasher.update(&(*read_at as u64).to_le_bytes());
+            }
+        }
+    }
     // Probe every candidate, rather than stopping at the first match:
     // __has_include_next may depend on a later search directory. Quoted
     // probes also carry their enclosing header's actual parent, even when
@@ -7881,7 +7926,7 @@ fn digest_cc_shadowing_names_stamped(
         // A directory stamp cannot prove that an existing symlink still
         // resolves. Probe candidates are stat'ed again at publication.
         if names.probes.is_empty() {
-            listings.stamps(&dirs)
+            listings.stamps(&listed)
         } else {
             None
         },
@@ -8181,22 +8226,28 @@ fn cc_first_include_dir_providing_cached(
     name: &Path,
     listings: &mut CcDirectoryListings,
 ) -> Result<Option<usize>> {
-    let Some(file_name) = name.file_name() else {
-        return Ok(None);
-    };
-    let parent = name
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty());
     for (index, dir) in dirs.iter().enumerate() {
-        let provided = match parent {
-            Some(parent) => listings.contains(&dir.join(parent), file_name)?,
-            None => listings.contains_at(index, dir, file_name)?,
-        };
-        if provided {
+        if cc_include_dir_provides(dir, index, name, listings)? {
             return Ok(Some(index));
         }
     }
     Ok(None)
+}
+
+/// Whether `dir`, listed at `position`, provides a header under `name`.
+fn cc_include_dir_provides(
+    dir: &Path,
+    position: usize,
+    name: &Path,
+    listings: &mut CcDirectoryListings,
+) -> Result<bool> {
+    let Some(file_name) = name.file_name() else {
+        return Ok(false);
+    };
+    match name.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        Some(parent) => listings.contains(&dir.join(parent), file_name),
+        None => listings.contains_at(position, dir, file_name),
+    }
 }
 
 /// Maximum file names walked across every user include dir. A partial
@@ -8255,6 +8306,48 @@ fn cc_user_include_dirs(parsed: &CcArgs, cwd: &Path) -> Vec<PathBuf> {
     dirs
 }
 
+/// Every directory this invocation names for headers, in the order GCC and
+/// Clang search them: beside the source and `-iquote` (quoted names only),
+/// `-I`, `CPATH`, `-isystem`, the per-language variables, the SDK, and
+/// `-idirafter`. A directory named twice stays in both places, because a
+/// compiler drops an `-I` that repeats a system directory. The directories
+/// built into the compiler are not here: nothing on the command line names
+/// them.
+fn cc_include_search_dirs(parsed: &CcArgs, cwd: &Path) -> Vec<PathBuf> {
+    let variable = |name: &str| {
+        parsed
+            .invocation_env
+            .var_os(name)
+            .map(|value| std::env::split_paths(&value).collect::<Vec<_>>())
+            .unwrap_or_default()
+    };
+    let flag = |flag| {
+        cc_flag_dir_values(&parsed.rest, flag)
+            .into_iter()
+            .map(PathBuf::from)
+            .collect::<Vec<_>>()
+    };
+    let beside_source = parsed
+        .sources
+        .first()
+        .map(|source| source.parent().unwrap_or(Path::new("")).to_path_buf());
+    beside_source
+        .into_iter()
+        .chain(flag("-iquote"))
+        .chain(parsed.includes.iter().cloned())
+        .chain(variable("CPATH"))
+        .chain(flag("-isystem"))
+        .chain(
+            ["C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "OBJCPLUS_INCLUDE_PATH"]
+                .into_iter()
+                .flat_map(variable),
+        )
+        .chain(cc_sdk_include_dirs(parsed))
+        .chain(flag("-idirafter"))
+        .map(|dir| absolutize_path(cwd, &dir))
+        .collect()
+}
+
 fn cc_system_include_dirs(parsed: &CcArgs, cwd: &Path) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     let mut seen = HashSet::new();
@@ -8267,9 +8360,18 @@ fn cc_system_include_dirs(parsed: &CcArgs, cwd: &Path) -> Vec<PathBuf> {
     for value in cc_flag_dir_values(&parsed.rest, "-isystem") {
         push(PathBuf::from(value));
     }
+    for dir in cc_sdk_include_dirs(parsed) {
+        push(dir);
+    }
+    dirs
+}
+
+/// The SDK roots `-isysroot` and `SDKROOT` name, each with its headers.
+fn cc_sdk_include_dirs(parsed: &CcArgs) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
     for value in cc_flag_dir_values(&parsed.rest, "-isysroot") {
-        push(PathBuf::from(value));
-        push(PathBuf::from(value).join("usr/include"));
+        dirs.push(PathBuf::from(value));
+        dirs.push(PathBuf::from(value).join("usr/include"));
     }
     if let Some(path) = parsed
         .invocation_env
@@ -8278,8 +8380,8 @@ fn cc_system_include_dirs(parsed: &CcArgs, cwd: &Path) -> Vec<PathBuf> {
         .and_then(|sdk| parsed.invocation_env.resolve(Path::new(&sdk)))
         && path.is_dir()
     {
-        push(path.clone());
-        push(path.join("usr/include"));
+        dirs.push(path.clone());
+        dirs.push(path.join("usr/include"));
     }
     dirs
 }

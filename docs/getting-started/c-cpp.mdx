@@ -178,6 +178,8 @@ KACHE_BASE_DIR="$PWD" cmake --build build
 
 Literal `__has_include` and `__has_include_next` probes track header availability in user include directories, explicit system include directories, and include-path environment variables. Quoted probes also check beside the file containing the probe. When a header appears or disappears, Kache rediscovers the dependencies before reusing the preprocessing memo. Headers actually included then invalidate the memo when their contents change.
 
+A hit also requires that no header has appeared that would hide one the compile read. Kache checks every directory searched before it: beside the source, `-iquote`, `-I`, `CPATH`, `-isystem`, `C_INCLUDE_PATH` and its C++ and Objective-C counterparts, the SDK and `-idirafter`. It does not watch the directories built into the compiler, such as `/usr/local/include`.
+
 Transparent aliases such as `#define HAS_INCLUDE(x) __has_include(x)` and `#define HAS_INCLUDE __has_include` use the same checks when called with literal header names. Definitions and calls can live in different headers.
 
 Kache caches the source analysis by content hash. A settled warm memo reuses that analysis without reading every header again. Probes whose header name comes from a macro, quoted probes inside macro bodies, wrappers that transform the argument, and trigraph line continuations pass through. Quoted probes in macro bodies search beside the expansion site, which the source analysis cannot locate.

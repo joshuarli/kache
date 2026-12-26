@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 112
+Next: 114
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -20,6 +20,16 @@ Next: 112
 - **Fix with:** reference-parity
 - **Effort:** L
 - **Design:** [MBX campaign](docs/roadmap.md#campaign-mr-boxington-20-shootout)
+
+### KACH-113 · P2 · A header added to the compiler's built-in directories can restore a stale object
+
+- **Area:** C/C++ keying, correctness
+- **Where:** src/compiler/cc.rs (cc_include_search_dirs, cc_shadowing_names); src/probe/resolve.rs
+- **Problem:** KACH-112 made a hit notice a header that appears in any directory the command line or the environment names. The directories built into the compiler are still not watched. Reproduced on Linux x86-64 with GCC 13 and Clang 18: a unit reads a header from /usr/include, a header of the same name is then installed to /usr/local/include, and the next compile restores the old object. The same happens when the header is added to clang's own lib/clang/18/include. Pinned ccache 4.14.3 restores the old object in the /usr/local/include case too.
+- **Recommendation:** Record the built-in search list with the driver probe (clang's -### names it as -internal-isystem; GCC prints it only with -E -v), put it in cc_include_search_dirs between the language variables and -idirafter, and measure the warm-hit cost of listing /usr/include and its triplet directory.
+- **Acceptance:** A header added to each built-in directory misses with GCC and Clang.
+- **Fix with:** root-cause
+- **Effort:** M
 
 ### KACH-22 · P3 · Changed-line mutation testing runs in no gate
 
