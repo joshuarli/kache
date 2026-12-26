@@ -56,6 +56,11 @@ impl ConfigInputs {
         Some(Self { files, dirs, digest })
     }
 
+    /// The files loaded, each with the files it includes.
+    pub(crate) fn files(&self) -> &[String] {
+        &self.files
+    }
+
     pub(crate) fn is_current(&self) -> bool {
         fingerprint(&self.files, &self.dirs) == self.digest
     }

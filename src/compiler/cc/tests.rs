@@ -306,7 +306,7 @@ fn cc_time_macro_scan_requires_a_complete_readable_native_read_set() {
         compiler_name: "cc".into(),
         version_line: "clang version 14".into(),
         resolved_tokens: Some(Vec::new()),
-        host_version_line: None, config_inputs: None,
+        host_version_line: None, config_inputs: None, assembler: None,
     };
     let hasher = crate::cache_key::FileHasher::new();
     let dep = root.join("inputs.d");
@@ -356,7 +356,7 @@ fn unpinned_captured_keys_require_a_complete_proof_or_expansion() {
         schema_version: crate::probe::PROBE_SCHEMA_VERSION,
         prober: "cc".into(), compiler_name: "clang".into(),
         version_line: "clang version 14".into(),
-        resolved_tokens: Some(Vec::new()), host_version_line: None, config_inputs: None,
+        resolved_tokens: Some(Vec::new()), host_version_line: None, config_inputs: None, assembler: None,
     };
     let hasher = crate::cache_key::FileHasher::new();
     let compiler = CcCompiler::new();
@@ -603,7 +603,7 @@ fn captured_keys_expand_headers_whose_contents_spell_mapped_roots() {
         native_driver: true, schema_version: crate::probe::PROBE_SCHEMA_VERSION,
         prober: "cc".into(), compiler_name: "clang".into(),
         version_line: "clang version 14".into(),
-        resolved_tokens: Some(Vec::new()), host_version_line: None, config_inputs: None,
+        resolved_tokens: Some(Vec::new()), host_version_line: None, config_inputs: None, assembler: None,
     };
     fs::write(root.path().join("unit.c"), "#include \"value.h\"\nint n = sizeof(VALUE);\n").unwrap();
     let dep = root.path().join("unit.d");
@@ -634,7 +634,7 @@ fn macro_operands_spelling_mapped_roots_require_expansion() {
         native_driver: true, schema_version: crate::probe::PROBE_SCHEMA_VERSION,
         prober: "cc".into(), compiler_name: "clang".into(),
         version_line: "clang version 14".into(),
-        resolved_tokens: Some(tokens.to_vec()), host_version_line: None, config_inputs: None,
+        resolved_tokens: Some(tokens.to_vec()), host_version_line: None, config_inputs: None, assembler: None,
     };
     let rooted = format!("ROOT=\"{root}/asset\"");
     let plain = s(&["clang", "-c", "unit.c", "-DVALUE=1"]);
@@ -1040,7 +1040,7 @@ fn a_key_from_before_the_input_race_fixes_is_never_todays() {
         today,
         key(compiler.cache_key_with(&parsed, &ctx, CcKeyDiscovery::Expansion))
     );
-    for old_schema in [b"cc_artifact_schema:2\n", b"cc_artifact_schema:3\n"] {
+    for old_schema in [b"cc_artifact_schema:2\n", b"cc_artifact_schema:3\n", b"cc_artifact_schema:4\n"] {
         let before =
             key(compiler.cache_key_under(old_schema, &parsed, &ctx, CcKeyDiscovery::Expansion));
         assert_ne!(today, before);
@@ -5350,6 +5350,11 @@ fn timestamp_key_tracks_invocation_and_header_mtimes() {
         ).unwrap();
         assert_ne!(before, key(), "{} mtime matters", path.display());
     }
+    let zoned = |zone: &str| {
+        let env = InvocationEnv::from_parts([("TZ", zone)], Some(dir.path().to_owned()), None, dir.path().to_owned());
+        cc_timestamp_key(&CcArgs::parse_for(&s(&["gcc", "-c", "unit.c"]), &env).unwrap(), &inputs, &[], None).unwrap()
+    };
+    assert_ne!(zoned("UTC0"), zoned("XXX5"), "the macro spells local time");
     assert_eq!(cc_timestamp_key(&parsed, &[], &[], None).unwrap(), None);
     assert!(cc_timestamp_key(&parsed, &[dir.path().join("absent")], &[], None).is_err());
     fs::write(&header, "#define STAMP 1\n").unwrap();
@@ -10726,6 +10731,108 @@ fn chromium_linux_flags_are_classified_and_keyed() {
 }
 
 #[cfg(unix)]
+fn invocation_identity(
+    args: &[&str],
+    variables: &[(&str, &str)],
+    cwd: &Path,
+    maps: &[CcPrefixMap],
+    config_inputs: Option<crate::probe::ConfigInputs>,
+) -> String {
+    let env = InvocationEnv::from_parts(variables.iter().copied(), Some(cwd.to_owned()), None, cwd.to_owned());
+    let parsed = CcArgs::parse_for(&s(args), &env).unwrap();
+    let resolved = crate::probe::ResolvedConfig {
+        native_driver: true,
+        schema_version: crate::probe::PROBE_SCHEMA_VERSION,
+        prober: "cc".into(),
+        compiler_name: "clang".into(),
+        version_line: "clang version 18".into(),
+        resolved_tokens: Some(Vec::new()),
+        host_version_line: None,
+        config_inputs,
+        assembler: None,
+    };
+    let mut hasher = blake3::Hasher::new();
+    cc_hash_invocation(&mut hasher, &parsed, &resolved, maps, "unit.c");
+    cc_hash_config_files(&mut hasher, &parsed, &resolved, maps).unwrap();
+    hasher.finalize().to_hex().to_string()
+}
+
+#[test]
+fn the_working_directory_is_keyed_where_debug_information_names_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for name in ["one", "two"] {
+        fs::create_dir(root.join(name)).unwrap();
+    }
+    let maps = [CcPrefixMap { from: root.to_str().unwrap().into(), to: "/kache/cc-root".into() }];
+    let source = root.join("unit.c");
+    let identity = |flag: &str, directory: &str| {
+        invocation_identity(&["cc", flag, "-c", source.to_str().unwrap()], &[], &root.join(directory), &maps, None)
+    };
+    for flag in ["-g", "-g1", "-gline-tables-only"] {
+        assert_ne!(identity(flag, "one"), identity(flag, "two"), "{flag}");
+    }
+    for flag in ["-g0", "-O2"] {
+        assert_eq!(identity(flag, "one"), identity(flag, "two"), "{flag}");
+    }
+    #[cfg(unix)]
+    {
+        let args = ["cc", "-g", "-c", source.to_str().unwrap()];
+        for link in ["left", "right"] {
+            std::os::unix::fs::symlink(root.join("one"), root.join(link)).unwrap();
+        }
+        let under = |pwd: &Path| {
+            invocation_identity(&args, &[("PWD", pwd.to_str().unwrap())], &root.join("one"), &maps, None)
+        };
+        assert_ne!(under(&root.join("left")), under(&root.join("right")), "the compiler records PWD's spelling");
+        assert_eq!(under(&root.join("two")), under(&root.join("one")), "a PWD that names another directory is ignored");
+    }
+}
+
+#[test]
+fn the_invocation_reads_the_same_in_two_checkouts() {
+    let dir = tempfile::tempdir().unwrap();
+    let identity = |checkout: &str| {
+        let root = dir.path().join(checkout);
+        fs::create_dir_all(root.join("build")).unwrap();
+        let root = root.to_str().unwrap().to_owned();
+        let maps = [
+            CcPrefixMap { from: format!("{root}/build"), to: "/kache/cc-root".into() },
+            CcPrefixMap { from: root.clone(), to: "/kache/outer-1/kache/cc-root".into() },
+        ];
+        let args = [
+            "cc", "-g", "-c", &format!("{root}/unit.c"), &format!("-I{root}/inc"), "-isystem", &format!("{root}/sys"),
+            &format!("-DDATA={root}/share"), "-include", &format!("{root}/build/config.h"),
+        ];
+        invocation_identity(&args, &[("CPATH", &format!("{root}/env"))], Path::new(&format!("{root}/build")), &maps, None)
+    };
+    assert_eq!(identity("one"), identity("elsewhere/two"));
+}
+
+#[test]
+fn a_loaded_clang_configuration_is_keyed_by_name_and_contents() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| {
+        let path = dir.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, text).unwrap();
+        path.to_str().unwrap().to_owned()
+    };
+    let identity = |file: &str, args: &[&str]| {
+        let inputs = crate::probe::ConfigInputs::from_driver_output(&format!("Configuration file: {file}\n"));
+        invocation_identity(args, &[], dir.path(), &[], inputs)
+    };
+    let plain: &[&str] = &["clang", "-c", "unit.c"];
+    let first = identity(&write("one/clang.cfg", "-DPREFIX=/usr\n"), plain);
+    assert_ne!(first, identity(&write("one/clang.cfg", "-DPREFIX=/opt/x\n"), plain), "contents");
+    let one = write("one/clang.cfg", "-I<CFGDIR>/inc\n");
+    let two = write("two/clang.cfg", "-I<CFGDIR>/inc\n");
+    assert_ne!(identity(&one, plain), identity(&two, plain), "a file can name its own directory");
+    assert_ne!(identity(&one, plain), invocation_identity(plain, &[], dir.path(), &[], None));
+    let named = |file: &str| identity(file, &["clang", &format!("--config={file}"), "-c", "unit.c"]);
+    assert_eq!(named(&one), named(&two), "a file the command line names is known by its contents");
+}
+
 #[test]
 fn chromium_file_flags_change_cache_key_with_contents() {
     let temp = tempfile::tempdir().unwrap();

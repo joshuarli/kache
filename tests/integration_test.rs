@@ -4054,6 +4054,147 @@ fn test_cc_hit_tells_apart_directories_that_share_a_mapped_name() {
     assert!(stale.is_empty(), "stale objects: {stale:#?}");
 }
 
+/// Two builds of one source that differ in a path the compiler is given, or in
+/// a variable it reads, are two objects. They read the same files, so only the
+/// key can tell them apart, and it has to after an edit too, when neither
+/// build has a record.
+#[test]
+fn test_cc_hit_follows_every_flag_and_variable() {
+    build_kache();
+    // The source, and the flags and variables of the two builds. `{root}` is
+    // the tree and `{path}` the inherited `PATH`.
+    type Side = (&'static [&'static str], &'static [(&'static str, &'static str)]);
+    type Case = (&'static str, &'static str, [Side; 2]);
+    let text = "#define TEXT(x) #x\n#define SPELL(x) TEXT(x)\nconst char *f(void) { return SPELL(PICK); }\n";
+    let read = "#include <value.h>\nint f(void) { return VALUE; }\n";
+    let date = "const char *f(void) { return __DATE__; }\n";
+    let code = "int f(void) { return 0; }\n";
+    let mut cases: Vec<Case> = vec![
+        ("-D", text, [(&["-DPICK=/usr"], &[]), (&["-DPICK=/opt/x"], &[])]),
+        ("-D and its value", text, [(&["-D", "PICK=/usr"], &[]), (&["-D", "PICK=/opt/x"], &[])]),
+        ("-D of the tree and of a directory in it", text, [(&["-DPICK={root}/build"], &[]), (&["-DPICK={root}"], &[])]),
+        ("-Wp,-D", text, [(&["-Wp,-DPICK=/usr"], &[]), (&["-Wp,-DPICK=/opt/x"], &[])]),
+        ("-Xpreprocessor -D", text, [(&["-Xpreprocessor", "-DPICK=/usr"], &[]), (&["-Xpreprocessor", "-DPICK=/opt/x"], &[])]),
+        ("-include order", text, [(&["-include", "{root}/one/pick.h", "-include", "{root}/two/pick.h"], &[]), (&["-include", "{root}/two/pick.h", "-include", "{root}/one/pick.h"], &[])]),
+        ("--include= order", text, [(&["--include={root}/one/pick.h", "--include={root}/two/pick.h"], &[]), (&["--include={root}/two/pick.h", "--include={root}/one/pick.h"], &[])]),
+        ("-imacros order", text, [(&["-imacros", "{root}/one/pick.h", "-imacros", "{root}/two/pick.h"], &[]), (&["-imacros", "{root}/two/pick.h", "-imacros", "{root}/one/pick.h"], &[])]),
+        ("-I order", read, [(&["-I{root}/one", "-I{root}/two"], &[]), (&["-I{root}/two", "-I{root}/one"], &[])]),
+        ("-isystem order", read, [(&["-isystem", "{root}/one", "-isystem", "{root}/two"], &[]), (&["-isystem", "{root}/two", "-isystem", "{root}/one"], &[])]),
+        ("CPATH order", read, [(&[], &[("CPATH", "{root}/one:{root}/two")]), (&[], &[("CPATH", "{root}/two:{root}/one")])]),
+        ("C_INCLUDE_PATH order", read, [(&[], &[("C_INCLUDE_PATH", "{root}/one:{root}/two")]), (&[], &[("C_INCLUDE_PATH", "{root}/two:{root}/one")])]),
+        ("SOURCE_DATE_EPOCH", date, [(&[], &[("SOURCE_DATE_EPOCH", "1000000000")]), (&[], &[("SOURCE_DATE_EPOCH", "1500000000")])]),
+    ];
+    if cfg!(target_os = "linux") {
+        cases.push(("the assembler in PATH", code, [(&[], &[("PATH", "{root}/one:{path}")]), (&[], &[("PATH", "{root}/two:{path}")])]));
+        cases.push(("the assembler in COMPILER_PATH", code, [(&[], &[("COMPILER_PATH", "{root}/one")]), (&[], &[("COMPILER_PATH", "{root}/two")])]));
+    }
+    let inherited = std::env::var("PATH").unwrap();
+    let mut stale = Vec::new();
+    for compiler in ["gcc", "clang"] {
+        if common::skip_unless(common::tool_runs(compiler), compiler) {
+            continue;
+        }
+        let project = TempDir::new().unwrap();
+        let cache_dir = TempDir::new().unwrap();
+        let _cache_dir_daemon = common::DaemonGuard::new(kache_binary(), cache_dir.path());
+        for (index, (name, source, sides)) in cases.iter().enumerate() {
+            let root = std::fs::canonicalize(project.path()).unwrap().join(index.to_string());
+            let build = root.join("build");
+            std::fs::create_dir_all(&build).unwrap();
+            for (value, directory) in ["one", "two"].into_iter().enumerate() {
+                let directory = root.join(directory);
+                std::fs::create_dir(&directory).unwrap();
+                std::fs::write(directory.join("pick.h"), format!("#undef PICK\n#define PICK {value}\n")).unwrap();
+                // Whichever order they are searched in, both are read.
+                std::fs::write(
+                    directory.join("value.h"),
+                    format!("#ifndef VALUE\n#define VALUE {value}\n#endif\n#if __has_include_next(<value.h>)\n#include_next <value.h>\n#endif\n"),
+                )
+                .unwrap();
+                #[cfg(unix)]
+                kache_fs::testutil::write_executable(
+                    &directory.join("as"),
+                    &format!("#!/bin/sh\nPATH='{inherited}' exec as --defsym made_by={value} \"$@\"\n"),
+                );
+            }
+            let root = root.to_str().unwrap();
+            std::fs::write(format!("{root}/unit.c"), format!("#include \"edited.h\"\n{source}int unit_{index} = EDITED;\n")).unwrap();
+            let fill = |text: &str| text.replace("{root}", root).replace("{path}", &inherited);
+            for edit in 0..2 {
+                std::fs::write(format!("{root}/edited.h"), format!("#define EDITED {edit}\n")).unwrap();
+                for (side, (flags, variables)) in sides.iter().enumerate() {
+                    let flags: Vec<String> = flags.iter().map(|flag| fill(flag)).collect();
+                    let variables: Vec<(&str, String)> =
+                        variables.iter().map(|(name, value)| (*name, fill(value))).collect();
+                    let variables: Vec<(&str, &Path)> =
+                        variables.iter().map(|(name, value)| (*name, Path::new(value))).collect();
+                    let unit = format!("{root}/unit.c");
+                    let mut args = vec![compiler, "-O0", "-g0"];
+                    args.extend(flags.iter().map(String::as_str));
+                    args.extend(["-c", &unit, "-o", "unit.o"]);
+                    let mut last = (String::new(), 0);
+                    for _ in 0..2 {
+                        run_kache_cc_with_env(&build, cache_dir.path(), &args, &variables);
+                        let served = std::fs::read(build.join("unit.o")).unwrap();
+                        let output = std::process::Command::new(compiler)
+                            .args(&args[1..])
+                            .current_dir(&build)
+                            .envs(variables.iter().copied())
+                            .output()
+                            .unwrap();
+                        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+                        if served != std::fs::read(build.join("unit.o")).unwrap() {
+                            stale.push(format!("{compiler}: {name}, edit {edit}, build {side}"));
+                        }
+                        let report = kache_report(cache_dir.path());
+                        let event = report["all_events"].as_seq().unwrap().last().unwrap();
+                        last = (
+                            event["result"].as_str().unwrap().to_owned(),
+                            event["preprocessor_runs"].as_u64().unwrap_or(0),
+                        );
+                    }
+                    assert_eq!(last, ("local_hit".into(), 0), "{compiler}: {name}, edit {edit}, build {side}");
+                }
+            }
+        }
+    }
+    assert!(stale.is_empty(), "stale objects: {stale:#?}");
+}
+
+/// A generated header can name a directory of the tree, and the tree and its
+/// build directory share a mapped name in the object.
+#[test]
+fn test_cc_hit_follows_a_directory_that_a_header_names() {
+    build_kache();
+    for compiler in ["gcc", "clang"] {
+        if common::skip_unless(common::tool_runs(compiler), compiler) {
+            continue;
+        }
+        let project = TempDir::new().unwrap();
+        let cache_dir = TempDir::new().unwrap();
+        let _cache_dir_daemon = common::DaemonGuard::new(kache_binary(), cache_dir.path());
+        let root = std::fs::canonicalize(project.path()).unwrap();
+        let build = root.join("build");
+        std::fs::create_dir(&build).unwrap();
+        // An include directory in the build directory gives it the tree's name.
+        let generated = format!("-I{}/gen", build.display());
+        std::fs::write(root.join("unit.c"), "#include <config.h>\nconst char *f(void) { return DIRECTORY; }\n").unwrap();
+        let unit = root.join("unit.c").to_str().unwrap().to_owned();
+        let include = format!("-I{}", root.display());
+        for directory in [&build, &root] {
+            std::fs::write(root.join("config.h"), format!("#define DIRECTORY \"{}\"\n", directory.display())).unwrap();
+            run_kache_cc(&build, cache_dir.path(), &[compiler, "-O0", "-g0", &generated, &include, "-c", &unit, "-o", "unit.o"]);
+            let object = std::fs::read(build.join("unit.o")).unwrap();
+            let name = format!("{}\0", directory.display());
+            assert!(
+                object.windows(name.len()).any(|bytes| bytes == name.as_bytes()),
+                "{compiler}: the object does not name {}",
+                directory.display()
+            );
+        }
+    }
+}
+
 /// A compile-first read set with system-header pastes needs a timestamp
 /// check before publishing its memo. The checked memo makes warm builds
 /// hits, and a changed header needs another check.
