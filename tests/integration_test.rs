@@ -4340,6 +4340,9 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
         Link(&'static str, &'static str),
         /// A precompiled `VALUE 2` in place of the header.
         Precompiled(&'static str),
+        /// All files are of one second at first. Then this one gets another
+        /// text, or only another time.
+        Twin(&'static str, Option<&'static str>),
     }
     const BASE: Case = Case {
         name: "",
@@ -4355,6 +4358,11 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
     };
     const ONE: &str = "#define VALUE 1\n";
     const PLAIN: (&str, &str) = ("unit.c", "#include <v.h>\n");
+    const TWINS: (&str, &str) =
+        ("unit.c", "#include \"a/x.h\"\n#include \"b/x.h\"\n#ifndef VALUE\n#define VALUE 1\n#endif\n");
+    /// `VALUE 2` when it is read a second time.
+    const COUNTS: &str =
+        "#pragma once\n#ifdef VALUE\n#undef VALUE\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\n";
     let cases = [
         Case {
             name: "beside the header that includes it",
@@ -4490,6 +4498,52 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
             change: Change::Header("first/sub/v.h"),
             ..BASE
         },
+        Case {
+            name: "-I of a directory that is a system directory too",
+            files: &[PLAIN, ("read/v.h", ONE), ("first/x", "")],
+            flags: &["-Iread", "-Ifirst", "-isystem", "read"],
+            ..BASE
+        },
+        Case {
+            name: "-I of a link to a system directory",
+            files: &[PLAIN, ("read/v.h", ONE), ("first/x", "")],
+            links: &[("read", "link")],
+            flags: &["-Ilink", "-Ifirst", "-idirafter", "read"],
+            ..BASE
+        },
+        Case {
+            name: "-I of a directory built into the compiler",
+            files: &[("unit.c", "#include <features.h>\n#ifndef VALUE\n#define VALUE 1\n#endif\n"), ("first/x", "")],
+            flags: &["-I/usr/include", "-Ifirst"],
+            change: Change::Header("first/features.h"),
+            ..BASE
+        },
+        Case {
+            name: "a second copy of a header with #pragma once",
+            files: &[TWINS, ("a/x.h", "#pragma once\n"), ("b/x.h", "#pragma once\n")],
+            change: Change::Twin("b/x.h", Some("#pragma once\n#define VALUE 2\n")),
+            compilers: &["gcc"],
+            ..BASE
+        },
+        Case {
+            name: "a second copy of a header with _Pragma, in a system directory",
+            files: &[
+                ("unit.c", "#include \"a/x.h\"\n#include <y.h>\n#ifndef VALUE\n#define VALUE 1\n#endif\n"),
+                ("a/x.h", "_Pragma(\"once\")\n"),
+                ("b/y.h", "_Pragma(\"once\")\n"),
+            ],
+            flags: &["-isystem", "b"],
+            change: Change::Twin("b/y.h", Some("_Pragma(\"once\")\n#define VALUE 2\n")),
+            compilers: &["gcc"],
+            ..BASE
+        },
+        Case {
+            name: "a second copy that gets another time",
+            files: &[TWINS, ("a/x.h", COUNTS), ("b/x.h", COUNTS)],
+            change: Change::Twin("a/x.h", None),
+            compilers: &["gcc"],
+            ..BASE
+        },
     ];
     let mut wrong = Vec::new();
     for compiler in ["gcc", "clang"] {
@@ -4516,6 +4570,13 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
             }
             for (target, link) in case.links {
                 symlink(target, root.join(link)).unwrap();
+            }
+            let date = |file: &str, age: u64| {
+                let time = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + age);
+                std::fs::File::options().append(true).open(root.join(file)).unwrap().set_modified(time).unwrap();
+            };
+            if matches!(case.change, Change::Twin(..)) {
+                case.files.iter().for_each(|(file, _)| date(file, 0));
             }
             let flags = case.flags.iter().map(|flag| flag.replace('@', root.to_str().unwrap())).collect::<Vec<_>>();
             let mut args = vec![compiler, "-O0", "-g0"];
@@ -4552,6 +4613,8 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
                     std::fs::remove_file(root.join(link)).unwrap();
                     symlink(target, root.join(link)).unwrap();
                 }
+                Change::Twin(file, Some(text)) => write(file, text),
+                Change::Twin(file, None) => date(file, 60),
                 Change::Precompiled(file) => {
                     write("other.h", "#define VALUE 2\n");
                     let mut command = std::process::Command::new(compiler);
