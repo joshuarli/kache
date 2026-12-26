@@ -1,0 +1,11 @@
+[package]
+name = "kache-build"
+version = "2.0.0-rc.2"
+edition = "2024"
+rust-version = "1.95"
+description = "Identity of the sources a Kache binary was built from."
+license = "Apache-2.0"
+repository = "https://github.com/joshuarli/kache"
+
+[lints.rust]
+warnings = "deny"

@@ -494,6 +494,7 @@ dependencies = [
  "foldhash 0.2.0",
  "getrandom 0.4.3",
  "glob",
+ "kache-build",
  "kache-client",
  "kache-config",
  "kache-core",
@@ -518,6 +519,10 @@ dependencies = [
  "tempfile",
  "zstd",
 ]
+
+[[package]]
+name = "kache-build"
+version = "2.0.0-rc.2"
 
 [[package]]
 name = "kache-client"

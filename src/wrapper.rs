@@ -1715,6 +1715,7 @@ fn run_cc_with_store(
             .is_some_and(|settings| settings.daemon.is_some())
     });
     let daemon_publish = !in_daemon
+        && !crate::daemon::kept_from_daemon()
         && crate::daemon::existing_daemon_run_lock_is_held(&config.socket_path()).unwrap_or(false);
     // A deferred compile's memo goes to the daemon with the entry; the
     // wrapper records it only if the hand-off does not happen (below). Only

@@ -9,7 +9,7 @@ static MACOS_INFO_PLIST: [u8; include_bytes!("Info.plist").len()] =
     *include_bytes!("Info.plist");
 
 fn main() {
-    let exit = match kache_client::run(version::VERSION) {
+    let exit = match kache_client::run(version::VERSION, version::build()) {
         Ok(exit) => exit,
         Err(error) => {
             eprintln!("error: {error:#}");

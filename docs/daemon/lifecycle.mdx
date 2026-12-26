@@ -46,13 +46,15 @@ kache daemon uninstall
 
 ## Updates and config changes
 
-After installing a newer Kache release, keep your existing configuration. The next compiler invocation replaces an older daemon through its installed service when that service owns the cache. Services that still launch `kache` remain valid with v2's paired `kache-engine`; you do not need to repeat `kache init` when both binaries are installed at the same paths.
+After installing another Kache build, keep your existing configuration. A daemon compiles only for its own build, which is the version and the sources it was built from, so nothing the old program does wrong reaches your objects after the update. The first compiler invocations of the new build run without the daemon while the old one finishes the compiles it has. The next one replaces it, through its installed service when that service owns the cache. Services that still launch `kache` remain valid with v2's paired `kache-engine`; you do not need to repeat `kache init` when both binaries are installed at the same paths.
 
-Kache compares semantic release versions when deciding whether to replace a daemon. A client from a newer release can request a drain and replacement. Rebuilding or copying the same release does not request an upgrade. Build metadata such as `+local` does not affect release precedence. An older client keeps a newer daemon running.
+A client replaces a daemon of another build only when the daemon's program is gone or was written again since it started. Two builds that are both installed can be used at once: the daemon stays with the build that started it, and the other one compiles without a daemon. `kache doctor` says so. An update that leaves the old program in place, such as a new Nix store path, looks the same. Run `kache daemon restart` there to switch.
+
+A client from a newer semantic version replaces an older daemon at once. Build metadata such as `+local` does not affect that comparison. An older client keeps a newer daemon running, and compiles without it.
 
 Legacy clients and daemons can omit release metadata. A missing or invalid version never triggers a replacement by release. Kache 1.0.x and earlier compare binary modification times instead, as described below. Protocol and cache-format checks still apply.
 
-`kache doctor` reads daemon stats without requesting a drain. Use `kache doctor --fix` to replace a daemon from an older release. Use `kache daemon restart` to load a local rebuild with the same version, or to replace a daemon whose release cannot be determined.
+`kache doctor` reads daemon stats without requesting a drain. Use `kache doctor --fix` to replace a daemon from an older release. Use `kache daemon restart` to replace any other daemon. A restart waits 30 seconds for running compiles and breaks off the ones that need longer.
 
 The daemon checks its config file, and the host config when there is one, every 15 seconds. When either changes, it drains and exits, and the next start loads the new settings. Run `kache daemon restart` to apply a change at once. To try settings from the current shell, run `kache daemon run` in the foreground.
 

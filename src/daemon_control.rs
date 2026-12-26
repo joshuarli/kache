@@ -166,11 +166,11 @@ pub(super) fn serve(config: &Config, lifecycle: Arc<Lifecycle>) -> Result<Server
         .context("control listener nonblocking")?;
     let socket = SocketCleanupGuard::new(&path)?;
     // 1.0.x clients replace a daemon whose revision is older than their own
-    // executable mtime; later clients compare the release in `build`.
+    // executable mtime; later clients compare `build`.
     let service = Arc::new(ControlService::new(
         lifecycle,
         0,
-        VERSION.into(),
+        crate::build().into(),
         build_epoch(),
     ));
     let offer = offer(config)?;
@@ -464,7 +464,7 @@ mod tests {
         server.service.mark_ready();
         assert!(starter.join().unwrap().unwrap());
         let health = send_health_request(&config).unwrap();
-        assert_eq!(health.version, VERSION);
+        assert_eq!(health.version, crate::build());
         assert_ne!(build_epoch(), 0, "the test binary has a readable mtime");
         assert_eq!(health.build_epoch, build_epoch());
         let pending = lifecycle.begin().unwrap();
