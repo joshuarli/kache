@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 133
+Next: 145
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -31,6 +31,16 @@ Next: 133
 - **Fix with:** reference-parity
 - **Effort:** L
 
+### KACH-140 · P1 · Search variables of another language count in the include search
+
+- **Area:** C/C++ keying, correctness
+- **Where:** src/compiler/cc/includes.rs (CC_LANGUAGE_INCLUDE_VARIABLES)
+- **Problem:** All of C_INCLUDE_PATH, CPLUS_INCLUDE_PATH and the Objective-C ones are searched for every unit. With C_INCLUDE_PATH=b CPLUS_INCLUDE_PATH=m:b, g++ and clang++ take h.h from b, the search ends at the first b, and a new m/h.h restores the old object. Reproduced by the reviewer of #359 with GCC 13 and Clang 18.
+- **Recommendation:** Use the variables of the unit's language, or let a directory that is named again further back not end the search.
+- **Acceptance:** The new header misses with g++ and clang++.
+- **Fix with:** root-cause
+- **Effort:** S
+
 ### KACH-129 · P2 · A draining daemon breaks off compiles longer than 30 seconds
 
 - **Area:** Daemon lifecycle
@@ -40,6 +50,26 @@ Next: 133
 - **Acceptance:** A test restarts the daemon, and another edits its config file, while a compile runs for longer than the limit; the compile succeeds and a new daemon serves the next one.
 - **Fix with:** daemon-lifecycle
 - **Effort:** M
+
+### KACH-135 · P2 · Clang searches the directories of a configuration file first, and Kache last
+
+- **Area:** C/C++ keying, correctness
+- **Where:** src/compiler/cc/includes.rs (CcSearchPath::of), src/probe/include_dirs.rs
+- **Problem:** With -isystem a in a --config= file and -isystem b on the command line, a new header in a restores the old object. Reproduced by the reviewer of #358 with Clang 18.
+- **Recommendation:** Put the flags of the configuration file before those of the command line, as Clang does, or take the whole list from the compiler.
+- **Acceptance:** The new header misses, for -I, -isystem and -iquote in the file.
+- **Fix with:** root-cause
+- **Effort:** S
+
+### KACH-141 · P2 · Two #pragma once copies that get the same time restore an object built from both
+
+- **Area:** C/C++ keying, correctness
+- **Where:** src/compiler/cc/includes.rs (CcUnitIncludes::twin)
+- **Problem:** GCC reads two copies with different times both, and only the first once their times are the same, as after a fresh clone. The read set still holds, and the old object is restored. Reproduced by the reviewer of #359 with GCC 13. It matters where the header does something else the second time.
+- **Recommendation:** Record which files of the read set GCC would take for one another.
+- **Acceptance:** Making the times equal misses with GCC.
+- **Fix with:** root-cause
+- **Effort:** S
 
 ### KACH-22 · P3 · Changed-line mutation testing runs in no gate
 
@@ -142,6 +172,56 @@ Next: 133
 - **Fix with:** native-inputs
 - **Effort:** M
 
+### KACH-136 · P3 · Search directories in CCC_OVERRIDE_OPTIONS have the wrong place in the include search
+
+- **Area:** C/C++ keying, correctness
+- **Where:** src/compiler/cc/includes.rs (CcSearchPath::of), src/compiler/cc/hidden_flags.rs
+- **Problem:** Clang adds the flags at the start (^) or the end (+) of the command line, and Kache searches their directories last. Reported by the reviewer of #358, not repeated here.
+- **Recommendation:** Place them where Clang does, or pass through when the variable names a directory.
+- **Acceptance:** A new header in such a directory misses.
+- **Fix with:** root-cause
+- **Effort:** S
+
+### KACH-137 · P3 · GCC with COMPILER_PATH searches its include directory before -isystem
+
+- **Area:** C/C++ keying, correctness
+- **Where:** src/compiler/cc/includes.rs (CcSearchPath::of), src/probe/include_dirs.rs
+- **Problem:** With COMPILER_PATH=T and -isystem b, GCC looks in T/include before b, and Kache after it. A new header in T/include restores the old object. Reproduced by the reviewer of #358 with GCC 13.
+- **Recommendation:** Take the place of such directories from the list that the compiler prints for the whole command line.
+- **Acceptance:** The new header misses.
+- **Fix with:** root-cause
+- **Effort:** S
+
+### KACH-138 · P3 · A newer GCC that Clang picks up for C++ headers leaves the old directory list in use
+
+- **Area:** C/C++ keying, correctness
+- **Where:** src/probe/include_dirs.rs
+- **Problem:** Clang takes the C++ headers of the newest GCC it finds. When one is installed beside the old one, the list that Kache keeps stays the old one. Reported by the reviewer of #358 with --sysroot, not repeated here.
+- **Recommendation:** Watch the directory that holds the versions beside the directories listed.
+- **Acceptance:** Adding a newer version directory misses.
+- **Fix with:** native-inputs
+- **Effort:** S
+
+### KACH-142 · P3 · Smaller faults of the include search from the review of #359
+
+- **Area:** C/C++ keying, correctness
+- **Where:** src/compiler/cc/includes.rs, src/compiler/cc.rs (cc_scan_header_probe_line)
+- **Problem:** Reported by an expert, not repeated here: Clang with -Il -isystem b where l is a link to b that is then pointed elsewhere; and with GCC, _Pragma("once") that a -D macro gives, __has_include("a/h.h") followed by #import "b/h.h", and once-only copies that differ by a UTF-8 byte order mark alone.
+- **Recommendation:** Reproduce each first, then record what the compiler looked at.
+- **Acceptance:** Each case misses, or is shown not to happen.
+- **Fix with:** root-cause
+- **Effort:** S
+
+### KACH-144 · P3 · No test covers the directories built into the compiler on macOS
+
+- **Area:** Tests, C/C++ keying
+- **Where:** tests/integration_test.rs (test_cc_hit_follows_every_directory_the_compiler_searches)
+- **Problem:** On Linux the test makes built-in directories with --sysroot. Apple's Clang takes the SDK instead, so on macOS the test names the directories with -isystem, and a header that appears in the SDK or in /usr/local/include is not tried.
+- **Recommendation:** Try -isysroot with a made-up SDK directory on a Mac, and use it there if the compiler searches usr/local/include and usr/include below it.
+- **Acceptance:** The test makes a built-in directory on macOS too.
+- **Fix with:** none
+- **Effort:** S
+
 ### KACH-35 · P4 · No read-only store mode for shared or CI caches
 
 - **Area:** Store
@@ -196,5 +276,25 @@ Next: 133
 - **Recommendation:** Take the name of a computed include from the preprocessor's own output, or leave the unit out of the memo when GCC printed a canonical name and an include was computed.
 - **Acceptance:** Repointing the link misses with GCC.
 - **Fix with:** native-inputs
+- **Effort:** S
+
+### KACH-139 · P4 · A file that two builds name differently is not stored while it is new
+
+- **Area:** C/C++ keying, performance
+- **Where:** src/cache_key.rs (inputs_changed_since_keyed)
+- **Problem:** GCC names a header read/./part/v.h when the include says ./part/v.h, and read/part/v.h otherwise. When a compile takes the one after the record had the other, the two fingerprints of the file differ in their path alone. Within two seconds of a write the unit then counts as changed during the build and is not stored. The object is right.
+- **Recommendation:** Compare the stamps of the two fingerprints without the paths, which are equal as paths there.
+- **Acceptance:** Such a unit is stored at once.
+- **Fix with:** root-cause
+- **Effort:** S
+
+### KACH-143 · P4 · Many #pragma once headers of one size and second make a hit slow
+
+- **Area:** C/C++ keying, performance
+- **Where:** src/compiler/cc/includes.rs (CcUnitIncludes::twin)
+- **Problem:** Each unread candidate is held against every read file of the same size and second. An expert measured a warm hit at 90 ms instead of 42 with 2,000 such headers, and 650 instead of 110 with 6,000. Generated headers in a fresh clone look like that.
+- **Recommendation:** Look the file up by size, second and content.
+- **Acceptance:** 2,000 such headers cost no more than headers of different sizes.
+- **Fix with:** root-cause
 - **Effort:** S
 

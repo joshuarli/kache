@@ -6848,7 +6848,7 @@ fn cc_probe_resolution_cache()
 const CC_PROBE_RESOLUTION_CACHE_CAP: usize = 1024;
 
 /// Version of the header scans [`cc_resolve_read_set_probes`] reads.
-const CC_HEADER_SCAN_VERSION: i64 = 11;
+const CC_HEADER_SCAN_VERSION: i64 = 12;
 
 /// The probes a read set's headers make once every header's aliases are
 /// known. A function of the headers' bytes and the command-line
@@ -6865,6 +6865,8 @@ struct CcReadSetProbes {
     computed: bool,
     /// The header names that macros stand for, when one is `computed`.
     defined: Vec<CcInclude>,
+    /// Some header asks to be read once.
+    once: bool,
 }
 
 #[derive(Default, PartialEq, Eq, deser::Serialize, deser::Deserialize)]
@@ -7197,6 +7199,7 @@ fn cc_resolve_read_set_probes(
         includes.sort_unstable();
         includes.dedup();
         resolved.computed |= modes.clone().any(|mode| mode.computed);
+        resolved.once |= modes.clone().any(|mode| mode.once);
         resolved.defined.extend(modes.flat_map(|mode| mode.defined.iter().cloned()));
         if includes.is_empty() {
             continue;
@@ -7254,6 +7257,8 @@ struct CcHeaderProbeScan {
     computed: bool,
     /// The header names that macros stand for.
     defined: Vec<CcInclude>,
+    /// `#pragma once`, `_Pragma`, or an `#import`, which asks it of another.
+    once: bool,
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord, deser::Serialize, deser::Deserialize)]
@@ -7796,6 +7801,7 @@ fn cc_scan_header_probe_line(
         _ => 0,
     };
     let directive = &tokens[offset..];
+    scan.once |= tokens.contains(&b"_Pragma".as_slice());
     if offset != 0 && let Some(name) = directive.first() {
         includes::cc_scan_include(name, text, spans[offset].end, scan);
     }
