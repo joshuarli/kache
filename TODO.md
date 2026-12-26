@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 144
+Next: 145
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -210,6 +210,16 @@ Next: 144
 - **Recommendation:** Reproduce each first, then record what the compiler looked at.
 - **Acceptance:** Each case misses, or is shown not to happen.
 - **Fix with:** root-cause
+- **Effort:** S
+
+### KACH-144 · P3 · No test covers the directories built into the compiler on macOS
+
+- **Area:** Tests, C/C++ keying
+- **Where:** tests/integration_test.rs (test_cc_hit_follows_every_directory_the_compiler_searches)
+- **Problem:** On Linux the test makes built-in directories with --sysroot. Apple's Clang takes the SDK instead, so on macOS the test names the directories with -isystem, and a header that appears in the SDK or in /usr/local/include is not tried.
+- **Recommendation:** Try -isysroot with a made-up SDK directory on a Mac, and use it there if the compiler searches usr/local/include and usr/include below it.
+- **Acceptance:** The test makes a built-in directory on macOS too.
+- **Fix with:** none
 - **Effort:** S
 
 ### KACH-35 · P4 · No read-only store mode for shared or CI caches

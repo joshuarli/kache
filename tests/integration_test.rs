@@ -4332,6 +4332,9 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
         env: &'static [(&'static str, &'static str)],
         change: Change,
         compilers: &'static [&'static str],
+        /// It needs a file or a flag that macOS does not have: there the SDK
+        /// wins over `--sysroot`, and `/usr/include` is not there.
+        linux: bool,
         /// What a warm build costs. Not zero where the search is not known.
         runs: u64,
     }
@@ -4357,6 +4360,7 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
         env: &[],
         change: Change::Header("first/v.h"),
         compilers: &["gcc", "clang"],
+        linux: false,
         runs: 0,
     };
     const ONE: &str = "#define VALUE 1\n";
@@ -4424,6 +4428,7 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
             files: &[PLAIN, ("sysroot/read/v.h", ONE), ("sysroot/first/x", "")],
             flags: &["--sysroot=@/sysroot", "-I=/first", "-I=/read"],
             change: Change::Header("sysroot/first/v.h"),
+            linux: true,
             runs: 1,
             ..BASE
         },
@@ -4519,6 +4524,7 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
             files: &[("unit.c", "#include <features.h>\n#ifndef VALUE\n#define VALUE 1\n#endif\n"), ("first/x", "")],
             flags: &["-I/usr/include", "-Ifirst"],
             change: Change::Header("first/features.h"),
+            linux: true,
             ..BASE
         },
         Case {
@@ -4581,7 +4587,13 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
         let project = TempDir::new().unwrap();
         let cache_dir = TempDir::new().unwrap();
         let _cache_dir_daemon = common::DaemonGuard::new(kache_binary(), cache_dir.path());
-        for (index, case) in cases.iter().enumerate().filter(|(_, case)| case.compilers.contains(&compiler)) {
+        // What GCC alone does is not asked of the Clang that macOS calls gcc.
+        let names_clang = compiler == "gcc" && is_clang(compiler);
+        for (index, case) in cases.iter().enumerate() {
+            let gcc_only = !case.compilers.contains(&"clang");
+            if !case.compilers.contains(&compiler) || (gcc_only && names_clang) || (case.linux && MACOS) {
+                continue;
+            }
             let root = std::fs::canonicalize(project.path()).unwrap().join(index.to_string());
             let write = |file: &str, text: &str| {
                 std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
@@ -4613,14 +4625,20 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
             let cwd = root.join(case.cwd);
             let env = case.env.iter().map(|&(name, value)| (name, Path::new(value))).collect::<Vec<_>>();
             let env = env.as_slice();
+            // The compiler's own object, or `None` when it makes none.
             let mut build = |step: &str, result: &str, runs: Option<u64>| {
                 let _ = std::fs::remove_file(cwd.join("unit.o"));
-                run_kache_cc_with_env(&cwd, cache_dir.path(), &args, env);
-                let served = std::fs::read(cwd.join("unit.o")).unwrap();
                 let mut plain = std::process::Command::new(compiler);
                 let output = plain.args(&args[1..]).envs(env.iter().copied()).current_dir(&cwd).output().unwrap();
-                assert!(output.status.success(), "{}: {}", case.name, String::from_utf8_lossy(&output.stderr));
+                if !output.status.success() {
+                    let error = String::from_utf8_lossy(&output.stderr).into_owned();
+                    wrong.push(format!("{compiler}: {}, {step}: does not compile: {error}", case.name));
+                    return None;
+                }
                 let compiled = std::fs::read(cwd.join("unit.o")).unwrap();
+                std::fs::remove_file(cwd.join("unit.o")).unwrap();
+                run_kache_cc_with_env(&cwd, cache_dir.path(), &args, env);
+                let served = std::fs::read(cwd.join("unit.o")).unwrap();
                 let report = kache_report(cache_dir.path());
                 let last = report["all_events"].as_seq().unwrap().last().unwrap();
                 let ran = last["preprocessor_runs"].as_u64().unwrap_or(0);
@@ -4628,9 +4646,11 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
                     let stale = if served == compiled { "" } else { "stale, " };
                     wrong.push(format!("{compiler}: {}, {step}: {stale}{:?}, {ran} runs", case.name, last["result"].as_str()));
                 }
-                compiled
+                Some(compiled)
             };
-            build("cold", "miss", None);
+            if build("cold", "miss", None).is_none() {
+                continue;
+            }
             let before = build("warm", "local_hit", Some(case.runs));
             match case.change {
                 Change::Header(header) | Change::LateHeader(header) => {
@@ -4658,8 +4678,10 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
                 }
             }
             let after = build("changed", "miss", None);
-            assert!(before != after, "{compiler}: {}: the change does not reach the compiler", case.name);
             build("warm after the change", "local_hit", None);
+            if before == after {
+                wrong.push(format!("{compiler}: {}: the change does not reach the compiler", case.name));
+            }
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
@@ -5552,19 +5574,40 @@ fn test_cc_hit_follows_shadowing_in_every_named_include_directory() {
 /// What served a compile, after comparing its object with the compiler's own:
 /// the event's result and how often it ran the preprocessor.
 fn serve_cc(root: &Path, cache_dir: &Path, args: &[&str], what: &str) -> (String, u64) {
+    try_serve_cc(root, cache_dir, args).unwrap_or_else(|error| panic!("{what}: {error}"))
+}
+
+/// The same, with an error for a stale object or a compiler that makes none.
+fn try_serve_cc(root: &Path, cache_dir: &Path, args: &[&str]) -> Result<(String, u64), String> {
     let object = root.join("unit.o");
     let _ = std::fs::remove_file(&object);
-    run_kache_cc(root, cache_dir, args);
-    let served = std::fs::read(&object).unwrap();
     let output = std::process::Command::new(args[0]).args(&args[1..]).current_dir(root).output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert!(served == std::fs::read(&object).unwrap(), "{what}: the served object is stale");
+    if !output.status.success() {
+        return Err(format!("does not compile: {}", String::from_utf8_lossy(&output.stderr)));
+    }
+    let compiled = std::fs::read(&object).unwrap();
+    std::fs::remove_file(&object).unwrap();
+    run_kache_cc(root, cache_dir, args);
+    if compiled != std::fs::read(&object).unwrap() {
+        return Err("the served object is stale".to_owned());
+    }
     let report = kache_report(cache_dir);
     let last = report["all_events"].as_seq().unwrap().last().unwrap();
-    (
+    Ok((
         last["result"].as_str().unwrap().to_owned(),
         last["preprocessor_runs"].as_u64().unwrap_or(0),
-    )
+    ))
+}
+
+const MACOS: bool = cfg!(target_os = "macos");
+
+/// Whether `compiler` is a Clang, whatever its name.
+fn is_clang(compiler: &str) -> bool {
+    let macros = std::process::Command::new(compiler)
+        .args(["-dM", "-E", "-x", "c", "/dev/null"])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&macros.stdout).contains("#define __clang__ ")
 }
 
 /// The directories built into the compiler are searched too, and nothing on
@@ -5572,6 +5615,9 @@ fn serve_cc(root: &Path, cache_dir: &Path, args: &[&str], what: &str) -> (String
 /// appears, a header `__has_include` asks for, and a link that points
 /// elsewhere must all be seen. A daemon that kept its listings, one that has
 /// just started and a wrapper without one give the same answers.
+///
+/// On macOS the SDK wins over `--sysroot`, so `-isystem` names the two
+/// directories there, and those built into the compiler are not covered.
 #[cfg(unix)]
 #[test]
 fn test_cc_hit_follows_every_directory_the_compiler_searches() {
@@ -5579,7 +5625,7 @@ fn test_cc_hit_follows_every_directory_the_compiler_searches() {
     build_kache();
     let value = "#include <value.h>\nint unit(void) { return VALUE; }\n";
     let probe = "#if __has_include(<optional.h>)\nint unit(void) { return 2; }\n#else\nint unit(void) { return 1; }\n#endif\n";
-    // The source, the flags after `--sysroot`, and what appears.
+    // The source, the flags, and what appears.
     let cases: [(&str, &str, &[&str], fn(&Path)); 6] = [
         ("header in a built-in directory", value, &[], |root| {
             std::fs::write(root.join("sys/usr/local/include/value.h"), "#define VALUE 2\n").unwrap();
@@ -5633,8 +5679,9 @@ fn test_cc_hit_follows_every_directory_the_compiler_searches() {
                     }
                     _ => std::fs::create_dir(root.join("sys/usr/local/include")).unwrap(),
                 }
-                // An object of its own, so no other case's entry serves it.
-                std::fs::write(root.join("unit.c"), format!("{}int case_{index};\n", case.1)).unwrap();
+                // An object of its own, so no other case's entry serves it. Two
+                // compiler names can stand for one compiler.
+                std::fs::write(root.join("unit.c"), format!("{}int {compiler}_{index};\n", case.1)).unwrap();
                 builds.push((daemon, *compiler, case, root));
             }
         }
@@ -5644,12 +5691,18 @@ fn test_cc_hit_follows_every_directory_the_compiler_searches() {
     std::thread::sleep(std::time::Duration::from_millis(2_100));
     let caches = [Daemon::Kept, Daemon::Restarted, Daemon::Absent].map(|daemon| (daemon, TempDir::new().unwrap()));
     let _daemons = caches.iter().map(|(_, cache)| common::DaemonGuard::new(kache_binary(), cache.path())).collect::<Vec<_>>();
+    let mut wrong = Vec::new();
     for (daemon, compiler, (name, _, flags, appear), root) in &builds {
         let cache = caches.iter().find(|(mode, _)| mode == daemon).unwrap().1.path();
         let sysroot = format!("--sysroot={}", root.join("sys").display());
-        let args = [&[*compiler, "-O0", "-g0", &sysroot], *flags, &["-c", "unit.c", "-o", "unit.o"]].concat();
+        let system: &[&str] = if MACOS {
+            &["-isystem", "sys/usr/local/include", "-isystem", "sys/usr/include"]
+        } else {
+            &[&sysroot]
+        };
+        let args = [&[*compiler, "-O0", "-g0"], *flags, system, &["-c", "unit.c", "-o", "unit.o"]].concat();
         let what = format!("{compiler}, {daemon:?} daemon, {name}");
-        let build = |step: &str| {
+        let mut build = |step: &str, result: &str, runs: Option<u64>| {
             match daemon {
                 Daemon::Restarted if step == "again" || step == "changed" => drop(common::DaemonGuard::new(kache_binary(), cache)),
                 Daemon::Absent => {
@@ -5661,15 +5714,23 @@ fn test_cc_hit_follows_every_directory_the_compiler_searches() {
                 }
                 Daemon::Kept | Daemon::Restarted => {}
             }
-            serve_cc(root, cache, &args, &format!("{what}, {step}"))
+            let served = try_serve_cc(root, cache, &args);
+            let right = served.as_ref().is_ok_and(|(served, ran)| served == result && runs.is_none_or(|runs| runs == *ran));
+            if !right {
+                wrong.push(format!("{what}, {step}: {served:?}"));
+            }
+            served.is_ok()
         };
-        assert_eq!(build("cold").0, "miss", "{what}");
-        assert_eq!(build("warm"), ("local_hit".into(), 0), "{what}");
-        assert_eq!(build("again"), ("local_hit".into(), 0), "{what}");
+        if !build("cold", "miss", None) {
+            continue;
+        }
+        build("warm", "local_hit", Some(0));
+        build("again", "local_hit", Some(0));
         appear(root);
-        assert_eq!(build("changed").0, "miss", "{what}");
-        assert_eq!(build("warm after the change"), ("local_hit".into(), 0), "{what}");
+        build("changed", "miss", None);
+        build("warm after the change", "local_hit", Some(0));
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// A compiler that does not say where it searches is asked to preprocess every
