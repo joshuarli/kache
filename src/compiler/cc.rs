@@ -6762,9 +6762,10 @@ fn cc_shadowing_names(
         .iter()
         .map(|dir| PathBuf::from(cc_mapped_path(dir, prefix_maps)))
         .collect::<Vec<_>>();
-    let search_dirs = cc_include_search_dirs(parsed, cwd)
-        .into_iter()
-        .map(|dir| PathBuf::from(cc_mapped_path(&dir, prefix_maps)))
+    let search_dirs = cc_include_search_dirs(parsed, cwd);
+    let mapped_search_dirs = search_dirs
+        .iter()
+        .map(|dir| PathBuf::from(cc_mapped_path(dir, prefix_maps)))
         .collect::<Vec<_>>();
     let mut result = CcShadowingNames::default();
     for (input, content) in read_inputs.iter().zip(&contents) {
@@ -6780,7 +6781,8 @@ fn cc_shadowing_names(
             result.names.insert(relative.to_path_buf());
         }
         for (position, dir) in search_dirs.iter().enumerate().skip(1) {
-            if let Ok(relative) = mapped.strip_prefix(dir)
+            if let Ok(relative) = absolute.strip_prefix(dir)
+                .or_else(|_| mapped.strip_prefix(&mapped_search_dirs[position]))
                 && relative.file_name().is_some()
             {
                 result.read_from.insert((relative.to_path_buf(), position));

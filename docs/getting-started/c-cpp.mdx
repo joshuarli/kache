@@ -176,6 +176,8 @@ KACHE_BASE_DIR="$PWD" cmake --build build
 
 `KACHE_CC_PATH_NORMALIZE=0` turns the mapping off, and keys then depend on absolute paths: even a compile whose paths are all relative gets a new key in each build directory, so nothing is shared between build directories or checkouts. In one Chromium build with the setting off, all 2,032 units recompiled where the default hit every one. When a miss traces to another checkout, `kache explain <crate>` names the setting to change.
 
+Kache checks for newly shadowing headers in named search directories and beside files the compiler read. It keeps the include name relative to the search directory before applying path mappings. For example, a mapped source root can still supply `src/foo.h` even when a shorter mapping names it `foo.h`. Compiler-internal search directories and aliases remain gaps in these checks.
+
 Literal `__has_include` and `__has_include_next` probes track header availability in user include directories, explicit system include directories, and include-path environment variables. Quoted probes also check beside the file containing the probe. When a header appears or disappears, Kache rediscovers the dependencies before reusing the preprocessing memo. Headers actually included then invalidate the memo when their contents change.
 
 Transparent aliases such as `#define HAS_INCLUDE(x) __has_include(x)` and `#define HAS_INCLUDE __has_include` use the same checks when called with literal header names. Definitions and calls can live in different headers.

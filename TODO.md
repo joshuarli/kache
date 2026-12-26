@@ -21,36 +21,6 @@ Next: 129
 - **Effort:** L
 - **Design:** [MBX campaign](docs/roadmap.md#campaign-mr-boxington-20-shootout)
 
-### KACH-118 · P1 · A header that appears beside a header with a quoted include can restore a stale object
-
-- **Area:** C/C++ keying, correctness
-- **Where:** src/compiler/cc.rs (cc_shadowing_names, cc_include_search_dirs)
-- **Problem:** The source has <sub/x.h>, -Ia finds a/sub/x.h, and that header has a quoted v.h, found at a/v.h. Creating a/sub/v.h hides it, but the old object is restored: the search covers the source's own directory and the include directories, not the directory of the including header. Reproduced with GCC 13 and Clang 18 on Linux x86-64, on 2be43e3 and with KACH-112.
-- **Recommendation:** Resolve each include from the directory of the file that holds it (KACH-127).
-- **Acceptance:** Creating a/sub/v.h misses with both compilers, and unchanged trees hit.
-- **Fix with:** root-cause
-- **Effort:** M
-
-### KACH-125 · P1 · A header below a mapped root is checked under the wrong name
-
-- **Area:** C/C++ keying, correctness
-- **Where:** src/compiler/cc.rs (cc_shadowing_names)
-- **Problem:** In src/, #include <src/foo.h> with -I<tree>/include -I<tree> reads <tree>/src/foo.h. The shadowing check strips the mapped root and looks for foo.h, so a new include/src/foo.h goes unseen and the old object is restored. Reproduced with GCC 13 and Clang 18 on Linux x86-64, on 2be43e3 and with KACH-112.
-- **Recommendation:** Compare real paths when looking for the directory that provided a header. Correct the sentence in docs/getting-started/c-cpp.mdx that says every earlier directory is checked.
-- **Acceptance:** The new header misses with both compilers.
-- **Fix with:** root-cause
-- **Effort:** S
-
-### KACH-126 · P1 · No test varies compiler flags and files together against the compiler
-
-- **Area:** Tests, C/C++ correctness
-- **Where:** tests, campaigns/cpp/oracle
-- **Problem:** Four classes of wrong hit were found by hand in two days: directories that share a mapped name, hidden headers, paths blanked from flags, and variables nothing named. The oracle's cases are fixed scenarios, so none of them failed.
-- **Recommendation:** Add a seeded fuzz that builds small trees with every include route, order swaps, -D paths, two checkouts and an older store, and compares each object with the compiler's. Give each file its own time.
-- **Acceptance:** A fixed seed set runs in CI, unchanged recompiles hit, and a build with a known fault fails it. No new dependency.
-- **Fix with:** reference-parity
-- **Effort:** L
-
 ### KACH-127 · P1 · The key records which headers were read, not how each was found
 
 - **Area:** C/C++ keying, correctness

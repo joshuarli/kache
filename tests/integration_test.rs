@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 mod common;
+#[path = "cc/seeded.rs"]
+mod seeded;
 use common::{
     build_kache, hermetic_command, isolated_config_path, kache_binary, patient_command,
     settle_writes,
@@ -3912,6 +3914,36 @@ fn link_and_run_value(project: &Path) -> String {
     let run = Command::new(project.join("app")).output().expect("failed to run app");
     assert!(run.status.success());
     String::from_utf8(run.stdout).unwrap()
+}
+
+#[test]
+fn test_cc_nested_header_shadow_matches_compiler() {
+    build_kache();
+    for compiler in ["clang", "gcc"] {
+        if common::skip_unless(common::tool_runs(compiler), compiler) {
+            continue;
+        }
+        let project = TempDir::new().unwrap();
+        let cache = TempDir::new().unwrap();
+        let _daemon = common::DaemonGuard::new(kache_binary(), cache.path());
+        let root = project.path();
+        std::fs::create_dir_all(root.join("inc/sub")).unwrap();
+        std::fs::write(root.join("unit.c"), "#include <sub/x.h>\nint f(void) { return VALUE; }\n").unwrap();
+        std::fs::write(root.join("inc/sub/x.h"), "#include \"value.h\"\n").unwrap();
+        std::fs::write(root.join("inc/value.h"), "#define VALUE 1\n").unwrap();
+        let args = [compiler, "-Iinc", "-c", "unit.c", "-o", "unit.o"];
+        let compare = || seeded::compare(root, cache.path(), &args, &[], 118);
+        compare();
+        compare();
+        let report = kache_report(cache.path());
+        let event = report["all_events"].as_seq().unwrap().last().unwrap();
+        assert_eq!(event["result"].as_str(), Some("local_hit"));
+        std::fs::write(root.join("inc/sub/value.h"), "#define VALUE 2\n").unwrap();
+        compare();
+        let report = kache_report(cache.path());
+        let event = report["all_events"].as_seq().unwrap().last().unwrap();
+        assert_eq!(event["result"].as_str(), Some("miss"), "{compiler}: {event:?}");
+    }
 }
 
 /// A header that appears in an earlier include directory, a reordered
