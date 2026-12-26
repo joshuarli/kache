@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 129
+Next: 130
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -109,6 +109,16 @@ Next: 129
 - **Recommendation:** Take the search list from the compiler (KACH-127). Until then refuse -I=, -iquote= and -idirafter= forms and $SYSROOT values.
 - **Acceptance:** Both new headers miss, and a cross build with an unchanged sysroot hits.
 - **Fix with:** root-cause
+- **Effort:** M
+
+### KACH-129 · P2 · A draining daemon breaks off compiles longer than 30 seconds
+
+- **Area:** Daemon lifecycle
+- **Where:** src/daemon.rs (CONNECTION_HANDLER_DRAIN_TIMEOUT, accept_loop, kache-config-watch)
+- **Problem:** With a compiler that takes 60 seconds, `kache daemon restart` after 4 seconds ends the build with "daemon compilation did not complete; the compiler will not be run again locally". An edit of the config file drains the daemon the same way within 15 seconds (from the code, not reproduced). The limit exists for clients that connect and stay silent, but it also ends handlers whose compiler still runs.
+- **Recommendation:** Wait without a limit for handlers that have accepted a compile, as the client does, and keep the limit for the others. Give up the socket and the run lock first, so that a new daemon can start meanwhile.
+- **Acceptance:** A test restarts the daemon, and another edits its config file, while a compile runs for longer than the limit; the compile succeeds and a new daemon serves the next one.
+- **Fix with:** daemon-lifecycle
 - **Effort:** M
 
 ### KACH-22 · P3 · Changed-line mutation testing runs in no gate
