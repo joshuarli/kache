@@ -132,7 +132,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: >-
-          ./scripts/ci/reuse.sh find "$GITHUB_REPOSITORY" "$GITHUB_SHA" .github/workflows/ci.yml ci-tree
+          ./scripts/ci/reuse.sh find "$GITHUB_REPOSITORY" "$GITHUB_SHA" .github/workflows/ci.yml ci-tree 'ci result'
           'build (Linux' 'test (Linux' 'e2e (Linux' 'cc-oracle (Linux' >>"$GITHUB_OUTPUT"
       - name: Report the run that passed this tree
         if: steps.find.outputs.run != ''
@@ -443,8 +443,9 @@ jobs:
           retention-days: 1
 
   # The same release binaries built by Freight without Cargo. A trial: only the job below takes them, and the
-  # Cargo binaries stay the ones CI tests. Both jobs have continue-on-error, so a failure turns them red but reaches
-  # `ci result` as success; the step timeouts keep a hang a failure, since a cancelled job would block.
+  # Cargo binaries stay the ones CI tests. Both jobs have continue-on-error, so a failure turns them red
+  # while the run still passes, and `ci result` waits for neither; the step timeouts keep a hang a failure, since a
+  # cancelled job would fail the run.
   # A push to main also runs this job to fill a missing cache entry, even when it reuses a pull request run.
   freight-linux-musl:
     name: freight (Linux ${{ matrix.arch }} musl)
@@ -552,11 +553,12 @@ jobs:
           key: ${{ steps.dependencies.outputs.cache-primary-key }}
 
   # What the Cargo binaries go through, on Freight's: the e2e and its negative control, and the C/C++ oracle with
-  # every negative control, one toolchain to a job.
+  # every negative control, one toolchain to a job. It waits for the last required jobs, so that a pull request does not
+  # wait for a runner that the trial holds.
   freight-check-linux-musl:
     name: freight check (Linux ${{ matrix.arch }} musl, ${{ matrix.check }})
-    needs: [changes, reuse, image, build-linux-musl, freight-linux-musl]
-    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' && contains(fromJSON('["success","skipped"]'), needs.image.result) && needs.build-linux-musl.result == 'success' && needs.freight-linux-musl.result == 'success' }}
+    needs: [changes, reuse, image, build-linux-musl, freight-linux-musl, cc-oracle-linux-musl]
+    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' && contains(fromJSON('["success","skipped"]'), needs.image.result) && needs.build-linux-musl.result == 'success' && needs.freight-linux-musl.result == 'success' && needs.cc-oracle-linux-musl.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     continue-on-error: true
@@ -1089,12 +1091,12 @@ jobs:
           path: tmp/e2e/
           if-no-files-found: warn
 
-  # The check that reports for the whole workflow. A job the filter, the reuse lookup or a disabled macOS
+  # The check that reports for the whole workflow, except the Freight trial. A job the filter, the reuse lookup or a disabled macOS
   # runner skipped counts as passed; a failed or cancelled job, or a failed filter, fails it.
   result:
     name: ci result
     if: ${{ always() }}
-    needs: [changes, reuse, image, macos, e2e-macos, cc-oracle-negative-macos, linux-musl, build-linux-musl, freight-linux-musl, freight-check-linux-musl, e2e-linux-musl, cc-oracle-linux-musl, build-linux-glibc, cc-oracle-linux-glibc, e2e-linux-glibc]
+    needs: [changes, reuse, image, macos, e2e-macos, cc-oracle-negative-macos, linux-musl, build-linux-musl, e2e-linux-musl, cc-oracle-linux-musl, build-linux-glibc, cc-oracle-linux-glibc, e2e-linux-glibc]
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 5
     permissions:
