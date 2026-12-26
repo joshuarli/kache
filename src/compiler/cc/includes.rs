@@ -183,7 +183,9 @@ fn cc_plain_path(path: &str) -> String {
     if !path.contains("//") && !path.contains("/.") && !path.starts_with("./") && !path.ends_with('/') {
         return path.to_string();
     }
-    Path::new(path).components().collect::<PathBuf>().to_string_lossy().into_owned()
+    // `components` keeps a `.` in front.
+    let parts = Path::new(path).components().filter(|part| *part != std::path::Component::CurDir);
+    parts.collect::<PathBuf>().to_string_lossy().into_owned()
 }
 
 /// Which of the places that have a name count.
@@ -978,10 +980,12 @@ impl CcUnitListings {
     }
 
     /// Whether a plain include surely takes `found` or something before it.
-    /// `own` is how many directories of including files come first.
+    /// `own` is how many directories of including files come first. No twin is
+    /// sure: nothing says that the compiler came to it.
     fn ends_with(&self, own: usize, found: &CcFound) -> bool {
         let repeated = found.at.checked_sub(own).and_then(|at| self.repeated.get(at));
-        found.read().is_some() && !repeated.copied().unwrap_or(false)
+        found.file.as_ref().is_some_and(|file| file.read.is_some() && file.how != CcRead::Twin)
+            && !repeated.copied().unwrap_or(false)
     }
 
     fn listed(&mut self, path: &str) -> Result<usize> {

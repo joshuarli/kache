@@ -4329,7 +4329,7 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
         /// Where the compiler runs, and the source from there.
         cwd: &'static str,
         source: &'static str,
-        cpath: &'static str,
+        env: &'static [(&'static str, &'static str)],
         change: Change,
         compilers: &'static [&'static str],
         /// What a warm build costs. Not zero where the search is not known.
@@ -4337,6 +4337,9 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
     }
     enum Change {
         Header(&'static str),
+        /// The same once the files before it have settled: a file that two
+        /// names spell differently is not stored before (KACH-139).
+        LateHeader(&'static str),
         Link(&'static str, &'static str),
         /// A precompiled `VALUE 2` in place of the header.
         Precompiled(&'static str),
@@ -4351,7 +4354,7 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
         flags: &[],
         cwd: ".",
         source: "unit.c",
-        cpath: "",
+        env: &[],
         change: Change::Header("first/v.h"),
         compilers: &["gcc", "clang"],
         runs: 0,
@@ -4441,7 +4444,7 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
         Case {
             name: "a precompiled header in CPATH",
             files: &[PLAIN, ("env/v.h", ONE)],
-            cpath: "env",
+            env: &[("CPATH", "env")],
             change: Change::Precompiled("env/v.h.gch"),
             compilers: &["gcc"],
             ..BASE
@@ -4544,6 +4547,31 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
             compilers: &["gcc"],
             ..BASE
         },
+        Case {
+            name: "a copy of a #pragma once header where only C looks",
+            files: &[
+                ("unit.cc", "#include <sub/x.h>\n#include <sub/y.h>\n"),
+                ("c/sub/x.h", "#pragma once\n#define VALUE 1\n"),
+                ("read/sub/x.h", "#pragma once\n#define VALUE 1\n"),
+                ("read/sub/y.h", "#ifndef VALUE\n#include \"x.h\"\n#endif\n"),
+                ("first/x", ""),
+            ],
+            env: &[("C_INCLUDE_PATH", "c"), ("CPLUS_INCLUDE_PATH", "first:read")],
+            source: "unit.cc",
+            change: Change::Twin("first/sub/x.h", Some("#define VALUE 2\n")),
+            ..BASE
+        },
+        Case {
+            name: "a name that starts with ./, and the same header without it",
+            files: &[
+                ("unit.c", "#include <sub/x.h>\n#include \"part/v.h\"\n"),
+                ("a/sub/x.h", "#include \"./part/v.h\"\n"),
+                ("read/part/v.h", "#ifndef VALUE\n#define VALUE 1\n#endif\n"),
+            ],
+            flags: &["-Ia", "-Iread"],
+            change: Change::LateHeader("a/sub/part/v.h"),
+            ..BASE
+        },
     ];
     let mut wrong = Vec::new();
     for compiler in ["gcc", "clang"] {
@@ -4562,7 +4590,7 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
             for (file, text) in case.files {
                 if file.ends_with('/') {
                     std::fs::create_dir_all(root.join(file)).unwrap();
-                } else if file.ends_with("unit.c") {
+                } else if file.ends_with("unit.c") || file.ends_with("unit.cc") {
                     write(file, &format!("{text}int unit_{index} = VALUE;\n"));
                 } else {
                     write(file, text);
@@ -4583,7 +4611,7 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
             args.extend(flags.iter().map(String::as_str));
             args.extend(["-c", case.source, "-o", "unit.o"]);
             let cwd = root.join(case.cwd);
-            let env = (!case.cpath.is_empty()).then_some(("CPATH", Path::new(case.cpath)));
+            let env = case.env.iter().map(|&(name, value)| (name, Path::new(value))).collect::<Vec<_>>();
             let env = env.as_slice();
             let mut build = |step: &str, result: &str, runs: Option<u64>| {
                 let _ = std::fs::remove_file(cwd.join("unit.o"));
@@ -4605,7 +4633,10 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
             build("cold", "miss", None);
             let before = build("warm", "local_hit", Some(case.runs));
             match case.change {
-                Change::Header(header) => {
+                Change::Header(header) | Change::LateHeader(header) => {
+                    if matches!(case.change, Change::LateHeader(_)) {
+                        std::thread::sleep(std::time::Duration::from_millis(2100));
+                    }
                     let _ = std::fs::remove_dir(root.join(header));
                     write(header, "#define VALUE 2\n");
                 }
