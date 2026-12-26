@@ -21,15 +21,6 @@ Next: 112
 - **Effort:** L
 - **Design:** [MBX campaign](docs/roadmap.md#campaign-mr-boxington-20-shootout)
 
-### KACH-109 · P2 · cc event is lost when the event log lock is held for 3 s on ARM64 musl CI
-
-- **Area:** Telemetry
-- **Where:** tests/integration_test.rs:128 (test_cc_event_is_recorded_while_the_event_log_lock_is_busy); assert_cc_report_counts at tests/integration_test.rs:539; run 50507247050 job 155843840551
-- **Problem:** On the PR #328 run (a release.yml-only change), test (Linux ARM64 musl, 3/3) failed: after the test held events.jsonl.lock for 3 s, kache report showed misses Some(0) instead of Some(1). The compile itself succeeded, so its cc event was either dropped while it waited for the lock or written after the report read it. If the writer gives up under contention, concurrent builds silently under-count in reports. Unproven: it passed on the other shards and on earlier runs.
-- **Recommendation:** Reproduce by looping the test on an aarch64 musl container under load. Check the event writer's lock wait bound against the 3 s hold, and whether the daemon flushes the event asynchronously after compile exit. Make the writer wait or queue the event, never drop it, and keep the test as the regression check.
-- **Fix with:** root-cause
-- **Effort:** S
-
 ### KACH-22 · P3 · Changed-line mutation testing runs in no gate
 
 - **Area:** Tests
@@ -93,15 +84,6 @@ Next: 112
 - **Fix with:** reference-parity
 - **Effort:** L
 
-### KACH-111 · P3 · A daemon started by a build stays in the build's cgroup
-
-- **Area:** Daemon lifecycle, Linux
-- **Where:** the automatic start in src/daemon.rs; usr docs/host-admission.md records the effect
-- **Problem:** The daemon that a build starts outlives it and keeps the build's cgroup alive. On a host where each job has a memory reservation, that reservation stays taken: 4 GiB for 43 minutes and 1 GiB for 26 hours on Threadripper on 2026-12-23, 10 GiB for seven minutes the day before.
-- **Recommendation:** Check first whether `kache daemon install` or a service on such hosts is enough, because a build then finds a running daemon. If builds must still be able to start one, add a setting that turns the automatic start off, and use it inside budgeted jobs; local hits and stores work without a daemon. Do not move processes between cgroups from kache.
-- **Fix with:** lifecycle-concurrency
-- **Effort:** S
-
 ### KACH-105 · P3 · Owned Python remains in scripts/ and the documentation check
 
 - **Area:** scripts · Python deprecation
@@ -110,6 +92,15 @@ Next: 112
 - **Recommendation:** Migrate one callable slice at a time to XSH (inventory callers, prove behavior on the pinned runtime, then promote), starting with scripts/check-docs.sh and the three suites in `make test-scripts`; remove each Python entry point, its dispatch and its tests when its replacement is accepted.
 - **Fix with:** none
 - **Effort:** L
+
+### KACH-111 · P3 · A daemon started by a build stays in the build's cgroup
+
+- **Area:** Daemon lifecycle, Linux
+- **Where:** the automatic start in src/daemon.rs; usr docs/host-admission.md records the effect
+- **Problem:** The daemon that a build starts outlives it and keeps the build's cgroup alive. On a host where each job has a memory reservation, that reservation stays taken: 4 GiB for 43 minutes and 1 GiB for 26 hours on Threadripper on 2026-12-23, 10 GiB for seven minutes the day before.
+- **Recommendation:** Check first whether `kache daemon install` or a service on such hosts is enough, because a build then finds a running daemon. If builds must still be able to start one, add a setting that turns the automatic start off, and use it inside budgeted jobs; local hits and stores work without a daemon. Do not move processes between cgroups from kache.
+- **Fix with:** lifecycle-concurrency
+- **Effort:** S
 
 ### KACH-35 · P4 · No read-only store mode for shared or CI caches
 

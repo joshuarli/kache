@@ -393,8 +393,9 @@ pub fn hermetic_command(
 }
 
 /// Makes the kache processes `command` starts wait for the event log lock and for a cold
-/// daemon as long as a loaded host needs. Telemetry and daemon startup have short budgets
-/// that fall back or drop a record, which a test asserting on either must not depend on.
+/// daemon as long as a loaded host needs. Both have short budgets with a fallback (an event
+/// kept beside the log, a compile without the daemon), which a test that reads the raw log or
+/// needs the daemon must not depend on.
 pub fn patient_command(command: &mut Command) -> &mut Command {
     command
         .env("KACHE_TEST_EVENT_LOCK_WAIT_MS", "60000")
