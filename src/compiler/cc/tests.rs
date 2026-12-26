@@ -9266,9 +9266,10 @@ fn a_stamped_recheck_notices_a_header_added_after_the_key() {
     for dir in [&first, &second, &temp.path().to_path_buf()] {
         settle(dir);
     }
-    assert!(
+    assert_eq!(
         key(&compiler),
-        "settled directories vouch for their listings"
+        kache_fs::volume::directory_times_are_reliable(temp.path()),
+        "settled directories vouch for their listings where their times can be trusted"
     );
     assert!(compiler.include_dir_names_still_match(&parsed));
 
@@ -9313,7 +9314,12 @@ fn listing_stamps_break_on_any_entry_change() {
 
     fs::write(dir.join("a.h"), "").unwrap();
     settle(&dir);
-    let stamp = CcListingStamp::take(&dir).unwrap();
+    let stamp = CcListingStamp::take(&dir);
+    assert_eq!(stamp.is_some(), kache_fs::volume::directory_times_are_reliable(&dir));
+    // An overlay's times cannot be trusted, and nothing is stamped there.
+    let Some(stamp) = stamp else {
+        return;
+    };
     assert!(stamp.holds(&dir));
     fs::remove_file(dir.join("a.h")).unwrap();
     assert!(!stamp.holds(&dir));
@@ -9442,15 +9448,16 @@ fn a_settled_time_cannot_repeat_at_any_granularity() {
 fn a_kept_listing_is_dropped_when_its_times_cannot_vouch() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
-    if !kache_fs::volume::directory_times_are_reliable(&root) {
-        eprintln!("skipped: the temporary directory's times are not trusted");
-        return;
-    }
     let dir = root.join("include");
     fs::create_dir(&dir).unwrap();
     fs::write(dir.join("a.h"), "").unwrap();
     let read = |dir: &Path| CcStampedListing::read(dir).unwrap().listing.unwrap();
     let kept = |dir: &Path| std::sync::Arc::ptr_eq(&read(dir), &read(dir));
+    if !kache_fs::volume::directory_times_are_reliable(&root) {
+        settle(&dir);
+        assert!(!kept(&dir), "nothing is kept where times are not trusted");
+        return;
+    }
 
     assert!(!kept(&dir), "changed in the tick it was listed in");
     // An archive tool sets the time back after adding the entry.
