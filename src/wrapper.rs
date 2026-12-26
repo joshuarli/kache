@@ -7112,6 +7112,7 @@ fn passthrough(args: &RustcArgs) -> Result<PassthroughOutput> {
 
     let mut cmd = env.command(&args.rustc)?;
     crate::toolchain_dylib::apply_for(&mut cmd, &args.rustc, env);
+    cmd.envs(crate::rustc_malloc::preload_env_for(env));
     // Double-wrapper: pass the inner rustc path as first arg to the workspace wrapper
     if let Some(inner) = &args.inner_rustc {
         cmd.arg(inner);
