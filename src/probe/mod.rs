@@ -43,6 +43,7 @@
 
 mod cache;
 mod config_files;
+mod include_dirs;
 mod resolve;
 
 pub(crate) use cache::prune as prune_records;
@@ -53,7 +54,8 @@ use crate::invocation::InvocationEnv;
 use crate::invocation::process::CommandExt as _;
 use anyhow::{Context, Result};
 use deser::{Deserialize, Serialize};
-pub(crate) use config_files::ConfigInputs;
+pub(crate) use config_files::{ConfigInputs, config_file_flags};
+pub(crate) use include_dirs::{BuiltinIncludeDirs, IncludeProbe};
 use std::path::Path;
 use std::process::Command;
 
@@ -96,11 +98,15 @@ pub(crate) struct ResolvedConfig {
     /// The assembler GCC runs after `cc1`, as `-###` spells it: a bare name
     /// is looked up in `PATH`. `None` when the driver assembles by itself.
     pub assembler: Option<String>,
+    /// The include directories built into the compiler. `None` when it did not
+    /// say, and for a probe that did not ask.
+    pub include_dirs: Option<BuiltinIncludeDirs>,
 }
 
 impl ResolvedConfig {
-    fn is_current(&self) -> bool {
+    fn is_current(&self, env: &InvocationEnv) -> bool {
         self.config_inputs.as_ref().is_none_or(ConfigInputs::is_current)
+            && self.include_dirs.as_ref().is_none_or(|dirs| dirs.is_current(env))
     }
 }
 
@@ -132,6 +138,9 @@ pub(crate) struct ProbeRequest<'a> {
     /// below the root, so a relocated tree reuses its probes. Empty keys
     /// the cwd literally.
     pub base_dirs: &'a [(String, String)],
+    /// What to run to learn the compiler's built-in include directories.
+    /// `None` leaves [`ResolvedConfig::include_dirs`] unset.
+    pub include_probe: Option<&'a IncludeProbe>,
 }
 
 /// A compiler-family-specific probe strategy — the plugin seam.
@@ -209,6 +218,9 @@ impl Prober for CcProber {
             host_version_line: None,
             config_inputs,
             assembler,
+            include_dirs: req
+                .include_probe
+                .and_then(|probe| BuiltinIncludeDirs::ask(req.compiler, probe, env)),
         })
     }
 }
@@ -281,6 +293,7 @@ pub(crate) fn probe_compiler_family_for(
         key_args: &[],
         per_tu_paths: &[],
         base_dirs: &[],
+        include_probe: None,
     };
     let key = cache::probe_key_for("cc-family", &request, env);
 
@@ -318,7 +331,7 @@ pub(crate) fn probe_compiler_family_for(
                 native_driver: false,
                 schema_version: PROBE_SCHEMA_VERSION,
                 prober: "cc-family".to_string(),
-                host_version_line: None, config_inputs: None, assembler: None,
+                host_version_line: None, config_inputs: None, assembler: None, include_dirs: None,
                 compiler_name: std::path::Path::new(program)
                     .file_name()
                     .and_then(|n| n.to_str())
@@ -626,6 +639,7 @@ fn live_probe_diagnostic_for(compiler: &str) -> LiveProbeDiagnostic {
         key_args: &args,
         per_tu_paths: &[],
         base_dirs: &[],
+        include_probe: None,
     };
     let config = match CcProber.probe(&req) {
         Ok(config) => config,
@@ -686,7 +700,7 @@ pub(crate) fn probe_for(
         && let Some(cache_dir) = &cache_dir
         && let Some(hit) = cache::load(cache_dir, key)
         && hit.native_driver
-        && hit.is_current()
+        && hit.is_current(env)
     {
         return Ok(hit);
     }
@@ -694,7 +708,7 @@ pub(crate) fn probe_for(
     if let Some(key) = &key
         && let Some(cache_dir) = &cache_dir
         && let Some(hit) = cache::load(cache_dir, key)
-        && hit.is_current()
+        && hit.is_current(env)
     {
         return Ok(hit);
     }
@@ -751,7 +765,7 @@ mod tests {
                 compiler_name: "fake".to_string(),
                 version_line: "fake 1.0".to_string(),
                 resolved_tokens: None,
-                host_version_line: None, config_inputs: None, assembler: None,
+                host_version_line: None, config_inputs: None, assembler: None, include_dirs: None,
             })
         }
     }
@@ -765,6 +779,7 @@ mod tests {
             key_args: &[],
             per_tu_paths: &[],
             base_dirs: &[],
+            include_probe: None,
         }
     }
 
@@ -845,7 +860,7 @@ mod tests {
         let old = ResolvedConfig {
             schema_version: 7, native_driver: true, prober: "cc".into(),
             compiler_name: "clang".into(), version_line: "clang version stale".into(),
-            resolved_tokens: Some(vec!["-fsigned-char".into()]), host_version_line: None, config_inputs: None, assembler: None,
+            resolved_tokens: Some(vec!["-fsigned-char".into()]), host_version_line: None, config_inputs: None, assembler: None, include_dirs: None,
         };
         cache::store(root.path(), &key, &old);
         let prober = CountingProber::default();
@@ -876,7 +891,7 @@ mod tests {
                     compiler_name: "clang".into(),
                     version_line: "clang version test".into(),
                     resolved_tokens: Some(vec!["-cc1".into()]),
-                    host_version_line: None, config_inputs: None, assembler: None,
+                    host_version_line: None, config_inputs: None, assembler: None, include_dirs: None,
                 })
             }
         }
@@ -1507,6 +1522,7 @@ esac
             key_args: &args,
             per_tu_paths: &[],
             base_dirs: &[],
+            include_probe: None,
         };
         let Ok(config) = CcProber.probe(&request) else {
             eprintln!("skipping: no `cc` on PATH");
@@ -1740,7 +1756,7 @@ esac
                 compiler_name: "dummy".to_string(),
                 version_line: "gnu".to_string(),
                 resolved_tokens: None,
-                host_version_line: None, config_inputs: None, assembler: None,
+                host_version_line: None, config_inputs: None, assembler: None, include_dirs: None,
             },
         );
         assert_eq!(probe_compiler_family(prog), Some(ProbedFamily::Gnu));
@@ -1756,7 +1772,7 @@ esac
                 compiler_name: "dummy".to_string(),
                 version_line: "clang".to_string(),
                 resolved_tokens: None,
-                host_version_line: None, config_inputs: None, assembler: None,
+                host_version_line: None, config_inputs: None, assembler: None, include_dirs: None,
             },
         );
         assert_eq!(probe_compiler_family(prog), Some(ProbedFamily::Clang));
@@ -1772,7 +1788,7 @@ esac
                 compiler_name: "dummy".to_string(),
                 version_line: "none".to_string(),
                 resolved_tokens: None,
-                host_version_line: None, config_inputs: None, assembler: None,
+                host_version_line: None, config_inputs: None, assembler: None, include_dirs: None,
             },
         );
         assert_eq!(probe_compiler_family(prog), None);
@@ -1947,6 +1963,7 @@ esac
             key_args: &["-O2".to_string()],
             per_tu_paths: &[],
             base_dirs: &[],
+            include_probe: None,
         };
         let config = CcProber.probe(&req).expect("probe succeeds");
         assert_eq!(config.version_line, "mock-cc 1.0");
@@ -1999,6 +2016,7 @@ esac
             key_args: &args,
             per_tu_paths: &[],
             base_dirs: &[],
+            include_probe: None,
         };
         let env = InvocationEnv::from_parts(
             std::iter::empty::<(&str, &str)>(),

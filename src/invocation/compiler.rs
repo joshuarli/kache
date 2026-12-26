@@ -47,6 +47,11 @@ impl CompilerCommand {
         self
     }
 
+    pub(crate) fn env_remove(&mut self, name: impl AsRef<OsStr>) -> &mut Self {
+        self.0.env_remove(name);
+        self
+    }
+
     /// Run with null stdin and both output streams captured.
     pub(crate) fn output(&mut self) -> io::Result<Output> {
         self.0.invocation_output()

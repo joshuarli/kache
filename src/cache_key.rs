@@ -7700,6 +7700,15 @@ impl<'db> FileHasher<'db> {
         })
     }
 
+    /// The invocation may have read another state of the tree than the one the
+    /// key describes.
+    pub(crate) fn note_changed(&self) {
+        if self.too_new.invocation_start_ns > 0 {
+            self.too_new.saw_too_new.set(true);
+            self.too_new.saw_write_since_start.set(true);
+        }
+    }
+
     /// Include availability can change the read set even when the newly
     /// available header was not read. Its stamp uses the same write guard.
     pub(crate) fn note_too_new(&self, fingerprint: &FileFingerprint) {
