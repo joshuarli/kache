@@ -1,5 +1,5 @@
 #!/bin/sh
-# Prove ci.yml's wiring: the `ci result` job waits for every other job and always runs, and each job gates on the
+# Prove ci.yml's wiring: the `ci result` job waits for every job but the Freight trial and always runs, and each job gates on the
 # path filter. The filter and the aggregator are buildlib's ci-filter action, which its own tests prove.
 set -eu
 
@@ -18,8 +18,8 @@ others=$(printf '%s\n' "$jobs" | awk '$1 != "result"')
 block() { awk -v job="$1" '$0 == "  " job ":" { on = 1; next } on && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { exit } on { print }' "$ci_yml"; }
 [ -n "$(block result)" ] || fail 'ci.yml has no result job'
 needs=$(block result | sed -n 's/^    needs: *\[\(.*\)\].*$/\1/p' | tr -d ' ' | tr ',' '\n' | sort)
-want=$(printf '%s\n' "$others" | sort)
-[ "$needs" = "$want" ] || fail "the result job needs: $(oneline "$needs"), but the other jobs are: $(oneline "$want")"
+want=$(printf '%s\n' "$others" | grep -v '^freight-' | sort)
+[ "$needs" = "$want" ] || fail "the result job needs: $(oneline "$needs"), but the required jobs are: $(oneline "$want")"
 always=$(printf 'if: %s{{ always() }}' '$')
 block result | grep -Fq "$always" || fail 'the result job does not run always()'
 block result | grep -Fq 'toJSON(needs)' || fail 'the result job does not report its needs'
