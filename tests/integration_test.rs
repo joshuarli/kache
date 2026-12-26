@@ -3916,6 +3916,96 @@ fn test_cc_hit_follows_include_shadowing_search_order_and_same_length_edits() {
     assert_eq!(rebuild(&a_first), "8\n");
 }
 
+/// Every way to name an include directory: a header that appears in one
+/// searched before the header that was read hides it, so the next compile must
+/// not restore the old object. One that appears in a directory searched later
+/// changes nothing and still hits.
+#[test]
+fn test_cc_hit_follows_shadowing_in_every_named_include_directory() {
+    build_kache();
+    // What the source includes, the flags, the variable that names
+    // directories, and where the header is read from, hidden and out of reach.
+    type Case = (
+        &'static str,
+        &'static str,
+        &'static [&'static str],
+        Option<(&'static str, &'static str)>,
+        [&'static str; 3],
+    );
+    let plain = ["read/v.h", "first/v.h", "last/v.h"];
+    let nested = ["read/sys/v.h", "first/sys/v.h", "last/sys/v.h"];
+    let cases: [Case; 10] = [
+        ("-I", "<v.h>", &["-Ifirst", "-Iread", "-Ilast"], None, plain),
+        (
+            "a name below the wider of two directories",
+            "<sys/v.h>",
+            &["-Ifirst", "-Iread", "-Iread/sys", "-Ilast"],
+            None,
+            nested,
+        ),
+        ("-I of the source's directory", "<v.h>", &["-Ifirst", "-I.", "-Ilast"], None, ["v.h", "first/v.h", "last/v.h"]),
+        ("-isystem", "<v.h>", &["-isystem", "first", "-isystem", "read", "-isystem", "last"], None, plain),
+        ("nested -isystem", "<sys/v.h>", &["-isystem", "first", "-isystem", "read", "-isystem", "last"], None, nested),
+        ("-I before -isystem", "<sys/v.h>", &["-isystem", "read", "-isystem", "last", "-Ifirst"], None, nested),
+        ("-idirafter", "<v.h>", &["-idirafter", "first", "-idirafter", "read", "-idirafter", "last"], None, plain),
+        ("CPATH before -isystem", "<v.h>", &["-isystem", "read", "-isystem", "last"], Some(("CPATH", "first")), plain),
+        ("CPATH", "<v.h>", &[], Some(("CPATH", "first:read:last")), plain),
+        ("C_INCLUDE_PATH", "<v.h>", &[], Some(("C_INCLUDE_PATH", "first:read:last")), plain),
+    ];
+    for compiler in ["gcc", "clang"] {
+        if common::skip_unless(common::tool_runs(compiler), compiler) {
+            continue;
+        }
+        let project = TempDir::new().unwrap();
+        let cache_dir = TempDir::new().unwrap();
+        let _cache_dir_daemon = common::DaemonGuard::new(kache_binary(), cache_dir.path());
+        for (index, (name, include, flags, variable, [read, first, last])) in cases.iter().enumerate() {
+            let root = project.path().join(index.to_string());
+            for directory in ["first/sys", "read/sys", "last/sys"] {
+                std::fs::create_dir_all(root.join(directory)).unwrap();
+            }
+            std::fs::write(root.join(read), "#define VALUE 1\n").unwrap();
+            std::fs::write(
+                root.join("foo.c"),
+                format!("#include {include}\nint value_{index}(void) {{ return VALUE; }}\n"),
+            )
+            .unwrap();
+            let args = [&[compiler, "-O0", "-g0"], *flags, &["-c", "foo.c", "-o", "foo.o"]].concat();
+            let env = variable.map(|(variable, value)| (variable, Path::new(value)));
+            let env = env.as_slice();
+            // How kache served the compile, after comparing its object with
+            // the compiler's own.
+            let build = |step: &str| {
+                let _ = std::fs::remove_file(root.join("foo.o"));
+                run_kache_cc_with_env(&root, cache_dir.path(), &args, env);
+                let served = std::fs::read(root.join("foo.o")).unwrap();
+                let output = std::process::Command::new(compiler)
+                    .args(&args[1..])
+                    .envs(env.iter().copied())
+                    .current_dir(&root)
+                    .output()
+                    .unwrap();
+                assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+                assert!(
+                    served == std::fs::read(root.join("foo.o")).unwrap(),
+                    "{compiler}, {name}, {step}: the restored object is stale"
+                );
+                let report = kache_report(cache_dir.path());
+                let last = report["all_events"].as_seq().unwrap().last().unwrap();
+                last["result"].as_str().unwrap().to_owned()
+            };
+            assert_eq!(build("cold"), "miss", "{compiler}, {name}");
+            assert_eq!(build("warm"), "local_hit", "{compiler}, {name}");
+            std::fs::write(root.join(last), "#define VALUE 3\n").unwrap();
+            assert_eq!(build("later header"), "local_hit", "{compiler}, {name}");
+            std::fs::write(root.join(first), "#define VALUE 2\n").unwrap();
+            assert_eq!(build("shadowing header"), "miss", "{compiler}, {name}");
+            std::fs::remove_file(root.join(first)).unwrap();
+            assert_eq!(build("shadow removed"), "local_hit", "{compiler}, {name}");
+        }
+    }
+}
+
 /// A compile-first read set with system-header pastes needs a timestamp
 /// check before publishing its memo. The checked memo makes warm builds
 /// hits, and a changed header needs another check.

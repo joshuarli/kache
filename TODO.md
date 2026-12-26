@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 112
+Next: 114
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -29,6 +29,16 @@ Next: 112
 - **Recommendation:** Reproduce by looping the test on an aarch64 musl container under load. Check the event writer's lock wait bound against the 3 s hold, and whether the daemon flushes the event asynchronously after compile exit. Make the writer wait or queue the event, never drop it, and keep the test as the regression check.
 - **Fix with:** root-cause
 - **Effort:** S
+
+### KACH-113 · P2 · A header added to the compiler's built-in directories can restore a stale object
+
+- **Area:** C/C++ keying, correctness
+- **Where:** src/compiler/cc.rs (cc_include_search_dirs, cc_shadowing_names); src/probe/resolve.rs
+- **Problem:** KACH-112 made a hit notice a header that appears in any directory the command line or the environment names. The directories built into the compiler are still not watched. Reproduced on Linux x86-64 with GCC 13 and Clang 18: a unit reads a header from /usr/include, a header of the same name is then installed to /usr/local/include, and the next compile restores the old object. The same happens when the header is added to clang's own lib/clang/18/include. Pinned ccache 4.14.3 restores the old object in the /usr/local/include case too.
+- **Recommendation:** Record the built-in search list with the driver probe (clang's -### names it as -internal-isystem; GCC prints it only with -E -v), put it in cc_include_search_dirs between the language variables and -idirafter, and measure the warm-hit cost of listing /usr/include and its triplet directory.
+- **Acceptance:** A header added to each built-in directory misses with GCC and Clang.
+- **Fix with:** root-cause
+- **Effort:** M
 
 ### KACH-22 · P3 · Changed-line mutation testing runs in no gate
 
@@ -93,15 +103,6 @@ Next: 112
 - **Fix with:** reference-parity
 - **Effort:** L
 
-### KACH-111 · P3 · A daemon started by a build stays in the build's cgroup
-
-- **Area:** Daemon lifecycle, Linux
-- **Where:** the automatic start in src/daemon.rs; usr docs/host-admission.md records the effect
-- **Problem:** The daemon that a build starts outlives it and keeps the build's cgroup alive. On a host where each job has a memory reservation, that reservation stays taken: 4 GiB for 43 minutes and 1 GiB for 26 hours on Threadripper on 2026-12-23, 10 GiB for seven minutes the day before.
-- **Recommendation:** Check first whether `kache daemon install` or a service on such hosts is enough, because a build then finds a running daemon. If builds must still be able to start one, add a setting that turns the automatic start off, and use it inside budgeted jobs; local hits and stores work without a daemon. Do not move processes between cgroups from kache.
-- **Fix with:** lifecycle-concurrency
-- **Effort:** S
-
 ### KACH-105 · P3 · Owned Python remains in scripts/ and the documentation check
 
 - **Area:** scripts · Python deprecation
@@ -110,6 +111,15 @@ Next: 112
 - **Recommendation:** Migrate one callable slice at a time to XSH (inventory callers, prove behavior on the pinned runtime, then promote), starting with scripts/check-docs.sh and the three suites in `make test-scripts`; remove each Python entry point, its dispatch and its tests when its replacement is accepted.
 - **Fix with:** none
 - **Effort:** L
+
+### KACH-111 · P3 · A daemon started by a build stays in the build's cgroup
+
+- **Area:** Daemon lifecycle, Linux
+- **Where:** the automatic start in src/daemon.rs; usr docs/host-admission.md records the effect
+- **Problem:** The daemon that a build starts outlives it and keeps the build's cgroup alive. On a host where each job has a memory reservation, that reservation stays taken: 4 GiB for 43 minutes and 1 GiB for 26 hours on Threadripper on 2026-12-23, 10 GiB for seven minutes the day before.
+- **Recommendation:** Check first whether `kache daemon install` or a service on such hosts is enough, because a build then finds a running daemon. If builds must still be able to start one, add a setting that turns the automatic start off, and use it inside budgeted jobs; local hits and stores work without a daemon. Do not move processes between cgroups from kache.
+- **Fix with:** lifecycle-concurrency
+- **Effort:** S
 
 ### KACH-35 · P4 · No read-only store mode for shared or CI caches
 

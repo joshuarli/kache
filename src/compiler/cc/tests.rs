@@ -7776,6 +7776,50 @@ fn include_shadowing_notices_a_header_appearing_ahead_of_the_one_read() {
     );
 }
 
+/// Only a directory searched before the one a header was read from can hide
+/// it, by the whole name it was read under. Everything else keeps the digest,
+/// so a build without shadowing keeps its keys.
+#[test]
+fn include_shadowing_tracks_only_directories_searched_earlier() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    for dir in ["quote", "user", "env", "sys", "lang", "after", "unnamed"] {
+        fs::create_dir_all(root.join(dir).join("sub")).unwrap();
+    }
+    let source = root.join("unit.c");
+    fs::write(&source, "#include <sub/h.h>\n").unwrap();
+    let env = InvocationEnv::from_parts(
+        [("PATH", ""), ("CPATH", "env"), ("C_INCLUDE_PATH", "lang")],
+        Some(root.to_path_buf()),
+        None,
+        root.to_path_buf(),
+    );
+    let parsed = CcArgs::parse_for(
+        &s(&[
+            "cc", "-c", "unit.c", "-idirafter", "after", "-isystem", "sys", "-Iuser", "-iquote", "quote",
+        ]),
+        &env,
+    )
+    .unwrap();
+    let order = ["quote", "user", "env", "sys", "lang", "after"];
+    for (position, dir) in order.iter().enumerate() {
+        let read = root.join(dir).join("sub/h.h");
+        fs::write(&read, "int x;\n").unwrap();
+        let inputs = [source.clone(), read.clone()];
+        for (other_position, other) in order.iter().chain(&["unnamed"]).enumerate() {
+            if other == dir {
+                continue;
+            }
+            assert_eq!(
+                probed_header_moves_the_key(&parsed, &inputs, &root.join(other).join("sub/h.h")),
+                other_position < position,
+                "read from {dir}, appears in {other}"
+            );
+        }
+        fs::remove_file(read).unwrap();
+    }
+}
+
 /// The precision the walk did not have. A file that no unit could
 /// include cannot shadow anything, so it must not move the key; the walk
 /// invalidated every unit naming that directory.
