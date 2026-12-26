@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 112
+Next: 113
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -100,6 +100,16 @@ Next: 112
 - **Problem:** The daemon that a build starts outlives it and keeps the build's cgroup alive. On a host where each job has a memory reservation, that reservation stays taken: 4 GiB for 43 minutes and 1 GiB for 26 hours on Threadripper on 2026-12-23, 10 GiB for seven minutes the day before.
 - **Recommendation:** Check first whether `kache daemon install` or a service on such hosts is enough, because a build then finds a running daemon. If builds must still be able to start one, add a setting that turns the automatic start off, and use it inside budgeted jobs; local hits and stores work without a daemon. Do not move processes between cgroups from kache.
 - **Fix with:** lifecycle-concurrency
+- **Effort:** S
+
+### KACH-112 · P3 · Make target_gc_test pass on a host with ext4
+
+- **Area:** Tests
+- **Where:** tests/target_gc_test.rs:98
+- **Problem:** On Threadripper (Alpine, ext4, no reflinks) `cargo test --test target_gc_test` fails on 5aea7920: the dry run reports no private bytes, under `incremental` or any other category, and counts 229376 bytes as unknown. CI passes, so `make check` is red on this host only.
+- **Recommendation:** Find out why kache-fs calls these extents unknown on ext4. Correct the measurement if it is wrong there, or else let the test accept what a file system without that information can say.
+- **Acceptance:** `cargo test --test target_gc_test` passes on ext4 and in CI.
+- **Fix with:** root-cause
 - **Effort:** S
 
 ### KACH-35 · P4 · No read-only store mode for shared or CI caches
