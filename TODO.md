@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 130
+Next: 133
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -21,26 +21,6 @@ Next: 130
 - **Effort:** L
 - **Design:** [MBX campaign](docs/roadmap.md#campaign-mr-boxington-20-shootout)
 
-### KACH-118 · P1 · A header that appears beside a header with a quoted include can restore a stale object
-
-- **Area:** C/C++ keying, correctness
-- **Where:** src/compiler/cc.rs (cc_shadowing_names, cc_include_search_dirs)
-- **Problem:** The source has <sub/x.h>, -Ia finds a/sub/x.h, and that header has a quoted v.h, found at a/v.h. Creating a/sub/v.h hides it, but the old object is restored: the search covers the source's own directory and the include directories, not the directory of the including header. Reproduced with GCC 13 and Clang 18 on Linux x86-64, on 2be43e3 and with KACH-112.
-- **Recommendation:** Resolve each include from the directory of the file that holds it (KACH-127).
-- **Acceptance:** Creating a/sub/v.h misses with both compilers, and unchanged trees hit.
-- **Fix with:** root-cause
-- **Effort:** M
-
-### KACH-125 · P1 · A header below a mapped root is checked under the wrong name
-
-- **Area:** C/C++ keying, correctness
-- **Where:** src/compiler/cc.rs (cc_shadowing_names)
-- **Problem:** In src/, #include <src/foo.h> with -I<tree>/include -I<tree> reads <tree>/src/foo.h. The shadowing check strips the mapped root and looks for foo.h, so a new include/src/foo.h goes unseen and the old object is restored. Reproduced with GCC 13 and Clang 18 on Linux x86-64, on 2be43e3 and with KACH-112.
-- **Recommendation:** Compare real paths when looking for the directory that provided a header. Correct the sentence in docs/getting-started/c-cpp.mdx that says every earlier directory is checked.
-- **Acceptance:** The new header misses with both compilers.
-- **Fix with:** root-cause
-- **Effort:** S
-
 ### KACH-126 · P1 · No test varies compiler flags and files together against the compiler
 
 - **Area:** Tests, C/C++ correctness
@@ -50,66 +30,6 @@ Next: 130
 - **Acceptance:** A fixed seed set runs in CI, unchanged recompiles hit, and a build with a known fault fails it. No new dependency.
 - **Fix with:** reference-parity
 - **Effort:** L
-
-### KACH-127 · P1 · The key records which headers were read, not how each was found
-
-- **Area:** C/C++ keying, correctness
-- **Where:** src/compiler/cc.rs (cc_shadowing_names, digest_cc_shadowing_names_stamped)
-- **Problem:** Every hidden-header fault so far is a search route the check does not model (KACH-113, KACH-116, KACH-118 to KACH-123, KACH-125). A list of routes cannot be shown complete.
-- **Recommendation:** For each include in a file that was read, record the name, its form, the including directory, and the directory and content that provided it, with candidates from the compiler's own search list. Resolve all of them again on a hit. Preprocess or pass through a unit with a dependency that no resolved include explains.
-- **Acceptance:** The cases of the tickets above miss, the flag fuzz (KACH-126) finds no wrong object, and warm builds are measured against main.
-- **Fix with:** root-cause
-- **Effort:** L
-
-### KACH-115 · P2 · GCC's shortened system header names can restore an object built for another directory
-
-- **Area:** C/C++ keying, correctness
-- **Where:** src/compiler/cc.rs (cc_preprocess_memo_key_for_driver, parse_preprocess_dependencies)
-- **Problem:** GCC replaces a system header's name with its canonical path when that is shorter. A unit compiled in <tree>/out/cold with -isystem <tree>/out/cold/../sys therefore records <tree>/out/sys/v.h. The same command in <tree>/obj/cold has the same memo identity, resolves the recorded name to <tree>/out/sys/v.h, finds it unchanged and restores that object, although this build reads <tree>/obj/sys/v.h. Reproduced on deca3b7 and after KACH-114 with GCC 13 on Linux x86-64; Clang keeps the name as spelled and misses. By reading, not reproduced: a system directory that is a symlink, or one above the checkout, has the same gap.
-- **Recommendation:** Fold the canonical, mapped path of each named system directory into the memo identity. Measure the warm cost with 30 or more -isystem directories.
-- **Acceptance:** The second directory misses with GCC, and a fresh build directory beside the first still shares its memo.
-- **Fix with:** root-cause
-- **Effort:** S
-
-### KACH-116 · P2 · A system header that is itself a link can restore a stale object with GCC
-
-- **Area:** C/C++ keying, correctness
-- **Where:** src/compiler/cc.rs (parse_preprocess_dependencies)
-- **Problem:** GCC replaces a system header's name with its canonical path when that is shorter. With sys/v.h a link to r1.h, the read set names r1.h; pointing the link at r2.h leaves r1.h unchanged and restores the old object. Reproduced on 2be43e3 with GCC 13 on Linux x86-64. Clang keeps the name as spelled and misses.
-- **Recommendation:** Record the name each include was found under beside the file read, and resolve it again on a hit (KACH-127).
-- **Acceptance:** Repointing the link misses with GCC, and an unchanged tree still hits without the preprocessor.
-- **Fix with:** root-cause
-- **Effort:** S
-
-### KACH-119 · P2 · GCC's shortened system header names hide a header from the shadowing check
-
-- **Area:** C/C++ keying, correctness
-- **Where:** src/compiler/cc.rs (cc_shadowing_names)
-- **Problem:** With -isystem $PWD/build/../inc/first -isystem $PWD/build/../inc/read, GCC names the header inc/read/v.h. That is not below the directory as spelled, so a new inc/first/v.h goes unseen and the old object is restored. Reproduced with GCC 13 on Linux x86-64, on 2be43e3 and with KACH-112; Clang misses with KACH-112.
-- **Recommendation:** Compare canonical paths, or resolve the include by its written name (KACH-127).
-- **Acceptance:** The new header misses with GCC, with links and with .. in the directory.
-- **Fix with:** root-cause
-- **Effort:** S
-
-### KACH-120 · P2 · A new file in the working directory does not replace a forced include
-
-- **Area:** C/C++ keying, correctness
-- **Where:** src/compiler/cc.rs (cc_shadowing_names)
-- **Problem:** -include v.h and -imacros v.h look in the working directory before the include directories. With the source in src/, -Iread and read/v.h read, creating ./v.h restores the old object. Reproduced with GCC 13 and Clang 18 on Linux x86-64, on 2be43e3 and with KACH-112.
-- **Recommendation:** Treat a forced include as a quoted include of a file in the working directory (KACH-127).
-- **Acceptance:** Creating ./v.h misses for -include, --include= and -imacros.
-- **Fix with:** root-cause
-- **Effort:** S
-
-### KACH-121 · P2 · Headers below a sysroot are not checked for new files that hide them
-
-- **Area:** C/C++ keying, correctness
-- **Where:** src/compiler/cc.rs (cc_include_search_dirs)
-- **Problem:** A new header in S/usr/local/include does not hide the one read from S/usr/include with --sysroot=S, and -I=/one is read as a directory of that literal name, so a new S/one/v.h goes unseen before S/two/v.h. Both restore the old object. Reproduced with GCC 13 and Clang 18 on Linux x86-64, on 2be43e3 and with KACH-112. -isystem=/dir already passes through.
-- **Recommendation:** Take the search list from the compiler (KACH-127). Until then refuse -I=, -iquote= and -idirafter= forms and $SYSROOT values.
-- **Acceptance:** Both new headers miss, and a cross build with an unchanged sysroot hits.
-- **Fix with:** root-cause
-- **Effort:** M
 
 ### KACH-129 · P2 · A draining daemon breaks off compiles longer than 30 seconds
 
@@ -202,26 +122,6 @@ Next: 130
 - **Fix with:** lifecycle-concurrency
 - **Effort:** S
 
-### KACH-122 · P3 · A dangling link or a directory that becomes a header is not seen
-
-- **Area:** C/C++ keying, correctness
-- **Where:** src/compiler/cc.rs (digest_cc_shadowing_names_stamped)
-- **Problem:** first/v.h is a dangling link, or a directory, and read/v.h is read. When first/v.h becomes a file the old object is restored: the listing holds the name in both states. Reproduced with GCC 13 and Clang 18 on Linux x86-64, on 2be43e3 and with KACH-112.
-- **Recommendation:** Count a name only when it resolves to a file, and record what a link leads to (KACH-127).
-- **Acceptance:** Both changes miss.
-- **Fix with:** root-cause
-- **Effort:** S
-
-### KACH-123 · P3 · A new GCC precompiled header is not seen in every include directory
-
-- **Area:** C/C++ keying, correctness
-- **Where:** src/compiler/cc.rs (cc_implicit_pch_key)
-- **Problem:** GCC reads v.h.gch instead of v.h when it is beside it. One created in a CPATH or -idirafter directory after the first build goes unseen and the old object is restored. Reproduced with GCC 13 on Linux x86-64, on 2be43e3 and with KACH-112.
-- **Recommendation:** Look for NAME.gch beside every candidate of an include (KACH-127).
-- **Acceptance:** A .gch created in a CPATH, C_INCLUDE_PATH or -idirafter directory misses.
-- **Fix with:** root-cause
-- **Effort:** S
-
 ### KACH-128 · P3 · The include-search tests miss some faults
 
 - **Area:** Tests, C/C++ correctness
@@ -231,6 +131,16 @@ Next: 130
 - **Acceptance:** Each change named here fails a test.
 - **Fix with:** root-cause
 - **Effort:** S
+
+### KACH-130 · P3 · A toolchain part beyond the driver can change and restore an old object
+
+- **Area:** C/C++ keying, correctness
+- **Where:** src/probe/cache.rs, src/compiler/cc.rs
+- **Problem:** From a review of KACH-114 and its fix, not repeated here: the key does not notice an assembler that appears later in a COMPILER_PATH directory, cc1 replaced in place, an as script that calls another program, objcopy with -gsplit-dwarf, or an edited specs file that GCC reads without being told.
+- **Recommendation:** Ask the driver which programs it runs (-###) and key each by its bytes, as is done for the assembler. Look up the implicit specs file with -print-file-name=specs.
+- **Acceptance:** Each of the five changes misses with GCC, and an unchanged compile still hits without another process.
+- **Fix with:** native-inputs
+- **Effort:** M
 
 ### KACH-35 · P4 · No read-only store mode for shared or CI caches
 
@@ -267,4 +177,24 @@ Next: 130
 - **Recommendation:** Check callers and invariants before narrowing config types or deleting identity helpers; make oracle matches exhaustive, review error types and binary coverage, clarify filesystem names and safety invariants, test home resolution, and determine whether the public methods have external consumers.
 - **Fix with:** make-invalid-states-unrepresentable
 - **Effort:** L
+
+### KACH-131 · P4 · Small C/C++ wrong hits that a review left
+
+- **Area:** C/C++ keying, correctness
+- **Where:** src/compiler/cc.rs
+- **Problem:** From a review, not repeated here: .file or .loc in a .S file without -g records the working directory; a clang.cfg with a comment that is not UTF-8 hides edits of its @inc.cfg; TZ=:/path edited, or TZDIR changed, with __TIMESTAMP__; -DP=<checkout>/x against -DP=/kache/cc-root/x.
+- **Recommendation:** Reproduce each first, then key what the compiler read.
+- **Acceptance:** Each case misses, or is shown not to happen.
+- **Fix with:** native-inputs
+- **Effort:** S
+
+### KACH-132 · P4 · GCC's shortened name of a linked system header hides the link when a macro pastes the name
+
+- **Area:** C/C++ keying, correctness
+- **Where:** src/compiler/cc/includes.rs
+- **Problem:** GCC prints the canonical path of a system header when that is shorter. The include search finds the link again by the name in the source. When the name is put together by a macro (#include STR(sys/v.h)) nothing says that a link was read, and pointing it elsewhere restores the old object.
+- **Recommendation:** Take the name of a computed include from the preprocessor's own output, or leave the unit out of the memo when GCC printed a canonical name and an include was computed.
+- **Acceptance:** Repointing the link misses with GCC.
+- **Fix with:** native-inputs
+- **Effort:** S
 
