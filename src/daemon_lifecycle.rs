@@ -231,7 +231,8 @@ fn running_program(pid: u32) -> Option<PathBuf> {
     std::fs::read_link(format!("/proc/{pid}/exe")).ok()
 }
 
-/// macOS keeps the path that the program was started from.
+/// macOS keeps the path that the program was started from, and has none for a
+/// deleted file. The empty path then names nothing too.
 #[cfg(target_os = "macos")]
 fn running_program(pid: u32) -> Option<PathBuf> {
     use std::os::unix::ffi::OsStringExt as _;
@@ -240,6 +241,9 @@ fn running_program(pid: u32) -> Option<PathBuf> {
     let length = unsafe {
         libc::proc_pidpath(pid.try_into().ok()?, path.as_mut_ptr().cast(), path.len() as u32)
     };
+    if length <= 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ENOENT) {
+        return Some(PathBuf::new());
+    }
     path.truncate(usize::try_from(length).ok().filter(|length| *length > 0)?);
     Some(PathBuf::from(std::ffi::OsString::from_vec(path)))
 }
