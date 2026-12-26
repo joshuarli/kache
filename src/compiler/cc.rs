@@ -2144,6 +2144,7 @@ struct PreprocessHash {
     hash: String,
     timestamp_sensitive: bool,
     fingerprints: Option<Vec<crate::cache_key::CcPreprocessMemoInput>>,
+    include_search: Option<Vec<PathBuf>>,
     /// The expansion spells out a checkout root, so its object does too and
     /// the key is bound to this checkout (see [`hash_cc_expansion`]).
     path_bound: bool,
@@ -2161,6 +2162,40 @@ fn key_preprocess_args(parsed: &CcArgs, prefix_maps: &[CcPrefixMap]) -> Vec<Stri
         &build_preprocess_args(parsed),
         file_prefix_map_args(prefix_maps),
     )
+}
+
+fn cc_compiler_include_search(stderr: &[u8], cwd: &Path, no_standard_includes: bool) -> Option<Vec<PathBuf>> {
+    let text = std::str::from_utf8(stderr).ok()?;
+    let mut dirs = Vec::new();
+    let mut in_search = false;
+    let mut quoted = false;
+    let mut angle = false;
+    let mut ended = false;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("ignoring nonexistent directory ")
+            .or_else(|| line.strip_prefix("ignoring duplicate directory "))
+        {
+            let rest = rest.strip_prefix('"')?;
+            let (path, _) = rest.split_once('"')?;
+            dirs.push(absolutize_path(cwd, Path::new(path)));
+        } else if line == "#include \"...\" search starts here:" {
+            if in_search || quoted { return None; }
+            quoted = true;
+            in_search = true;
+        } else if line == "#include <...> search starts here:" {
+            if !in_search || angle { return None; }
+            angle = true;
+        } else if line == "End of search list." {
+            if !in_search || !quoted || (!angle && !no_standard_includes) { return None; }
+            ended = true;
+            in_search = false;
+        } else if in_search {
+            let path = line.strip_prefix(' ')?;
+            if path.is_empty() || path.ends_with(" (framework directory)") { return None; }
+            dirs.push(absolutize_path(cwd, Path::new(path)));
+        }
+    }
+    (ended && !in_search).then_some(dirs)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -2786,7 +2821,7 @@ fn preprocess_universal_hash(
     let mut path_bound = false;
     let mut timestamp_sensitive = false;
     for arch in parsed.arch_slices() {
-        let slice = preprocess_hash(&parsed.single_slice(&arch)?, prefix_maps, file_hasher, None)?;
+        let slice = preprocess_hash_with_search(&parsed.single_slice(&arch)?, prefix_maps, file_hasher, None, false)?;
         let inputs = slice
             .fingerprints
             .with_context(|| format!("cc: the {arch} slice gave no read set to key"))?;
@@ -2803,6 +2838,7 @@ fn preprocess_universal_hash(
         hash: slices.join(";"),
         timestamp_sensitive,
         fingerprints: Some(fingerprints),
+        include_search: None,
         path_bound,
     })
 }
@@ -2919,7 +2955,7 @@ fn cc_forced_includes(rest: &[String]) -> Vec<&str> {
     while let Some(arg) = args.next() {
         if let Some(value) = arg.strip_prefix("--include=") {
             names.push(value);
-        } else if (arg == "-include" || arg == "--include")
+        } else if (arg == "-include" || arg == "--include" || arg == "-imacros")
             && let Some(value) = args.next()
         {
             names.push(value.as_str());
@@ -3199,18 +3235,32 @@ fn cc_time_macro_free_read_set(
 
 const CC_TIMESTAMP_SENTINEL: &str = "kache_timestamp_a7164e8c27954e25b05b67a97dfa30e8";
 
+#[cfg(test)]
 fn preprocess_hash(
     parsed: &CcArgs,
     prefix_maps: &[CcPrefixMap],
     file_hasher: &crate::cache_key::FileHasher<'_>,
     resolved: Option<&crate::probe::ResolvedConfig>,
 ) -> Result<PreprocessHash> {
+    preprocess_hash_with_search(parsed, prefix_maps, file_hasher, resolved, false)
+}
+
+fn preprocess_hash_with_search(
+    parsed: &CcArgs,
+    prefix_maps: &[CcPrefixMap],
+    file_hasher: &crate::cache_key::FileHasher<'_>,
+    resolved: Option<&crate::probe::ResolvedConfig>,
+    collect_search: bool,
+) -> Result<PreprocessHash> {
     if let Some(input) = cc_preprocessed_input(parsed) {
         return preprocessed_input_hash(&input, prefix_maps, file_hasher);
     }
     let unpinned = !cc_source_date_epoch_is_pinned(parsed);
     let detect_timestamp = !unpinned && !cc_source_date_epoch_pins_timestamp(parsed);
-    let pp_args = key_preprocess_args(parsed, prefix_maps);
+    let mut pp_args = key_preprocess_args(parsed, prefix_maps);
+    if collect_search {
+        pp_args.push("-v".into());
+    }
     let pp_args = if !detect_timestamp {
         pp_args
     } else {
@@ -3259,10 +3309,14 @@ fn preprocess_hash(
         // dependency flags. Preserve the existing cache-key behavior and just
         // leave this invocation unmemoized.
         log::debug!("cc preprocess dependency capture failed; retrying without memo capture");
+        let mut retry_args = key_preprocess_args(parsed, prefix_maps);
+        if collect_search {
+            retry_args.push("-v".into());
+        }
         pp_args = if !detect_timestamp {
-            key_preprocess_args(parsed, prefix_maps)
+            retry_args
         } else {
-            compose_cc_args(&key_preprocess_args(parsed, prefix_maps), vec![
+            compose_cc_args(&retry_args, vec![
                 "-Wno-builtin-macro-redefined".into(),
                 format!("-D__TIMESTAMP__=\"{CC_TIMESTAMP_SENTINEL}\""),
             ])
@@ -3377,6 +3431,13 @@ fn preprocess_hash(
         hash,
         timestamp_sensitive,
         fingerprints,
+        include_search: if collect_search {
+            let cwd = parsed.invocation_env.cwd().context("cc invocation has no working directory")?;
+            Some(cc_compiler_include_search(&output.stderr, cwd, parsed.rest.iter().any(|arg| arg == "-nostdinc"))
+                .context("cc: unrecognized compiler include search list")?)
+        } else {
+            None
+        },
         path_bound,
     })
 }
@@ -3419,6 +3480,7 @@ fn preprocessed_input_hash(
         hash: fold_line_layout(hash, layout.as_deref()),
         timestamp_sensitive: false,
         fingerprints,
+        include_search: None,
         path_bound,
     })
 }
@@ -5761,7 +5823,7 @@ pub(crate) fn cc_memo_env_is_keyed(name: &OsStr) -> bool {
 /// 4: older entries replay compiler diagnostics with the producer's paths.
 /// 5: older entries can hold an object built with another path in a flag, or
 ///    from another file with the same mapped name.
-const CC_ARTIFACT_SCHEMA: &[u8] = b"cc_artifact_schema:7\n";
+const CC_ARTIFACT_SCHEMA: &[u8] = b"cc_artifact_schema:8\n";
 
 /// Flags whose value names a file or directory the object does not depend on
 /// by name: the key folds the file's contents, or nothing reads it.
@@ -5875,6 +5937,18 @@ fn cc_hash_config_files(
     Ok(())
 }
 
+fn cc_config_has_only_nonsearch_flags(resolved: &crate::probe::ResolvedConfig) -> Result<bool> {
+    for file in resolved.config_inputs.iter().flat_map(|inputs| inputs.files()) {
+        let text = fs::read_to_string(file).with_context(|| format!("reading compiler configuration {file}"))?;
+        if text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')).any(|line| {
+            !matches!(line, "-fuse-ld=lld" | "-rtlib=compiler-rt" | "-unwindlib=libunwind" | "-fstack-clash-protection")
+        }) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Fold the assembler GCC hands its output to. It is found through `PATH` and
 /// `COMPILER_PATH`, it writes the object, and nothing else in the key names it.
 fn cc_hash_assembler(
@@ -5923,7 +5997,7 @@ fn cc_hash_assembler(
 /// v16: captures whose macro operands spell mapped roots require expansion.
 /// v17: input names tell apart the directories that share a sentinel; a v16
 /// record may name a file that any of them could hold.
-const CC_PREPROCESS_MEMO_SCHEMA: &[u8] = b"cc-preprocess-memo-v19";
+const CC_PREPROCESS_MEMO_SCHEMA: &[u8] = b"cc-preprocess-memo-v20";
 
 /// Local identity for a preprocessor invocation. The environment is included
 /// as selected by [`cc_memo_env_is_keyed`].
@@ -6685,6 +6759,7 @@ struct CcShadowingNames {
     names: rustc_hash::FxHashSet<PathBuf>,
     read_from: std::collections::BTreeSet<(PathBuf, usize)>,
     probes: Vec<CcProbedHeader>,
+    pch_candidates: Vec<PathBuf>,
 }
 
 #[derive(Clone)]
@@ -6694,11 +6769,43 @@ struct CcProbedHeader {
     candidates: Vec<PathBuf>,
 }
 
+#[derive(Debug)]
+struct CcUnexplainedDependency(PathBuf);
+
+impl std::fmt::Display for CcUnexplainedDependency {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "cc: unexplained dependency {}", self.0.display())
+    }
+}
+
+impl std::error::Error for CcUnexplainedDependency {}
+
+#[cfg(test)]
 fn cc_shadowing_names(
     parsed: &CcArgs,
     read_inputs: &[PathBuf],
     prefix_maps: &[CcPrefixMap],
     file_hasher: &crate::cache_key::FileHasher<'_>,
+) -> Result<CcShadowingNames> {
+    cc_shadowing_names_inner(parsed, read_inputs, prefix_maps, file_hasher, None)
+}
+
+fn cc_shadowing_names_with_search(
+    parsed: &CcArgs,
+    read_inputs: &[PathBuf],
+    prefix_maps: &[CcPrefixMap],
+    file_hasher: &crate::cache_key::FileHasher<'_>,
+    search: &[PathBuf],
+) -> Result<CcShadowingNames> {
+    cc_shadowing_names_inner(parsed, read_inputs, prefix_maps, file_hasher, Some(search))
+}
+
+fn cc_shadowing_names_inner(
+    parsed: &CcArgs,
+    read_inputs: &[PathBuf],
+    prefix_maps: &[CcPrefixMap],
+    file_hasher: &crate::cache_key::FileHasher<'_>,
+    search: Option<&[PathBuf]>,
 ) -> Result<CcShadowingNames> {
     let cwd = parsed
         .invocation_env
@@ -6726,12 +6833,15 @@ fn cc_shadowing_names(
                 .extend(std::env::split_paths(&value).map(|path| absolutize_path(cwd, &path)));
         }
     }
+    if let Some(search) = search {
+        probe_dirs.extend_from_slice(search);
+    }
+    let mut seen_probe_dirs = HashSet::new();
+    probe_dirs.retain(|dir| seen_probe_dirs.insert(dir.clone()));
     let read_inputs = read_inputs
         .iter()
         .map(|path| absolutize_path(cwd, path))
         .collect::<Vec<_>>();
-    let parents = read_inputs.iter().filter_map(|path| path.parent())
-        .collect::<std::collections::BTreeSet<_>>();
     let definitions = parsed
         .defines
         .iter()
@@ -6790,10 +6900,6 @@ fn cc_shadowing_names(
         }
         if let Some(file_name) = absolute.file_name() {
             result.names.insert(PathBuf::from(file_name));
-            result.probes.push(CcProbedHeader {
-                name: PathBuf::from(file_name),
-                candidates: parents.iter().map(|parent| parent.join(file_name)).collect(),
-            });
         }
         let probes = by_content.get(content.as_str()).copied().unwrap_or_default();
         for probe in probes.iter().chain(&resolved.arguments) {
@@ -6809,6 +6915,54 @@ fn cc_shadowing_names(
                 candidates,
             });
         }
+    }
+    if search.is_some() {
+        anyhow::ensure!(parsed.include_pch.is_none(), "cc: explicit precompiled header requires passthrough");
+        let scans = cc_parsed_header_scans(&read_inputs, &contents, file_hasher)?;
+        let mut candidates = Vec::new();
+        for (input, scan) in read_inputs.iter().zip(&scans) {
+            let scan = scan.probes.as_ref().context("cc: unresolved include scan")?.mode(0);
+            for include in &scan.includes {
+                let include = include.as_ref().context("cc: unresolved include")?;
+                if include.quoted && let Some(parent) = input.parent() {
+                    candidates.push(parent.join(&include.name));
+                }
+                candidates.extend(probe_dirs.iter().map(|dir| dir.join(&include.name)));
+            }
+        }
+        let forced = cc_forced_includes(&parsed.rest);
+        for name in forced.iter().copied().chain(std::iter::once("stdc-predef.h")) {
+            let mut paths = vec![cwd.join(name)];
+            paths.extend(probe_dirs.iter().map(|dir| dir.join(name)));
+            candidates.extend(paths.iter().cloned());
+            result.probes.push(CcProbedHeader { name: PathBuf::from(name), candidates: paths });
+        }
+        candidates.sort_unstable();
+        candidates.dedup();
+        let mut explained = HashSet::new();
+        for source in &parsed.sources {
+            explained.insert(fs::canonicalize(absolutize_path(cwd, source))?);
+        }
+        for candidate in &candidates {
+            match fs::canonicalize(candidate) {
+                Ok(path) => { explained.insert(path); }
+                Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
+                Err(error) => return Err(error.into()),
+            }
+            for extension in [".gch", ".pch"] {
+                let mut path = candidate.as_os_str().to_owned();
+                path.push(extension);
+                result.pch_candidates.push(PathBuf::from(path));
+            }
+        }
+        for input in &read_inputs {
+            let path = fs::canonicalize(input).with_context(|| format!("resolving dependency {}", input.display()))?;
+            if !explained.contains(&path) {
+                return Err(CcUnexplainedDependency(input.clone()).into());
+            }
+        }
+        result.pch_candidates.sort_unstable();
+        result.pch_candidates.dedup();
     }
     // The digest folds probes in this order. A probe's availability is a
     // function of its name and candidates alone, so a canonical order over
@@ -8115,6 +8269,13 @@ fn digest_cc_shadowing_names_stamped(
     // it lies outside all user include directories.
     let mut availability = foldhash::HashMap::default();
     let canonical_cwd = fs::canonicalize(cwd).context("resolving compiler working directory")?;
+    for candidate in &names.pch_candidates {
+        match fs::symlink_metadata(candidate) {
+            Ok(_) => anyhow::bail!("cc: possible precompiled header {} requires passthrough", candidate.display()),
+            Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
     for probe in &names.probes {
         hasher.update(b"probe\0");
         fold_cc_memo_field(
@@ -10401,6 +10562,15 @@ impl CcCompiler {
         // text (see `split_line_markers`); SOURCE_DATE_EPOCH pins
         // __DATE__/__TIME__ (stable across builds).
         let trace_memo_key = crate::phase_trace::phase("cc_memo_key");
+        anyhow::ensure!(cc_config_has_only_nonsearch_flags(&resolved)?, "cc: compiler configuration may inject includes");
+        anyhow::ensure!(
+            !parsed.rest.iter().any(|arg| {
+                arg == "-ivfsoverlay" || arg.starts_with("-B")
+                    || arg.starts_with("-specs=") || arg.starts_with("--specs=")
+                    || arg.starts_with("--config=")
+            }) && cc_extra_flags_for_key(parsed, &self.extra_allowlist_flags).is_empty(),
+            "cc: unresolved compiler search configuration"
+        );
         let memo_key = ctx
             .file_hasher
             .supports_cc_preprocess_memo()
@@ -10409,13 +10579,31 @@ impl CcCompiler {
             ))
             .filter(|_| !parsed.is_universal())
             .flatten();
+        let search_key = memo_key.as_ref().map(|key| -> Result<String> {
+            let cwd = parsed.invocation_env.cwd().context("cc invocation has no working directory")?;
+            let mut hash = blake3::Hasher::new();
+            fold_cc_memo_field(&mut hash, b"schema", b"cc-include-search-v1");
+            fold_cc_memo_field(&mut hash, b"memo", key.as_bytes());
+            fold_cc_memo_field(&mut hash, b"artifact-prefix", hasher.clone().finalize().as_bytes());
+            fold_cc_memo_field(&mut hash, b"cwd", cwd.as_os_str().as_encoded_bytes());
+            fold_cc_memo_field(&mut hash, b"driver", format!("{:?}", resolved.resolved_tokens).as_bytes());
+            cc_hash_config_files(&mut hash, parsed, &resolved, &name_maps)?;
+            Ok(hash.finalize().to_hex().to_string())
+        }).transpose()?;
+        let mut include_search = search_key.as_ref()
+            .and_then(|key| ctx.file_hasher.cc_probe_resolution(key))
+            .and_then(|value| deser_json::from_str::<Vec<String>>(&value).ok())
+            .map(|dirs| dirs.into_iter().map(PathBuf::from).collect::<Vec<_>>());
+        if cc_preprocessed_input(parsed).is_some() {
+            include_search = Some(Vec::new());
+        }
         drop(trace_memo_key);
         // A content-matching read set is not enough: a formerly absent
         // header, or a new shadowing header, changes what preprocessing reads.
         // Validate resolution before accepting the memo and reuse this work
         // for the artifact key below.
         let mut memo_shadowing = None;
-        let memo_hit = if matches!(&discovery, CcKeyDiscovery::Captured(_)) {
+        let memo_hit = if include_search.is_none() || matches!(&discovery, CcKeyDiscovery::Captured(_)) {
             None
         } else {
             memo_key.as_ref().and_then(|key| {
@@ -10437,7 +10625,12 @@ impl CcCompiler {
                 let Some((hash, expected_resolution)) = hash.split_once('@') else {
                     return Ok(None);
                 };
-                let names = cc_shadowing_names(parsed, &inputs, &prefix_maps, ctx.file_hasher)?;
+                let search = include_search.as_deref().context("cc: compiler include search unavailable")?;
+                let names = match cc_shadowing_names_with_search(parsed, &inputs, &prefix_maps, ctx.file_hasher, search) {
+                    Ok(names) => names,
+                    Err(error) if error.is::<CcUnexplainedDependency>() => return Ok(None),
+                    Err(error) => return Err(error),
+                };
                 let (resolution, stamps) =
                     digest_cc_shadowing_names_stamped(parsed, &names, Some(ctx.file_hasher))?;
                 if resolution != expected_resolution {
@@ -10505,6 +10698,7 @@ impl CcCompiler {
             );
             (memo_hash.to_string(), Some(satisfied))
         } else if let (CcKeyDiscovery::Deferrable, Some(memo_key)) = (&discovery, &memo_key)
+            && include_search.is_some()
             && cc_direct_key_eligible(parsed)
             && (cc_source_date_epoch_is_pinned(parsed)
                 || cc_time_macro_free_sources(parsed, &resolved, ctx.file_hasher))
@@ -10531,8 +10725,16 @@ impl CcCompiler {
             let mut preprocessed = if parsed.is_universal() {
                 preprocess_universal_hash(parsed, &prefix_maps, ctx.file_hasher)?
             } else {
-                preprocess_hash(parsed, &prefix_maps, ctx.file_hasher, Some(&resolved))?
+                preprocess_hash_with_search(parsed, &prefix_maps, ctx.file_hasher, Some(&resolved), include_search.is_none())?
             };
+            if let Some(dirs) = preprocessed.include_search.take() {
+                if let Some(key) = &search_key {
+                    let strings = dirs.iter().map(|path| path.to_str().map(str::to_string))
+                        .collect::<Option<Vec<_>>>().context("cc: non-UTF-8 compiler include directory")?;
+                    ctx.file_hasher.record_cc_probe_resolution(key, &deser_json::to_string(&strings)?);
+                }
+                include_search = Some(dirs);
+            }
             if let CcKeyDiscovery::CapturedExpansion(captured) = &discovery {
                 cc_validate_captured_expansion(captured, &mut preprocessed)?;
             }
@@ -10673,9 +10875,10 @@ impl CcCompiler {
         let (names, include_dir_digest, stamps, include_dir_mode) = match memo_shadowing {
             Some((names, digest, stamps)) => (Some(names), digest, stamps, "resolved"),
             None => {
+                let search = include_search.as_deref().context("cc: compiler include search unavailable")?;
                 let names = read_inputs
                     .as_deref()
-                    .map(|inputs| cc_shadowing_names(parsed, inputs, &prefix_maps, ctx.file_hasher))
+                    .map(|inputs| cc_shadowing_names_with_search(parsed, inputs, &prefix_maps, ctx.file_hasher, search))
                     .transpose()?;
                 let (digest, stamps, mode) = match &names {
                     Some(names) => {

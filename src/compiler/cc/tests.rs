@@ -577,7 +577,7 @@ fn captured_expansion_requires_the_same_read_set_and_retains_path_binding() {
     };
     let mut expansion = PreprocessHash {
         hash: "expansion".into(), path_bound: false,
-        fingerprints: Some(inputs()), timestamp_sensitive: false,
+        fingerprints: Some(inputs()), timestamp_sensitive: false, include_search: None,
     };
     cc_validate_captured_expansion(&captured, &mut expansion).unwrap();
     assert!(expansion.path_bound);
@@ -11182,7 +11182,7 @@ fn header_probe_resolution_is_reused_by_content_and_redone_on_change() {
         names
     };
     let first = crate::cache_key::FileHasher::persistent(&db);
-    assert_eq!(probed(&first), ["one.h", "probe.h", "unit.c"]);
+    assert_eq!(probed(&first), ["one.h"]);
 
     let hasher = crate::cache_key::FileHasher::persistent(&db);
     let contents = hasher
@@ -11202,18 +11202,39 @@ fn header_probe_resolution_is_reused_by_content_and_redone_on_change() {
     hasher.record_cc_probe_resolution(&read_set, &deser_json::to_string(&planted).unwrap());
     assert_eq!(
         probed(&crate::cache_key::FileHasher::persistent(&db)),
-        ["probe.h", "recorded.h", "unit.c"],
+        ["recorded.h"],
         "the same bytes take the recorded resolution"
     );
 
     fs::write(&header, "#if __has_include(<two.h>)\n#endif\n").unwrap();
-    assert_eq!(probed(&crate::cache_key::FileHasher::persistent(&db)), ["probe.h", "two.h", "unit.c"]);
+    assert_eq!(probed(&crate::cache_key::FileHasher::persistent(&db)), ["two.h"]);
 }
 
 #[test]
 fn header_scanner_refuses_unresolved_embed_availability() {
     let scans = cc_header_probe_scan(b"#if __has_embed(\"data\")\n#endif\n").unwrap();
     assert_eq!(scans.modes[0].includes, [None]);
+}
+
+#[test]
+fn compiler_search_keeps_missing_directories_and_rejects_incomplete_output() {
+    let cwd = Path::new("/work");
+    let stderr = b"ignoring nonexistent directory \"missing\"\n#include \"...\" search starts here:\n quote\n#include <...> search starts here:\n /system\nEnd of search list.\n";
+    assert_eq!(cc_compiler_include_search(stderr, cwd, false).unwrap(), [PathBuf::from("/work/missing"), PathBuf::from("/work/quote"), PathBuf::from("/system")]);
+    assert!(cc_compiler_include_search(b"#include <...> search starts here:\n /system\n", cwd, false).is_none());
+    assert!(cc_compiler_include_search(b"#include \"...\" search starts here:\n#include <...> search starts here:\n /System (framework directory)\nEnd of search list.\n", cwd, false).is_none());
+    assert_eq!(cc_compiler_include_search(b"#include \"...\" search starts here:\nEnd of search list.\n", cwd, true).unwrap(), Vec::<PathBuf>::new());
+}
+
+#[test]
+fn unexplained_preprocessor_dependency_is_refused() {
+    let temp = tempfile::tempdir().unwrap();
+    let (parsed, source, _) = probing_unit(temp.path(), "int x;\n");
+    let hidden = temp.path().join("hidden.h");
+    fs::write(&hidden, "int hidden;\n").unwrap();
+    let error = cc_shadowing_names_with_search(&parsed, &[source, hidden], &[], &crate::cache_key::FileHasher::new(), &[])
+        .err().unwrap();
+    assert!(error.to_string().contains("unexplained dependency"), "{error:#}");
 }
 
 /// A base dir spelled through `..` gives a memo's inputs that spelling when

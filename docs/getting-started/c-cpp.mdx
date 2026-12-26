@@ -111,9 +111,9 @@ A dependency file (`-MD`, `-MMD`) whose only target is the object is restored na
 
 The key includes the content of the source and of every header the compile reads, the compiler's version line and the content of the compiler program, modeled code-generation options, and normalized paths. Header changes therefore invalidate the entry, and so does a compiler rebuilt at the same version.
 
-Kache can learn a GCC or Clang compile's read set without a separate preprocessor run. The first time it sees an invocation it compiles right away and asks the compiler for a dependency file alongside the object. A caller's own `-MD` file serves when present. Kache then fingerprints the files the compile read and keys from their digest. Peers compiling the same unit in other build directories wait for that record instead of compiling too.
+For supported invocations, Kache first runs the preprocessor to learn the compiler's include search directories and read set. It records missing search directories too, because a header can appear in one later. A warm lookup checks the recorded inputs and include candidates without running the preprocessor. Kache compiles without caching when an include name or a dependency cannot be explained by that search, or when the compiler's search list cannot be read.
 
-Units the compile-first path does not cover run the preprocessor first, so Kache can look up an existing entry before compiling: a caller that asks for `-MMD`, and some out-of-tree build layouts.
+Macro-spelled include operands, `__has_embed`, unrecognized compiler configuration files, VFS overlays, GCC specs, `-B` and extra allowlisted flags pass through. The compiler performs those builds normally. A compiler configuration containing only the supported linker/runtime options and `-fstack-clash-protection` remains cacheable.
 
 When a record exists but a file in it changed, Kache runs the preprocessor to rediscover the read set. It derives the same key a compile would, so it still finds an entry stored from an earlier state of the tree. A read set that includes a file the assembler opens on its own is compiled and not cached. So is a compile whose key hashed a file modified while the build ran, or just before it by the margin file times can trail the clock: within the same kernel clock tick on Linux, 1 ms on macOS, 20 ms on other systems, and 2 seconds on file systems that keep whole seconds, such as HFS+ and FAT. When Kache keys before compiling, a file whose timestamp is in the future when Kache reads it counts as clock skew, not a change.
 
@@ -150,15 +150,11 @@ GCC writes a `.dwo` for `-gsplit-dwarf` without `-g`, and Clang does not; Mach-O
 
 ## Universal objects
 
-A compile with several `-arch` flags, which writes one object holding a slice per architecture, is cached. Each slice can include different headers, so Kache preprocesses and records the inputs of each slice on its own; the compiler's own dependency file lists only the last slice's headers. Universal compiles always run the preprocessor before looking up an entry. An `-Xarch_<arch>` option applies only to that slice, both in the compile and in the slice's key. `-Xarch_<arch>` in a compile that does not build `<arch>`, or in a compile with a single `-arch`, passes through.
+A compile with several `-arch` flags passes through until Kache can account for the include search of every slice. `-Xarch_<arch>` in a compile that does not build `<arch>`, or in a compile with a single `-arch`, also passes through.
 
 ## Precompiled headers
 
-Kache caches a precompiled header built with `-x c-header` (or `c++-header`, `objective-c-header`, `objective-c++-header`) and `-o`, and a `-c` compile that uses one through clang's `-include-pch`, including the cc1 spellings `-Xclang -include-pch -Xclang <pch>` and `-Xclang -include -Xclang <header>`. No ccache-style sloppiness setting is needed.
-
-A precompiled header records the modification time and size of every file it was built from, and clang refuses to use it once either changes, even when the contents are the same. Kache keys both kinds of compile on those times and sizes as well as on contents, so a hit happens only where a fresh compile would succeed: touching a header recompiles the precompiled header and its users. A user is also keyed on the precompiled header's bytes. Precompiled header entries are reused only in the checkout that built them, because a precompiled header records absolute paths.
-
-GCC also loads a precompiled header without being asked: for a header included before the first line of code, through `#include` or `-include`, it uses `<header>.gch` (a file, or a directory of variants) from the first search directory that has one, even if the header changed after the `.gch` was built. clang's driver does the same for `-include header.h` with `header.h.pch` or `header.h.gch`. Neither the preprocessor output nor the dependency file shows this, so Kache keys every such `.gch` or `.pch` that exists. A `.gch` that appears, changes or disappears recompiles its users. GCC writes a different `.gch` every time it builds one, so rebuilding a GCC precompiled header recompiles every user, as with ccache. Kache does not look for `.gch` files in the compiler's built-in system directories.
+Compiles that explicitly use a precompiled header pass through. Kache also checks each include candidate for a neighboring `.gch` or `.pch`; if one exists, it compiles without caching. This includes candidates in the compiler's built-in search directories. Creating such a file therefore cannot restore an object built without it.
 
 ## Modules
 

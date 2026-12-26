@@ -149,14 +149,12 @@ compiles before keying again from the closure the compile emits. For a unit that
 predicted key is first re-derived with the pre-pass, because that compile
 cannot be stopped on a hit.
 
-A C or C++ compile without a recorded read set does the same: it compiles
-with a dependency file and keys from the digest of the files that compile
-read, instead of preprocessing first. An input written while that compile ran,
-or within the same margin before it started, leaves its result unstored and
-records no read set, so the unit's next build compiles first again. A unit
-whose input a build step rewrites right before every compile is therefore not
-cached. A record whose files changed is rediscovered with the preprocessor,
-which yields the same key.
+For a C or C++ compile, Kache first obtains the compiler's include search list
+and dependency read set from the preprocessor. A warm lookup checks those
+inputs and the possible include candidates. If a dependency cannot be tied to
+an include candidate, Kache compiles without caching. An input written while
+the compile ran, or within the same margin before it started, leaves its
+result unstored. A changed read set is rediscovered with the preprocessor.
 
 ## Path normalization
 
