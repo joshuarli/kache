@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 139
+Next: 144
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -31,6 +31,16 @@ Next: 139
 - **Fix with:** reference-parity
 - **Effort:** L
 
+### KACH-140 · P1 · Search variables of another language count in the include search
+
+- **Area:** C/C++ keying, correctness
+- **Where:** src/compiler/cc/includes.rs (CC_LANGUAGE_INCLUDE_VARIABLES)
+- **Problem:** All of C_INCLUDE_PATH, CPLUS_INCLUDE_PATH and the Objective-C ones are searched for every unit. With C_INCLUDE_PATH=b CPLUS_INCLUDE_PATH=m:b, g++ and clang++ take h.h from b, the search ends at the first b, and a new m/h.h restores the old object. Reproduced by the reviewer of #359 with GCC 13 and Clang 18.
+- **Recommendation:** Use the variables of the unit's language, or let a directory that is named again further back not end the search.
+- **Acceptance:** The new header misses with g++ and clang++.
+- **Fix with:** root-cause
+- **Effort:** S
+
 ### KACH-129 · P2 · A draining daemon breaks off compiles longer than 30 seconds
 
 - **Area:** Daemon lifecycle
@@ -48,6 +58,16 @@ Next: 139
 - **Problem:** With -isystem a in a --config= file and -isystem b on the command line, a new header in a restores the old object. Reproduced by the reviewer of #358 with Clang 18.
 - **Recommendation:** Put the flags of the configuration file before those of the command line, as Clang does, or take the whole list from the compiler.
 - **Acceptance:** The new header misses, for -I, -isystem and -iquote in the file.
+- **Fix with:** root-cause
+- **Effort:** S
+
+### KACH-141 · P2 · Two #pragma once copies that get the same time restore an object built from both
+
+- **Area:** C/C++ keying, correctness
+- **Where:** src/compiler/cc/includes.rs (CcUnitIncludes::twin)
+- **Problem:** GCC reads two copies with different times both, and only the first once their times are the same, as after a fresh clone. The read set still holds, and the old object is restored. Reproduced by the reviewer of #359 with GCC 13. It matters where the header does something else the second time.
+- **Recommendation:** Record which files of the read set GCC would take for one another.
+- **Acceptance:** Making the times equal misses with GCC.
 - **Fix with:** root-cause
 - **Effort:** S
 
@@ -182,6 +202,16 @@ Next: 139
 - **Fix with:** native-inputs
 - **Effort:** S
 
+### KACH-142 · P3 · Smaller faults of the include search from the review of #359
+
+- **Area:** C/C++ keying, correctness
+- **Where:** src/compiler/cc/includes.rs, src/compiler/cc.rs (cc_scan_header_probe_line)
+- **Problem:** Reported by an expert, not repeated here: Clang with -Il -isystem b where l is a link to b that is then pointed elsewhere; and with GCC, _Pragma("once") that a -D macro gives, __has_include("a/h.h") followed by #import "b/h.h", and once-only copies that differ by a UTF-8 byte order mark alone.
+- **Recommendation:** Reproduce each first, then record what the compiler looked at.
+- **Acceptance:** Each case misses, or is shown not to happen.
+- **Fix with:** root-cause
+- **Effort:** S
+
 ### KACH-35 · P4 · No read-only store mode for shared or CI caches
 
 - **Area:** Store
@@ -236,5 +266,25 @@ Next: 139
 - **Recommendation:** Take the name of a computed include from the preprocessor's own output, or leave the unit out of the memo when GCC printed a canonical name and an include was computed.
 - **Acceptance:** Repointing the link misses with GCC.
 - **Fix with:** native-inputs
+- **Effort:** S
+
+### KACH-139 · P4 · A file that two builds name differently is not stored while it is new
+
+- **Area:** C/C++ keying, performance
+- **Where:** src/cache_key.rs (inputs_changed_since_keyed)
+- **Problem:** GCC names a header read/./part/v.h when the include says ./part/v.h, and read/part/v.h otherwise. When a compile takes the one after the record had the other, the two fingerprints of the file differ in their path alone. Within two seconds of a write the unit then counts as changed during the build and is not stored. The object is right.
+- **Recommendation:** Compare the stamps of the two fingerprints without the paths, which are equal as paths there.
+- **Acceptance:** Such a unit is stored at once.
+- **Fix with:** root-cause
+- **Effort:** S
+
+### KACH-143 · P4 · Many #pragma once headers of one size and second make a hit slow
+
+- **Area:** C/C++ keying, performance
+- **Where:** src/compiler/cc/includes.rs (CcUnitIncludes::twin)
+- **Problem:** Each unread candidate is held against every read file of the same size and second. An expert measured a warm hit at 90 ms instead of 42 with 2,000 such headers, and 650 instead of 110 with 6,000. Generated headers in a fresh clone look like that.
+- **Recommendation:** Look the file up by size, second and content.
+- **Acceptance:** 2,000 such headers cost no more than headers of different sizes.
+- **Fix with:** root-cause
 - **Effort:** S
 
