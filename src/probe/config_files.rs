@@ -69,14 +69,23 @@ impl ConfigInputs {
 /// The `@name` includes of one configuration file; a relative name is
 /// taken from the including file's directory.
 fn direct_includes(file: &Path) -> Vec<PathBuf> {
-    let Ok(text) = std::fs::read_to_string(file) else {
-        return Vec::new();
-    };
     let base = file.parent().unwrap_or(Path::new(""));
-    text.lines()
-        .flat_map(tokens)
+    words(file)
+        .unwrap_or_default()
+        .iter()
         .filter_map(|token| token.strip_prefix('@').map(|name| base.join(name)))
         .collect()
+}
+
+/// The flags of one configuration file, without those of the files it includes.
+pub(crate) fn config_file_flags(file: &Path) -> std::io::Result<Vec<String>> {
+    Ok(words(file)?.into_iter().filter(|word| !word.starts_with('@')).collect())
+}
+
+fn words(file: &Path) -> std::io::Result<Vec<String>> {
+    // A comment can be in any encoding.
+    let text = std::fs::read(file)?;
+    Ok(String::from_utf8_lossy(&text).lines().flat_map(tokens).collect())
 }
 
 /// Whitespace-separated words of one configuration line, honouring quotes

@@ -269,6 +269,7 @@ fn probe_key_isolated_with_env(prober_id: &str, program: &str, env: &InvocationE
             key_args: &[],
             per_tu_paths: &[],
             base_dirs: &[],
+            include_probe: None,
         },
         env,
     )
@@ -476,7 +477,7 @@ mod tests {
             version_line: version.to_string(),
             resolved_tokens: None,
             host_version_line: None,
-            config_inputs: None, assembler: None,
+            config_inputs: None, assembler: None, include_dirs: None,
         }
     }
 
@@ -558,6 +559,7 @@ mod tests {
             key_args: &[],
             per_tu_paths: &[],
             base_dirs: &[],
+            include_probe: None,
         }
     }
 
@@ -883,6 +885,7 @@ mod tests {
                 key_args: &flags,
                 per_tu_paths: &[],
                 base_dirs: &[],
+                include_probe: None,
             },
             env.iter().cloned(),
         )

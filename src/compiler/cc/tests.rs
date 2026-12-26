@@ -306,7 +306,7 @@ fn cc_time_macro_scan_requires_a_complete_readable_native_read_set() {
         compiler_name: "cc".into(),
         version_line: "clang version 14".into(),
         resolved_tokens: Some(Vec::new()),
-        host_version_line: None, config_inputs: None, assembler: None,
+        host_version_line: None, config_inputs: None, assembler: None, include_dirs: None,
     };
     let hasher = crate::cache_key::FileHasher::new();
     let dep = root.join("inputs.d");
@@ -356,7 +356,7 @@ fn unpinned_captured_keys_require_a_complete_proof_or_expansion() {
         schema_version: crate::probe::PROBE_SCHEMA_VERSION,
         prober: "cc".into(), compiler_name: "clang".into(),
         version_line: "clang version 14".into(),
-        resolved_tokens: Some(Vec::new()), host_version_line: None, config_inputs: None, assembler: None,
+        resolved_tokens: Some(Vec::new()), host_version_line: None, config_inputs: None, assembler: None, include_dirs: None,
     };
     let hasher = crate::cache_key::FileHasher::new();
     let compiler = CcCompiler::new();
@@ -603,7 +603,7 @@ fn captured_keys_expand_headers_whose_contents_spell_mapped_roots() {
         native_driver: true, schema_version: crate::probe::PROBE_SCHEMA_VERSION,
         prober: "cc".into(), compiler_name: "clang".into(),
         version_line: "clang version 14".into(),
-        resolved_tokens: Some(Vec::new()), host_version_line: None, config_inputs: None, assembler: None,
+        resolved_tokens: Some(Vec::new()), host_version_line: None, config_inputs: None, assembler: None, include_dirs: None,
     };
     fs::write(root.path().join("unit.c"), "#include \"value.h\"\nint n = sizeof(VALUE);\n").unwrap();
     let dep = root.path().join("unit.d");
@@ -634,7 +634,7 @@ fn macro_operands_spelling_mapped_roots_require_expansion() {
         native_driver: true, schema_version: crate::probe::PROBE_SCHEMA_VERSION,
         prober: "cc".into(), compiler_name: "clang".into(),
         version_line: "clang version 14".into(),
-        resolved_tokens: Some(tokens.to_vec()), host_version_line: None, config_inputs: None, assembler: None,
+        resolved_tokens: Some(tokens.to_vec()), host_version_line: None, config_inputs: None, assembler: None, include_dirs: None,
     };
     let rooted = format!("ROOT=\"{root}/asset\"");
     let plain = s(&["clang", "-c", "unit.c", "-DVALUE=1"]);
@@ -689,25 +689,12 @@ fn header_availability_uses_each_clients_relative_paths_and_include_environment(
     let digests = std::thread::scope(|threads| {
         clients
             .iter()
-            .map(|(cwd, parsed)| {
+            .map(|(_, parsed)| {
                 let inputs = &inputs;
                 threads.spawn(move || {
-                    let names =
-                        cc_shadowing_names(parsed, inputs, &[], &crate::cache_key::FileHasher::new())
-                            .unwrap();
-                    assert_eq!(names.probes.len(), 1);
-                    assert!(
-                        names.probes[0]
-                            .candidates
-                            .contains(&cwd.join("include/optional.h"))
-                    );
-                    assert!(
-                        names.probes[0]
-                            .candidates
-                            .iter()
-                            .all(|path| path.is_absolute())
-                    );
-                    digest_cc_shadowing_names(parsed, &names).unwrap()
+                    let includes = unit_includes(parsed, inputs, &[], &crate::cache_key::FileHasher::new());
+                    assert_eq!(includes.probe_names(), ["optional.h"]);
+                    includes.search(None, None).unwrap().digest
                 })
             })
             .collect::<Vec<_>>()
@@ -5466,7 +5453,7 @@ fn timestamp_only_cache_entries_are_upgraded_before_resolving_probes() {
     assert!(matches!(cc_header_scan_cache().lock().unwrap().scans.get(&contents[0]), Some(CcCachedHeaderScan::Timestamp(false))));
     let probes = cc_resolve_read_set_probes(&inputs, &contents, "", &hasher).unwrap();
     assert_eq!(probes.inputs.len(), 1);
-    assert_eq!(probes.inputs[0].1.len(), 1);
+    assert_eq!(probes.inputs[0].probes.len(), 1);
     let mut cache = cc_header_scan_cache().lock().unwrap();
     assert!(matches!(cache.scans.get(&contents[0]), Some(CcCachedHeaderScan::Parsed(_))));
     cache.insert_timestamp(contents[0].clone(), true, 1);
@@ -7780,6 +7767,50 @@ fn include_shadowing_notices_a_header_appearing_ahead_of_the_one_read() {
     );
 }
 
+/// Only a directory searched before the one a header was read from can hide
+/// it, by the whole name it was read under. Everything else keeps the digest,
+/// so a build without shadowing keeps its keys.
+#[test]
+fn include_shadowing_tracks_only_directories_searched_earlier() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    for dir in ["quote", "user", "env", "sys", "lang", "after", "unnamed"] {
+        fs::create_dir_all(root.join(dir).join("sub")).unwrap();
+    }
+    let source = root.join("unit.c");
+    fs::write(&source, "#include \"sub/h.h\"\n").unwrap();
+    let env = InvocationEnv::from_parts(
+        [("PATH", ""), ("CPATH", "env"), ("C_INCLUDE_PATH", "lang")],
+        Some(root.to_path_buf()),
+        None,
+        root.to_path_buf(),
+    );
+    let parsed = CcArgs::parse_for(
+        &s(&[
+            "cc", "-c", "unit.c", "-idirafter", "after", "-isystem", "sys", "-Iuser", "-iquote", "quote",
+        ]),
+        &env,
+    )
+    .unwrap();
+    let order = ["quote", "user", "env", "sys", "lang", "after"];
+    for (position, dir) in order.iter().enumerate() {
+        let read = root.join(dir).join("sub/h.h");
+        fs::write(&read, "int x;\n").unwrap();
+        let inputs = [source.clone(), read.clone()];
+        for (other_position, other) in order.iter().chain(&["unnamed"]).enumerate() {
+            if other == dir {
+                continue;
+            }
+            assert_eq!(
+                probed_header_moves_the_key(&parsed, &inputs, &root.join(other).join("sub/h.h")),
+                other_position < position,
+                "read from {dir}, appears in {other}"
+            );
+        }
+        fs::remove_file(read).unwrap();
+    }
+}
+
 /// The precision the walk did not have. A file that no unit could
 /// include cannot shadow anything, so it must not move the key; the walk
 /// invalidated every unit naming that directory.
@@ -7869,6 +7900,17 @@ fn include_shadowing_covers_headers_read_from_outside_the_user_dirs() {
         before,
         "a user dir gaining the name of a system header must change the key"
     );
+}
+
+/// The includes of a unit, over the directories its arguments name.
+fn unit_includes(
+    parsed: &CcArgs,
+    inputs: &[PathBuf],
+    maps: &[CcPrefixMap],
+    hasher: &crate::cache_key::FileHasher<'_>,
+) -> CcUnitIncludes {
+    let maps = cc_input_name_maps(maps);
+    cc_unit_includes(parsed, CcSearchPath::of(parsed, None).unwrap(), inputs, &maps, hasher).unwrap()
 }
 
 /// A unit in `root` that includes `source_text`, parsed with `-I root/inc`.
@@ -8448,12 +8490,12 @@ fn quoted_probe_outside_user_dirs_and_relocated_probe_have_the_same_resolution()
         let header = elsewhere.join("probe.h");
         fs::write(&header, "#if __has_include(\"optional.h\")\n#endif\n").unwrap();
         let inputs = [source, header];
-        let names =
-            cc_shadowing_names(&parsed, &inputs, &[], &crate::cache_key::FileHasher::new()).unwrap();
-        let before = digest_cc_shadowing_names(&parsed, &names).unwrap();
+        let maps = cc_prefix_maps_cfg(&parsed, &root, None, None, &[]);
+        let includes = unit_includes(&parsed, &inputs, &maps, &crate::cache_key::FileHasher::new());
+        let before = includes.search(None, None).unwrap().digest;
         let optional = elsewhere.join("optional.h");
         fs::write(&optional, "#define VALUE 23\n").unwrap();
-        let after = digest_cc_shadowing_names(&parsed, &names).unwrap();
+        let after = includes.search(None, None).unwrap().digest;
         assert_ne!(
             before, after,
             "quoted probes search the enclosing header's directory"
@@ -8461,7 +8503,7 @@ fn quoted_probe_outside_user_dirs_and_relocated_probe_have_the_same_resolution()
         fs::write(&optional, "#define VALUE 31\n").unwrap();
         assert_eq!(
             after,
-            digest_cc_shadowing_names(&parsed, &names).unwrap(),
+            includes.search(None, None).unwrap().digest,
             "availability alone does not depend on header contents"
         );
         digests.push((before, after));
@@ -8484,11 +8526,10 @@ fn include_next_notices_a_later_candidate_even_when_the_first_still_exists() {
     fs::create_dir(&later).unwrap();
     parsed.includes.push(later.clone());
     fs::write(first.join("optional.h"), "int x;\n").unwrap();
-    let names =
-        cc_shadowing_names(&parsed, &[source], &[], &crate::cache_key::FileHasher::new()).unwrap();
-    let before = digest_cc_shadowing_names(&parsed, &names).unwrap();
+    let includes = unit_includes(&parsed, &[source], &[], &crate::cache_key::FileHasher::new());
+    let before = includes.search(None, None).unwrap().digest;
     fs::write(later.join("optional.h"), "int y;\n").unwrap();
-    assert_ne!(before, digest_cc_shadowing_names(&parsed, &names).unwrap());
+    assert_ne!(before, includes.search(None, None).unwrap().digest);
 }
 
 #[cfg(unix)]
@@ -8500,20 +8541,14 @@ fn a_probe_rechecks_a_symlink_whose_target_appears_after_the_key() {
         probing_unit(temp.path(), "#if __has_include(<optional.h>)\n#endif\n");
     let target = temp.path().join("target");
     std::os::unix::fs::symlink(&target, include.join("optional.h")).unwrap();
-    let names =
-        cc_shadowing_names(&parsed, &[source], &[], &crate::cache_key::FileHasher::new()).unwrap();
-    let (digest, stamps) = digest_cc_shadowing_names_stamped(&parsed, &names, None).unwrap();
-    assert!(
-        stamps.is_none(),
-        "a directory stamp cannot prove symlink target availability"
-    );
+    let includes = unit_includes(&parsed, &[source], &[], &crate::cache_key::FileHasher::new());
+    let search = includes.search(None, None).unwrap();
     let compiler = CcCompiler::new();
     compiler
         .pending_include_dir_digest
         .replace(Some(PendingIncludeDirDigest {
-            digest,
-            names: Some(names),
-            stamps,
+            search: search.into(),
+            includes: CcSearchedIncludes::Known(includes),
         }));
     assert!(compiler.include_dir_names_still_match(&parsed));
     fs::write(&target, "int value;\n").unwrap();
@@ -8723,8 +8758,7 @@ fn joined_quote_and_after_dirs_can_start_with_a_hyphen() {
 fn joined_quote_dir_with_a_hyphen_tracks_shadowing() {
     let _lock = crate::test_support::process_state_test_lock();
     let shadowing_digest = |parsed: &CcArgs, inputs: &[PathBuf]| {
-        let names = cc_shadowing_names(parsed, inputs, &[], &crate::cache_key::FileHasher::new())?;
-        digest_cc_shadowing_names(parsed, &names)
+        digest_cc_include_shadowing(parsed, inputs)
     };
     // A relative joined value must begin with `-` to exercise this spelling.
     // Use a unique directory in the current directory without changing the
@@ -9055,24 +9089,20 @@ fn include_dir_resolution_separates_absent_from_unreadable() {
     fs::create_dir(&first).unwrap();
     fs::create_dir(&second).unwrap();
     fs::write(second.join("shadow.h"), "int s;\n").unwrap();
-    let dirs = vec![first.clone(), second.clone()];
-    let name = Path::new("shadow.h");
+    let source = temp.path().join("unit.c");
+    fs::write(&source, "#include <shadow.h>\n").unwrap();
+    let parsed = CcArgs::parse(&s(&[
+        "cc", "-c", source.to_str().unwrap(), "-I", first.to_str().unwrap(), "-I", second.to_str().unwrap(),
+    ]))
+    .unwrap();
+    let inputs = [source, second.join("shadow.h")];
 
-    assert_eq!(
-        cc_first_include_dir_providing(&dirs, name).unwrap(),
-        Some(1),
-        "an empty first dir is genuinely absent, so the search goes on"
-    );
-    assert_eq!(
-        cc_first_include_dir_providing(&dirs, Path::new("nowhere.h")).unwrap(),
-        None,
-        "no dir providing the name is an answer in itself"
-    );
+    digest_cc_include_shadowing(&parsed, &inputs).expect("an empty first dir is genuinely absent");
 
     // The same search, with the first directory unreadable rather than
     // empty, must not silently arrive at the second one.
     fs::set_permissions(&first, fs::Permissions::from_mode(0o000)).unwrap();
-    let blocked = cc_first_include_dir_providing(&dirs, name);
+    let blocked = digest_cc_include_shadowing(&parsed, &inputs);
     fs::set_permissions(&first, fs::Permissions::from_mode(0o755)).unwrap();
     let err = blocked.expect_err("an unreadable include dir must fail closed");
     assert!(err.to_string().contains("unreadable"), "got {err}");
@@ -9091,14 +9121,20 @@ fn include_dir_resolution_skips_when_an_intermediate_component_is_a_file() {
     let header_dir = second.join("private");
     fs::create_dir(&header_dir).unwrap();
     fs::write(header_dir.join("pprio.h"), "int pprio;\n").unwrap();
-    let dirs = vec![first, second];
-    let name = Path::new("private/pprio.h");
-
-    assert_eq!(
-        cc_first_include_dir_providing(&dirs, name).unwrap(),
-        Some(1),
-        "ENOTDIR on an intermediate component must skip to the next dir"
-    );
+    let source = temp.path().join("unit.c");
+    fs::write(&source, "#include <private/pprio.h>\n").unwrap();
+    let parsed = CcArgs::parse(&s(&[
+        "cc", "-c", source.to_str().unwrap(), "-I", first.to_str().unwrap(), "-I", second.to_str().unwrap(),
+    ]))
+    .unwrap();
+    let inputs = [source, header_dir.join("pprio.h")];
+    let includes = unit_includes(&parsed, &inputs, &[], &crate::cache_key::FileHasher::new());
+    let search = includes.search(None, None).unwrap();
+    fs::remove_file(first.join("private")).unwrap();
+    fs::create_dir(first.join("private")).unwrap();
+    assert_eq!(includes.search(None, None).unwrap().digest, search.digest);
+    fs::write(first.join("private/pprio.h"), "").unwrap();
+    assert_ne!(includes.search(None, None).unwrap().digest, search.digest);
 }
 
 #[cfg(unix)]
@@ -9179,9 +9215,8 @@ fn shadowing_header_changes_cc_cache_key() {
 
 /// Set a directory's mtime ten seconds back, so it reads as settled.
 #[cfg(unix)]
-fn settle(dir: &Path) {
-    let past = std::time::SystemTime::now() - std::time::Duration::from_secs(10);
-    fs::File::open(dir).unwrap().set_modified(past).unwrap();
+fn settle(_dir: &Path) {
+    CC_TEST_CLOCK_NS.set(10_000_000_000);
 }
 
 /// The store-time recheck trusts the stamps of settled directories, and
@@ -9210,23 +9245,17 @@ fn a_stamped_recheck_notices_a_header_added_after_the_key() {
         second.to_str().unwrap(),
     ]))
     .unwrap();
-    let names = cc_shadowing_names(
-        &parsed,
-        &[source.clone(), read],
-        &[],
-        &crate::cache_key::FileHasher::new(),
-    )
-    .unwrap();
+    let includes =
+        unit_includes(&parsed, &[source.clone(), read], &[], &crate::cache_key::FileHasher::new());
     let compiler = CcCompiler::new();
     let key = |compiler: &CcCompiler| {
-        let (digest, stamps) = digest_cc_shadowing_names_stamped(&parsed, &names, None).unwrap();
-        let stamped = stamps.is_some();
+        let search = includes.search(None, None).unwrap();
+        let stamped = search.stamps.is_some();
         compiler
             .pending_include_dir_digest
             .replace(Some(PendingIncludeDirDigest {
-                digest,
-                names: Some(names.clone()),
-                stamps,
+                search: search.into(),
+                includes: CcSearchedIncludes::Known(includes.clone()),
             }));
         stamped
     };
@@ -9290,6 +9319,223 @@ fn listing_stamps_break_on_any_entry_change() {
     assert!(!stamp.holds(&dir));
 }
 
+#[cfg(unix)]
+#[test]
+fn directories_side_by_side_resolve_as_each_would_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::create_dir_all(root.join("a/b")).unwrap();
+    std::os::unix::fs::symlink("a", root.join("link")).unwrap();
+    std::os::unix::fs::symlink("nowhere", root.join("dangling")).unwrap();
+    fs::write(root.join("file"), "").unwrap();
+    let mut parents = Default::default();
+    for path in [
+        "a", "a/b", "link", "link/b", "link/absent", "a/b/..", "link/..", "link/../a", "a/../link/b", "dangling",
+        "dangling/b", "absent/b", "file", "file/b", "a/", ".",
+    ] {
+        let path = root.join(path);
+        assert_eq!(canonicalize_beside(&path, &mut parents), canonicalize_or_self(&path), "{}", path.display());
+    }
+    assert_eq!(canonicalize_beside(Path::new("/"), &mut parents), Path::new("/"));
+}
+
+/// A flag that needs a check of its own is not cached when a configuration
+/// file, a variable or a specs file brings it. The others are.
+#[cfg(unix)]
+#[test]
+fn hidden_flags_are_refused_when_the_command_line_would_need_a_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("c.cfg");
+    let check = |args: &[&str], variables: &[(&str, &str)], inputs, tokens: &[&str]| {
+        let env = InvocationEnv::from_parts(
+            variables.iter().copied(), Some(dir.path().to_owned()), None, dir.path().to_owned(),
+        );
+        let parsed = CcArgs::parse_for(&s(args), &env).unwrap();
+        let resolved = crate::probe::ResolvedConfig {
+            native_driver: true,
+            schema_version: crate::probe::PROBE_SCHEMA_VERSION,
+            prober: "cc".into(),
+            compiler_name: args[0].into(),
+            version_line: String::new(),
+            resolved_tokens: Some(s(tokens)),
+            host_version_line: None,
+            config_inputs: inputs,
+            assembler: None,
+            include_dirs: None,
+        };
+        hidden_flags::cc_check_hidden_flags(&parsed, &resolved).is_ok()
+    };
+    let from_file = |text: &str, args: &[&str]| {
+        fs::write(&config, text).unwrap();
+        let output = format!("Configuration file: {}\n", config.display());
+        check(args, &[], crate::probe::ConfigInputs::from_driver_output(&output), &[])
+    };
+    let clang = ["clang", "-c", "unit.c"];
+    fs::write(dir.path().join("other.cfg"), "-DB=2").unwrap();
+    fs::write(dir.path().join("coverage.cfg"), "--coverage").unwrap();
+    for kept in [
+        "", "# \u{e9}\n-O2 -fstack-protector-strong\n", "-isystem <CFGDIR>/inc -DA=1", "-L/lib -Wl,-z,relro -rtlib=compiler-rt",
+        "-Xlinker --coverage", "$--coverage", "-include forced.h", "@other.cfg", "-isysroot /sdk", "--target=x86_64-linux-gnu",
+    ] {
+        assert!(from_file(kept, &clang), "{kept}");
+    }
+    for refused in [
+        "--coverage", "-O2\n -fprofile-arcs", "-fprofile-sample-use=/p", "-fprofile-instr-use=/p", "-gsplit-dwarf",
+        "-frecord-gcc-switches", "-fsave-optimization-record", "-ivfsoverlay o.yaml", "-MD", "-save-temps", "-ftime-trace",
+        "-fplugin=p.so", "-Xclang -emit-pch", "@coverage.cfg", "-DA \\\n --coverage",
+    ] {
+        assert!(!from_file(refused, &clang), "{refused}");
+    }
+    assert!(from_file("--coverage", &["clang", "--coverage", "-c", "unit.c"]), "the command line has it too");
+
+    let edits = |edits: &str| check(&clang, &[("CCC_OVERRIDE_OPTIONS", edits)], None, &[]);
+    assert!(edits("# O2 +-DA=1 ^-g"));
+    for refused in ["+--coverage", "#^-gsplit-dwarf", "x--coverage", "s/-O0/-O2/"] {
+        assert!(!edits(refused), "{refused}");
+    }
+
+    let gcc = ["gcc", "-specs=hard.specs", "-c", "unit.c"];
+    assert!(check(&gcc, &[], None, &["-fPIE", "-O2", "-fno-toplevel-reorder"]));
+    assert!(!check(&gcc, &[], None, &["-fPIE", "-ftest-coverage"]));
+    assert!(check(&["gcc", "-c", "unit.c"], &[], None, &["-ftest-coverage"]), "without a specs file");
+}
+
+/// The compiler is asked with the flags that choose its directories and the
+/// source's own extension, and without the directories the unit names.
+#[test]
+fn the_search_list_probe_keeps_what_decides_the_list() {
+    let probe = |args: &[&str]| cc_include_probe(&CcArgs::parse(&s(args)).unwrap());
+    let asked = probe(&[
+        "g++", "--sysroot=/sdk", "-m32", "-nostdinc", "-Iinc", "-I", "inc2", "-isystem", "sys",
+        "-idirafter", "after", "-iquote", "quoted", "-include", "forced.h", "-imacros", "macros.h",
+        "--include=forced.h", "--include", "forced.h",
+        "-DA=1", "-MMD", "-MF", "u.d", "-c", "dir/unit.c", "-o", "unit.o",
+    ])
+    .unwrap();
+    assert_eq!(asked.args, ["-E", "--sysroot=/sdk", "-m32", "-nostdinc", "-DA=1"]);
+    assert_eq!(asked.extension, "c", "g++ reads it as C++ and must be shown the same name");
+    assert_eq!(probe(&["cc", "-c", "unit.cpp"]).unwrap().extension, "cpp");
+    assert!(probe(&["cc", "-c", "unit.i"]).is_none(), "already preprocessed");
+}
+
+/// Whatever a filesystem rounds its times down to, up to the two seconds a
+/// stamp waits, an entry added after the listing never carries a time the
+/// stamp already holds.
+#[test]
+fn a_settled_time_cannot_repeat_at_any_granularity() {
+    let ms = 1_000_000;
+    for granularity in [1, 4 * ms, 1_000 * ms, 2_000 * ms] {
+        let stored = |time: i64| time - time % granularity;
+        for modified in (0..6_000 * ms).step_by(97 * ms as usize) {
+            for listed in (modified..modified + 6_000 * ms).step_by(89 * ms as usize) {
+                if cc_listing_settled(stored(modified), listed) {
+                    assert!(stored(listed) > stored(modified), "{granularity} {modified} {listed}");
+                }
+            }
+        }
+    }
+}
+
+/// Listings are kept only while nothing could have changed unseen.
+#[cfg(unix)]
+#[test]
+fn a_kept_listing_is_dropped_when_its_times_cannot_vouch() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    if !kache_fs::volume::directory_times_are_reliable(&root) {
+        eprintln!("skipped: the temporary directory's times are not trusted");
+        return;
+    }
+    let dir = root.join("include");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("a.h"), "").unwrap();
+    let read = |dir: &Path| CcStampedListing::read(dir).unwrap().listing.unwrap();
+    let kept = |dir: &Path| std::sync::Arc::ptr_eq(&read(dir), &read(dir));
+
+    assert!(!kept(&dir), "changed in the tick it was listed in");
+    // An archive tool sets the time back after adding the entry.
+    let past = std::time::SystemTime::now() - std::time::Duration::from_secs(3_600);
+    fs::File::open(&dir).unwrap().set_modified(past).unwrap();
+    assert!(!kept(&dir), "an old mtime, set just now");
+
+    let second = 1_000_000_000;
+    CC_TEST_CLOCK_NS.set(10 * second);
+    assert!(kept(&dir), "settled");
+    let before = read(&dir);
+    fs::write(dir.join("b.h"), "").unwrap();
+    fs::File::open(&dir).unwrap().set_modified(past).unwrap();
+    assert!(read(&dir).names.contains(OsStr::new("b.h")), "a new entry under the old mtime");
+    assert!(!before.names.contains(OsStr::new("b.h")));
+
+    let before = read(&dir);
+    CC_TEST_CLOCK_NS.set(10 * second - second / 2);
+    assert!(std::sync::Arc::ptr_eq(&before, &read(&dir)), "a small correction");
+    CC_TEST_CLOCK_NS.set(8 * second);
+    assert!(!std::sync::Arc::ptr_eq(&before, &read(&dir)), "the clock was set back");
+
+    // Another directory behind the same name.
+    let other = root.join("other");
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("c.h"), "").unwrap();
+    let link = root.join("link");
+    std::os::unix::fs::symlink(&dir, &link).unwrap();
+    assert!(kept(&link));
+    fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(&other, &link).unwrap();
+    assert!(read(&link).names.contains(OsStr::new("c.h")), "the link leads elsewhere");
+    assert!(kept(&link));
+    fs::remove_dir_all(&other).unwrap();
+    assert!(CcStampedListing::read(&link).unwrap().listing.is_none(), "gone");
+}
+
+/// A filesystem whose directory times are not known to be good is listed
+/// every time.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_directory_on_an_unknown_filesystem_has_no_stamp() {
+    CC_TEST_CLOCK_NS.set(10_000_000_000);
+    assert_eq!(CcListingStamp::take(Path::new("/proc/self")), None);
+    let listing = || CcStampedListing::read(Path::new("/proc/self")).unwrap().listing.unwrap();
+    assert!(!std::sync::Arc::ptr_eq(&listing(), &listing()));
+}
+
+/// The digest is the same whether its listings were kept or read now.
+#[cfg(unix)]
+#[test]
+fn a_digest_does_not_depend_on_kept_listings() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    for (file, text) in [
+        ("unit.c", "#include <sub/value.h>\n"),
+        ("first/other.h", ""),
+        ("builtin/sub/value.h", ""),
+        ("last/sub/value.h", ""),
+    ] {
+        fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+        fs::write(root.join(file), text).unwrap();
+    }
+    let source = root.join("unit.c");
+    let dirs = ["first", "builtin", "last"].map(|dir| format!("-I{}", root.join(dir).display()));
+    let parsed =
+        CcArgs::parse(&s(&["cc", "-c", source.to_str().unwrap(), &dirs[0], &dirs[1], &dirs[2]])).unwrap();
+    let digest =
+        || digest_cc_include_shadowing(&parsed, &[source.clone(), root.join("last/sub/value.h")]).unwrap();
+    let places = ["", "first", "builtin", "builtin/sub", "last", "last/sub"]
+        .map(|dir| CcDirectoryState::read(&root.join(dir)).unwrap().unwrap())
+        .map(|state| (state.device, state.inode));
+    let forget = || CC_KNOWN_LISTINGS.lock().unwrap().retain(|place, _| !places.contains(place));
+    CC_TEST_CLOCK_NS.set(10_000_000_000);
+    let shadowed = digest();
+    assert_eq!(digest(), shadowed);
+    forget();
+    assert_eq!(digest(), shadowed, "a daemon that has just started");
+    fs::remove_file(root.join("builtin/sub/value.h")).unwrap();
+    let plain = digest();
+    assert_ne!(plain, shadowed, "an earlier directory no longer has the header");
+    forget();
+    assert_eq!(digest(), plain);
+}
+
 /// The case probe agrees with the filesystem, and a listing it cannot
 /// probe keeps the case-folded names.
 #[test]
@@ -9326,40 +9572,18 @@ fn directory_listings_confirm_a_case_folded_match_with_the_filesystem() {
     let include = dir.path().join("include");
     std::fs::create_dir(&include).unwrap();
     std::fs::write(include.join("Foo.h"), "").unwrap();
-    let mut listings = CcDirectoryListings::default();
-    assert!(listings.contains(&include, OsStr::new("Foo.h")).unwrap());
-    assert!(!listings.contains(&include, OsStr::new("bar.h")).unwrap());
-    let folded = listings.contains(&include, OsStr::new("foo.h")).unwrap();
+    let contains = |directory: &Path, name: &str| {
+        let listing = CcDirectoryListing::read(directory).unwrap();
+        listing.is_some_and(|listing| listing.provides(directory, OsStr::new(name)).unwrap())
+    };
+    assert!(contains(&include, "Foo.h"));
+    assert!(!contains(&include, "bar.h"));
     assert_eq!(
-        folded,
+        contains(&include, "foo.h"),
         include.join("foo.h").symlink_metadata().is_ok(),
         "only a case-insensitive filesystem provides foo.h"
     );
-    assert!(
-        !listings
-            .contains(&dir.path().join("absent"), OsStr::new("Foo.h"))
-            .unwrap(),
-        "an absent directory provides nothing"
-    );
-    assert_eq!(
-        cc_first_include_dir_providing_cached(
-            &[dir.path().join("absent"), include.clone()],
-            Path::new("Foo.h"),
-            &mut listings
-        )
-        .unwrap(),
-        Some(1)
-    );
-    assert_eq!(
-        cc_first_include_dir_providing_cached(
-            std::slice::from_ref(&include),
-            Path::new("sub/Foo.h"),
-            &mut listings
-        )
-        .unwrap(),
-        None,
-        "the parent joins the directory before the listing is taken"
-    );
+    assert!(!contains(&dir.path().join("absent"), "Foo.h"), "an absent directory provides nothing");
 }
 
 #[cfg(unix)]
@@ -9377,6 +9601,7 @@ fn an_unreadable_case_folded_candidate_is_an_error_not_an_absence() {
     // A listing with case-folded names, as a case-insensitive directory
     // gets, so the stat that confirms a folded match runs on any host.
     let listing = CcDirectoryListing {
+        directories: Default::default(),
         names: [std::ffi::OsString::from("Foo.h")].into_iter().collect(),
         folded: Some(["foo.h".to_string()].into_iter().collect()),
     };
@@ -10750,6 +10975,7 @@ fn invocation_identity(
         host_version_line: None,
         config_inputs,
         assembler: None,
+        include_dirs: None,
     };
     let mut hasher = blake3::Hasher::new();
     cc_hash_invocation(&mut hasher, &parsed, &resolved, maps, "unit.c");
@@ -10830,6 +11056,9 @@ fn a_loaded_clang_configuration_is_keyed_by_name_and_contents() {
     assert_ne!(identity(&one, plain), identity(&two, plain), "a file can name its own directory");
     assert_ne!(identity(&one, plain), invocation_identity(plain, &[], dir.path(), &[], None));
     let named = |file: &str| identity(file, &["clang", &format!("--config={file}"), "-c", "unit.c"]);
+    assert_ne!(named(&one), named(&two), "wherever it was named");
+    let one = write("one/clang.cfg", "-I/inc\n");
+    let two = write("two/clang.cfg", "-I/inc\n");
     assert_eq!(named(&one), named(&two), "a file the command line names is known by its contents");
 }
 
@@ -11165,14 +11394,8 @@ fn header_probe_resolution_is_reused_by_content_and_redone_on_change() {
     let db = temp.path().join("index.db");
     let inputs = [source, header.clone()];
     let probed = |hasher: &crate::cache_key::FileHasher<'_>| {
-        let mut names = cc_shadowing_names(&parsed, &inputs, &[], hasher)
-            .unwrap()
-            .probes
-            .into_iter()
-            .map(|probe| probe.name.display().to_string())
-            .collect::<Vec<_>>();
-        names.dedup();
-        names
+        let includes = unit_includes(&parsed, &inputs, &[], hasher);
+        includes.probe_names().into_iter().map(str::to_string).collect::<Vec<_>>()
     };
     let first = crate::cache_key::FileHasher::persistent(&db);
     assert_eq!(probed(&first), ["one.h"]);
@@ -11184,15 +11407,18 @@ fn header_probe_resolution_is_reused_by_content_and_redone_on_change() {
     let read_set = cc_probe_read_set(&contents, "");
     let planted = CcReadSetProbes {
         arguments: Vec::new(),
-        inputs: vec![(
-            contents[1].clone(),
-            vec![CcHeaderProbe {
+        inputs: vec![CcReadSetInput {
+            content: contents[1].clone(),
+            probes: vec![CcHeaderProbe {
                 name: PathBuf::from("recorded.h"),
                 quoted: false,
             }],
-        )],
+            ..Default::default()
+        }],
+        ..Default::default()
     };
     hasher.record_cc_probe_resolution(&read_set, &deser_json::to_string(&planted).unwrap());
+    cc_probe_resolution_cache().lock().unwrap().remove(&read_set);
     assert_eq!(
         probed(&crate::cache_key::FileHasher::persistent(&db)),
         ["recorded.h"],
@@ -11220,10 +11446,8 @@ fn shadowing_digest_is_independent_of_a_dot_dot_base_dir_spelling() {
     let maps = cc_prefix_maps_cfg(&parsed, &root, Some(&base), None, &[]);
     let dotted = base.join(header.strip_prefix(&root).unwrap());
     let digest = |inputs: &[PathBuf]| {
-        let names =
-            cc_shadowing_names(&parsed, inputs, &maps, &crate::cache_key::FileHasher::new())
-                .unwrap();
-        digest_cc_shadowing_names(&parsed, &names).unwrap()
+        let includes = unit_includes(&parsed, inputs, &maps, &crate::cache_key::FileHasher::new());
+        includes.search(None, None).unwrap().digest
     };
     assert_eq!(
         digest(&[source.clone(), dotted]),
@@ -11384,6 +11608,8 @@ fn profile_use_keys_the_profile_the_driver_reads() {
     assert_ne!(tree, grown);
     fs::rename(dir.path().join("prof/#a#u.gcda"), dir.path().join("prof/#a#w.gcda")).unwrap();
     assert_ne!(digest(&["gcc", "-fprofile-use=prof", "-c", "u.c", "-o", "u.o"]).unwrap().unwrap(), grown);
+    let object = |name: &str| digest(&["gcc", "-fprofile-use=prof", "-c", "u.c", "-o", name]).unwrap().unwrap();
+    assert_ne!(object("u.o"), object("v.o"), "GCC finds the profile by the object's name");
     assert!(digest(&["gcc", "-fprofile-use", "-fprofile-dir=prof", "-c", "u.c", "-o", "u.o"]).is_err());
     let clang = digest(&["clang", "-fprofile-use", "-c", "u.c", "-o", "u.o"]).unwrap().unwrap();
     fs::write(dir.path().join("default.profdata"), "indexed").unwrap();
@@ -11697,7 +11923,7 @@ fn header_probe_scanner_repairs_invalid_cached_dialect_counts() {
             Ok((contents[0].clone(), deser_json::to_string(&bad)?))
         }).unwrap();
         let resolved = cc_resolve_read_set_probes(&inputs, &contents, "", &hasher).unwrap();
-        assert_eq!(resolved.inputs[0].1, [CcHeaderProbe { name: "a.h".into(), quoted: false }]);
+        assert_eq!(resolved.inputs[0].probes, [CcHeaderProbe { name: "a.h".into(), quoted: false }]);
     }
 }
 

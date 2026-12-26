@@ -178,6 +178,14 @@ KACHE_BASE_DIR="$PWD" cmake --build build
 
 Literal `__has_include` and `__has_include_next` probes track header availability in user include directories, explicit system include directories, and include-path environment variables. Quoted probes also check beside the file containing the probe. When a header appears or disappears, Kache rediscovers the dependencies before reusing the preprocessing memo. Headers actually included then invalidate the memo when their contents change.
 
+A hit also requires that every include still finds the file it found before. Kache searches again for each name that the files it read include, from the directory of the including file and then through the compiler's own search list: `-iquote`, `-I`, `CPATH`, `-isystem`, `C_INCLUDE_PATH` and its C++ and Objective-C counterparts, the SDK or sysroot, the directories built into the compiler and `-idirafter`. A header that appears earlier in that order, a link that points elsewhere, a new directory, or a new precompiled header is a miss. A new header that no include would find changes nothing.
+
+Kache asks the compiler for its list once per set of flags. A compiler that does not print one (`-E -v`) still gets hits, but Kache runs its preprocessor on every build. Where the name comes from a macro, Kache checks every header name that the files define as a macro.
+
+Flags can also come from a Clang configuration file, a GCC specs file or `CCC_OVERRIDE_OPTIONS`. When one of them needs a check that Kache makes on the command line alone, such as `--coverage`, the compile passes through.
+
+The daemon remembers what those directories hold and lists one again when its timestamps change. On a network, FUSE or overlay filesystem, where the timestamps cannot be relied on, it lists them on every compile, which makes hits slower. Containers often have the system headers on an overlay.
+
 Transparent aliases such as `#define HAS_INCLUDE(x) __has_include(x)` and `#define HAS_INCLUDE __has_include` use the same checks when called with literal header names. Definitions and calls can live in different headers.
 
 Kache caches the source analysis by content hash. A settled warm memo reuses that analysis without reading every header again. Probes whose header name comes from a macro, quoted probes inside macro bodies, wrappers that transform the argument, and trigraph line continuations pass through. Quoted probes in macro bodies search beside the expansion site, which the source analysis cannot locate.
