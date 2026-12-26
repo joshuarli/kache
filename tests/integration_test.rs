@@ -4578,6 +4578,88 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
             change: Change::LateHeader("a/sub/part/v.h"),
             ..BASE
         },
+        Case {
+            name: "#include_next <name> from one -iquote directory to the next",
+            files: &[
+                ("unit.c", "#include \"v.h\"\n"),
+                ("one/v.h", "#include_next <v.h>\n"),
+                ("read/v.h", ONE),
+                ("first/x", ""),
+            ],
+            flags: &["-iquote", "one", "-iquote", "first", "-Iread"],
+            ..BASE
+        },
+        Case {
+            name: "__has_include_next(<name>) from one -iquote directory to the next",
+            files: &[
+                ("unit.c", "#include \"v.h\"\n"),
+                ("one/v.h", "#if __has_include_next(<v.h>)\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\n"),
+                ("first/x", ""),
+            ],
+            flags: &["-iquote", "one", "-iquote", "first", "-Iread"],
+            ..BASE
+        },
+        Case {
+            name: "a directory that the variable of another language names first",
+            files: &[("unit.cc", "#include <v.h>\n"), ("read/v.h", ONE), ("first/x", "")],
+            env: &[("C_INCLUDE_PATH", "read"), ("CPLUS_INCLUDE_PATH", "first:read")],
+            source: "unit.cc",
+            ..BASE
+        },
+        Case {
+            name: "-I in a configuration file",
+            files: &[PLAIN, ("read/v.h", ONE), ("first/x", ""), ("a.cfg", "-Ifirst\n")],
+            flags: &["--config=@/a.cfg", "-Iread"],
+            compilers: &["clang"],
+            ..BASE
+        },
+        Case {
+            name: "-isystem in a configuration file",
+            files: &[PLAIN, ("read/v.h", ONE), ("first/x", ""), ("a.cfg", "-isystem first\n")],
+            flags: &["--config=@/a.cfg", "-isystem", "read"],
+            compilers: &["clang"],
+            ..BASE
+        },
+        Case {
+            name: "-iquote in a configuration file",
+            files: &[("unit.c", "#include \"v.h\"\n"), ("read/v.h", ONE), ("first/x", ""), ("a.cfg", "-iquote first\n")],
+            flags: &["--config=@/a.cfg", "-iquote", "read"],
+            compilers: &["clang"],
+            ..BASE
+        },
+        Case {
+            name: "-isystem that CCC_OVERRIDE_OPTIONS puts first",
+            files: &[PLAIN, ("read/v.h", ONE), ("first/x", "")],
+            flags: &["-isystem", "read"],
+            env: &[("CCC_OVERRIDE_OPTIONS", "^-isystemfirst")],
+            compilers: &["clang"],
+            ..BASE
+        },
+        Case {
+            name: "-I that CCC_OVERRIDE_OPTIONS puts last",
+            files: &[PLAIN, ("read/v.h", ONE), ("first/x", "")],
+            env: &[("CCC_OVERRIDE_OPTIONS", "+-Ifirst"), ("CPATH", "read")],
+            compilers: &["clang"],
+            ..BASE
+        },
+        Case {
+            name: "the include directory of COMPILER_PATH",
+            files: &[PLAIN, ("read/v.h", ONE), ("tool/include/x", "")],
+            flags: &["-isystem", "read"],
+            env: &[("COMPILER_PATH", "tool")],
+            change: Change::Header("tool/include/v.h"),
+            compilers: &["gcc"],
+            ..BASE
+        },
+        Case {
+            name: "the include directory of COMPILER_PATH, which appears",
+            files: &[PLAIN, ("read/v.h", ONE), ("tool/x", "")],
+            flags: &["-isystem", "read"],
+            env: &[("COMPILER_PATH", "tool")],
+            change: Change::Header("tool/include/v.h"),
+            compilers: &["gcc"],
+            ..BASE
+        },
     ];
     let mut wrong = Vec::new();
     for compiler in ["gcc", "clang"] {

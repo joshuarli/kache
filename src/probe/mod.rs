@@ -55,7 +55,7 @@ use crate::invocation::process::CommandExt as _;
 use anyhow::{Context, Result};
 use deser::{Deserialize, Serialize};
 pub(crate) use config_files::{ConfigInputs, config_file_flags};
-pub(crate) use include_dirs::{BuiltinIncludeDirs, IncludeProbe};
+pub(crate) use include_dirs::{IncludeOrder, IncludeProbe, Searched};
 use std::path::Path;
 use std::process::Command;
 
@@ -63,7 +63,7 @@ use std::process::Command;
 /// struct's shape or the probe logic changes in a way that would make
 /// an old on-disk record wrong: a mismatch turns the record into a
 /// cache miss (re-probe), never a wrong hit.
-pub(crate) const PROBE_SCHEMA_VERSION: u32 = 11;
+pub(crate) const PROBE_SCHEMA_VERSION: u32 = 12;
 
 /// The memoized result of probing a compiler.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,9 +98,9 @@ pub(crate) struct ResolvedConfig {
     /// The assembler GCC runs after `cc1`, as `-###` spells it: a bare name
     /// is looked up in `PATH`. `None` when the driver assembles by itself.
     pub assembler: Option<String>,
-    /// The include directories built into the compiler. `None` when it did not
-    /// say, and for a probe that did not ask.
-    pub include_dirs: Option<BuiltinIncludeDirs>,
+    /// The order in which the compiler searches for headers. `None` when it did
+    /// not say, and for a probe that did not ask.
+    pub include_dirs: Option<IncludeOrder>,
 }
 
 impl ResolvedConfig {
@@ -220,7 +220,7 @@ impl Prober for CcProber {
             assembler,
             include_dirs: req
                 .include_probe
-                .and_then(|probe| BuiltinIncludeDirs::ask(req.compiler, probe, env)),
+                .and_then(|probe| IncludeOrder::ask(req.compiler, probe, env)),
         })
     }
 }

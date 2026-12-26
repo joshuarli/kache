@@ -1,9 +1,15 @@
-//! The include directories built into a compiler, from `cc -E -v`.
+//! The order in which a compiler searches for headers, from `cc -E -v`.
 //!
-//! A header that appears in one of them can hide the header a unit read, and
-//! nothing on the command line names them: they follow from the compiler, the
-//! language, the target, the sysroot and the environment. So the compiler is
-//! asked, once per probe record, with the unit's own flags.
+//! A header that appears in one directory can hide the header a unit read from
+//! another. The directories built into the compiler follow from its version,
+//! the language, the target, the sysroot and the environment, and a
+//! configuration file, `CCC_OVERRIDE_OPTIONS` or `COMPILER_PATH` puts some
+//! between those that the build names. So the compiler is asked, once per probe
+//! record, with the unit's own flags.
+//!
+//! The directories that the build names are left out of the question, or every
+//! list of them would need a probe. An empty directory stands for all that one
+//! flag or variable names, and shows where they are searched.
 
 use crate::invocation::{CompilerCommand, InvocationEnv};
 use deser::{Deserialize, Serialize};
@@ -19,15 +25,19 @@ pub(crate) struct IncludeProbe {
     pub extension: String,
 }
 
-/// Variables that name directories of the build's own. The caller knows them
-/// and where they are searched.
-const NAMED_BY_THE_BUILD: [&str; 5] =
-    ["CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "OBJCPLUS_INCLUDE_PATH"];
+/// The flags and variables that name directories of the build's own, in the
+/// order that is usual. The caller knows the directories. A compile reads one
+/// of the last four variables, which follows from its language.
+const NAMED_BY_THE_BUILD: [&str; 9] = [
+    "-iquote", "-I", "CPATH", "-isystem", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH",
+    "OBJCPLUS_INCLUDE_PATH", "-idirafter",
+];
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct BuiltinIncludeDirs {
-    /// In search order, as the compiler spells them.
-    pub searched: Vec<SearchedDir>,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct IncludeOrder {
+    pub searched: Vec<Searched>,
+    /// `<name>` starts here; the ones before are for `"name"` alone.
+    pub angled: usize,
     /// Where the names behind the list led when it was printed, `None` for one
     /// that did not exist: a directory the compiler left out for that reason
     /// joins the search when it appears. GCC prints its own directories by
@@ -36,24 +46,41 @@ pub(crate) struct BuiltinIncludeDirs {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct SearchedDir {
-    pub path: String,
+pub(crate) enum Searched {
+    /// A directory, as the compiler spells it.
+    Dir(String),
     /// Searched for `Name/Header.h` in `Name.framework`, never for a plain
     /// path.
-    pub framework: bool,
+    Framework(String),
+    /// All that this flag or variable names.
+    Named(String),
 }
 
-impl BuiltinIncludeDirs {
+/// The usual order, for a compiler that did not say.
+impl Default for IncludeOrder {
+    fn default() -> Self {
+        let searched = NAMED_BY_THE_BUILD.map(|name| Searched::Named(name.to_string())).to_vec();
+        Self { searched, angled: 1, places: Vec::new() }
+    }
+}
+
+impl IncludeOrder {
     /// `None` when the compiler cannot be run this way or does not print the
     /// list; the caller must then not rely on one.
     pub(super) fn ask(compiler: &str, probe: &IncludeProbe, env: &InvocationEnv) -> Option<Self> {
         let dir = tempfile::tempdir_in(env.temp_dir()).ok()?;
         let source = dir.path().join("probe").with_extension(&probe.extension);
         std::fs::write(&source, "").ok()?;
-        let conventional = places(conventional_names(&probe.args, None), env);
+        let conventional = places(conventional_names(&probe.args, None, env), env);
         let mut command = CompilerCommand::new(env, compiler).ok()?;
         for name in NAMED_BY_THE_BUILD {
-            command.env_remove(name);
+            let mark = dir.path().join(name);
+            std::fs::create_dir(&mark).ok()?;
+            if name.starts_with('-') {
+                command.arg(name).arg(&mark);
+            } else {
+                command.env(name, &mark);
+            }
         }
         let output = command
             .env("LC_ALL", "C")
@@ -63,22 +90,22 @@ impl BuiltinIncludeDirs {
             .output()
             .ok()?;
         if !output.status.success() {
-            log::debug!("{compiler} -E -v exited {}; no built-in include list", output.status);
+            log::debug!("{compiler} -E -v exited {}; no include search list", output.status);
             return None;
         }
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let Some((searched, absent)) = parse(&stderr) else {
+        let Some((searched, angled, absent)) = parse(&stderr, dir.path()) else {
             log::debug!("{compiler} -E -v printed no include search list");
             return None;
         };
         // Changed while the compiler looked: which one it saw is unknown.
-        if places(conventional_names(&probe.args, None), env) != conventional {
+        if places(conventional_names(&probe.args, None, env), env) != conventional {
             return None;
         }
         // What the compiler called missing was missing, whatever is there now.
-        let mut places = places(conventional_names(&probe.args, multiarch(&stderr).as_deref()), env);
+        let mut places = places(conventional_names(&probe.args, multiarch(&stderr).as_deref(), env), env);
         places.extend(absent.into_iter().map(|name| (name, None)));
-        Some(Self { searched, places })
+        Some(Self { searched, angled, places })
     }
 
     /// Whether the compiler would still print the same list. A relative name
@@ -104,8 +131,9 @@ fn place(name: &str, env: &InvocationEnv) -> Option<String> {
 }
 
 /// The names GCC and Clang build their list from on a system that follows the
-/// usual layout, below the sysroot the arguments give.
-fn conventional_names(args: &[String], multiarch: Option<&str>) -> Vec<String> {
+/// usual layout, below the sysroot the arguments give, and the ones GCC looks
+/// for beside the programs in `COMPILER_PATH`.
+fn conventional_names(args: &[String], multiarch: Option<&str>, env: &InvocationEnv) -> Vec<String> {
     let mut sysroot = "";
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
@@ -120,6 +148,9 @@ fn conventional_names(args: &[String], multiarch: Option<&str>) -> Vec<String> {
     for dir in ["/usr/local/include", "/usr/include", "/include"] {
         names.push(format!("{sysroot}{dir}"));
         names.extend(multiarch.map(|triple| format!("{sysroot}{dir}/{triple}")));
+    }
+    for beside in env.var_os("COMPILER_PATH").iter().flat_map(std::env::split_paths) {
+        names.extend(["include", "include-fixed"].map(|dir| beside.join(dir).to_string_lossy().into_owned()));
     }
     names
 }
@@ -139,10 +170,13 @@ fn multiarch(stderr: &str) -> Option<String> {
     }
 }
 
-/// The directories `-v` lists, and the ones it says it left out because they
-/// do not exist. `None` without a complete list.
-fn parse(stderr: &str) -> Option<(Vec<SearchedDir>, Vec<String>)> {
+/// The directories `-v` lists, how many of them come before the ones for
+/// `<name>`, and the ones it says it left out because they do not exist.
+/// `marks` holds the directories that stand for others. `None` without a
+/// complete list, or when one is missing that every compile searches.
+fn parse(stderr: &str, marks: &Path) -> Option<(Vec<Searched>, usize, Vec<String>)> {
     let mut searched = Vec::new();
+    let mut angled = None;
     let mut absent = Vec::new();
     let mut listing = false;
     for line in stderr.lines() {
@@ -152,17 +186,23 @@ fn parse(stderr: &str) -> Option<(Vec<SearchedDir>, Vec<String>)> {
         {
             absent.push(name.to_string());
         } else if line.starts_with("#include ") && line.ends_with(" search starts here:") {
-            // Clang prints the `<...>` heading only when something follows it.
             listing = true;
+            if line.starts_with("#include <") {
+                angled = Some(searched.len());
+            }
         } else if line.starts_with("End of search list.") {
-            return listing.then_some((searched, absent));
+            let marked = |name: &&str| searched.contains(&Searched::Named(name.to_string()));
+            let all = NAMED_BY_THE_BUILD.iter().filter(|name| !name.ends_with("_INCLUDE_PATH")).all(marked);
+            return angled.filter(|_| all).map(|angled| (searched, angled, absent));
         } else if listing
             && let Some(name) = line.strip_prefix(' ')
         {
-            let framework = name.strip_suffix(" (framework directory)");
-            searched.push(SearchedDir {
-                path: framework.unwrap_or(name).to_string(),
-                framework: framework.is_some(),
+            searched.push(if let Some(name) = name.strip_suffix(" (framework directory)") {
+                Searched::Framework(name.to_string())
+            } else if let Ok(name) = Path::new(name).strip_prefix(marks) {
+                Searched::Named(name.to_string_lossy().into_owned())
+            } else {
+                Searched::Dir(name.to_string())
             });
         }
     }
@@ -178,56 +218,89 @@ mod tests {
 ignoring nonexistent directory \"/usr/local/include/x86_64-linux-gnu\"
 ignoring duplicate directory \"/usr/include/x86_64-linux-gnu\"
 #include \"...\" search starts here:
+ /tmp/marks/-iquote
 #include <...> search starts here:
+ /tmp/marks/-I
+ /tmp/marks/CPATH
+ /opt/tools/include
+ /tmp/marks/-isystem
+ /tmp/marks/C_INCLUDE_PATH
  /usr/lib/gcc/x86_64-linux-gnu/13/include
- /usr/local/include
  /usr/include
+ /tmp/marks/-idirafter
 End of search list.
 ";
     const APPLE: &str = "\
 Apple clang version 17.0.0
 Target: arm64-apple-darwin25.0.0
 #include \"...\" search starts here:
+ /etc/quoted
+ /tmp/marks/-iquote
 #include <...> search starts here:
- /usr/local/include
+ /tmp/marks/-I
+ /tmp/marks/CPATH
+ /tmp/marks/-isystem
+ /tmp/marks/CPLUS_INCLUDE_PATH
  /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include
  /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/System/Library/Frameworks (framework directory)
+ /tmp/marks/-idirafter
 End of search list.
 ";
 
+    fn parsed(stderr: &str) -> Option<(Vec<Searched>, usize, Vec<String>)> {
+        parse(stderr, Path::new("/tmp/marks"))
+    }
+
     #[test]
     fn the_list_keeps_its_order_and_names_what_was_missing() {
-        let plain = |path: &str| SearchedDir { path: path.to_string(), framework: false };
-        let (searched, absent) = parse(GCC).unwrap();
-        assert_eq!(
-            searched,
-            ["/usr/lib/gcc/x86_64-linux-gnu/13/include", "/usr/local/include", "/usr/include"].map(plain)
-        );
-        assert_eq!(absent, ["/usr/local/include/x86_64-linux-gnu"]);
-        let (searched, absent) = parse(APPLE).unwrap();
+        let dir = |path: &str| Searched::Dir(path.to_string());
+        let named = |name: &str| Searched::Named(name.to_string());
+        let (searched, angled, absent) = parsed(GCC).unwrap();
         assert_eq!(
             searched,
             [
-                plain("/usr/local/include"),
-                plain("/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include"),
-                SearchedDir {
-                    path: "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/System/Library/Frameworks".to_string(),
-                    framework: true,
-                },
+                named("-iquote"),
+                named("-I"),
+                named("CPATH"),
+                dir("/opt/tools/include"),
+                named("-isystem"),
+                named("C_INCLUDE_PATH"),
+                dir("/usr/lib/gcc/x86_64-linux-gnu/13/include"),
+                dir("/usr/include"),
+                named("-idirafter"),
             ]
         );
+        assert_eq!(angled, 1);
+        assert_eq!(absent, ["/usr/local/include/x86_64-linux-gnu"]);
+        let (searched, angled, absent) = parsed(APPLE).unwrap();
+        let sdk = "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk";
+        assert_eq!(
+            searched,
+            [
+                dir("/etc/quoted"),
+                named("-iquote"),
+                named("-I"),
+                named("CPATH"),
+                named("-isystem"),
+                named("CPLUS_INCLUDE_PATH"),
+                dir(&format!("{sdk}/usr/include")),
+                Searched::Framework(format!("{sdk}/System/Library/Frameworks")),
+                named("-idirafter"),
+            ]
+        );
+        assert_eq!(angled, 2);
         assert!(absent.is_empty());
     }
 
     #[test]
-    fn an_empty_list_is_a_list_and_a_cut_off_one_is_not() {
-        let end = "#include <...> search starts here:\nEnd of search list.\n";
-        assert_eq!(parse(end), Some((vec![], vec![])), "GCC with -nostdinc");
-        let end = "#include \"...\" search starts here:\nEnd of search list.\n";
-        assert_eq!(parse(end), Some((vec![], vec![])), "Clang with -nostdinc");
-        assert_eq!(parse(""), None);
-        assert_eq!(parse("End of search list.\n"), None);
-        assert_eq!(parse(&GCC[..GCC.find("End of").unwrap()]), None);
+    fn a_list_without_its_end_or_one_of_the_marks_is_none() {
+        assert_eq!(parsed(""), None);
+        assert_eq!(parsed("End of search list.\n"), None);
+        assert_eq!(parsed(&GCC[..GCC.find("End of").unwrap()]), None);
+        for name in ["-iquote", "-I", "CPATH", "-isystem", "-idirafter"] {
+            assert_eq!(parsed(&GCC.replace(&format!(" /tmp/marks/{name}\n"), "")), None, "{name}");
+        }
+        assert!(parsed(&GCC.replace(" /tmp/marks/C_INCLUDE_PATH\n", "")).is_some());
     }
 
     #[test]
@@ -253,12 +326,15 @@ End of search list.
                 let mut args = vec!["-E".to_string(), format!("--sysroot={}", root.display())];
                 args.extend(flags.iter().map(ToString::to_string));
                 let probe = IncludeProbe { args, extension: extension.to_string() };
-                BuiltinIncludeDirs::ask(compiler, &probe, &env)
+                IncludeOrder::ask(compiler, &probe, &env)
             };
-            let under_root = |dirs: &BuiltinIncludeDirs| {
+            let under_root = |dirs: &IncludeOrder| {
                 dirs.searched
                     .iter()
-                    .filter_map(|dir| Path::new(&dir.path).canonicalize().ok())
+                    .filter_map(|dir| match dir {
+                        Searched::Dir(path) => Path::new(path).canonicalize().ok(),
+                        _ => None,
+                    })
                     .filter_map(|dir| dir.strip_prefix(&root).ok().map(Path::to_path_buf))
                     .collect::<Vec<_>>()
             };
