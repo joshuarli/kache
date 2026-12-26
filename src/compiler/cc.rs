@@ -5759,7 +5759,143 @@ pub(crate) fn cc_memo_env_is_keyed(name: &OsStr) -> bool {
 ///    key names: keyed from a memo stamp or a mapped hash taken from a racy
 ///    read, or from an input saved before a key-first compile read it.
 /// 4: older entries replay compiler diagnostics with the producer's paths.
-const CC_ARTIFACT_SCHEMA: &[u8] = b"cc_artifact_schema:4\n";
+/// 5: older entries can hold an object built with another path in a flag, or
+///    from another file with the same mapped name.
+const CC_ARTIFACT_SCHEMA: &[u8] = b"cc_artifact_schema:5\n";
+
+/// Flags whose value names a file or directory the object does not depend on
+/// by name: the key folds the file's contents, or nothing reads it.
+const CC_UNNAMED_VALUE_FLAGS: &[&str] = &[
+    "-fprofile-use=",
+    "-fprofile-instr-use=",
+    "-fprofile-sample-use=",
+    "--warning-suppression-mappings=",
+    "-fsanitize-ignorelist=",
+    "-specs=",
+    "--specs=",
+    "--config=",
+    "-fcrash-diagnostics-dir=",
+];
+
+/// Variables that change the object without a trace in the resolved tokens,
+/// where a path is a sentinel. A variable that selects the target or the
+/// deployment version needs no entry: its effect is a token.
+const CC_ARTIFACT_ENV: &[&str] = &[
+    "CPATH",
+    "C_INCLUDE_PATH",
+    "CPLUS_INCLUDE_PATH",
+    "OBJC_INCLUDE_PATH",
+    "OBJCPLUS_INCLUDE_PATH",
+    "INCLUDE",
+    "EXTERNAL_INCLUDE",
+    "SDKROOT",
+    "GCC_EXEC_PREFIX",
+    "COMPILER_PATH",
+    "CCC_OVERRIDE_OPTIONS",
+];
+
+/// Fold what the invocation asks for in the spelling the caller gave it.
+///
+/// The resolved tokens show every absolute path as one sentinel, so
+/// `-DPREFIX=/usr` and `-DPREFIX=/opt/x` agree there, and so do two orders of
+/// the same directories. The read set does not tell them apart either: it
+/// holds the names and contents of the files read, not the macros they were
+/// read under. Paths go through `name_maps`, so another checkout spells them
+/// the same way.
+fn cc_hash_invocation(
+    hasher: &mut blake3::Hasher,
+    parsed: &CcArgs,
+    resolved: &crate::probe::ResolvedConfig,
+    name_maps: &[CcPrefixMap],
+    trace_name: &str,
+) {
+    let mut fold = |label: &str, value: &[u8]| {
+        let mapped = apply_cc_prefix_maps_to_bytes(value.to_vec(), name_maps);
+        log::trace!(
+            target: "kache::cache_key",
+            "[key:{trace_name}] {label}={}",
+            String::from_utf8_lossy(&mapped)
+        );
+        fold_cc_memo_field(hasher, label.as_bytes(), &mapped);
+    };
+    let mut keyed = parsed.clone();
+    keyed.rest = parsed.probe_args();
+    for arg in build_preprocess_args(&keyed) {
+        let unnamed = CC_UNNAMED_VALUE_FLAGS.iter().find(|flag| arg.starts_with(**flag));
+        fold("cc_arg.v1", unnamed.map_or(arg.as_bytes(), |flag| flag.as_bytes()));
+    }
+    let env = &parsed.invocation_env;
+    for name in CC_ARTIFACT_ENV {
+        if let Some(value) = env.var_os(name) {
+            fold("cc_env_name.v1", name.as_bytes());
+            fold("cc_env_value.v1", value.as_encoded_bytes());
+        }
+    }
+    // Clang shows the epoch among its tokens and GCC does not. The default
+    // pin is not named, so that a build without the variable keys as before.
+    if let Some(epoch) = effective_source_date_epoch_for(env).filter(|epoch| epoch != "0") {
+        fold("cc_source_date_epoch.v1", epoch.as_encoded_bytes());
+    }
+    if cc_records_working_directory(parsed, resolved) {
+        let directory = if pwd_is_ignored_by_native_driver(env) { None } else { env.var_os("PWD") }
+            .or_else(|| env.cwd().map(|cwd| cwd.as_os_str().to_owned()));
+        fold("cc_working_directory.v1", directory.unwrap_or_default().as_encoded_bytes());
+    }
+}
+
+/// Whether the object may name the directory the compiler ran in, which only
+/// debug information does. The other outputs that name it are bound to their
+/// checkout.
+fn cc_records_working_directory(parsed: &CcArgs, resolved: &crate::probe::ResolvedConfig) -> bool {
+    parsed
+        .rest
+        .iter()
+        .chain(resolved.resolved_tokens.iter().flatten())
+        .any(|arg| (arg.starts_with("-g") && arg != "-g0") || arg.starts_with("-debug-info-kind"))
+}
+
+/// Fold the configuration files that Clang loaded: their flags reach the
+/// resolved tokens, where a path is a sentinel. A file named with `--config=`
+/// is known by its contents alone.
+fn cc_hash_config_files(
+    hasher: &mut blake3::Hasher,
+    parsed: &CcArgs,
+    resolved: &crate::probe::ResolvedConfig,
+    name_maps: &[CcPrefixMap],
+) -> Result<()> {
+    for file in resolved.config_inputs.iter().flat_map(|inputs| inputs.files()) {
+        let named = parsed.rest.iter().filter_map(|arg| arg.strip_prefix("--config="))
+            .any(|value| parsed.invocation_env.resolve(Path::new(value)).as_deref() == Some(Path::new(file)));
+        let name = if named { String::new() } else { cc_mapped_path(Path::new(file), name_maps) };
+        let content = crate::cache_key::hash_file(Path::new(file))
+            .with_context(|| format!("cc: hashing configuration file {file}"))?;
+        fold_cc_memo_field(hasher, b"cc_config_file.v1", name.as_bytes());
+        fold_cc_memo_field(hasher, b"cc_config_content.v1", content.as_bytes());
+    }
+    Ok(())
+}
+
+/// Fold the assembler GCC hands its output to. It is found through `PATH` and
+/// `COMPILER_PATH`, it writes the object, and nothing else in the key names it.
+fn cc_hash_assembler(
+    hasher: &mut blake3::Hasher,
+    parsed: &CcArgs,
+    resolved: &crate::probe::ResolvedConfig,
+    file_hasher: &crate::cache_key::FileHasher<'_>,
+) -> Result<()> {
+    let Some(assembler) = &resolved.assembler else {
+        return Ok(());
+    };
+    let program = parsed
+        .invocation_env
+        .resolve_program(Path::new(assembler))
+        .with_context(|| format!("cc: assembler {assembler} not found"))?;
+    let digest = file_hasher
+        .hash(&program)
+        .with_context(|| format!("cc: hashing assembler {}", program.display()))?;
+    fold_cc_memo_field(hasher, b"cc_assembler.v1", digest.as_bytes());
+    Ok(())
+}
 
 /// The schema of [`cc_preprocess_memo_key`].
 ///
@@ -7940,6 +8076,38 @@ fn digest_cc_shadowing_names_stamped(
     ))
 }
 
+/// Flag a header that the search finds now, that the compile did not read and
+/// that is newer than this invocation. The compile has already run, so a
+/// header that appeared meanwhile can hide the one it read, and the search
+/// recorded here would say that the object was built with it. A header moved in
+/// with its directory keeps its own times, so the directories in its name
+/// count too.
+fn cc_note_new_providers(
+    parsed: &CcArgs,
+    names: &CcShadowingNames,
+    read_inputs: &HashSet<PathBuf>,
+    file_hasher: &crate::cache_key::FileHasher<'_>,
+) -> Result<()> {
+    let cwd = parsed.invocation_env.cwd().context("cc invocation has no working directory")?;
+    let dirs = cc_user_include_dirs(parsed, cwd);
+    let mut listings = CcDirectoryListings::default();
+    for name in &names.names {
+        let Some(index) = cc_first_include_dir_providing_cached(&dirs, name, &mut listings)? else {
+            continue;
+        };
+        if read_inputs.contains(&dirs[index].join(name)) {
+            continue;
+        }
+        for part in name.ancestors().filter(|part| !part.as_os_str().is_empty()) {
+            let path = dirs[index].join(part);
+            for metadata in [fs::symlink_metadata(&path), fs::metadata(&path)].into_iter().flatten() {
+                file_hasher.note_too_new(&crate::cache_key::FileFingerprint::from_metadata(&path, &metadata));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// A probe follows symlinks, but a newly created link can make an old
 /// target available. Observe both stamps before allowing a memo publication.
 fn cc_header_probe_available(
@@ -8660,6 +8828,15 @@ fn cc_timestamp_key_for(
     // A macro defined in a header expands with the invoking file's mtime.
     stamps.sort_unstable();
     let mut hasher = blake3::Hasher::new();
+    // The macro spells local time.
+    match parsed.invocation_env.var_os("TZ") {
+        Some(zone) => fold_cc_memo_field(&mut hasher, b"zone", zone.as_encoded_bytes()),
+        None => fold_cc_memo_field(
+            &mut hasher,
+            b"local-zone",
+            crate::cache_key::hash_file(Path::new("/etc/localtime")).unwrap_or_default().as_bytes(),
+        ),
+    }
     for (name, mtime) in stamps {
         fold_cc_memo_field(&mut hasher, b"name", name.as_bytes());
         fold_cc_memo_field(&mut hasher, b"mtime", &mtime.to_le_bytes());
@@ -9962,6 +10139,11 @@ impl CcCompiler {
             hasher.update(b"\n");
         }
 
+        let name_maps = cc_input_name_maps(&prefix_maps);
+        cc_hash_invocation(&mut hasher, parsed, &resolved, &name_maps, &trace_name);
+        cc_hash_config_files(&mut hasher, parsed, &resolved, &name_maps)?;
+        cc_hash_assembler(&mut hasher, parsed, &resolved, ctx.file_hasher)?;
+
         // Diagnostic formatting stays out of the probe so the read-set memo
         // is shared. Color and display flags only change diagnostics, so the
         // entry records them instead (`diagnostic_format_fingerprint`). An
@@ -10089,7 +10271,6 @@ impl CcCompiler {
         // text (see `split_line_markers`); SOURCE_DATE_EPOCH pins
         // __DATE__/__TIME__ (stable across builds).
         let trace_memo_key = crate::phase_trace::phase("cc_memo_key");
-        let name_maps = cc_input_name_maps(&prefix_maps);
         let memo_key = ctx
             .file_hasher
             .supports_cc_preprocess_memo()
@@ -10141,6 +10322,14 @@ impl CcCompiler {
         // The read set comes back with the expansion, from the memo when it
         // answers and from the dependency capture otherwise. It is what makes
         // the shadowing resolution below possible.
+        // What the compile read, when it has already run. A preprocessor run
+        // after it can read another file.
+        let compiled_from: Option<HashSet<PathBuf>> = match &discovery {
+            CcKeyDiscovery::Captured(captured) => {
+                Some(captured.fingerprints.iter().map(|input| PathBuf::from(input.local_path())).collect())
+            }
+            _ => None,
+        };
         let discovery = match discovery {
             CcKeyDiscovery::Captured(captured) =>
                 cc_captured_key_discovery(parsed, &resolved, captured, &prefix_maps, ctx.file_hasher),
@@ -10360,6 +10549,9 @@ impl CcCompiler {
                     .transpose()?;
                 let (digest, stamps, mode) = match &names {
                     Some(names) => {
+                        if let Some(inputs) = &compiled_from {
+                            cc_note_new_providers(parsed, names, inputs, ctx.file_hasher)?;
+                        }
                         let (digest, stamps) = digest_cc_shadowing_names_stamped(
                             parsed,
                             names,

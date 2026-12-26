@@ -53,7 +53,7 @@ use crate::invocation::InvocationEnv;
 use crate::invocation::process::CommandExt as _;
 use anyhow::{Context, Result};
 use deser::{Deserialize, Serialize};
-use config_files::ConfigInputs;
+pub(crate) use config_files::ConfigInputs;
 use std::path::Path;
 use std::process::Command;
 
@@ -61,7 +61,7 @@ use std::process::Command;
 /// struct's shape or the probe logic changes in a way that would make
 /// an old on-disk record wrong: a mismatch turns the record into a
 /// cache miss (re-probe), never a wrong hit.
-pub(crate) const PROBE_SCHEMA_VERSION: u32 = 10;
+pub(crate) const PROBE_SCHEMA_VERSION: u32 = 11;
 
 /// The memoized result of probing a compiler.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,6 +93,9 @@ pub(crate) struct ResolvedConfig {
     /// The configuration files the resolved tokens were read under, checked
     /// before the record is served. `None` for a driver that names none.
     pub config_inputs: Option<ConfigInputs>,
+    /// The assembler GCC runs after `cc1`, as `-###` spells it: a bare name
+    /// is looked up in `PATH`. `None` when the driver assembles by itself.
+    pub assembler: Option<String>,
 }
 
 impl ResolvedConfig {
@@ -183,7 +186,7 @@ impl Prober for CcProber {
             .unwrap_or(req.compiler)
             .to_string();
 
-        let Resolution { tokens: resolved_tokens, executable, config_inputs } = resolve_invocation_for(
+        let Resolution { tokens: resolved_tokens, executable, config_inputs, assembler } = resolve_invocation_for(
             req.compiler,
             req.args,
             req.per_tu_paths,
@@ -205,6 +208,7 @@ impl Prober for CcProber {
             resolved_tokens,
             host_version_line: None,
             config_inputs,
+            assembler,
         })
     }
 }
@@ -314,7 +318,7 @@ pub(crate) fn probe_compiler_family_for(
                 native_driver: false,
                 schema_version: PROBE_SCHEMA_VERSION,
                 prober: "cc-family".to_string(),
-                host_version_line: None, config_inputs: None,
+                host_version_line: None, config_inputs: None, assembler: None,
                 compiler_name: std::path::Path::new(program)
                     .file_name()
                     .and_then(|n| n.to_str())
@@ -493,6 +497,7 @@ fn resolve_invocation_for(
         tokens: resolved,
         executable,
         config_inputs,
+        assembler: resolve::gnu_assembler(&stderr),
     }
 }
 
@@ -503,6 +508,7 @@ struct Resolution {
     tokens: Option<Vec<String>>,
     executable: Option<std::path::PathBuf>,
     config_inputs: Option<ConfigInputs>,
+    assembler: Option<String>,
 }
 
 /// A bounded, log-safe head of `-###` stderr.
@@ -745,7 +751,7 @@ mod tests {
                 compiler_name: "fake".to_string(),
                 version_line: "fake 1.0".to_string(),
                 resolved_tokens: None,
-                host_version_line: None, config_inputs: None,
+                host_version_line: None, config_inputs: None, assembler: None,
             })
         }
     }
@@ -839,7 +845,7 @@ mod tests {
         let old = ResolvedConfig {
             schema_version: 7, native_driver: true, prober: "cc".into(),
             compiler_name: "clang".into(), version_line: "clang version stale".into(),
-            resolved_tokens: Some(vec!["-fsigned-char".into()]), host_version_line: None, config_inputs: None,
+            resolved_tokens: Some(vec!["-fsigned-char".into()]), host_version_line: None, config_inputs: None, assembler: None,
         };
         cache::store(root.path(), &key, &old);
         let prober = CountingProber::default();
@@ -870,7 +876,7 @@ mod tests {
                     compiler_name: "clang".into(),
                     version_line: "clang version test".into(),
                     resolved_tokens: Some(vec!["-cc1".into()]),
-                    host_version_line: None, config_inputs: None,
+                    host_version_line: None, config_inputs: None, assembler: None,
                 })
             }
         }
@@ -1734,7 +1740,7 @@ esac
                 compiler_name: "dummy".to_string(),
                 version_line: "gnu".to_string(),
                 resolved_tokens: None,
-                host_version_line: None, config_inputs: None,
+                host_version_line: None, config_inputs: None, assembler: None,
             },
         );
         assert_eq!(probe_compiler_family(prog), Some(ProbedFamily::Gnu));
@@ -1750,7 +1756,7 @@ esac
                 compiler_name: "dummy".to_string(),
                 version_line: "clang".to_string(),
                 resolved_tokens: None,
-                host_version_line: None, config_inputs: None,
+                host_version_line: None, config_inputs: None, assembler: None,
             },
         );
         assert_eq!(probe_compiler_family(prog), Some(ProbedFamily::Clang));
@@ -1766,7 +1772,7 @@ esac
                 compiler_name: "dummy".to_string(),
                 version_line: "none".to_string(),
                 resolved_tokens: None,
-                host_version_line: None, config_inputs: None,
+                host_version_line: None, config_inputs: None, assembler: None,
             },
         );
         assert_eq!(probe_compiler_family(prog), None);
