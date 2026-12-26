@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 133
+Next: 139
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -40,6 +40,16 @@ Next: 133
 - **Acceptance:** A test restarts the daemon, and another edits its config file, while a compile runs for longer than the limit; the compile succeeds and a new daemon serves the next one.
 - **Fix with:** daemon-lifecycle
 - **Effort:** M
+
+### KACH-135 · P2 · Clang searches the directories of a configuration file first, and Kache last
+
+- **Area:** C/C++ keying, correctness
+- **Where:** src/compiler/cc/includes.rs (CcSearchPath::of), src/probe/include_dirs.rs
+- **Problem:** With -isystem a in a --config= file and -isystem b on the command line, a new header in a restores the old object. Reproduced by the reviewer of #358 with Clang 18.
+- **Recommendation:** Put the flags of the configuration file before those of the command line, as Clang does, or take the whole list from the compiler.
+- **Acceptance:** The new header misses, for -I, -isystem and -iquote in the file.
+- **Fix with:** root-cause
+- **Effort:** S
 
 ### KACH-22 · P3 · Changed-line mutation testing runs in no gate
 
@@ -141,6 +151,36 @@ Next: 133
 - **Acceptance:** Each of the five changes misses with GCC, and an unchanged compile still hits without another process.
 - **Fix with:** native-inputs
 - **Effort:** M
+
+### KACH-136 · P3 · Search directories in CCC_OVERRIDE_OPTIONS have the wrong place in the include search
+
+- **Area:** C/C++ keying, correctness
+- **Where:** src/compiler/cc/includes.rs (CcSearchPath::of), src/compiler/cc/hidden_flags.rs
+- **Problem:** Clang adds the flags at the start (^) or the end (+) of the command line, and Kache searches their directories last. Reported by the reviewer of #358, not repeated here.
+- **Recommendation:** Place them where Clang does, or pass through when the variable names a directory.
+- **Acceptance:** A new header in such a directory misses.
+- **Fix with:** root-cause
+- **Effort:** S
+
+### KACH-137 · P3 · GCC with COMPILER_PATH searches its include directory before -isystem
+
+- **Area:** C/C++ keying, correctness
+- **Where:** src/compiler/cc/includes.rs (CcSearchPath::of), src/probe/include_dirs.rs
+- **Problem:** With COMPILER_PATH=T and -isystem b, GCC looks in T/include before b, and Kache after it. A new header in T/include restores the old object. Reproduced by the reviewer of #358 with GCC 13.
+- **Recommendation:** Take the place of such directories from the list that the compiler prints for the whole command line.
+- **Acceptance:** The new header misses.
+- **Fix with:** root-cause
+- **Effort:** S
+
+### KACH-138 · P3 · A newer GCC that Clang picks up for C++ headers leaves the old directory list in use
+
+- **Area:** C/C++ keying, correctness
+- **Where:** src/probe/include_dirs.rs
+- **Problem:** Clang takes the C++ headers of the newest GCC it finds. When one is installed beside the old one, the list that Kache keeps stays the old one. Reported by the reviewer of #358 with --sysroot, not repeated here.
+- **Recommendation:** Watch the directory that holds the versions beside the directories listed.
+- **Acceptance:** Adding a newer version directory misses.
+- **Fix with:** native-inputs
+- **Effort:** S
 
 ### KACH-35 · P4 · No read-only store mode for shared or CI caches
 
