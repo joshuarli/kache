@@ -30,7 +30,12 @@ pub(super) struct CcInclude {
 /// The include directive that `directive` opens, or the header name that it
 /// defines a macro as. `after` is the text behind the directive's name.
 pub(super) fn cc_scan_include(directive: &[u8], text: &[u8], after: usize, scan: &mut CcHeaderProbeScan) {
+    scan.once |= directive == b"import";
     match directive {
+        b"pragma" => {
+            let word = cc_skip_probe_trivia(text, after);
+            scan.once |= &text[word..cc_word_end(text, word)] == b"once";
+        }
         b"include" | b"include_next" | b"import" => match cc_header_name(&text[cc_skip_probe_trivia(text, after)..]) {
             Some(include) => scan.includes.push(CcInclude { next: directive == b"include_next", ..include }),
             None => scan.computed = true,
@@ -65,14 +70,16 @@ struct CcSearchDir {
 }
 
 /// Every directory searched for headers, in the order GCC and Clang search
-/// them. A directory named twice stays in both places: a compiler drops an
-/// `-I` that repeats a system directory, and both places are looked at.
+/// them. A directory named twice stays in both places, see
+/// [`CcUnitListings::repeated`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct CcSearchPath {
     dirs: Vec<CcSearchDir>,
     cwd: String,
     /// `<name>` starts here; the ones before are for `"name"` alone.
     angled: usize,
+    /// The system directories start here.
+    system: usize,
     /// These are all the places the compiler looks in. Not so for a compiler
     /// that prints no list, and under a virtual file system, a header map or
     /// a directory relative to the sysroot.
@@ -103,11 +110,10 @@ impl CcSearchPath {
                 .unwrap_or_default()
         };
         let quoted: Vec<PathBuf> = flag("-iquote").collect();
-        let before: Vec<PathBuf> = parsed
-            .includes
-            .iter()
-            .cloned()
-            .chain(variable("CPATH"))
+        let user: Vec<PathBuf> = parsed.includes.iter().cloned().chain(variable("CPATH")).collect();
+        let system = quoted.len() + user.len();
+        let before: Vec<PathBuf> = user
+            .into_iter()
             .chain(flag("-isystem"))
             .chain(CC_LANGUAGE_INCLUDE_VARIABLES.into_iter().flat_map(variable))
             .collect();
@@ -139,7 +145,7 @@ impl CcSearchPath {
             )
             .chain(after.iter().map(|path| dir(path, false)))
             .collect();
-        Ok(Self { dirs, cwd: dir(cwd, false).path, angled: quoted.len(), complete })
+        Ok(Self { dirs, cwd: dir(cwd, false).path, angled: quoted.len(), system, complete })
     }
 }
 
@@ -151,6 +157,7 @@ pub(super) struct CcSearchedPlaces(Vec<Option<(u64, u64)>>);
 impl CcSearchPath {
     pub(super) fn fold(&self, hasher: &mut blake3::Hasher) {
         hasher.update(&(self.angled as u64).to_le_bytes());
+        hasher.update(&(self.system as u64).to_le_bytes());
         fold_cc_memo_field(hasher, b"cwd", self.cwd.as_bytes());
         for dir in &self.dirs {
             fold_cc_memo_field(hasher, if dir.framework { b"framework" } else { b"dir" }, dir.path.as_bytes());
@@ -176,7 +183,9 @@ fn cc_plain_path(path: &str) -> String {
     if !path.contains("//") && !path.contains("/.") && !path.starts_with("./") && !path.ends_with('/') {
         return path.to_string();
     }
-    Path::new(path).components().collect::<PathBuf>().to_string_lossy().into_owned()
+    // `components` keeps a `.` in front.
+    let parts = Path::new(path).components().filter(|part| *part != std::path::Component::CurDir);
+    parts.collect::<PathBuf>().to_string_lossy().into_owned()
 }
 
 /// Which of the places that have a name count.
@@ -232,6 +241,8 @@ pub(super) struct CcUnitIncludes {
     /// The compiler may be GCC. It reads `name.gch` in place of `name`, and
     /// can name a file that was read by its real path.
     gnu: bool,
+    /// What each file read holds, when GCC may pass by a [`CcRead::Twin`].
+    once: Option<rustc_hash::FxHashMap<String, String>>,
     /// Sorted, each once.
     probes: Vec<CcSearchedName>,
 }
@@ -251,6 +262,8 @@ pub(super) struct CcIncludeSearch {
     /// What was looked at beyond the listings, which can't tell a header from
     /// a directory or a link to nothing.
     behind: Vec<(String, CcBehind)>,
+    /// The twins found and the files that were read in their place.
+    twins: Vec<(PathBuf, CcDirectoryState)>,
     /// Files that are there and come before one that the compile read, each
     /// with the name that finds it. The compile did not read them.
     pub(super) passed_over: Vec<(String, String)>,
@@ -264,6 +277,7 @@ impl CcIncludeSearch {
             digest,
             stamps: None,
             behind: Vec::new(),
+            twins: Vec::new(),
             passed_over: Vec::new(),
         }
     }
@@ -272,6 +286,7 @@ impl CcIncludeSearch {
     pub(super) fn still_holds(&self) -> bool {
         self.stamps.as_ref().is_some_and(|stamps| stamps.iter().all(|(dir, stamp)| stamp.holds(dir)))
             && self.behind.iter().all(|(path, then)| cc_behind(path) == *then)
+            && self.twins.iter().all(|(path, then)| CcDirectoryState::read(path).ok().flatten().as_ref() == Some(then))
     }
 
     /// Flag the files that were passed over and are newer than this
@@ -313,10 +328,22 @@ struct CcFound {
 
 struct CcCandidate {
     path: String,
-    /// Which of the files read this is.
+    /// Which of the files read this is, or stands for.
     read: Option<usize>,
-    /// Only its real path says so.
-    linked: bool,
+    how: CcRead,
+}
+
+/// How a file is known to be one that was read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CcRead {
+    /// By its name.
+    Named,
+    /// Only by its real path.
+    Linked,
+    /// GCC takes a file of the same size, time (in seconds) and bytes for the
+    /// one that asked to be read once, and passes it by. No list of what was
+    /// read names it.
+    Twin,
 }
 
 /// The last part of a name.
@@ -388,6 +415,8 @@ impl CcUnitIncludes {
         read.sort_unstable_by(|(_, left), (_, right)| left.cmp(right));
         read.dedup();
         let by_path = read.iter().enumerate().map(|(index, (path, _))| (path.clone(), index)).collect();
+        let once = (resolved.once && parsed.family == ToolFamily::Gnu)
+            .then(|| inputs.iter().map(|input| plain(input)).zip(contents.iter().cloned()).collect());
         // Forced includes are looked for in the working directory first.
         let cwd_plain = plain(cwd);
         names.extend(cc_command_line_includes(&parsed.rest).into_iter().map(|name| CcSearchedName {
@@ -443,6 +472,7 @@ impl CcUnitIncludes {
             computed: resolved.computed,
             given,
             gnu: parsed.family == ToolFamily::Gnu,
+            once,
             probes,
         })
     }
@@ -479,6 +509,7 @@ impl CcUnitIncludes {
             digest: hasher.finalize().to_hex().to_string(),
             stamps: listings.stamps(),
             behind: listings.behind,
+            twins: listings.same,
             availability,
             passed_over,
         })
@@ -495,8 +526,10 @@ impl CcUnitIncludes {
         let mut found = Vec::with_capacity(self.names.len());
         for name in &self.names {
             let files = self.find(name, listings)?;
-            for file in files.iter().filter_map(CcFound::read) {
-                explained[file] = true;
+            for file in files.iter().filter_map(|found| found.file.as_ref()).filter(|file| file.how != CcRead::Twin) {
+                if let Some(file) = file.read {
+                    explained[file] = true;
+                }
             }
             found.push((std::borrow::Cow::Borrowed(name), files));
         }
@@ -524,7 +557,11 @@ impl CcUnitIncludes {
         for (name, files) in &found {
             let own = name.own.len();
             let mut read = files.iter().filter(|found| found.read().is_some()).map(|found| found.at);
-            let last = if name.places == CcPlaces::ToFirstRead { read.next() } else { read.last() };
+            let last = match name.places {
+                CcPlaces::ToFirstRead => files.iter().find(|found| listings.ends_with(own, found)).map(|found| found.at),
+                _ => None,
+            };
+            let last = last.or_else(|| read.next_back());
             let last = match (name.places, last) {
                 (CcPlaces::ToFirstRead | CcPlaces::ToLastRead, Some(last)) => last,
                 (CcPlaces::All, Some(_)) | (CcPlaces::Always, _) => usize::MAX,
@@ -545,11 +582,12 @@ impl CcUnitIncludes {
                     None => {
                         hasher.update(b"-");
                     }
-                    Some(CcCandidate { read: Some(_), linked: false, .. }) => {
+                    Some(CcCandidate { read: Some(_), how: CcRead::Named, .. }) => {
                         hasher.update(b"=");
                     }
-                    Some(CcCandidate { read: Some(file), linked: true, .. }) => {
-                        fold_cc_memo_field(hasher, b"linked", self.read[*file].1.as_bytes());
+                    Some(CcCandidate { read: Some(file), how, .. }) => {
+                        let how: &[u8] = if *how == CcRead::Twin { b"twin" } else { b"linked" };
+                        fold_cc_memo_field(hasher, how, self.read[*file].1.as_bytes());
                     }
                     Some(CcCandidate { read: None, .. }) => {
                         hasher.update(b"!");
@@ -558,10 +596,11 @@ impl CcUnitIncludes {
                 let Some(candidate) = &place.file else {
                     continue;
                 };
-                let compiled = match (candidate.read, compiled_from) {
-                    (Some(file), Some(compiled_from)) => compiled_from.contains(&self.read[file].0),
-                    (read, _) => read.is_some(),
-                };
+                let compiled = candidate.how != CcRead::Twin
+                    && match (candidate.read, compiled_from) {
+                        (Some(file), Some(compiled_from)) => compiled_from.contains(&self.read[file].0),
+                        (read, _) => read.is_some(),
+                    };
                 if !compiled {
                     passed_over.push((candidate.path.clone(), name.name.clone()));
                 }
@@ -617,7 +656,7 @@ impl CcUnitIncludes {
                 found.push(CcFound {
                     at: 0,
                     gch: false,
-                    file: Some(CcCandidate { path, read: Some(read), linked: false }),
+                    file: Some(CcCandidate { path, read: Some(read), how: CcRead::Named }),
                 });
                 return Ok(found);
             }
@@ -631,15 +670,16 @@ impl CcUnitIncludes {
         }
         // What comes behind the file that a plain include takes does not
         // count, except in frameworks: `-F` stands between the `-I`s to Clang.
-        let taken = |found: &[CcFound]| {
-            name.places == CcPlaces::ToFirstRead && found.iter().any(|found| found.read().is_some())
+        let taken = |found: &[CcFound], listings: &CcUnitListings| {
+            name.places == CcPlaces::ToFirstRead
+                && found.iter().any(|found| listings.ends_with(name.own.len(), found))
         };
         let first = if name.quoted { 0 } else { self.path.angled };
         for (at, searched) in self.path.dirs.iter().enumerate().skip(first) {
             let dir = listings.searched[at];
             let at = name.own.len() + at;
             if !searched.framework {
-                if taken(&found) {
+                if taken(&found, listings) {
                     continue;
                 }
                 if let Some(dir) = listings.below(dir, sub)? {
@@ -684,7 +724,7 @@ impl CcUnitIncludes {
                 self.by_mapped.get(&format!("{}/{file}", mapped.trim_end_matches('/'))).copied()
             });
             if read.is_some() {
-                candidate = Some(CcCandidate { path, read, linked: false });
+                candidate = Some(CcCandidate { path, read, how: CcRead::Named });
             } else {
                 let behind = cc_behind(&path);
                 listings.behind.push((path.clone(), behind));
@@ -698,7 +738,10 @@ impl CcUnitIncludes {
                         .then(|| fs::canonicalize(&path).ok())
                         .flatten()
                         .and_then(|real| self.read_as(&real.to_string_lossy()));
-                    candidate = Some(CcCandidate { path, read, linked: read.is_some() });
+                    candidate = Some(match read.map(|read| (read, CcRead::Linked)).or_else(|| self.twin(&path, listings)) {
+                        Some((read, how)) => CcCandidate { path, read: Some(read), how },
+                        None => CcCandidate { path, read: None, how: CcRead::Named },
+                    });
                 }
             }
         }
@@ -706,6 +749,30 @@ impl CcUnitIncludes {
             found.push(CcFound { at, gch, file: candidate });
         }
         Ok(())
+    }
+
+    /// The file that was read in place of `path`.
+    fn twin(&self, path: &str, listings: &mut CcUnitListings) -> Option<(usize, CcRead)> {
+        let contents = self.once.as_ref()?;
+        let state = |path: &str| CcDirectoryState::read(Path::new(path)).ok().flatten();
+        let seen = |state: &CcDirectoryState| (state.size, state.mtime_ns.div_euclid(1_000_000_000));
+        let read = listings.by_size.get_or_insert_with(|| {
+            let mut by_size: rustc_hash::FxHashMap<_, Vec<usize>> = Default::default();
+            for (index, (path, _)) in self.read.iter().enumerate() {
+                if let Some(state) = state(path) {
+                    by_size.entry(seen(&state)).or_default().push(index);
+                }
+            }
+            by_size
+        });
+        let twin = state(path)?;
+        let read = read.get(&seen(&twin))?;
+        let content = blake3::hash(&fs::read(path).ok()?).to_hex();
+        let read = *read.iter().find(|&&read| contents.get(&self.read[read].0).is_some_and(|read| **read == *content))?;
+        let first = &self.read[read].0;
+        listings.same.push((PathBuf::from(first), state(first)?));
+        listings.same.push((PathBuf::from(path), twin));
+        Some((read, CcRead::Twin))
     }
 
     /// Which of the files read `path` names.
@@ -853,6 +920,11 @@ struct CcUnitListings {
     by_path: rustc_hash::FxHashMap<String, usize>,
     /// The [`CcSearchPath`], by position.
     searched: Vec<usize>,
+    /// Which of them are system directories too, further back. The compiler
+    /// drops the place in front, but not for `-iquote` in Clang, and not when
+    /// a variable of another language names the system directory. So the
+    /// places up to the one further back count as well.
+    repeated: Vec<bool>,
     /// The directory parts of names.
     subs: rustc_hash::FxHashMap<String, usize>,
     sub_names: Vec<String>,
@@ -867,6 +939,10 @@ struct CcUnitListings {
     cwd: String,
     /// See [`CcIncludeSearch::behind`].
     behind: Vec<(String, CcBehind)>,
+    /// See [`CcIncludeSearch::twins`].
+    same: Vec<(PathBuf, CcDirectoryState)>,
+    /// The files that were read by size and time, once that was needed.
+    by_size: Option<rustc_hash::FxHashMap<(u64, i64), Vec<usize>>>,
 }
 
 impl CcUnitListings {
@@ -875,6 +951,7 @@ impl CcUnitListings {
             dirs: Vec::new(),
             by_path: Default::default(),
             searched: Vec::with_capacity(path.dirs.len()),
+            repeated: Vec::new(),
             subs: Default::default(),
             sub_names: Vec::new(),
             below: Default::default(),
@@ -882,13 +959,33 @@ impl CcUnitListings {
             twins: Vec::new(),
             cwd: path.cwd.clone(),
             behind: Vec::new(),
+            same: Vec::new(),
+            by_size: None,
         };
         listings.sub("");
         for dir in &path.dirs {
             let id = listings.listed(&dir.path)?;
             listings.searched.push(id);
         }
+        let places = listings.searched.iter().map(|&id| {
+            let dir = &listings.dirs[id];
+            dir.found.listing.as_ref().and_then(|_| cc_behind(&dir.path))
+        });
+        // Without a user directory nothing can be named twice.
+        let places = if path.system == 0 { Vec::new() } else { places.collect::<Vec<_>>() };
+        let (user, system) = places.split_at(path.system.min(places.len()));
+        let system = system.iter().flatten().collect::<HashSet<_>>();
+        listings.repeated = user.iter().map(|place| place.as_ref().is_some_and(|place| system.contains(place))).collect();
         Ok(listings)
+    }
+
+    /// Whether a plain include surely takes `found` or something before it.
+    /// `own` is how many directories of including files come first. No twin is
+    /// sure: nothing says that the compiler came to it.
+    fn ends_with(&self, own: usize, found: &CcFound) -> bool {
+        let repeated = found.at.checked_sub(own).and_then(|at| self.repeated.get(at));
+        found.file.as_ref().is_some_and(|file| file.read.is_some() && file.how != CcRead::Twin)
+            && !repeated.copied().unwrap_or(false)
     }
 
     fn listed(&mut self, path: &str) -> Result<usize> {
@@ -1004,8 +1101,13 @@ impl CcUnitListings {
         Ok(below)
     }
 
-    /// Every directory with its stamp; `None` when any of them has none.
+    /// Every directory with its stamp; `None` when any of them has none, or
+    /// when a twin was written too recently for its times to vouch for it.
     fn stamps(&self) -> Option<CcListingStamps> {
+        let now = CcClock::now()?;
+        if !self.same.iter().all(|(_, state)| cc_listing_settled(state.ctime_ns, now.wall_ns)) {
+            return None;
+        }
         self.dirs
             .iter()
             .filter(|dir| !dir.implied && !dir.for_names)
