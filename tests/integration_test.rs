@@ -171,6 +171,58 @@ fn test_cc_event_is_recorded_while_the_event_log_lock_is_busy() {
     assert_cc_report_counts(&report, 1, 0);
 }
 
+/// The production lock budget, with the lock held until after the compile: the
+/// writer must give up on the lock, and still record the event.
+#[test]
+fn test_cc_event_is_kept_when_the_event_log_lock_outlasts_the_compile() {
+    build_kache();
+    let project = TempDir::new().unwrap();
+    let cache = TempDir::new().unwrap();
+    let _cache_daemon = common::DaemonGuard::new(kache_binary(), cache.path());
+    std::fs::write(project.path().join("unit.c"), "int unit(void) { return 1; }\n").unwrap();
+    settle_writes(&[project.path()]);
+    let busy = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(cache.path().join("events.jsonl.lock"))
+        .unwrap();
+    busy.lock().unwrap();
+    let mut command = hermetic_command(
+        kache_binary(),
+        cache.path(),
+        Some(&isolated_config_path(cache.path())),
+    );
+    let output = patient_command(&mut command)
+        .env_remove("KACHE_TEST_EVENT_LOCK_WAIT_MS")
+        .args(["cc", "-c", "unit.c", "-o", "unit.o"])
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    // The daemon may own the event and write it after the wrapper returned,
+    // so wait for it to be kept, with the lock still held.
+    let pending = cache.path().join("events.jsonl.pending");
+    let kept = || {
+        let Ok(entries) = std::fs::read_dir(&pending) else { return 0 };
+        entries
+            .filter(|entry| {
+                let bytes = std::fs::read(entry.as_ref().unwrap().path()).unwrap();
+                bytes.ends_with(b"\n")
+            })
+            .count()
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while kept() == 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(kept(), 1, "the writer dropped the event");
+    assert!(!cache.path().join("events.jsonl").exists(), "the log was written under a foreign lock");
+    busy.unlock().unwrap();
+    assert_cc_report_counts(&kache_report(cache.path()), 1, 0);
+}
+
 fn run_cargo_build_with_kache(project: &Path, cache_dir: &Path, target_dir: &Path) {
     let output = hermetic_command("cargo", cache_dir, Some(&isolated_config_path(cache_dir)))
         .args(["build", "--lib"])

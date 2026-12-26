@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 mod build_path;
 use build_path::LogLock;
+mod pending;
 pub(crate) use build_path::{lock_for_build, recent_events_for_build};
 
 pub(crate) use kache_protocol::{BuildEvent, EventResult, MissReason};
@@ -66,8 +67,9 @@ pub(crate) use tailer::{EventRecord, EventTailer};
 
 /// Append one serialized JSON line under the exclusive sidecar lock — the
 /// shared tail of [`log_event_for_build`] and [`log_heartbeat`], so every writer has the
-/// same interleaving guarantee across concurrent wrapper processes.
-fn append_log_line(event_log_path: &Path, line: String, lock_mode: LogLock) -> Result<()> {
+/// same interleaving guarantee across concurrent wrapper processes. Whoever
+/// gets the lock also moves in events that [`pending`] kept while it was busy.
+fn append_log_line(event_log_path: &Path, line: &str, lock_mode: LogLock) -> Result<()> {
     if let Some(parent) = event_log_path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -83,6 +85,8 @@ fn append_log_line(event_log_path: &Path, line: String, lock_mode: LogLock) -> R
         .context("opening event log")?;
 
     let write_result = (|| -> Result<()> {
+        let mut backlog = pending::Backlog::take(event_log_path);
+        backlog.skip_already_logged(&mut file)?;
         // A writer can die after a short write, leaving an unterminated JSON
         // fragment at EOF. Appending the next event straight onto it would
         // merge two records into one unparseable line, losing the VALID event
@@ -100,9 +104,12 @@ fn append_log_line(event_log_path: &Path, line: String, lock_mode: LogLock) -> R
             }
         }
 
-        let mut bytes = line.into_bytes();
+        let mut bytes = backlog.bytes();
+        bytes.extend_from_slice(line.as_bytes());
         bytes.push(b'\n');
-        file.write_all(&bytes).context("writing event to log")
+        file.write_all(&bytes).context("writing event to log")?;
+        backlog.finish();
+        Ok(())
     })();
     lock.unlock().context("unlocking event log")?;
     write_result
@@ -113,7 +120,7 @@ fn append_log_line(event_log_path: &Path, line: String, lock_mode: LogLock) -> R
 /// as the machine-level session records in the cache dir.
 pub(crate) fn append_json_line<T: Serialize>(log_path: &Path, record: &T) -> Result<()> {
     let line = deser_json::to_string(record).context("serializing log record")?;
-    append_log_line(log_path, line, LogLock::Wait)
+    append_log_line(log_path, &line, LogLock::Wait)
 }
 
 /// Append a build event to the event log file.
@@ -123,25 +130,28 @@ pub(crate) fn append_json_line<T: Serialize>(log_path: &Path, record: &T) -> Res
 pub(crate) fn log_event(event_log_path: &Path, event: &BuildEvent) -> Result<()> {
     append_log_line(
         event_log_path,
-        deser_json::to_string(event).context("serializing event")?,
+        &deser_json::to_string(event).context("serializing event")?,
         LogLock::Wait,
     )
 }
 
-/// Append optional build telemetry with a bounded wait for the sidecar lock.
+/// Record a build's event with a bounded wait for the sidecar lock. When the
+/// lock stays busy the event is kept beside the log ([`pending`]), where every
+/// reader counts it and the next writer moves it into the log.
 pub(crate) fn log_event_for_build(event_log_path: &Path, event: &BuildEvent) -> Result<()> {
-    append_log_line(
-        event_log_path,
-        deser_json::to_string(event).context("serializing event")?,
-        LogLock::Build,
-    )
+    let line = deser_json::to_string(event).context("serializing event")?;
+    match append_log_line(event_log_path, &line, LogLock::Build) {
+        Err(error) if build_path::lock_was_busy(&error) => pending::defer(event_log_path, &line),
+        logged => logged,
+    }
 }
 
-/// Append a heartbeat line to the event log.
+/// Append a heartbeat line to the event log. A liveness ping is worth nothing
+/// later, so one that finds the log busy is not kept.
 pub(crate) fn log_heartbeat(event_log_path: &Path, event: &HeartbeatEvent) -> Result<()> {
     append_log_line(
         event_log_path,
-        deser_json::to_string(event).context("serializing heartbeat")?,
+        &deser_json::to_string(event).context("serializing heartbeat")?,
         LogLock::Build,
     )
 }
@@ -213,33 +223,45 @@ pub(crate) fn read_events(event_log_path: &Path) -> Result<Vec<BuildEvent>> {
     Ok(read_events_and(event_log_path, || ())?.0)
 }
 
-/// Read all events from the event log, and call `also` under the same shared
-/// lock. A rotation replaces the log under the exclusive lock before it folds
+/// Read all events from the event log and those still [`pending`] beside it,
+/// and call `also` under the same shared lock. A rotation replaces the log under the exclusive lock before it folds
 /// the dropped events into the savings ledger, so reading the ledger in
 /// `also` never sees an event in both.
 pub(crate) fn read_events_and<T>(
     event_log_path: &Path,
     also: impl FnOnce() -> T,
 ) -> Result<(Vec<BuildEvent>, T)> {
-    if !event_log_path.exists() {
+    if !event_log_path.exists() && !pending::exist(event_log_path) {
         return Ok((Vec::new(), also()));
     }
 
     let lock = open_log_lock(event_log_path).context("opening event log lock")?;
     lock.lock_shared().context("locking event log for read")?;
 
-    let file = File::open(event_log_path).context("opening event log")?;
-    let reader = BufReader::new(&file);
+    let pending = pending::read_all(event_log_path);
+    // Pending events the log holds too: a writer died while moving them.
+    let kept: std::collections::HashSet<&[u8]> = pending.iter().map(Vec::as_slice).collect();
+    let mut moved = std::collections::HashSet::new();
     let mut events = Vec::new();
-
-    for line in reader.split(b'\n') {
-        let line = line?;
-        match deser_json::from_slice::<BuildEvent>(&line) {
-            Ok(event) => events.push(event),
-            Err(e) => {
-                log::debug!("skipping invalid event line: {}", e);
+    let mut push = |line: &[u8]| match deser_json::from_slice::<BuildEvent>(line) {
+        Ok(event) => events.push(event),
+        Err(e) => log::debug!("skipping invalid event line: {}", e),
+    };
+    match File::open(event_log_path) {
+        Ok(file) => {
+            for line in BufReader::new(&file).split(b'\n') {
+                let line = line?;
+                push(&line);
+                if !kept.is_empty() && kept.contains(line.as_slice()) {
+                    moved.insert(line);
+                }
             }
         }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e).context("opening event log"),
+    }
+    for line in pending.iter().filter(|line| !moved.contains(*line)) {
+        push(line);
     }
 
     let extra = also();
