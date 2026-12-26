@@ -3076,7 +3076,7 @@ fn cc_implicit_pch_key(
         return Ok((!fields.is_empty()).then(|| fields.join("\x1f")));
     }
     let mut dirs = vec![cwd.to_path_buf()];
-    for dir in cc_user_include_dirs(parsed, cwd).into_iter().chain(cc_system_include_dirs(parsed, cwd)) {
+    for dir in cc_include_search_dirs(parsed, cwd) {
         if !dirs.contains(&dir) {
             dirs.push(dir);
         }

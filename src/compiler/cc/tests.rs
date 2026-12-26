@@ -11056,6 +11056,13 @@ fn implicit_precompiled_headers_key_every_candidate_the_compiler_can_load() {
     let gnu = || key(&gcc, ToolFamily::Gnu, &[]);
 
     assert_eq!(gnu(), None);
+    let after = temp.path().join("after");
+    std::fs::create_dir(&after).unwrap();
+    let after_flags = ["-idirafter".to_string(), after.display().to_string()];
+    assert_eq!(key(&gcc, ToolFamily::Gnu, &after_flags), None);
+    std::fs::write(after.join("h.h.gch"), "after").unwrap();
+    assert!(key(&gcc, ToolFamily::Gnu, &after_flags).is_some());
+    std::fs::remove_file(after.join("h.h.gch")).unwrap();
     std::fs::write(inc.join("h.h.gch"), "one").unwrap();
     let beside_header = gnu().unwrap();
     std::fs::write(pch.join("h.h.gch"), "two!").unwrap();
