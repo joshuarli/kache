@@ -51,6 +51,7 @@ mod prestage;
 mod probe;
 mod probe_memo;
 mod report;
+mod rustc_malloc;
 mod savings;
 mod scheduler;
 mod service;
@@ -1058,6 +1059,9 @@ fn run_compiler_process_directly_for(
         .unwrap_or_else(|| std::path::PathBuf::from(&args[0]));
     let mut command = invocation::CompilerCommand::new(env, &args[0])?;
     if let Some((name, value)) = toolchain_dylib::fallback_env_for(&program, env) {
+        command.env(name, value);
+    }
+    if let Some((name, value)) = rustc_malloc::preload_env_for(env) {
         command.env(name, value);
     }
     let status = command.args(&args[1..]).status()?;
