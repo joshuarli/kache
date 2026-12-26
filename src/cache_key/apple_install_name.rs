@@ -102,7 +102,6 @@ fn stub(text: &str) -> Result<String> {
 
 type Word = fn(&[u8]) -> Result<u32>;
 
-#[deny(clippy::unwrap_used)]
 fn layout(bytes: &[u8]) -> Result<(usize, Word)> {
     let little = |bytes: &[u8]| Ok(u32::from_le_bytes(bytes.try_into()?));
     let big = |bytes: &[u8]| Ok(u32::from_be_bytes(bytes.try_into()?));

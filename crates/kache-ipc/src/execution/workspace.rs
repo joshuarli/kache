@@ -185,7 +185,6 @@ pub(super) fn touch(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-#[allow(clippy::permissions_set_readonly_false)]
 fn remove(path: &Path) -> io::Result<()> {
     fs::remove_file(path)
 }

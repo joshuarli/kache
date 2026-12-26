@@ -90,7 +90,6 @@ where
             {
                 return Ok(current);
             }
-            #[expect(clippy::disallowed_methods, reason = "The application probe exposes no readiness event; the outer timeout bounds retries.")]
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
     })

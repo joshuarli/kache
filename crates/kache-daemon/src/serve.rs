@@ -206,10 +206,6 @@ impl<L, P> Serve<L, P> {
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "No event says a descriptor was freed; pause briefly, then accept again."
-)]
 async fn descriptor_backoff() {
     tokio::time::sleep(DESCRIPTOR_BACKOFF).await;
 }

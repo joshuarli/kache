@@ -91,10 +91,6 @@ impl ProcessLock {
         let mut pause = crate::backoff::FIRST;
         while !locked(&file)? {
             if let Some(nap) = crate::backoff::next_pause(&mut pause, None) {
-                #[expect(
-                    clippy::disallowed_methods,
-                    reason = "The OS signals no file-lock release; pauses grow to 50 ms and the caller's timeout bounds the wait."
-                )]
                 tokio::time::sleep(nap).await;
             }
         }

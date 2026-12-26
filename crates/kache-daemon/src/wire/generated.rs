@@ -294,7 +294,6 @@ impl ::buffa::Message for Hello {
     /// encoded size exceeds the 2 GiB protobuf limit yields a value
     /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
     /// points reject, never a silently wrapped size.
-    #[allow(clippy::let_and_return)]
     fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
@@ -585,7 +584,6 @@ impl ::buffa::Message for Control {
     /// encoded size exceeds the 2 GiB protobuf limit yields a value
     /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
     /// points reject, never a silently wrapped size.
-    #[allow(clippy::let_and_return)]
     fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
@@ -797,7 +795,6 @@ impl ::buffa::Message for Health {
     /// encoded size exceeds the 2 GiB protobuf limit yields a value
     /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
     /// points reject, never a silently wrapped size.
-    #[allow(clippy::let_and_return)]
     fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
@@ -1019,7 +1016,6 @@ impl ::buffa::Message for LifecycleEvent {
     /// encoded size exceeds the 2 GiB protobuf limit yields a value
     /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
     /// points reject, never a silently wrapped size.
-    #[allow(clippy::let_and_return)]
     fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;

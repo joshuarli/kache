@@ -98,10 +98,6 @@ mod unix {
         }))
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "One absolute watchdog bounds the lifetime of a benchmark subprocess if its client dies."
-    )]
     async fn serve(
         path: PathBuf,
         readiness: Option<kache_daemon::readiness::channel::Notifier>,
@@ -256,10 +252,6 @@ mod unix {
         load(&server.path, clients, samples)?;
         let before = stats(&server.path)?;
         let start = Instant::now();
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "The benchmark measures one second with an idle daemon."
-        )]
         std::thread::sleep(Duration::from_secs(1));
         let after = stats(&server.path)?;
         println!(

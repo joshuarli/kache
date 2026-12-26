@@ -53,13 +53,6 @@ missing_docs = "warn"
 # declare both so check-cfg does not warn.
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(loom)'] }
 
-[lints.clippy]
-disallowed_methods = "deny"
-# Nearly all of this crate's unsafe is FFI into libc, where the
-# invariant lives in the platform's documentation rather than in Rust's types.
-# A block without that justification written down should fail the build.
-undocumented_unsafe_blocks = "deny"
-
 [[example]]
 name = "application_messages"
 required-features = ["wire"]

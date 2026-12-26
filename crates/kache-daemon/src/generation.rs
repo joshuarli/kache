@@ -101,10 +101,6 @@ impl Generation {
     /// With a drain limit, the loop also wakes when the limit passes, and checks
     /// it before and after every refresh, so no refresh starts once it has
     /// passed. A `refresh` callback that never completes still delays retirement.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "Discovery has no change notification; session changes wake the same select immediately."
-    )]
     pub async fn run_until_retired<F, Fut>(
         &self,
         interval: Duration,

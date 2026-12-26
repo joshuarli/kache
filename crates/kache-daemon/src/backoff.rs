@@ -28,10 +28,6 @@ pub(crate) fn poll(
         let Some(nap) = next_pause(&mut pause, deadline) else {
             return Ok(false);
         };
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "The OS signals neither this exit nor a lock release; bound polling with backoff."
-        )]
         std::thread::sleep(nap);
         // A pause may overrun. Success after the deadline is late, as in
         // `readiness::wait_until`, so it is not checked for.

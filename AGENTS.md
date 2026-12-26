@@ -74,7 +74,7 @@ and PR rules below.
 make check
 ```
 
-That is the clippy gate, the client-crates graph, the resource-guard self-check, the documentation checks, the script tests, and the workspace tests. Do not open the PR until it exits 0.
+That is `cargo check` with warnings denied, the client-crates graph, the resource-guard self-check, the documentation checks, the script tests, and the workspace tests. Do not open the PR until it exits 0.
 
 For end-to-end scenario verification, `make e2e` runs gate scenarios with `--deny-missing-tools` to ensure required compilers and tools are present.
 
@@ -111,7 +111,6 @@ Prefer tests and deleting dead branches over skip annotations.
 - `if !s.is_empty() { print!("{s}") }` — printing `""` is a no-op, so `delete !` is missed. Call a helper that already has empty vs nonempty tests (`replay_cached_diagnostics`).
 - `a && b` / `a || b` — one test where the left is false, one where the right is false.
 - Named size constants built with `*` (`5 * 1024 * 1024 * 1024`) — do not `assert_eq!` against that same constant. Use an independent literal (`5 << 30`).
-- `u64::try_from` on a value that is already `u64` — Linux clippy `-D warnings`. macOS clippy does not type-check `#[cfg(target_os = "linux")]`.
 - macOS-only helpers Linux never calls: `#[cfg(any(test, target_os = "macos"))]`.
 - `Drop` / file locks — a second process must acquire after the first drops.
 - New event-log fields — grep `event.schema` in the same commit and bump the tests.

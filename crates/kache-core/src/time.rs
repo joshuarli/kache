@@ -115,7 +115,6 @@ impl UtcTime {
     }
 
     /// Whole seconds since the epoch, saturating at the i64 bounds.
-    #[deny(clippy::cast_possible_truncation)]
     pub fn timestamp(&self) -> i64 {
         i64::try_from(self.nanos / NANOS_PER_SEC).unwrap_or(if self.nanos < 0 {
             i64::MIN

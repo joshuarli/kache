@@ -778,7 +778,6 @@ fn apply_modification(dir: &Path, modify: &crate::fixture::ModifySpec) -> Result
 // Orchestration glue — the inputs are genuinely independent (phase,
 // dirs, the rolling report cursor, the rolling diff baseline). Bundling
 // them into a struct would obscure more than it clarifies.
-#[allow(clippy::too_many_arguments)]
 fn run_phase(
     phase: Phase,
     fixture: &Fixture,

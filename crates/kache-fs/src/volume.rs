@@ -204,7 +204,6 @@ fn probe_linux(path: &Path) -> FsProbe {
     // musl/s390x, where it is required. kache ships musl builds and lints on
     // gnu, so the cast has to stay and the lint has to be silenced explicitly
     // rather than "cleaned up" into a musl build failure.
-    #[allow(clippy::unnecessary_cast)]
     let magic = stat.f_type as i64;
     let mut probe = classify_linux_magic(magic);
     probe.total_bytes = statfs_total_bytes_linux(&stat);
@@ -310,9 +309,7 @@ fn statfs_total_bytes_linux(stat: &libc::statfs) -> Option<u64> {
     // conversion rejects negatives, but `c_ulong` on musl, where it is a
     // no-op. kache ships musl builds and lints on gnu, so the conversion
     // has to stay and the lint has to be silenced explicitly.
-    #[allow(clippy::useless_conversion)]
     let frsize = u64::try_from(stat.f_frsize).unwrap_or(0);
-    #[allow(clippy::useless_conversion)]
     let bsize = u64::try_from(stat.f_bsize).unwrap_or(0);
     disk_bytes(linux_fragment_bytes(frsize, bsize), stat.f_blocks)
 }

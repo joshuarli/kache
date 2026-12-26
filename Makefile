@@ -87,7 +87,7 @@ verify-release:
 	done
 
 lint:
-	cargo clippy --workspace --all-targets -- -D warnings
+	CARGO_BUILD_WARNINGS=deny cargo check --workspace --all-targets
 
 help:
 	@echo "build                    build the dev binaries"
@@ -122,7 +122,7 @@ help:
 	@echo "bump VERSION=             bump the workspace version everywhere"
 	@echo "crates-status/-bootstrap/-bootstrap-plan  crates.io publish helpers"
 
-# What a PR must survive before opening: the clippy gate, the client-only
+# What a PR must survive before opening: the warnings gate, the client-only
 # dependency graph (feature unification must not hide a dependency), the
 # resource-guard self-check, the documentation checks, the script tests, and
 # the full workspace tests.

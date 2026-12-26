@@ -207,10 +207,6 @@ async fn async_exclusive_drain_can_last_hours_without_spending_candidate_startup
             self.0.push(step);
             if step == Step::Drain {
                 assert!(deadline.is_none());
-                #[expect(
-                    clippy::disallowed_methods,
-                    reason = "Paused Tokio time simulates a long drain without a real wait."
-                )]
                 tokio::time::sleep(Duration::from_secs(7200)).await;
             } else {
                 assert!(deadline.unwrap() > tokio::time::Instant::now());
@@ -466,10 +462,6 @@ async fn warming_opens_its_paths_without_blocking_the_async_worker() {
             if Instant::now() >= deadline {
                 return (runtime_progressed, false);
             }
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "Bounded watchdog for the FIFO test's native writer."
-            )]
             std::thread::sleep(Duration::from_millis(1));
         }
     });

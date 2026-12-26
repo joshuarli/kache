@@ -9,7 +9,7 @@
 use buffa::Message;
 
 #[rustfmt::skip]
-#[allow(missing_docs, clippy::derivable_impls)]
+#[allow(missing_docs)]
 mod generated;
 use crate::ServiceIdentity;
 pub use generated::{

@@ -3098,7 +3098,6 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
     /// [`Self::put_once`], retried while another index writer wins the
     /// write lock. A failed attempt rolls back and re-publishing its staged
     /// blobs is idempotent, so a build never loses an entry to contention.
-    #[allow(clippy::too_many_arguments)]
     fn put_with_compile_time_policy(
         &self,
         cache_key: &str,

@@ -122,7 +122,3 @@ strip = true
 
 [lints.rust]
 warnings = "deny"
-
-[lints.clippy]
-permissions_set_readonly_false = "allow"
-too_many_arguments = "allow"

@@ -100,10 +100,6 @@ fn distinct_instances_do_not_block_each_other_and_io_errors_are_not_contention()
 /// Hold `lock` on another thread for `held`, then release it.
 fn release_after(lock: ProcessLock, held: Duration) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "The holder keeps the lock for a measured time so the waiter must wait for its release."
-        )]
         std::thread::sleep(held);
         drop(lock);
     })

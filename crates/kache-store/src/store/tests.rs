@@ -9367,7 +9367,6 @@ fn test_remove_entry_decrements_refcount() {
 /// refcount must equal the number of entries — no drift, no lost or
 /// duplicated blob — and the per-writer temp names must leave no debris.
 #[test]
-#[deny(clippy::cast_sign_loss)]
 fn test_concurrent_puts_sharing_blob_are_consistent() {
     const N: usize = 8;
     let dir = tempfile::tempdir().unwrap();
