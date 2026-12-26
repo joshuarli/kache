@@ -4161,6 +4161,64 @@ fn test_cc_hit_follows_every_flag_and_variable() {
     assert!(stale.is_empty(), "stale objects: {stale:#?}");
 }
 
+/// A header that appears while a unit compiles for the first time was not
+/// read. The object is stored without it, so the next build must compile.
+#[cfg(unix)]
+#[test]
+fn test_cc_header_that_appears_during_the_first_compile_is_read_by_the_next() {
+    build_kache();
+    let mut stale = Vec::new();
+    for compiler in ["gcc", "clang"] {
+        if common::skip_unless(common::tool_runs(compiler), compiler) {
+            continue;
+        }
+        let project = TempDir::new().unwrap();
+        let cache_dir = TempDir::new().unwrap();
+        let _cache_dir_daemon = common::DaemonGuard::new(kache_binary(), cache_dir.path());
+        // The headers are older than the build, so only the move is new.
+        for (index, (name, header, moved)) in [
+            ("a header", "value.h", "value.h"),
+            ("a directory with the header", "deep/value.h", "deep"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let root = std::fs::canonicalize(project.path()).unwrap().join(index.to_string());
+            for (directory, value) in [("later", 2), ("read", 1)] {
+                let path = root.join(directory).join(header);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(&path, format!("#define VALUE {value}\n")).unwrap();
+            }
+            std::fs::create_dir(root.join("first")).unwrap();
+            std::fs::write(root.join("unit.c"), format!("#include <{header}>\nint unit_{index} = VALUE;\n")).unwrap();
+            // Moves the header in when the compile has read what it needs.
+            let driver = root.join(compiler);
+            kache_fs::testutil::write_executable(
+                &driver,
+                &format!(
+                    "#!/bin/sh\n{compiler} \"$@\" || exit\ncase \" $* \" in\n  *\" -E \"*|*-###*) ;;\n  *\" unit.c \"*) [ ! -e later/{moved} ] || mv later/{moved} first/{moved} ;;\nesac\n"
+                ),
+            );
+            let args = [driver.to_str().unwrap(), "-O0", "-g0", "-Ifirst", "-Iread", "-c", "unit.c", "-o", "unit.o"];
+            run_kache_cc(&root, cache_dir.path(), &args);
+            assert!(root.join("first").join(header).exists(), "{compiler}: {name} did not appear");
+            for build in 0..2 {
+                run_kache_cc(&root, cache_dir.path(), &args);
+                let served = std::fs::read(root.join("unit.o")).unwrap();
+                let output = std::process::Command::new(compiler).args(&args[1..]).current_dir(&root).output().unwrap();
+                assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+                if served != std::fs::read(root.join("unit.o")).unwrap() {
+                    stale.push(format!("{compiler}: {name}, build {build}"));
+                }
+            }
+            let report = kache_report(cache_dir.path());
+            let last = report["all_events"].as_seq().unwrap().last().unwrap();
+            assert_eq!(last["result"].as_str(), Some("local_hit"), "{compiler}: {name}");
+        }
+    }
+    assert!(stale.is_empty(), "stale objects: {stale:#?}");
+}
+
 /// A generated header can name a directory of the tree, and the tree and its
 /// build directory share a mapped name in the object.
 #[test]

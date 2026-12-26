@@ -8076,6 +8076,38 @@ fn digest_cc_shadowing_names_stamped(
     ))
 }
 
+/// Flag a header that the search finds now, that the compile did not read and
+/// that is newer than this invocation. The compile has already run, so a
+/// header that appeared meanwhile can hide the one it read, and the search
+/// recorded here would say that the object was built with it. A header moved in
+/// with its directory keeps its own times, so the directories in its name
+/// count too.
+fn cc_note_new_providers(
+    parsed: &CcArgs,
+    names: &CcShadowingNames,
+    read_inputs: &HashSet<PathBuf>,
+    file_hasher: &crate::cache_key::FileHasher<'_>,
+) -> Result<()> {
+    let cwd = parsed.invocation_env.cwd().context("cc invocation has no working directory")?;
+    let dirs = cc_user_include_dirs(parsed, cwd);
+    let mut listings = CcDirectoryListings::default();
+    for name in &names.names {
+        let Some(index) = cc_first_include_dir_providing_cached(&dirs, name, &mut listings)? else {
+            continue;
+        };
+        if read_inputs.contains(&dirs[index].join(name)) {
+            continue;
+        }
+        for part in name.ancestors().filter(|part| !part.as_os_str().is_empty()) {
+            let path = dirs[index].join(part);
+            for metadata in [fs::symlink_metadata(&path), fs::metadata(&path)].into_iter().flatten() {
+                file_hasher.note_too_new(&crate::cache_key::FileFingerprint::from_metadata(&path, &metadata));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// A probe follows symlinks, but a newly created link can make an old
 /// target available. Observe both stamps before allowing a memo publication.
 fn cc_header_probe_available(
@@ -10290,6 +10322,14 @@ impl CcCompiler {
         // The read set comes back with the expansion, from the memo when it
         // answers and from the dependency capture otherwise. It is what makes
         // the shadowing resolution below possible.
+        // What the compile read, when it has already run. A preprocessor run
+        // after it can read another file.
+        let compiled_from: Option<HashSet<PathBuf>> = match &discovery {
+            CcKeyDiscovery::Captured(captured) => {
+                Some(captured.fingerprints.iter().map(|input| PathBuf::from(input.local_path())).collect())
+            }
+            _ => None,
+        };
         let discovery = match discovery {
             CcKeyDiscovery::Captured(captured) =>
                 cc_captured_key_discovery(parsed, &resolved, captured, &prefix_maps, ctx.file_hasher),
@@ -10509,6 +10549,9 @@ impl CcCompiler {
                     .transpose()?;
                 let (digest, stamps, mode) = match &names {
                     Some(names) => {
+                        if let Some(inputs) = &compiled_from {
+                            cc_note_new_providers(parsed, names, inputs, ctx.file_hasher)?;
+                        }
                         let (digest, stamps) = digest_cc_shadowing_names_stamped(
                             parsed,
                             names,

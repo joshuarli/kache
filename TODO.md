@@ -111,16 +111,6 @@ Next: 129
 - **Fix with:** root-cause
 - **Effort:** M
 
-### KACH-124 · P2 · A header that appears during the first compile is recorded as already searched
-
-- **Area:** C/C++ keying, correctness
-- **Where:** src/compiler/cc.rs (cache_key_under)
-- **Problem:** The include search is recorded after the compile. A header that appears in an earlier directory while the unit compiles is taken as present, so the object built without it is stored as current and stays wrong. Reproduced on 2be43e3 with Clang 18 on Linux x86-64: the header was created while a large unit compiled, and the next build restored the old object. GCC 13 gave the right object in the same test.
-- **Recommendation:** Do not store when a searched directory changed after the compile began.
-- **Acceptance:** The unit is not stored, and the next build compiles it with the new header.
-- **Fix with:** root-cause
-- **Effort:** M
-
 ### KACH-22 · P3 · Changed-line mutation testing runs in no gate
 
 - **Area:** Tests
