@@ -3341,14 +3341,15 @@ fn preprocess_hash(
                 // the expansion above was hashed in. That is what lets another
                 // checkout read the memo: the path a second worktree resolves
                 // an input to differs, the mapped name does not.
+                let name_maps = cc_input_name_maps(prefix_maps);
                 let mapped: Vec<(String, PathBuf)> = paths
                     .into_iter()
-                    .map(|path| (cc_mapped_path(&path, prefix_maps), path))
+                    .map(|path| (cc_mapped_path(&path, &name_maps), path))
                     .collect();
                 file_hasher.cc_preprocess_fingerprints(
                     &mapped,
-                    &cc_prefix_maps_key(prefix_maps),
-                    &|path| cc_mapped_content_hash(path, prefix_maps),
+                    &cc_prefix_maps_key(&name_maps),
+                    &|path| cc_mapped_content_hash(path, &name_maps),
                 )
             }
             Err(error) => {
@@ -3408,10 +3409,11 @@ fn preprocessed_input_hash(
         return Err(CcHiddenInput { construct }.into());
     }
     let CcExpansionHash { hash, path_bound } = hash_cc_expansion(text, prefix_maps);
+    let name_maps = cc_input_name_maps(prefix_maps);
     let fingerprints = file_hasher.cc_preprocess_fingerprints(
-        &[(cc_mapped_path(input, prefix_maps), input.to_path_buf())],
-        &cc_prefix_maps_key(prefix_maps),
-        &|path| cc_mapped_content_hash(path, prefix_maps),
+        &[(cc_mapped_path(input, &name_maps), input.to_path_buf())],
+        &cc_prefix_maps_key(&name_maps),
+        &|path| cc_mapped_content_hash(path, &name_maps),
     );
     Ok(PreprocessHash {
         hash: fold_line_layout(hash, layout.as_deref()),
@@ -5783,7 +5785,9 @@ const CC_ARTIFACT_SCHEMA: &[u8] = b"cc_artifact_schema:4\n";
 /// v14: captured project text containing mapped roots requires expansion.
 /// v15: all assembler suffixes retain expansion checks for hidden reads.
 /// v16: captures whose macro operands spell mapped roots require expansion.
-const CC_PREPROCESS_MEMO_SCHEMA: &[u8] = b"cc-preprocess-memo-v16";
+/// v17: input names tell apart the directories that share a sentinel; a v16
+/// record may name a file that any of them could hold.
+const CC_PREPROCESS_MEMO_SCHEMA: &[u8] = b"cc-preprocess-memo-v17";
 
 /// Local identity for a preprocessor invocation. The environment is included
 /// as selected by [`cc_memo_env_is_keyed`].
@@ -5819,6 +5823,8 @@ fn cc_preprocess_memo_key_for_driver(
     compiler_version: &str,
     native: bool,
 ) -> Option<String> {
+    // Two directories behind one sentinel are two different `-I` operands.
+    let prefix_maps = &cc_input_name_maps(prefix_maps);
     let epoch = effective_source_date_epoch_for(&parsed.invocation_env);
     let cwd = parsed.invocation_env.cwd()?;
     let compiler_path = parsed
@@ -6293,14 +6299,60 @@ fn cc_mapped_content_hash(
     })
 }
 
-/// Candidate real paths a mapped spelling could name in this invocation.
+/// `prefix_maps` with a target of its own for every directory, for naming
+/// the files a unit reads.
 ///
-/// The inverse of [`cc_mapped_path`], and inexact by nature: two roots can
-/// share one sentinel, so this yields every prefix that could have produced
-/// the recorded name, most specific first. Picking wrong is not a
-/// correctness problem — the caller compares contents, so a candidate whose
-/// bytes differ is a miss and the expansion is recomputed. A mapped path
-/// with no matching sentinel yields nothing and the memo is skipped.
+/// The compiler's maps give the build directory and the directories above it
+/// one sentinel, so `<tree>/config.h` and `<tree>/build/config.h` can both be
+/// `/kache/cc-root/config.h`. That is the spelling the object carries, and it
+/// does not say which file was read: an edit to one of them went unseen while
+/// the other still held the recorded bytes, and a unit that read both keyed
+/// only the first.
+///
+/// The innermost directory behind a target keeps it, and each directory
+/// further out gets one that counts how far out it is, which is the same in
+/// every checkout with the same layout. Two spellings of one directory share
+/// a target. Names under these maps are for keys and memos alone; the
+/// compiler never sees them.
+fn cc_input_name_maps(prefix_maps: &[CcPrefixMap]) -> Vec<CcPrefixMap> {
+    // Resolved once, and only for the targets that several maps share.
+    let mut shared: Vec<(&str, usize, PathBuf)> = prefix_maps
+        .iter()
+        .enumerate()
+        .filter(|(_, map)| {
+            !map.from.is_empty()
+                && prefix_maps
+                    .iter()
+                    .any(|other| other.to == map.to && other.from != map.from && !other.from.is_empty())
+        })
+        .map(|(index, map)| (map.to.as_str(), index, canonicalize_or_self(Path::new(&map.from))))
+        .collect();
+    shared.sort_by_cached_key(|(target, _, dir)| {
+        (target.to_string(), std::cmp::Reverse(dir.components().count()), dir.clone())
+    });
+    let mut named = prefix_maps.to_vec();
+    let mut outer = 0;
+    for (position, (target, index, dir)) in shared.iter().enumerate() {
+        outer = match position.checked_sub(1).map(|previous| &shared[previous]) {
+            Some((previous, _, _)) if previous != target => 0,
+            Some((_, _, previous)) if previous != dir => outer + 1,
+            _ => outer,
+        };
+        if outer > 0 {
+            // Ahead of the target, so that no target is a prefix of another.
+            named[*index].to = format!("/kache/outer-{outer}{target}");
+        }
+    }
+    named
+}
+
+/// Candidate real paths a name recorded under [`cc_input_name_maps`] could
+/// have in this invocation, given the same maps.
+///
+/// The inverse of [`cc_mapped_path`]. Several candidates are spellings of one
+/// file: a directory reached through a symlink is mapped under both names. A
+/// mapped path with no matching sentinel yields nothing and the memo is
+/// skipped.
 fn cc_unmapped_path_candidates(mapped: &str, prefix_maps: &[CcPrefixMap]) -> Vec<PathBuf> {
     let mut maps: Vec<&CcPrefixMap> = prefix_maps
         .iter()
@@ -8383,8 +8435,8 @@ struct PendingCcPreprocessMemo {
     memo_key: String,
     preprocessed_hash: String,
     fingerprints: Vec<crate::cache_key::CcPreprocessMemoInput>,
-    /// The maps the expansion and the inputs were hashed under. Revalidation
-    /// at commit time has to use the same ones.
+    /// The maps the inputs were hashed under ([`cc_input_name_maps`]).
+    /// Revalidation at commit time has to use the same ones.
     prefix_maps: Vec<CcPrefixMap>,
     /// The inputs came from a compile's own read set, fingerprinted after
     /// it ran, rather than from a preprocess that preceded the compile.
@@ -8599,10 +8651,11 @@ fn cc_timestamp_key_for(
     if !sensitive {
         return Ok(None);
     }
+    let name_maps = cc_input_name_maps(prefix_maps);
     let mut stamps = Vec::with_capacity(inputs.len());
     for path in inputs {
         let metadata = fs::metadata(path)?;
-        stamps.push((cc_mapped_path(path, prefix_maps), crate::cache_key::metadata_mtime_ns(&metadata)));
+        stamps.push((cc_mapped_path(path, &name_maps), crate::cache_key::metadata_mtime_ns(&metadata)));
     }
     // A macro defined in a header expands with the invoking file's mtime.
     stamps.sort_unstable();
@@ -10036,6 +10089,7 @@ impl CcCompiler {
         // text (see `split_line_markers`); SOURCE_DATE_EPOCH pins
         // __DATE__/__TIME__ (stable across builds).
         let trace_memo_key = crate::phase_trace::phase("cc_memo_key");
+        let name_maps = cc_input_name_maps(&prefix_maps);
         let memo_key = ctx
             .file_hasher
             .supports_cc_preprocess_memo()
@@ -10057,8 +10111,8 @@ impl CcCompiler {
                 let _trace = crate::phase_trace::phase("cc_memo_lookup");
                 ctx.file_hasher.cc_preprocess_memo_lookup(
                     key,
-                    |name| cc_unmapped_path_candidates(name, &prefix_maps),
-                    &|path| (!parsed.lists_assembler_source()).then(|| cc_mapped_content_hash(path, &prefix_maps)).flatten(),
+                    |name| cc_unmapped_path_candidates(name, &name_maps),
+                    &|path| (!parsed.lists_assembler_source()).then(|| cc_mapped_content_hash(path, &name_maps)).flatten(),
                 )
             })
         };
@@ -10111,7 +10165,7 @@ impl CcCompiler {
                         memo_key,
                         preprocessed_hash: cc_memo_hash(&digest, captured.path_bound, false),
                         fingerprints: captured.fingerprints,
-                        prefix_maps: prefix_maps.clone(),
+                        prefix_maps: name_maps.clone(),
                         captured: true,
                     });
             }
@@ -10209,7 +10263,7 @@ impl CcCompiler {
                         memo_key,
                         preprocessed_hash: cc_memo_hash(&hash, preprocessed.path_bound, timestamp_sensitive),
                         fingerprints,
-                        prefix_maps: prefix_maps.clone(),
+                        prefix_maps: name_maps.clone(),
                         captured: false,
                     });
             }
@@ -10472,15 +10526,15 @@ impl CcCompiler {
                 cwd.join(source)
             });
         }
-        let prefix_maps = cc_prefix_maps(parsed, &self.base_dirs);
+        let name_maps = cc_input_name_maps(&cc_prefix_maps(parsed, &self.base_dirs));
         let mapped: Vec<(String, PathBuf)> = paths
             .into_iter()
-            .map(|path| (cc_mapped_path(&path, &prefix_maps), path))
+            .map(|path| (cc_mapped_path(&path, &name_maps), path))
             .collect();
         let inputs = file_hasher.cc_preprocess_fingerprints(
             &mapped,
-            &cc_prefix_maps_key(&prefix_maps),
-            &|path| cc_mapped_content_hash(path, &prefix_maps),
+            &cc_prefix_maps_key(&name_maps),
+            &|path| cc_mapped_content_hash(path, &name_maps),
         )?;
         // After the fingerprints: the scan is memoised by the content hash
         // they carry, so a header shared by every unit is read once.

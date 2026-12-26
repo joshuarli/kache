@@ -5625,8 +5625,7 @@ fn cc_memo_paths_map_out_and_back_across_checkouts() {
         vec![PathBuf::from("/work/clone-b/build/gen.h")]
     );
 
-    // Two roots behind one sentinel: both are offered, most specific
-    // first, and the caller settles it by content.
+    // Two spellings of one directory: both are offered, most specific first.
     let shared = vec![
         CcPrefixMap {
             from: "/work/one".to_string(),
@@ -9780,6 +9779,60 @@ fn out_dir_maps_make_generated_includes_portable_across_build_directories() {
         )],
         "a recorded name resolves to this build directory's file"
     );
+}
+
+/// Directories behind one sentinel get names of their own for a unit's
+/// inputs, the same ones in every checkout, and each name leads back to the
+/// one file it was made from.
+#[test]
+fn input_names_tell_apart_directories_that_share_a_sentinel() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path().canonicalize().unwrap();
+    let map = |from: &Path, to: &str| CcPrefixMap {
+        from: from.to_string_lossy().to_string(),
+        to: to.to_string(),
+    };
+    let checkout = |name: &str| {
+        let root = dir.join(name);
+        fs::create_dir_all(root.join("sub/build")).unwrap();
+        let maps = [
+            map(&root.join("sub/build"), CC_ROOT_SENTINEL),
+            map(&root.join("sub"), CC_ROOT_SENTINEL),
+            map(&root, CC_ROOT_SENTINEL),
+            map(&dir.join("elsewhere"), CC_SOURCE_SENTINEL),
+        ];
+        (root, cc_input_name_maps(&maps))
+    };
+    let (a, a_maps) = checkout("a");
+    let (b, b_maps) = checkout("b-with-a-longer-name");
+    let mut names = std::collections::HashSet::new();
+    for file in ["sub/build/config.h", "sub/config.h", "config.h"] {
+        let name = cc_mapped_path(&a.join(file), &a_maps);
+        assert_eq!(name, cc_mapped_path(&b.join(file), &b_maps), "{file}");
+        assert_eq!(cc_unmapped_path_candidates(&name, &b_maps), [b.join(file)]);
+        assert!(names.insert(name), "{file}");
+    }
+    assert!(names.contains(&format!("{CC_ROOT_SENTINEL}/config.h")), "the innermost keeps the sentinel");
+    assert_eq!(a_maps[3].to, CC_SOURCE_SENTINEL, "a target with one directory is left alone");
+}
+
+/// A checkout reached through a symlink is one directory under two maps.
+#[cfg(unix)]
+#[test]
+fn input_names_agree_for_two_spellings_of_one_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path().canonicalize().unwrap();
+    fs::create_dir_all(dir.join("real/build")).unwrap();
+    std::os::unix::fs::symlink("real", dir.join("link")).unwrap();
+    let maps = ["real/build", "link/build", "real", "link"].map(|from| CcPrefixMap {
+        from: dir.join(from).to_string_lossy().to_string(),
+        to: CC_ROOT_SENTINEL.to_string(),
+    });
+    let maps = cc_input_name_maps(&maps);
+    let name = |path: &str| cc_mapped_path(&dir.join(path), &maps);
+    assert_eq!(name("real/config.h"), name("link/config.h"));
+    assert_eq!(name("real/build/config.h"), name("link/build/config.h"));
+    assert_ne!(name("real/config.h"), name("real/build/config.h"));
 }
 
 /// The map-set key follows the pairs, not their order or duplicates, and
