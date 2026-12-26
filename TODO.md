@@ -93,15 +93,6 @@ Next: 112
 - **Fix with:** reference-parity
 - **Effort:** L
 
-### KACH-110 · P2 · A daemon whose socket was replaced never exits
-
-- **Area:** Daemon lifecycle
-- **Where:** src/daemon.rs (idle and shutdown threads), crates/kache-daemon
-- **Problem:** On 2026-12-23 five `kache-engine daemon run` processes for one user listened on the same `~/.cache/kache/daemon.sock`, started 44 minutes to 3 days 22 hours earlier. A client reaches only the newest one, because the path names its socket. The others can never be reached again and stay forever, since idle shutdown is off by default. Their cache directory had been emptied by hand in that time, which also deletes the lock files; that is the likely reason a second daemon could start. Not reproduced.
-- **Recommendation:** Reproduce by deleting the runtime directory's contents under a running daemon and starting a build. Let the daemon compare the socket path's device and inode with its own socket on its periodic pass, and drain and exit when they differ or the path is gone. Keep the inode check that stops it from deleting a successor's socket.
-- **Fix with:** lifecycle-concurrency
-- **Effort:** S
-
 ### KACH-111 · P3 · A daemon started by a build stays in the build's cgroup
 
 - **Area:** Daemon lifecycle, Linux
