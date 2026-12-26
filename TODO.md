@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 112
+Next: 116
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -20,6 +20,16 @@ Next: 112
 - **Fix with:** reference-parity
 - **Effort:** L
 - **Design:** [MBX campaign](docs/roadmap.md#campaign-mr-boxington-20-shootout)
+
+### KACH-115 · P2 · GCC's shortened system header names can restore an object built for another directory
+
+- **Area:** C/C++ keying, correctness
+- **Where:** src/compiler/cc.rs (cc_preprocess_memo_key_for_driver, parse_preprocess_dependencies)
+- **Problem:** GCC replaces a system header's name with its canonical path when that is shorter. A unit compiled in <tree>/out/cold with -isystem <tree>/out/cold/../sys therefore records <tree>/out/sys/v.h. The same command in <tree>/obj/cold has the same memo identity, resolves the recorded name to <tree>/out/sys/v.h, finds it unchanged and restores that object, although this build reads <tree>/obj/sys/v.h. Reproduced on deca3b7 and after KACH-114 with GCC 13 on Linux x86-64; Clang keeps the name as spelled and misses. By reading, not reproduced: a system directory that is a symlink, or one above the checkout, has the same gap.
+- **Recommendation:** Fold the canonical, mapped path of each named system directory into the memo identity. Measure the warm cost with 30 or more -isystem directories.
+- **Acceptance:** The second directory misses with GCC, and a fresh build directory beside the first still shares its memo.
+- **Fix with:** root-cause
+- **Effort:** S
 
 ### KACH-22 · P3 · Changed-line mutation testing runs in no gate
 

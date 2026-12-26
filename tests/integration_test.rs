@@ -3968,6 +3968,92 @@ fn test_cc_hit_follows_include_shadowing_search_order_and_same_length_edits() {
     assert_eq!(rebuild(&a_first), "8\n");
 }
 
+/// The build directory and the directories above it share one spelling in the
+/// object, so `value.h` in one of them and `value.h` in another are one name
+/// there. A build must still see which of the two changed, was read, or was
+/// asked for.
+#[test]
+fn test_cc_hit_tells_apart_directories_that_share_a_mapped_name() {
+    build_kache();
+    // The source and where it is, the two builds' directory and flags, and
+    // what the two headers define before each build. `{root}` is the tree.
+    type Case = (
+        &'static str,
+        &'static str,
+        [(&'static str, &'static [&'static str], [u8; 2]); 2],
+    );
+    let one = "#include <value.h>\nint f(void) { return VALUE; }\n";
+    let both = "#include \"inc/value.h\"\nint a = VALUE;\n#undef VALUE\n#include <value.h>\nint b = VALUE;\n";
+    let sub = "#include \"../value.h\"\nint a = VALUE;\n#undef VALUE\n#include \"value.h\"\nint b = VALUE;\n";
+    let tree: &[&str] = &["-I{root}/build/gen", "-I{root}/inc"];
+    let built: &[&str] = &["-I{root}/build/gen", "-I{root}/build/inc"];
+    let recursive: &[&str] = &["-I.", "-I.."];
+    let cases: [Case; 8] = [
+        ("the build directory's header changed", one, [("build", built, [1, 1]), ("build", built, [1, 2])]),
+        ("the tree's header changed", one, [("build", tree, [1, 1]), ("build", tree, [2, 1])]),
+        ("both read, the tree's changed", both, [("build", built, [1, 5]), ("build", built, [2, 5])]),
+        ("both read, the build directory's changed", both, [("build", built, [1, 5]), ("build", built, [1, 6])]),
+        ("both read, contents exchanged", both, [("build", built, [1, 5]), ("build", built, [5, 1])]),
+        ("the other directory asked for", one, [("build", tree, [1, 2]), ("build", built, [1, 2])]),
+        ("make in a subdirectory, its header changed", one, [("inc", recursive, [1, 1]), ("inc", recursive, [2, 1])]),
+        ("make in a subdirectory, both read", sub, [("inc", recursive, [1, 5]), ("inc", recursive, [1, 6])]),
+    ];
+    let mut stale = Vec::new();
+    for compiler in ["gcc", "clang"] {
+        if common::skip_unless(common::tool_runs(compiler), compiler) {
+            continue;
+        }
+        let project = TempDir::new().unwrap();
+        let cache_dir = TempDir::new().unwrap();
+        let _cache_dir_daemon = common::DaemonGuard::new(kache_binary(), cache_dir.path());
+        for (index, (name, source, builds)) in cases.iter().enumerate() {
+            let root = std::fs::canonicalize(project.path()).unwrap().join(index.to_string());
+            std::fs::create_dir_all(root.join("build/inc")).unwrap();
+            std::fs::create_dir(root.join("inc")).unwrap();
+            // A recursive make's second header is the one in the tree's root.
+            let recursive = builds[0].0 == "inc";
+            let second = if recursive { "value.h" } else { "build/inc/value.h" };
+            let unit = if recursive { "inc/unit.c" } else { "unit.c" };
+            std::fs::write(root.join(unit), format!("{source}int unit_{index};\n")).unwrap();
+            for (step, (directory, flags, values)) in builds.iter().enumerate() {
+                for (header, value) in ["inc/value.h", second].into_iter().zip(values) {
+                    std::fs::write(root.join(header), format!("#define VALUE {value}\n")).unwrap();
+                }
+                let root = root.to_str().unwrap();
+                let unit = format!("{root}/{unit}");
+                let flags: Vec<String> =
+                    flags.iter().map(|flag| flag.replace("{root}", root)).collect();
+                let mut args = vec![compiler, "-O0", "-g0"];
+                args.extend(flags.iter().map(String::as_str));
+                args.extend(["-c", &unit, "-o", "unit.o"]);
+                let directory = Path::new(root).join(directory);
+                let mut results = Vec::new();
+                for _ in 0..2 {
+                    run_kache_cc(&directory, cache_dir.path(), &args);
+                    let served = std::fs::read(directory.join("unit.o")).unwrap();
+                    let output = std::process::Command::new(compiler)
+                        .args(&args[1..])
+                        .current_dir(&directory)
+                        .output()
+                        .unwrap();
+                    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+                    if served != std::fs::read(directory.join("unit.o")).unwrap() {
+                        stale.push(format!("{compiler}: {name}, build {step}"));
+                    }
+                    let report = kache_report(cache_dir.path());
+                    let last = report["all_events"].as_seq().unwrap().last().unwrap();
+                    results.push((
+                        last["result"].as_str().unwrap().to_owned(),
+                        last["preprocessor_runs"].as_u64().unwrap_or(0),
+                    ));
+                }
+                assert_eq!(results[1], ("local_hit".into(), 0), "{compiler}: {name}, warm {step}");
+            }
+        }
+    }
+    assert!(stale.is_empty(), "stale objects: {stale:#?}");
+}
+
 /// A compile-first read set with system-header pastes needs a timestamp
 /// check before publishing its memo. The checked memo makes warm builds
 /// hits, and a changed header needs another check.

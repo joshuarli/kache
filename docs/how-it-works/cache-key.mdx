@@ -162,6 +162,8 @@ which yields the same key.
 
 Kache maps known roots to stable sentinels before hashing and asks the compiler to emit matching remapped paths. This allows equivalent worktrees and runners to share entries.
 
+A C/C++ build directory and the directories above it can share one sentinel in the object. The key and the read set tell them apart: `config.h` in the source tree and `config.h` in the build directory are two inputs.
+
 Common mappings include the workspace, Cargo home, Rustup home, temporary directory, target directory, and configured base directories. Add a missing root with `KACHE_BASE_DIR` or `paths.base_dirs`.
 
 Do not choose an overly broad base directory. Normalization merges path identities, so two different inputs must not map to the same sentinel.
