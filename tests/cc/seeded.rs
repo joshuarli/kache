@@ -119,3 +119,120 @@ fn shadow_below_mapped_root_uses_full_include_name() {
         assert_eq!(event["result"].as_str(), Some("miss"), "{compiler}: {event:?}");
     }
 }
+
+#[test]
+fn forced_header_in_working_directory_shadows_search_path() {
+    for compiler in ["gcc", "clang"] {
+        if common::skip_unless(common::tool_runs(compiler), compiler) {
+            continue;
+        }
+        for flag in ["-include", "--include=", "-imacros"] {
+            let cache = TempDir::new().unwrap();
+            let _daemon = common::DaemonGuard::new(kache_binary(), cache.path());
+            let tree = TempDir::new().unwrap();
+            let root = tree.path();
+            fs::create_dir(root.join("src")).unwrap();
+            fs::create_dir(root.join("inc")).unwrap();
+            fs::write(root.join("src/unit.c"), "int f(void) { return VALUE; }\n").unwrap();
+            fs::write(root.join("inc/value.h"), "#define VALUE 1\n").unwrap();
+            let forced = format!("{flag}value.h");
+            let mut args = vec![compiler, "-Iinc"];
+            if flag == "--include=" {
+                args.push(&forced);
+            } else {
+                args.extend([flag, "value.h"]);
+            }
+            args.extend(["-c", "src/unit.c", "-o", "unit.o"]);
+            compare(root, cache.path(), &args, &[], 120);
+            compare(root, cache.path(), &args, &[], 120);
+            let report = kache_report(cache.path());
+            let event = report["all_events"].as_seq().unwrap().last().unwrap();
+            assert_eq!(event["result"].as_str(), Some("local_hit"), "{compiler} {flag}");
+            fs::write(root.join("value.h"), "#define VALUE 2\n").unwrap();
+            compare(root, cache.path(), &args, &[], 120);
+            let report = kache_report(cache.path());
+            let event = report["all_events"].as_seq().unwrap().last().unwrap();
+            assert_eq!(event["result"].as_str(), Some("miss"), "{compiler} {flag}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn system_header_symlink_retarget_matches_compiler() {
+    for compiler in ["gcc", "clang"] {
+        if common::skip_unless(common::tool_runs(compiler), compiler) {
+            continue;
+        }
+        let cache = TempDir::new().unwrap();
+        let _daemon = common::DaemonGuard::new(kache_binary(), cache.path());
+        let tree = TempDir::new().unwrap();
+        let root = tree.path();
+        fs::create_dir(root.join("sys")).unwrap();
+        fs::write(root.join("unit.c"), "#include <value.h>\nint f(void) { return VALUE; }\n").unwrap();
+        fs::write(root.join("one.h"), "#define VALUE 1\n").unwrap();
+        fs::write(root.join("two.h"), "#define VALUE 2\n").unwrap();
+        std::os::unix::fs::symlink("../one.h", root.join("sys/value.h")).unwrap();
+        let sys = root.join("sys");
+        let args = [compiler, "-isystem", sys.to_str().unwrap(), "-c", "unit.c", "-o", "unit.o"];
+        compare(root, cache.path(), &args, &[], 116);
+        compare(root, cache.path(), &args, &[], 116);
+        let report = kache_report(cache.path());
+        let event = report["all_events"].as_seq().unwrap().last().unwrap();
+        assert_eq!(event["result"].as_str(), Some("local_hit"), "{compiler}");
+        fs::remove_file(root.join("sys/value.h")).unwrap();
+        std::os::unix::fs::symlink("../two.h", root.join("sys/value.h")).unwrap();
+        compare(root, cache.path(), &args, &[], 116);
+        let report = kache_report(cache.path());
+        let event = report["all_events"].as_seq().unwrap().last().unwrap();
+        assert_eq!(event["result"].as_str(), Some("miss"), "{compiler}");
+    }
+}
+
+#[test]
+fn macro_include_uses_conservative_fallback() {
+    for compiler in ["gcc", "clang"] {
+        if common::skip_unless(common::tool_runs(compiler), compiler) {
+            continue;
+        }
+        let cache = TempDir::new().unwrap();
+        let _daemon = common::DaemonGuard::new(kache_binary(), cache.path());
+        let tree = TempDir::new().unwrap();
+        let root = tree.path();
+        fs::write(root.join("unit.c"), "#define HEADER \"value.h\"\n#include HEADER\nint f(void) { return VALUE; }\n").unwrap();
+        fs::write(root.join("value.h"), "#define VALUE 1\n").unwrap();
+        let args = [compiler, "-c", "unit.c", "-o", "unit.o"];
+        compare(root, cache.path(), &args, &[], 127);
+        compare(root, cache.path(), &args, &[], 127);
+        let events = fs::read_to_string(cache.path().join("events.jsonl")).unwrap();
+        assert!(!events.contains("\"result\":\"local_hit\""), "{compiler}: {events}");
+        assert!(events.contains("unresolved include"), "{compiler}: {events}");
+        fs::write(root.join("value.h"), "#define VALUE 2\n").unwrap();
+        compare(root, cache.path(), &args, &[], 127);
+    }
+}
+
+#[test]
+fn system_search_paths_with_parent_components_track_shadowing() {
+    for compiler in ["gcc", "clang"] {
+        if common::skip_unless(common::tool_runs(compiler), compiler) {
+            continue;
+        }
+        let cache = TempDir::new().unwrap();
+        let _daemon = common::DaemonGuard::new(kache_binary(), cache.path());
+        let tree = TempDir::new().unwrap();
+        let root = tree.path();
+        for directory in ["build", "first", "read"] {
+            fs::create_dir(root.join(directory)).unwrap();
+        }
+        fs::write(root.join("unit.c"), "#include <value.h>\nint f(void) { return VALUE; }\n").unwrap();
+        fs::write(root.join("read/value.h"), "#define VALUE 1\n").unwrap();
+        let first = root.join("build/../first");
+        let read = root.join("build/../read");
+        let args = [compiler, "-isystem", first.to_str().unwrap(), "-isystem", read.to_str().unwrap(), "-c", "unit.c", "-o", "unit.o"];
+        compare(root, cache.path(), &args, &[], 119);
+        compare(root, cache.path(), &args, &[], 119);
+        fs::write(root.join("first/value.h"), "#define VALUE 2\n").unwrap();
+        compare(root, cache.path(), &args, &[], 119);
+    }
+}

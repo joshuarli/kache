@@ -11182,7 +11182,7 @@ fn header_probe_resolution_is_reused_by_content_and_redone_on_change() {
         names
     };
     let first = crate::cache_key::FileHasher::persistent(&db);
-    assert_eq!(probed(&first), ["one.h"]);
+    assert_eq!(probed(&first), ["one.h", "probe.h", "unit.c"]);
 
     let hasher = crate::cache_key::FileHasher::persistent(&db);
     let contents = hasher
@@ -11202,12 +11202,18 @@ fn header_probe_resolution_is_reused_by_content_and_redone_on_change() {
     hasher.record_cc_probe_resolution(&read_set, &deser_json::to_string(&planted).unwrap());
     assert_eq!(
         probed(&crate::cache_key::FileHasher::persistent(&db)),
-        ["recorded.h"],
+        ["probe.h", "recorded.h", "unit.c"],
         "the same bytes take the recorded resolution"
     );
 
     fs::write(&header, "#if __has_include(<two.h>)\n#endif\n").unwrap();
-    assert_eq!(probed(&crate::cache_key::FileHasher::persistent(&db)), ["two.h"]);
+    assert_eq!(probed(&crate::cache_key::FileHasher::persistent(&db)), ["probe.h", "two.h", "unit.c"]);
+}
+
+#[test]
+fn header_scanner_refuses_unresolved_embed_availability() {
+    let scans = cc_header_probe_scan(b"#if __has_embed(\"data\")\n#endif\n").unwrap();
+    assert_eq!(scans.modes[0].includes, [None]);
 }
 
 /// A base dir spelled through `..` gives a memo's inputs that spelling when

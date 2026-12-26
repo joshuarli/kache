@@ -5761,7 +5761,7 @@ pub(crate) fn cc_memo_env_is_keyed(name: &OsStr) -> bool {
 /// 4: older entries replay compiler diagnostics with the producer's paths.
 /// 5: older entries can hold an object built with another path in a flag, or
 ///    from another file with the same mapped name.
-const CC_ARTIFACT_SCHEMA: &[u8] = b"cc_artifact_schema:6\n";
+const CC_ARTIFACT_SCHEMA: &[u8] = b"cc_artifact_schema:7\n";
 
 /// Flags whose value names a file or directory the object does not depend on
 /// by name: the key folds the file's contents, or nothing reads it.
@@ -5923,7 +5923,7 @@ fn cc_hash_assembler(
 /// v16: captures whose macro operands spell mapped roots require expansion.
 /// v17: input names tell apart the directories that share a sentinel; a v16
 /// record may name a file that any of them could hold.
-const CC_PREPROCESS_MEMO_SCHEMA: &[u8] = b"cc-preprocess-memo-v18";
+const CC_PREPROCESS_MEMO_SCHEMA: &[u8] = b"cc-preprocess-memo-v19";
 
 /// Local identity for a preprocessor invocation. The environment is included
 /// as selected by [`cc_memo_env_is_keyed`].
@@ -6832,7 +6832,7 @@ fn cc_shadowing_names(
 }
 
 /// Version of the header scans [`cc_resolve_read_set_probes`] reads.
-const CC_HEADER_SCAN_VERSION: i64 = 10;
+const CC_HEADER_SCAN_VERSION: i64 = 11;
 
 /// The probes a read set's headers make once every header's aliases are
 /// known. A function of the headers' bytes and the command-line
@@ -7110,10 +7110,13 @@ fn cc_resolve_read_set_probes(
                 let detail = cc_header_probe_rejection(input, &aliases)?;
                 anyhow::bail!("cc: a header availability probe in {}{} cannot be resolved from literal source text", input.display(), detail);
             };
-            let Some(probes) = cc_resolve_header_probes(scan, &aliases) else {
+            let Some(mut probes) = cc_resolve_header_probes(scan, &aliases) else {
                 let detail = cc_header_probe_rejection(input, &aliases)?;
                 anyhow::bail!("cc: a header availability probe in {}{} cannot be resolved from literal source text", input.display(), detail);
             };
+            for include in &scan.includes {
+                probes.push(include.clone().with_context(|| format!("cc: unresolved include in {}", input.display()))?);
+            }
             input_probes.push(probes.clone());
             if mode_count > 1 {
                 input_kinds.push(cc_header_probe_kinds(scan, &includes, &include_next));
@@ -7184,6 +7187,7 @@ impl CcHeaderProbeVariants {
 
 #[derive(Default, deser::Serialize, deser::Deserialize)]
 struct CcHeaderProbeScan {
+    includes: Vec<Option<CcHeaderProbe>>,
     aliases: Vec<(String, String)>,
     uses: Vec<(String, Option<CcHeaderProbe>)>,
     macro_uses: Vec<(String, Vec<String>, Vec<CcHeaderMacroUse>)>,
@@ -7733,6 +7737,28 @@ fn cc_scan_header_probe_line(
         _ => 0,
     };
     let directive = &tokens[offset..];
+    if tokens.iter().any(|word| *word == b"__has_embed") {
+        scan.includes.push(None);
+    }
+    if offset != 0 && matches!(directive.first(), Some(&b"include" | &b"include_next" | &b"import" | &b"embed")) {
+        let include = spans.get(offset + 1).and_then(|span| {
+            let start = span.start;
+            let (close, quoted) = match text.get(start)? {
+                b'"' => (b'"', true),
+                b'<' => (b'>', false),
+                _ => return None,
+            };
+            let end = start + 1 + memchr::memchr(close, &text[start + 1..])?;
+            if spans.last()?.end != end + 1 {
+                return None;
+            }
+            let name = std::str::from_utf8(&text[start + 1..end]).ok()?;
+            (!name.is_empty() && !name.contains('\n')).then(|| CcHeaderProbe {
+                name: PathBuf::from(name), quoted,
+            })
+        });
+        scan.includes.push(include);
+    }
     let definition = offset != 0 && directive.first() == Some(&b"define".as_slice());
     if offset != 0 && matches!(directive.first(), Some(&b"ifdef" | &b"ifndef" | &b"undef")) {
         return Some(());
@@ -8088,6 +8114,7 @@ fn digest_cc_shadowing_names_stamped(
     // probes also carry their enclosing header's actual parent, even when
     // it lies outside all user include directories.
     let mut availability = foldhash::HashMap::default();
+    let canonical_cwd = fs::canonicalize(cwd).context("resolving compiler working directory")?;
     for probe in &names.probes {
         hasher.update(b"probe\0");
         fold_cc_memo_field(
@@ -8096,15 +8123,26 @@ fn digest_cc_shadowing_names_stamped(
             probe.name.as_os_str().as_encoded_bytes(),
         );
         for candidate in &probe.candidates {
-            let present = match availability.get(candidate) {
-                Some(present) => *present,
-                None => {
-                    let present = cc_header_probe_available(candidate, file_hasher)?;
-                    availability.insert(candidate.clone(), present);
-                    present
-                }
-            };
-            hasher.update(&[u8::from(present)]);
+            if !availability.contains_key(candidate) {
+                let resolved = if cc_header_probe_available(candidate, file_hasher)? {
+                    let path = fs::canonicalize(candidate)
+                        .with_context(|| format!("resolving header candidate {}", candidate.display()))?;
+                    let mapped = path.strip_prefix(&canonical_cwd)
+                        .map(|relative| (true, relative.to_path_buf()))
+                        .unwrap_or((false, path));
+                    Some(mapped)
+                } else {
+                    None
+                };
+                availability.insert(candidate.clone(), resolved);
+            }
+            if let Some(Some((relative, resolved))) = availability.get(candidate) {
+                hasher.update(&[1]);
+                hasher.update(&[u8::from(*relative)]);
+                fold_cc_memo_field(&mut hasher, b"resolved", resolved.as_os_str().as_encoded_bytes());
+            } else {
+                hasher.update(&[0]);
+            }
         }
         hasher.update(b"\n");
     }
@@ -8542,8 +8580,8 @@ fn cc_include_search_dirs(parsed: &CcArgs, cwd: &Path) -> Vec<PathBuf> {
         .sources
         .first()
         .map(|source| source.parent().unwrap_or(Path::new("")).to_path_buf());
-    beside_source
-        .into_iter()
+    std::iter::once(cwd.to_path_buf())
+        .chain(beside_source)
         .chain(flag("-iquote"))
         .chain(parsed.includes.iter().cloned())
         .chain(variable("CPATH"))
