@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 146
+Next: 148
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -182,6 +182,16 @@ Next: 146
 - **Fix with:** none
 - **Effort:** S
 
+### KACH-146 · P3 · A configuration file's directory that Clang drops as a repeated one is not watched
+
+- **Area:** C/C++ keying, correctness
+- **Where:** src/probe/include_dirs.rs (IncludeOrder::ask, places)
+- **Problem:** Clang leaves a directory of a configuration file out of its list when it is a link to one already listed. Kache keeps the list without it. When the link is pointed elsewhere, Clang searches the directory and Kache still returns the old object. Found by the reviewer of #360; older than that change.
+- **Recommendation:** Watch where the directories lead that the compiler reports as duplicates, beside those it reports as missing.
+- **Acceptance:** Pointing the link elsewhere misses, for -I and -isystem in a configuration file.
+- **Fix with:** root-cause
+- **Effort:** S
+
 ### KACH-35 · P4 · No read-only store mode for shared or CI caches
 
 - **Area:** Store
@@ -265,6 +275,16 @@ Next: 146
 - **Problem:** GCC also searches T/TARGET/include and T/TARGET/VERSION/include for each T in COMPILER_PATH. The search order that Kache keeps includes them when they are there, and T/include when it appears, but not these two when they appear later.
 - **Recommendation:** Take the names of the target and the version from what the compiler prints, and watch those directories too.
 - **Acceptance:** A header in such a directory that appears misses.
+- **Fix with:** root-cause
+- **Effort:** S
+
+### KACH-147 · P4 · With a colon in TMPDIR every cached C compile runs the preprocessor
+
+- **Area:** C/C++ keying, performance
+- **Where:** src/probe/include_dirs.rs (IncludeOrder::ask)
+- **Problem:** The search order probe names its marking directories in CPATH and the language variables, which a colon in the path splits. The marks are missing in the answer, the order counts as unknown, and each hit runs the preprocessor again. The object is right. Found by the reviewer of #360, which added the marks.
+- **Recommendation:** Run the probe in the temporary directory's own place with relative names for the variables, or make the marks elsewhere.
+- **Acceptance:** A warm hit runs no preprocessor with a colon in TMPDIR.
 - **Fix with:** root-cause
 - **Effort:** S
 
