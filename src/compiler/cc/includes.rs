@@ -335,6 +335,10 @@ struct CcCandidate {
     /// Which of the files read this is, or stands for.
     read: Option<usize>,
     how: CcRead,
+    /// Clang drops a link to a directory that it searches further back, and
+    /// what it reads there is no file read through the link. This is the file
+    /// that the link leads to.
+    dropped: Option<usize>,
 }
 
 /// How a file is known to be one that was read.
@@ -594,8 +598,11 @@ impl CcUnitIncludes {
                         let how: &[u8] = if *how == CcRead::Twin { b"twin" } else { b"linked" };
                         fold_cc_memo_field(hasher, how, self.read[*file].1.as_bytes());
                     }
-                    Some(CcCandidate { read: None, .. }) => {
+                    Some(CcCandidate { read: None, dropped, .. }) => {
                         hasher.update(b"!");
+                        if let Some(file) = dropped {
+                            fold_cc_memo_field(hasher, b"dropped", self.read[*file].1.as_bytes());
+                        }
                     }
                 }
                 let Some(candidate) = &place.file else {
@@ -661,7 +668,7 @@ impl CcUnitIncludes {
                 found.push(CcFound {
                     at: 0,
                     gch: false,
-                    file: Some(CcCandidate { path, read: Some(read), how: CcRead::Named }),
+                    file: Some(CcCandidate { path, read: Some(read), how: CcRead::Named, dropped: None }),
                 });
                 return Ok(found);
             }
@@ -732,7 +739,7 @@ impl CcUnitIncludes {
                 self.by_mapped.get(&format!("{}/{file}", mapped.trim_end_matches('/'))).copied()
             });
             if read.is_some() {
-                candidate = Some(CcCandidate { path, read, how: CcRead::Named });
+                candidate = Some(CcCandidate { path, read, how: CcRead::Named, dropped: None });
             } else {
                 let behind = cc_behind(&path);
                 listings.behind.push((path.clone(), behind));
@@ -741,14 +748,11 @@ impl CcUnitIncludes {
                     // The name of another place for a file that was read. GCC
                     // names a system header by its real path when that is
                     // shorter, and Clang never does.
-                    let read = self
-                        .gnu
-                        .then(|| fs::canonicalize(&path).ok())
-                        .flatten()
-                        .and_then(|real| self.read_as(&real.to_string_lossy()));
-                    candidate = Some(match read.map(|read| (read, CcRead::Linked)).or_else(|| self.twin(&path, listings)) {
-                        Some((read, how)) => CcCandidate { path, read: Some(read), how },
-                        None => CcCandidate { path, read: None, how: CcRead::Named },
+                    let real = fs::canonicalize(&path).ok().and_then(|real| self.read_as(&real.to_string_lossy()));
+                    let read = real.filter(|_| self.gnu).map(|read| (read, CcRead::Linked));
+                    candidate = Some(match read.or_else(|| self.twin(&path, listings)) {
+                        Some((read, how)) => CcCandidate { path, read: Some(read), how, dropped: None },
+                        None => CcCandidate { path, read: None, how: CcRead::Named, dropped: real },
                     });
                 }
             }

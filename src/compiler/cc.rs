@@ -6884,7 +6884,7 @@ fn cc_probe_read_set(contents: &[String], definitions: &str) -> String {
     distinct.sort_unstable();
     distinct.dedup();
     let mut hasher = blake3::Hasher::new();
-    hasher.update(b"kache.cc.probe-read-set.v1\0");
+    hasher.update(b"kache.cc.probe-read-set.v2\0");
     hasher.update(&CC_HEADER_SCAN_VERSION.to_le_bytes());
     fold_cc_memo_field(&mut hasher, b"definitions", definitions.as_bytes());
     hasher.update(&(distinct.len() as u64).to_le_bytes());
@@ -7185,6 +7185,8 @@ fn cc_resolve_read_set_probes(
         expected_kinds = Some(kinds);
     }
     let mut resolved = expected.expect("at least one dialect");
+    // `-DONCE=_Pragma("once")`
+    resolved.once = argument_scan.modes.iter().any(|mode| mode.once);
     // An include that one dialect sees may be the one that was taken.
     let mut positions = resolved
         .inputs

@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 148
+Next: 149
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -152,16 +152,6 @@ Next: 148
 - **Fix with:** native-inputs
 - **Effort:** S
 
-### KACH-142 · P3 · Smaller faults of the include search from the review of #359
-
-- **Area:** C/C++ keying, correctness
-- **Where:** src/compiler/cc/includes.rs, src/compiler/cc.rs (cc_scan_header_probe_line)
-- **Problem:** Reported by an expert, not repeated here: Clang with -Il -isystem b where l is a link to b that is then pointed elsewhere; and with GCC, _Pragma("once") that a -D macro gives, __has_include("a/h.h") followed by #import "b/h.h", and once-only copies that differ by a UTF-8 byte order mark alone.
-- **Recommendation:** Reproduce each first, then record what the compiler looked at.
-- **Acceptance:** Each case misses, or is shown not to happen.
-- **Fix with:** root-cause
-- **Effort:** S
-
 ### KACH-144 · P3 · No test covers the directories built into the compiler on macOS
 
 - **Area:** Tests, C/C++ keying
@@ -265,6 +255,16 @@ Next: 148
 - **Problem:** The search order probe names its marking directories in CPATH and the language variables, which a colon in the path splits. The marks are missing in the answer, the order counts as unknown, and each hit runs the preprocessor again. The object is right. Found by the reviewer of #360, which added the marks.
 - **Recommendation:** Run the probe in the temporary directory's own place with relative names for the variables, or make the marks elsewhere.
 - **Acceptance:** A warm hit runs no preprocessor with a colon in TMPDIR.
+- **Fix with:** root-cause
+- **Effort:** S
+
+### KACH-148 · P4 · Two more ways in which GCC passes by a copy of a header
+
+- **Area:** C/C++ keying, correctness
+- **Where:** src/compiler/cc/includes.rs (CcUnitIncludes::twin, fold_copies)
+- **Problem:** GCC passes by a header that equals one it knows, and nothing lists it as read. Kache misses an edit to it, and restores the old object, in two cases, both reproduced with GCC 13: the copies differ by a UTF-8 byte order mark alone; and __has_include("a/x.h") finds a file that is never included, and #import "b/x.h" then names an equal one.
+- **Recommendation:** Compare without the mark, and hold candidates against the files that a probe found too.
+- **Acceptance:** An edit to the copy misses in both cases.
 - **Fix with:** root-cause
 - **Effort:** S
 

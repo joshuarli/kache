@@ -4556,6 +4556,26 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
             ..BASE
         },
         Case {
+            name: "-I of a link to an -isystem directory",
+            files: &[PLAIN, ("read/v.h", ONE), ("other/v.h", "#define VALUE 2\n")],
+            links: &[("read", "link")],
+            flags: &["-Ilink", "-isystem", "read"],
+            change: Change::Link("other", "link"),
+            ..BASE
+        },
+        Case {
+            name: "a copy where _Pragma(\"once\") comes from -D",
+            files: &[
+                TWINS,
+                ("a/x.h", "ONCE\n#ifdef VALUE\n#undef VALUE\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\n"),
+                ("b/x.h", "ONCE\n#ifdef VALUE\n#undef VALUE\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\n"),
+            ],
+            flags: &["-DONCE=_Pragma(\"once\")"],
+            change: Change::Twin("b/x.h", None),
+            compilers: &["gcc"],
+            ..BASE
+        },
+        Case {
             name: "two copies that get the same time",
             files: &[TWINS, ("a/x.h", COUNTS), ("b/x.h", COUNTS)],
             change: Change::SameTime("b/x.h"),
