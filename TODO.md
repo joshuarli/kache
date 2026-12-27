@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 151
+Next: 152
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -39,6 +39,16 @@ Next: 151
 - **Recommendation:** Wait without a limit for handlers that have accepted a compile, as the client does, and keep the limit for the others. Give up the socket and the run lock first, so that a new daemon can start meanwhile.
 - **Acceptance:** A test restarts the daemon, and another edits its config file, while a compile runs for longer than the limit; the compile succeeds and a new daemon serves the next one.
 - **Fix with:** daemon-lifecycle
+- **Effort:** M
+
+### KACH-151 · P2 · The first Rust edit after a cached build compiles the edited crate from scratch
+
+- **Area:** Performance, incremental compilation
+- **Where:** src/incremental_policy.rs, src/wrapper.rs, src/daemon_execution.rs
+- **Problem:** A build that Kache served or compiled leaves no incremental state, so the first edit of a crate compiles it from nothing and creates the state. In this workspace that edit takes 28 s, against 6 s with plain Cargo (three rounds, 4 cores); in ripgrep 3.9 s against 0.9 s. Later edits are as fast as plain Cargo. The state of the largest crate here is 270 MB.
+- **Recommendation:** Create the state in the background after a build whose workspace crates were hits, at low priority and stopped by the next build. rustc accepted a state made with another output directory: the compile after an edit took 9 to 10 s instead of 17 to 25 s. Sharing the state between checkouts is MBX-04 (KACH-96).
+- **Acceptance:** In this workspace the first edit a minute after a cached build takes at most 1.5 times as long as with plain Cargo, and a build that starts meanwhile is not slower.
+- **Fix with:** make-it-fast
 - **Effort:** M
 
 ### KACH-22 · P3 · Changed-line mutation testing runs in no gate
@@ -276,15 +286,5 @@ Next: 151
 - **Recommendation:** Compare without the mark, and hold candidates against the files that a probe found too.
 - **Acceptance:** An edit to the copy misses in both cases.
 - **Fix with:** root-cause
-- **Effort:** S
-
-### KACH-150 · P4 · Two checkouts whose #pragma once copies differ in time never settle
-
-- **Area:** C/C++ keying, performance
-- **Where:** src/cache_key.rs (cc_preprocess_memo_lookup), src/compiler/cc.rs
-- **Problem:** Checkouts A and B share a cache, and two equal #pragma once headers have one time in A and two in B, or are one file in B. Both keep a record with the same files, and the lookup takes the first whose files are unchanged. When its include search differs, the preprocessor runs, although a later record would hold. It then runs on every hit in one of the two. The objects are right. Found by the reviewer of #361.
-- **Recommendation:** Go on to the next record when the include search differs.
-- **Acceptance:** Hits in both checkouts run no preprocessor after the first round.
-- **Fix with:** make-it-fast
 - **Effort:** S
 

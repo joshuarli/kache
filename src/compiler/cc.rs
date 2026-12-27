@@ -10467,62 +10467,60 @@ impl CcCompiler {
         // Validate resolution before accepting the memo and reuse this work
         // for the artifact key below.
         let mut memo_search = None;
-        let memo_hit = if matches!(&discovery, CcKeyDiscovery::Captured(_)) {
-            None
-        } else {
-            memo_key.as_ref().and_then(|key| {
+        // Two checkouts can record the same files with other searches, so a
+        // record whose search differs does not speak for the ones after it.
+        let mut accept = |key: &str, hash: &str, inputs: Vec<PathBuf>| -> Result<Option<(String, Vec<PathBuf>)>> {
+            if effective_source_date_epoch_for(&parsed.invocation_env).is_none()
+                && cc_time_macro_free_read_set(parsed, Some(&resolved), &inputs, ctx.file_hasher).is_none()
+            {
+                return Ok(None);
+            }
+            let Some((hash, expected_resolution)) = hash.split_once('@') else {
+                return Ok(None);
+            };
+            let contents = ctx.file_hasher.cc_content_hashes(&inputs)?;
+            let known_key = cc_known_search_key(key, &search_path, &inputs, &contents, &name_maps);
+            let known = || CC_KNOWN_SEARCHES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let kept = known().get(&known_key).cloned().filter(|search| search.still_holds());
+            let (includes, search) = match kept {
+                Some(search) => {
+                    let (path, name_maps) = (search_path.clone(), name_maps.clone());
+                    (CcSearchedIncludes::Kept { path, read_inputs: inputs.clone(), name_maps }, search)
+                }
+                None => {
+                    let includes = cc_unit_includes(
+                        parsed, search_path.clone(), &inputs, &name_maps, ctx.file_hasher,
+                    )?;
+                    let search = std::sync::Arc::new(includes.search(Some(ctx.file_hasher), None)?);
+                    if search.stamps.is_some() {
+                        let mut known = known();
+                        if known.len() >= CC_KNOWN_SEARCHES_CAP {
+                            known.clear();
+                        }
+                        known.insert(known_key, search.clone());
+                    }
+                    (CcSearchedIncludes::Known(includes), search)
+                }
+            };
+            if search.digest != expected_resolution {
+                log::debug!("cc preprocess memo: include resolution differs from the recorded one");
+                return Ok(None);
+            }
+            memo_search = Some((includes, search));
+            Ok(Some((hash.to_string(), inputs)))
+        };
+        let memo_hit = match &memo_key {
+            Some(key) if !matches!(&discovery, CcKeyDiscovery::Captured(_)) => {
                 let _trace = crate::phase_trace::phase("cc_memo_lookup");
                 ctx.file_hasher.cc_preprocess_memo_lookup(
                     key,
                     |name| cc_unmapped_path_candidates(name, &name_maps),
                     &|path| (!parsed.lists_assembler_source()).then(|| cc_mapped_content_hash(path, &name_maps)).flatten(),
-                )
-            })
+                    |hash, inputs| accept(key, hash, inputs),
+                )?
+            }
+            _ => None,
         };
-        let memo_hit = memo_hit
-            .map(|(hash, inputs)| -> Result<_> {
-                if effective_source_date_epoch_for(&parsed.invocation_env).is_none()
-                    && cc_time_macro_free_read_set(parsed, Some(&resolved), &inputs, ctx.file_hasher).is_none()
-                {
-                    return Ok(None);
-                }
-                let Some((hash, expected_resolution)) = hash.split_once('@') else {
-                    return Ok(None);
-                };
-                let contents = ctx.file_hasher.cc_content_hashes(&inputs)?;
-                let memo_key = memo_key.as_deref().unwrap_or_default();
-                let known_key = cc_known_search_key(memo_key, &search_path, &inputs, &contents, &name_maps);
-                let known = || CC_KNOWN_SEARCHES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                let kept = known().get(&known_key).cloned().filter(|search| search.still_holds());
-                let (includes, search) = match kept {
-                    Some(search) => {
-                        let (path, name_maps) = (search_path.clone(), name_maps.clone());
-                        (CcSearchedIncludes::Kept { path, read_inputs: inputs.clone(), name_maps }, search)
-                    }
-                    None => {
-                        let includes = cc_unit_includes(
-                            parsed, search_path.clone(), &inputs, &name_maps, ctx.file_hasher,
-                        )?;
-                        let search = std::sync::Arc::new(includes.search(Some(ctx.file_hasher), None)?);
-                        if search.stamps.is_some() {
-                            let mut known = known();
-                            if known.len() >= CC_KNOWN_SEARCHES_CAP {
-                                known.clear();
-                            }
-                            known.insert(known_key, search.clone());
-                        }
-                        (CcSearchedIncludes::Known(includes), search)
-                    }
-                };
-                if search.digest != expected_resolution {
-                    log::debug!("cc preprocess memo: include resolution differs from the recorded one");
-                    return Ok(None);
-                }
-                memo_search = Some((includes, search));
-                Ok(Some((hash.to_string(), inputs)))
-            })
-            .transpose()?
-            .flatten();
         let searched_places = memo_search.is_none().then(|| search_path.places());
         // The read set comes back with the expansion, from the memo when it
         // answers and from the dependency capture otherwise. It is what makes
