@@ -235,7 +235,7 @@ pub(super) struct CcUnitIncludes {
     /// The compiler may be GCC. It reads `name.gch` in place of `name`, and
     /// can name a file that was read by its real path.
     gnu: bool,
-    /// What each file read holds, when GCC may pass by a [`CcRead::Twin`].
+    /// What each file read holds, when some file asks to be read once.
     once: Option<rustc_hash::FxHashMap<String, String>>,
     /// Sorted, each once.
     probes: Vec<CcSearchedName>,
@@ -245,10 +245,11 @@ pub(super) struct CcUnitIncludes {
 pub(super) struct CcIncludeSearch {
     /// Of everything found: a record of the read set holds while this does.
     pub(super) digest: String,
-    /// Of what `__has_include` found, or `None` when nothing asks. Only this
-    /// is part of the key. Under the same flags, files that are all there and
-    /// all read are found by the same includes, so the read set already says
-    /// where each header came from; it doesn't say what a probe answered.
+    /// Of what `__has_include` found, and which names lead to one file that is
+    /// read once, or `None` without either. Only this is part of the key.
+    /// Under the same flags, files that are all there and all read are found
+    /// by the same includes, so the read set already says where each header
+    /// came from; it says neither of these.
     pub(super) availability: Option<String>,
     /// The directories looked at, when all of them can vouch for their
     /// listings.
@@ -423,7 +424,8 @@ impl CcUnitIncludes {
         read.sort_unstable_by(|(_, left), (_, right)| left.cmp(right));
         read.dedup();
         let by_path = read.iter().enumerate().map(|(index, (path, _))| (path.clone(), index)).collect();
-        let once = (resolved.once && parsed.family == ToolFamily::Gnu)
+        let once = resolved
+            .once
             .then(|| inputs.iter().map(|input| plain(input)).zip(contents.iter().cloned()).collect());
         // Forced includes are looked for in the working directory first.
         let cwd_plain = plain(cwd);
@@ -511,8 +513,12 @@ impl CcUnitIncludes {
         let compiled_from = compiled_from
             .map(|read| read.iter().map(|path| cc_plain_path(&path.to_string_lossy())).collect::<HashSet<_>>());
         self.search_names(&mut listings, &mut hasher, compiled_from.as_ref(), &mut passed_over)?;
-        self.fold_copies(&mut listings, &mut hasher);
+        let one_file = self.fold_copies(&mut listings, &mut hasher);
         let availability = self.answers(&mut listings, file_hasher)?;
+        let availability = match one_file {
+            Some(names) => Some(format!("{} {names}", availability.unwrap_or_default())),
+            None => availability,
+        };
         hasher.update(availability.as_deref().unwrap_or_default().as_bytes());
         Ok(CcIncludeSearch {
             digest: hasher.finalize().to_hex().to_string(),
@@ -763,38 +769,51 @@ impl CcUnitIncludes {
         Ok(())
     }
 
-    /// Which files that were read GCC would now take for one another, and read
-    /// only the first of: a checkout can give them one time.
-    fn fold_copies(&self, listings: &mut CcUnitListings, hasher: &mut blake3::Hasher) {
-        let Some(contents) = &self.once else {
-            return;
-        };
+    /// Which files that were read the compiler would now take for one another,
+    /// and read only the first of. A checkout can give equal files one time,
+    /// which is enough for GCC, and then it does not list the second. A link
+    /// can make two names lead to one file: Clang lists both, so their digest
+    /// is returned for the key.
+    fn fold_copies(&self, listings: &mut CcUnitListings, hasher: &mut blake3::Hasher) -> Option<String> {
+        let contents = self.once.as_ref()?;
         let mut copies: BTreeMap<&str, Vec<&(String, String)>> = BTreeMap::new();
         for file in &self.read {
             if let Some(content) = contents.get(&file.0) {
                 copies.entry(content).or_default().push(file);
             }
         }
-        for files in copies.into_values().filter(|files| files.len() > 1) {
-            let mut by_time: BTreeMap<_, Vec<(CcBehind, &str)>> = BTreeMap::new();
+        let mut by_place: BTreeMap<_, Vec<&str>> = BTreeMap::new();
+        let mut by_time: BTreeMap<_, Vec<&str>> = BTreeMap::new();
+        for (content, files) in copies.into_iter().filter(|(_, files)| files.len() > 1) {
             for (path, mapped) in files {
                 if let Some(state) = cc_file_state(path) {
-                    by_time.entry(cc_seen_by_gcc(&state)).or_default().push((cc_behind(path), mapped));
+                    by_place.entry((state.device, state.inode)).or_default().push(mapped);
+                    if self.gnu {
+                        by_time.entry((content, cc_seen_by_gcc(&state))).or_default().push(mapped);
+                    }
                     listings.same.push((PathBuf::from(path), state));
                 }
             }
-            // Two names of one file are no copies.
-            for same in by_time.into_values().filter(|same| same.iter().any(|(behind, _)| *behind != same[0].0)) {
-                for (_, mapped) in same {
-                    fold_cc_memo_field(hasher, b"same", mapped.as_bytes());
-                }
-            }
         }
+        // By their names: inodes and times say nothing about the unit.
+        let digest = |same: Vec<Vec<&str>>| {
+            let mut same = same.into_iter().filter(|same| same.len() > 1).collect::<Vec<_>>();
+            same.sort_unstable();
+            let mut hasher = blake3::Hasher::new();
+            for files in &same {
+                fold_cc_memo_field(&mut hasher, b"same", files.join("\0").as_bytes());
+            }
+            (!same.is_empty()).then(|| hasher.finalize().to_hex().to_string())
+        };
+        if let Some(same) = digest(by_time.into_values().collect()) {
+            fold_cc_memo_field(hasher, b"by-time", same.as_bytes());
+        }
+        digest(by_place.into_values().collect())
     }
 
     /// The file that was read in place of `path`.
     fn twin(&self, path: &str, listings: &mut CcUnitListings) -> Option<(usize, CcRead)> {
-        let contents = self.once.as_ref()?;
+        let contents = self.once.as_ref().filter(|_| self.gnu)?;
         let read = listings.by_size.get_or_insert_with(|| {
             let mut by_size: rustc_hash::FxHashMap<_, Vec<usize>> = Default::default();
             for (index, (path, _)) in self.read.iter().enumerate() {

@@ -4576,6 +4576,13 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
             ..BASE
         },
         Case {
+            name: "two copies that become one file",
+            files: &[TWINS, ("a/x.h", COUNTS), ("b/x.h", COUNTS)],
+            change: Change::Link("../a/x.h", "b/x.h"),
+            compilers: &["clang"],
+            ..BASE
+        },
+        Case {
             name: "two copies that get the same time",
             files: &[TWINS, ("a/x.h", COUNTS), ("b/x.h", COUNTS)],
             change: Change::SameTime("b/x.h"),
