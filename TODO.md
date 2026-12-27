@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 145
+Next: 146
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -31,16 +31,6 @@ Next: 145
 - **Fix with:** reference-parity
 - **Effort:** L
 
-### KACH-140 · P1 · Search variables of another language count in the include search
-
-- **Area:** C/C++ keying, correctness
-- **Where:** src/compiler/cc/includes.rs (CC_LANGUAGE_INCLUDE_VARIABLES)
-- **Problem:** All of C_INCLUDE_PATH, CPLUS_INCLUDE_PATH and the Objective-C ones are searched for every unit. With C_INCLUDE_PATH=b CPLUS_INCLUDE_PATH=m:b, g++ and clang++ take h.h from b, the search ends at the first b, and a new m/h.h restores the old object. Reproduced by the reviewer of #359 with GCC 13 and Clang 18.
-- **Recommendation:** Use the variables of the unit's language, or let a directory that is named again further back not end the search.
-- **Acceptance:** The new header misses with g++ and clang++.
-- **Fix with:** root-cause
-- **Effort:** S
-
 ### KACH-129 · P2 · A draining daemon breaks off compiles longer than 30 seconds
 
 - **Area:** Daemon lifecycle
@@ -50,16 +40,6 @@ Next: 145
 - **Acceptance:** A test restarts the daemon, and another edits its config file, while a compile runs for longer than the limit; the compile succeeds and a new daemon serves the next one.
 - **Fix with:** daemon-lifecycle
 - **Effort:** M
-
-### KACH-135 · P2 · Clang searches the directories of a configuration file first, and Kache last
-
-- **Area:** C/C++ keying, correctness
-- **Where:** src/compiler/cc/includes.rs (CcSearchPath::of), src/probe/include_dirs.rs
-- **Problem:** With -isystem a in a --config= file and -isystem b on the command line, a new header in a restores the old object. Reproduced by the reviewer of #358 with Clang 18.
-- **Recommendation:** Put the flags of the configuration file before those of the command line, as Clang does, or take the whole list from the compiler.
-- **Acceptance:** The new header misses, for -I, -isystem and -iquote in the file.
-- **Fix with:** root-cause
-- **Effort:** S
 
 ### KACH-141 · P2 · Two #pragma once copies that get the same time restore an object built from both
 
@@ -172,26 +152,6 @@ Next: 145
 - **Fix with:** native-inputs
 - **Effort:** M
 
-### KACH-136 · P3 · Search directories in CCC_OVERRIDE_OPTIONS have the wrong place in the include search
-
-- **Area:** C/C++ keying, correctness
-- **Where:** src/compiler/cc/includes.rs (CcSearchPath::of), src/compiler/cc/hidden_flags.rs
-- **Problem:** Clang adds the flags at the start (^) or the end (+) of the command line, and Kache searches their directories last. Reported by the reviewer of #358, not repeated here.
-- **Recommendation:** Place them where Clang does, or pass through when the variable names a directory.
-- **Acceptance:** A new header in such a directory misses.
-- **Fix with:** root-cause
-- **Effort:** S
-
-### KACH-137 · P3 · GCC with COMPILER_PATH searches its include directory before -isystem
-
-- **Area:** C/C++ keying, correctness
-- **Where:** src/compiler/cc/includes.rs (CcSearchPath::of), src/probe/include_dirs.rs
-- **Problem:** With COMPILER_PATH=T and -isystem b, GCC looks in T/include before b, and Kache after it. A new header in T/include restores the old object. Reproduced by the reviewer of #358 with GCC 13.
-- **Recommendation:** Take the place of such directories from the list that the compiler prints for the whole command line.
-- **Acceptance:** The new header misses.
-- **Fix with:** root-cause
-- **Effort:** S
-
 ### KACH-138 · P3 · A newer GCC that Clang picks up for C++ headers leaves the old directory list in use
 
 - **Area:** C/C++ keying, correctness
@@ -295,6 +255,16 @@ Next: 145
 - **Problem:** Each unread candidate is held against every read file of the same size and second. An expert measured a warm hit at 90 ms instead of 42 with 2,000 such headers, and 650 instead of 110 with 6,000. Generated headers in a fresh clone look like that.
 - **Recommendation:** Look the file up by size, second and content.
 - **Acceptance:** 2,000 such headers cost no more than headers of different sizes.
+- **Fix with:** root-cause
+- **Effort:** S
+
+### KACH-145 · P4 · A target directory that appears below COMPILER_PATH is not noticed
+
+- **Area:** C/C++ keying, correctness
+- **Where:** src/probe/include_dirs.rs (conventional_names)
+- **Problem:** GCC also searches T/TARGET/include and T/TARGET/VERSION/include for each T in COMPILER_PATH. The search order that Kache keeps includes them when they are there, and T/include when it appears, but not these two when they appear later.
+- **Recommendation:** Take the names of the target and the version from what the compiler prints, and watch those directories too.
+- **Acceptance:** A header in such a directory that appears misses.
 - **Fix with:** root-cause
 - **Effort:** S
 

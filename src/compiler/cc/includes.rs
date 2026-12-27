@@ -89,7 +89,9 @@ pub(super) struct CcSearchPath {
 impl CcSearchPath {
     pub(super) fn of(parsed: &CcArgs, resolved: Option<&crate::probe::ResolvedConfig>) -> Result<Self> {
         let cwd = parsed.invocation_env.cwd().context("cc invocation has no working directory")?;
-        let builtin = resolved.and_then(|resolved| resolved.include_dirs.as_ref());
+        let asked = resolved.and_then(|resolved| resolved.include_dirs.as_ref());
+        let usual = crate::probe::IncludeOrder::default();
+        let order = asked.unwrap_or(&usual);
         // Under this Clang searches the directories of every including file.
         let nested_quotes = resolved
             .into_iter()
@@ -101,51 +103,48 @@ impl CcSearchPath {
             .iter()
             .any(|arg| ["-iquote=", "-isystem=", "-idirafter="].iter().any(|flag| arg.starts_with(flag)));
         let overlaid = parsed.rest.iter().any(|arg| arg == "-ivfsoverlay");
-        let flag = |flag| cc_flag_dir_values(&parsed.rest, flag).into_iter().map(PathBuf::from);
-        let variable = |name: &str| {
-            parsed
+        let named = |name: &str| match name {
+            "-I" => parsed.includes.clone(),
+            flag if flag.starts_with('-') => {
+                cc_flag_dir_values(&parsed.rest, flag).into_iter().map(PathBuf::from).collect()
+            }
+            name => parsed
                 .invocation_env
                 .var_os(name)
                 .map(|value| std::env::split_paths(&value).collect::<Vec<_>>())
-                .unwrap_or_default()
+                .unwrap_or_default(),
         };
-        let quoted: Vec<PathBuf> = flag("-iquote").collect();
-        let user: Vec<PathBuf> = parsed.includes.iter().cloned().chain(variable("CPATH")).collect();
-        let system = quoted.len() + user.len();
-        let before: Vec<PathBuf> = user
-            .into_iter()
-            .chain(flag("-isystem"))
-            .chain(CC_LANGUAGE_INCLUDE_VARIABLES.into_iter().flat_map(variable))
-            .collect();
-        let after: Vec<PathBuf> = flag("-idirafter").collect();
         let unusable = |dir: &PathBuf| {
             let spelled = dir.to_string_lossy();
             spelled.starts_with('=')
                 || spelled.starts_with("$SYSROOT")
                 || dir.extension().is_some_and(|extension| extension == "hmap")
         };
-        let complete = builtin.is_some()
-            && !nested_quotes
-            && !rooted
-            && !overlaid
-            && !quoted.iter().chain(&before).chain(&after).any(unusable);
+        let mut complete = asked.is_some() && !nested_quotes && !rooted && !overlaid;
         let dir = |path: &Path, framework| CcSearchDir {
             path: cc_plain_path(&absolutize_path(cwd, path).to_string_lossy()),
             framework,
         };
-        let dirs = quoted
-            .iter()
-            .chain(&before)
-            .map(|path| dir(path, false))
-            .chain(
-                builtin
-                    .into_iter()
-                    .flat_map(|builtin| &builtin.searched)
-                    .map(|searched| dir(Path::new(&searched.path), searched.framework)),
-            )
-            .chain(after.iter().map(|path| dir(path, false)))
-            .collect();
-        Ok(Self { dirs, cwd: dir(cwd, false).path, angled: quoted.len(), system, complete })
+        let (mut dirs, mut angled, mut system) = (Vec::new(), 0, 0);
+        for (position, searched) in order.searched.iter().enumerate() {
+            if position == order.angled {
+                angled = dirs.len();
+            }
+            match searched {
+                crate::probe::Searched::Dir(path) => dirs.push(dir(Path::new(path), false)),
+                crate::probe::Searched::Framework(path) => dirs.push(dir(Path::new(path), true)),
+                crate::probe::Searched::Named(name) => {
+                    let named = named(name);
+                    complete &= !named.iter().any(unusable);
+                    dirs.extend(named.iter().map(|path| dir(path, false)));
+                    // The last of the user directories.
+                    if name == "CPATH" {
+                        system = dirs.len();
+                    }
+                }
+            }
+        }
+        Ok(Self { dirs, cwd: dir(cwd, false).path, angled, system, complete })
     }
 }
 
@@ -170,11 +169,6 @@ impl CcSearchPath {
         CcSearchedPlaces(self.dirs.iter().map(place).collect())
     }
 }
-
-/// Which of these a compile reads follows from its language. All of them
-/// count here.
-const CC_LANGUAGE_INCLUDE_VARIABLES: [&str; 4] =
-    ["C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "OBJCPLUS_INCLUDE_PATH"];
 
 /// `path` without empty and `.` components. `..` stays: what it leads to
 /// depends on links. Names are compared as text, because every include is held
@@ -674,7 +668,10 @@ impl CcUnitIncludes {
             name.places == CcPlaces::ToFirstRead
                 && found.iter().any(|found| listings.ends_with(name.own.len(), found))
         };
-        let first = if name.quoted { 0 } else { self.path.angled };
+        // `#include_next <name>` in a file from one of the `-iquote`
+        // directories goes on with the next of them, and so does its probe.
+        let angled = !name.quoted && name.places == CcPlaces::ToFirstRead;
+        let first = if angled { self.path.angled } else { 0 };
         for (at, searched) in self.path.dirs.iter().enumerate().skip(first) {
             let dir = listings.searched[at];
             let at = name.own.len() + at;

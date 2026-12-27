@@ -8238,6 +8238,9 @@ fn maybe_notice_unknown_layout(config: &Config, args: &RustcArgs, root: &str, no
         return false;
     }
     write_locked_marker(&lock_file, &session_id);
+    // Closing the file is not enough: a process that another thread starts
+    // holds a copy until it runs its program, and the lock with it.
+    let _ = lock_file.unlock();
     crate::notice::show(&format!(
         "[kache] Cargo is writing to a directory layout kache does not recognize ({}). \
          Builds still work, but build-script caching and cross-checkout reuse are reduced. \
