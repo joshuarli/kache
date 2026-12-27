@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 149
+Next: 151
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -162,6 +162,16 @@ Next: 149
 - **Fix with:** none
 - **Effort:** S
 
+### KACH-149 · P3 · A dropped -I in a Clang configuration file is not the name that Clang prints
+
+- **Area:** C/C++ keying, correctness
+- **Where:** src/probe/include_dirs.rs (IncludeOrder::ask)
+- **Problem:** Clang leaves out an -I directory that a system directory repeats, and prints the name it keeps, not the one it drops. With -I p and -isystem q in a configuration file and p a link to q, pointing p elsewhere restores the old object. Reproduced by the reviewer of #361 with Clang 18; older than that change.
+- **Recommendation:** Watch the directories that configuration files name, read from the files themselves.
+- **Acceptance:** Pointing p elsewhere misses.
+- **Fix with:** root-cause
+- **Effort:** S
+
 ### KACH-35 · P4 · No read-only store mode for shared or CI caches
 
 - **Area:** Store
@@ -266,5 +276,15 @@ Next: 149
 - **Recommendation:** Compare without the mark, and hold candidates against the files that a probe found too.
 - **Acceptance:** An edit to the copy misses in both cases.
 - **Fix with:** root-cause
+- **Effort:** S
+
+### KACH-150 · P4 · Two checkouts whose #pragma once copies differ in time never settle
+
+- **Area:** C/C++ keying, performance
+- **Where:** src/cache_key.rs (cc_preprocess_memo_lookup), src/compiler/cc.rs
+- **Problem:** Checkouts A and B share a cache, and two equal #pragma once headers have one time in A and two in B, or are one file in B. Both keep a record with the same files, and the lookup takes the first whose files are unchanged. When its include search differs, the preprocessor runs, although a later record would hold. It then runs on every hit in one of the two. The objects are right. Found by the reviewer of #361.
+- **Recommendation:** Go on to the next record when the include search differs.
+- **Acceptance:** Hits in both checkouts run no preprocessor after the first round.
+- **Fix with:** make-it-fast
 - **Effort:** S
 

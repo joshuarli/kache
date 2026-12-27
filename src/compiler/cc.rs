@@ -6848,7 +6848,7 @@ fn cc_probe_resolution_cache()
 const CC_PROBE_RESOLUTION_CACHE_CAP: usize = 1024;
 
 /// Version of the header scans [`cc_resolve_read_set_probes`] reads.
-const CC_HEADER_SCAN_VERSION: i64 = 12;
+const CC_HEADER_SCAN_VERSION: i64 = 13;
 
 /// The probes a read set's headers make once every header's aliases are
 /// known. A function of the headers' bytes and the command-line
@@ -6859,14 +6859,15 @@ const CC_HEADER_SCAN_VERSION: i64 = 12;
 #[derive(Default, PartialEq, Eq, deser::Serialize, deser::Deserialize)]
 struct CcReadSetProbes {
     arguments: Vec<CcHeaderProbe>,
-    /// Each distinct content that probes or includes.
+    /// Each distinct content that probes, includes or asks to be read once.
     inputs: Vec<CcReadSetInput>,
     /// Some include directive does not say what it includes.
     computed: bool,
     /// The header names that macros stand for, when one is `computed`.
     defined: Vec<CcInclude>,
-    /// Some header asks to be read once.
-    once: bool,
+    /// Any header can be one that is read once. Otherwise its
+    /// [`CcReadSetInput`] says so.
+    all_once: bool,
 }
 
 #[derive(Default, PartialEq, Eq, deser::Serialize, deser::Deserialize)]
@@ -6874,6 +6875,8 @@ struct CcReadSetInput {
     content: String,
     probes: Vec<CcHeaderProbe>,
     includes: Vec<CcInclude>,
+    /// Its text asks to be read once.
+    once: bool,
 }
 
 /// Identity of a read set for [`CcReadSetProbes`]: its distinct contents
@@ -6884,7 +6887,7 @@ fn cc_probe_read_set(contents: &[String], definitions: &str) -> String {
     distinct.sort_unstable();
     distinct.dedup();
     let mut hasher = blake3::Hasher::new();
-    hasher.update(b"kache.cc.probe-read-set.v2\0");
+    hasher.update(b"kache.cc.probe-read-set.v1\0");
     hasher.update(&CC_HEADER_SCAN_VERSION.to_le_bytes());
     fold_cc_memo_field(&mut hasher, b"definitions", definitions.as_bytes());
     hasher.update(&(distinct.len() as u64).to_le_bytes());
@@ -7185,8 +7188,12 @@ fn cc_resolve_read_set_probes(
         expected_kinds = Some(kinds);
     }
     let mut resolved = expected.expect("at least one dialect");
-    // `-DONCE=_Pragma("once")`
-    resolved.once = argument_scan.modes.iter().any(|mode| mode.once);
+    let modes = || {
+        let inputs = scans.iter().filter_map(|scan| scan.probes.as_ref()).flat_map(|variants| &variants.modes);
+        inputs.chain(&argument_scan.modes)
+    };
+    resolved.all_once = modes().any(|mode| mode.once_elsewhere)
+        || (modes().any(|mode| mode.pragma_of) && modes().any(|mode| mode.names_once));
     // An include that one dialect sees may be the one that was taken.
     let mut positions = resolved
         .inputs
@@ -7201,9 +7208,9 @@ fn cc_resolve_read_set_probes(
         includes.sort_unstable();
         includes.dedup();
         resolved.computed |= modes.clone().any(|mode| mode.computed);
-        resolved.once |= modes.clone().any(|mode| mode.once);
+        let once = modes.clone().any(|mode| mode.once);
         resolved.defined.extend(modes.flat_map(|mode| mode.defined.iter().cloned()));
-        if includes.is_empty() {
+        if includes.is_empty() && !once {
             continue;
         }
         let position = *positions.entry(content.clone()).or_insert_with(|| {
@@ -7211,6 +7218,7 @@ fn cc_resolve_read_set_probes(
             resolved.inputs.len() - 1
         });
         resolved.inputs[position].includes = includes;
+        resolved.inputs[position].once = once;
     }
     resolved.defined.extend(argument_scan.modes.iter().flat_map(|mode| mode.defined.iter().cloned()));
     resolved.defined.sort_unstable();
@@ -7259,8 +7267,16 @@ struct CcHeaderProbeScan {
     computed: bool,
     /// The header names that macros stand for.
     defined: Vec<CcInclude>,
-    /// `#pragma once`, `_Pragma`, or an `#import`, which asks it of another.
+    /// `#pragma once` or `_Pragma("once")`.
     once: bool,
+    /// `#import`, or a macro that stands for `_Pragma("once")`: they ask it of
+    /// another file.
+    once_elsewhere: bool,
+    /// A `_Pragma` that takes its text from a macro. C libraries have one for
+    /// their warnings.
+    pragma_of: bool,
+    /// The word that such a macro would need.
+    names_once: bool,
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord, deser::Serialize, deser::Deserialize)]
@@ -7786,6 +7802,36 @@ fn cc_header_probe_scan_mode(
     Ok(scan)
 }
 
+/// How `tokens`, one line, can ask that a file be read once. `offset` is where
+/// the name of its directive stands, or 0. `#pragma once` itself is found by
+/// [`includes::cc_scan_include`].
+fn cc_scan_once(tokens: &[&[u8]], offset: usize, scan: &mut CcHeaderProbeScan) {
+    let directive = if offset == 0 { None } else { tokens.get(offset) };
+    if directive.is_some_and(|name| *name == b"pragma") {
+        return;
+    }
+    let mut rest = tokens;
+    while let Some((token, after)) = rest.split_first() {
+        rest = after;
+        if *token == b"_Pragma" {
+            if let [b"(", text, b")", behind @ ..] = after
+                && let Some(text) = text.strip_prefix(b"\"").and_then(|text| text.strip_suffix(b"\""))
+            {
+                let once = text.trim_ascii() == b"once";
+                if directive.is_some() {
+                    scan.once_elsewhere |= once;
+                } else {
+                    scan.once |= once;
+                }
+                rest = behind;
+            } else {
+                scan.pragma_of = true;
+            }
+        }
+        scan.names_once |= *token == b"once" || *token == b"\"once\"";
+    }
+}
+
 fn cc_scan_header_probe_line(
     text: &[u8],
     spans: &[std::ops::Range<usize>],
@@ -7803,7 +7849,7 @@ fn cc_scan_header_probe_line(
         _ => 0,
     };
     let directive = &tokens[offset..];
-    scan.once |= tokens.contains(&b"_Pragma".as_slice());
+    cc_scan_once(&tokens, offset, scan);
     if offset != 0 && let Some(name) = directive.first() {
         includes::cc_scan_include(name, text, spans[offset].end, scan);
     }

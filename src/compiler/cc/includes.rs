@@ -30,7 +30,7 @@ pub(super) struct CcInclude {
 /// The include directive that `directive` opens, or the header name that it
 /// defines a macro as. `after` is the text behind the directive's name.
 pub(super) fn cc_scan_include(directive: &[u8], text: &[u8], after: usize, scan: &mut CcHeaderProbeScan) {
-    scan.once |= directive == b"import";
+    scan.once_elsewhere |= directive == b"import";
     match directive {
         b"pragma" => {
             let word = cc_skip_probe_trivia(text, after);
@@ -235,8 +235,8 @@ pub(super) struct CcUnitIncludes {
     /// The compiler may be GCC. It reads `name.gch` in place of `name`, and
     /// can name a file that was read by its real path.
     gnu: bool,
-    /// What each file read holds, when some file asks to be read once.
-    once: Option<rustc_hash::FxHashMap<String, String>>,
+    /// The files read that can be ones that are read once, and what each holds.
+    once: rustc_hash::FxHashMap<String, String>,
     /// Sorted, each once.
     probes: Vec<CcSearchedName>,
 }
@@ -394,7 +394,7 @@ impl CcUnitIncludes {
         let mut names = Vec::new();
         let mut probes = Vec::new();
         let mut mapped_dirs: rustc_hash::FxHashMap<String, String> = Default::default();
-        let mut once = resolved.once.then(rustc_hash::FxHashMap::default);
+        let mut once = rustc_hash::FxHashMap::default();
         for (input, content) in inputs.iter().zip(contents) {
             let input = plain(input);
             let (own, file) = input.rsplit_once('/').unwrap_or(("", &input));
@@ -419,7 +419,7 @@ impl CcUnitIncludes {
                 probes.push(name(&probe.name.to_string_lossy(), probe.quoted, CcPlaces::Always));
             }
             read.push((input.clone(), format!("{}/{file}", beside.trim_end_matches('/'))));
-            if let Some(once) = &mut once {
+            if resolved.all_once || found.is_some_and(|found| found.once) {
                 once.insert(input, content.clone());
             }
         }
@@ -776,11 +776,10 @@ impl CcUnitIncludes {
     /// can make two names lead to one file: Clang lists both, so their digest
     /// is returned for the key.
     fn fold_copies(&self, listings: &mut CcUnitListings, hasher: &mut blake3::Hasher) -> Option<String> {
-        let contents = self.once.as_ref()?;
         let mut first: rustc_hash::FxHashMap<&str, &(String, String)> = Default::default();
         let mut copies: BTreeMap<&str, Vec<&(String, String)>> = BTreeMap::new();
         for file in &self.read {
-            if let Some(content) = contents.get(&file.0)
+            if let Some(content) = self.once.get(&file.0)
                 && let Some(first) = first.insert(content, file)
             {
                 copies.entry(content).or_insert_with(|| vec![first]).push(file);
@@ -817,10 +816,12 @@ impl CcUnitIncludes {
 
     /// The file that was read in place of `path`.
     fn twin(&self, path: &str, listings: &mut CcUnitListings) -> Option<(usize, CcRead)> {
-        let contents = self.once.as_ref().filter(|_| self.gnu)?;
+        if !self.gnu || self.once.is_empty() {
+            return None;
+        }
         let read = listings.by_size.get_or_insert_with(|| {
             let mut by_size: rustc_hash::FxHashMap<_, Vec<usize>> = Default::default();
-            for (index, (path, _)) in self.read.iter().enumerate() {
+            for (index, (path, _)) in self.read.iter().enumerate().filter(|(_, (path, _))| self.once.contains_key(path)) {
                 if let Some(state) = cc_file_state(path) {
                     by_size.entry(cc_seen_by_gcc(&state)).or_default().push(index);
                 }
@@ -830,7 +831,7 @@ impl CcUnitIncludes {
         let twin = cc_file_state(path)?;
         let read = read.get(&cc_seen_by_gcc(&twin))?;
         let content = blake3::hash(&fs::read(path).ok()?).to_hex();
-        let read = *read.iter().find(|&&read| contents.get(&self.read[read].0).is_some_and(|read| **read == *content))?;
+        let read = *read.iter().find(|&&read| self.once.get(&self.read[read].0).is_some_and(|read| **read == *content))?;
         let first = &self.read[read].0;
         listings.same.push((PathBuf::from(first), cc_file_state(first)?));
         listings.same.push((PathBuf::from(path), twin));

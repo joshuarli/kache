@@ -4583,6 +4583,30 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
             ..BASE
         },
         Case {
+            name: "a macro stands for _Pragma(\"once\")",
+            files: &[
+                ("unit.c", "#include \"p.h\"\n#include \"a/x.h\"\n#include \"b/x.h\"\n"),
+                ("p.h", "#define ONCE _Pragma(\"once\")\n"),
+                ("a/x.h", "ONCE\n#ifdef VALUE\n#undef VALUE\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\n"),
+                ("b/x.h", "ONCE\n#ifdef VALUE\n#undef VALUE\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\n"),
+            ],
+            change: Change::Twin("b/x.h", None),
+            compilers: &["gcc"],
+            ..BASE
+        },
+        Case {
+            name: "a macro makes a _Pragma of its argument",
+            files: &[
+                ("unit.c", "#include \"p.h\"\n#include \"a/x.h\"\n#include \"b/x.h\"\n"),
+                ("p.h", "#define DO(x) _Pragma(#x)\n"),
+                ("a/x.h", "DO(once)\n#ifdef VALUE\n#undef VALUE\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\n"),
+                ("b/x.h", "DO(once)\n#ifdef VALUE\n#undef VALUE\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\n"),
+            ],
+            change: Change::Twin("b/x.h", None),
+            compilers: &["gcc"],
+            ..BASE
+        },
+        Case {
             name: "two copies that get the same time",
             files: &[TWINS, ("a/x.h", COUNTS), ("b/x.h", COUNTS)],
             change: Change::SameTime("b/x.h"),
@@ -4837,6 +4861,53 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
             build("warm after the change", "local_hit", None);
             if before == after {
                 wrong.push(format!("{compiler}: {}: the change does not reach the compiler", case.name));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Two checkouts give equal headers other times. That counts only for headers
+/// that are read once, and a system header that mentions `_Pragma` makes none.
+#[test]
+fn test_cc_equal_headers_hit_in_two_checkouts_with_other_times() {
+    build_kache();
+    let texts = ["", "#ifndef G\n#define G\nint g;\n#endif\n"];
+    let mut wrong = Vec::new();
+    for compiler in ["gcc", "clang"] {
+        if common::skip_unless(common::tool_runs(compiler), compiler) {
+            continue;
+        }
+        for (index, text) in texts.iter().enumerate() {
+            let project = TempDir::new().unwrap();
+            let cache_dir = TempDir::new().unwrap();
+            let _cache_dir_daemon = common::DaemonGuard::new(kache_binary(), cache_dir.path());
+            for (checkout, age) in [("a", 0), ("b", 60)] {
+                let root = project.path().join(checkout);
+                for (file, text) in [
+                    ("unit.c", "#include \"warn.h\"\n#include \"one/config.h\"\n#include \"two/config.h\"\nint x;\n"),
+                    ("warn.h", "#define WARN(text) _Pragma(#text)\n#define NOTE _Pragma(\"GCC warning \\\"old\\\"\")\n"),
+                    ("one/config.h", text),
+                    ("two/config.h", text),
+                ] {
+                    std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+                    std::fs::write(root.join(file), text).unwrap();
+                    let age = if file.starts_with("two") { age } else { 0 };
+                    let time = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + age);
+                    std::fs::File::options().append(true).open(root.join(file)).unwrap().set_modified(time).unwrap();
+                }
+            }
+            for round in 0..3 {
+                for checkout in ["a", "b"] {
+                    let args = [compiler, "-O0", "-g0", "-c", "unit.c", "-o", "unit.o"];
+                    run_kache_cc(&project.path().join(checkout), cache_dir.path(), &args);
+                    let report = kache_report(cache_dir.path());
+                    let last = report["all_events"].as_seq().unwrap().last().unwrap();
+                    let found = (last["result"].as_str().unwrap(), last["preprocessor_runs"].as_u64().unwrap_or(0));
+                    if (round, checkout) != (0, "a") && found != ("local_hit", 0) {
+                        wrong.push(format!("{compiler}: text {index}, round {round}, {checkout}: {found:?}"));
+                    }
+                }
             }
         }
     }
