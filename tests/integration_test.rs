@@ -4867,18 +4867,25 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// Two checkouts give equal headers other times. That counts only for headers
-/// that are read once, and a system header that mentions `_Pragma` makes none.
+/// Two checkouts give equal headers other times, or make them one file. That
+/// counts only for headers that are read once, and a system header that
+/// mentions `_Pragma` makes none. Where it counts, both checkouts keep their
+/// own record, and each has to find it.
 #[test]
 fn test_cc_equal_headers_hit_in_two_checkouts_with_other_times() {
     build_kache();
-    let texts = ["", "#ifndef G\n#define G\nint g;\n#endif\n"];
+    let texts = [
+        ("", false),
+        ("#ifndef G\n#define G\nint g;\n#endif\n", false),
+        ("#pragma once\nint g;\n", false),
+        ("#pragma once\nint g;\n", true),
+    ];
     let mut wrong = Vec::new();
     for compiler in ["gcc", "clang"] {
         if common::skip_unless(common::tool_runs(compiler), compiler) {
             continue;
         }
-        for (index, text) in texts.iter().enumerate() {
+        for (index, (text, link)) in texts.into_iter().enumerate() {
             let project = TempDir::new().unwrap();
             let cache_dir = TempDir::new().unwrap();
             let _cache_dir_daemon = common::DaemonGuard::new(kache_binary(), cache_dir.path());
@@ -4891,6 +4898,10 @@ fn test_cc_equal_headers_hit_in_two_checkouts_with_other_times() {
                     ("two/config.h", text),
                 ] {
                     std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+                    if link && age != 0 && file.starts_with("two") {
+                        std::fs::hard_link(root.join("one/config.h"), root.join(file)).unwrap();
+                        continue;
+                    }
                     std::fs::write(root.join(file), text).unwrap();
                     let age = if file.starts_with("two") { age } else { 0 };
                     let time = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + age);
@@ -4904,7 +4915,8 @@ fn test_cc_equal_headers_hit_in_two_checkouts_with_other_times() {
                     let report = kache_report(cache_dir.path());
                     let last = report["all_events"].as_seq().unwrap().last().unwrap();
                     let found = (last["result"].as_str().unwrap(), last["preprocessor_runs"].as_u64().unwrap_or(0));
-                    if (round, checkout) != (0, "a") && found != ("local_hit", 0) {
+                    let first = round == 0 && (checkout == "a" || text.contains("once"));
+                    if !first && found != ("local_hit", 0) {
                         wrong.push(format!("{compiler}: text {index}, round {round}, {checkout}: {found:?}"));
                     }
                 }

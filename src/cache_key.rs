@@ -7900,33 +7900,41 @@ impl<'db> FileHasher<'db> {
     /// write has moved it; an input observed sooner was recorded without a
     /// stamp and is compared by content every time. Any database, decoding,
     /// or metadata uncertainty is still a miss.
-    pub(crate) fn cc_preprocess_memo_lookup(
+    pub(crate) fn cc_preprocess_memo_lookup<T>(
         &self,
         memo_key: &str,
         resolve: impl Fn(&str) -> Vec<PathBuf>,
         mapped_content: &impl Fn(&Path) -> Option<CcContentHashes>,
-    ) -> Option<(String, Vec<PathBuf>)> {
-        let cache = self.cache.as_ref()?;
+        mut accept: impl FnMut(&str, Vec<PathBuf>) -> Result<Option<T>>,
+    ) -> Result<Option<T>> {
+        let Some(cache) = &self.cache else {
+            return Ok(None);
+        };
         let records = match cache.get_cc_preprocess_memos(memo_key) {
             Ok(records) => records,
             Err(error) => {
                 log::debug!("cc preprocess memo lookup failed: {error}");
-                return None;
+                return Ok(None);
             }
         };
         if records.is_empty() {
             log::debug!("cc preprocess memo: no read set recorded for {memo_key}");
         }
-        let (record, satisfied) = records.into_iter().find_map(|record| {
-            let satisfied = self.memo_record_is_unchanged(&record, &resolve, mapped_content)?;
-            Some((record, satisfied))
-        })?;
-        if record.needs_touch
-            && let Err(error) = cache.touch_cc_preprocess_memo(memo_key, &record.preprocessed_hash)
-        {
-            log::debug!("cc preprocess memo touch failed: {error}");
+        for record in records {
+            let Some(satisfied) = self.memo_record_is_unchanged(&record, &resolve, mapped_content) else {
+                continue;
+            };
+            let Some(accepted) = accept(&record.preprocessed_hash, satisfied)? else {
+                continue;
+            };
+            if record.needs_touch
+                && let Err(error) = cache.touch_cc_preprocess_memo(memo_key, &record.preprocessed_hash)
+            {
+                log::debug!("cc preprocess memo touch failed: {error}");
+            }
+            return Ok(Some(accepted));
         }
-        Some((record.preprocessed_hash, satisfied))
+        Ok(None)
     }
 
     /// The paths that hold every input of `record` unchanged, in order, or

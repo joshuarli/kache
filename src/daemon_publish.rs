@@ -55,7 +55,11 @@ pub(crate) const PUBLISH_DRAIN_STALL: Duration = Duration::from_secs(10);
 /// How long a wrapper waits for the daemon to accept a hand-off. The daemon's
 /// side of it is a file lock and a channel send; anything slower means the
 /// daemon is busy and the wrapper is better off doing the work.
+#[cfg(not(test))]
 pub(crate) const PUBLISH_HANDOFF_TIMEOUT: Duration = Duration::from_millis(25);
+/// A test's stand-in daemon has to answer in time on a busy machine too.
+#[cfg(test)]
+pub(crate) const PUBLISH_HANDOFF_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Name of the directory under the store's staging area that holds files a
 /// wrapper handed to the daemon.

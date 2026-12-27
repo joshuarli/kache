@@ -48,6 +48,7 @@
 use crate::invocation::process::CommandExt as _;
 use anyhow::{Context, Result};
 use regex_lite::Regex;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsStr;
@@ -7113,9 +7114,9 @@ fn cc_resolve_read_set_probes(
             (cc_header_probe_aliases_from(all_scans(), &["__has_include"]),
              cc_header_probe_aliases_from(all_scans(), &["__has_include_next"]))
         } else {
-            (HashSet::new(), HashSet::new())
+            (FxHashSet::default(), FxHashSet::default())
         };
-        if !cc_header_probe_pastes_are_resolved(all_scans(), &aliases)? {
+        if !cc_header_probe_pastes_are_resolved(all_scans(), &aliases) {
             let input = read_inputs.iter().zip(&scans).find(|(_, analysis)| {
                 analysis.probes.as_ref().is_some_and(|variants| {
                     variants.modes.len() > 1
@@ -7136,7 +7137,7 @@ fn cc_resolve_read_set_probes(
         let mut conditionals = Vec::new();
         let mut input_probes = Vec::new();
         let mut input_kinds = Vec::new();
-        let mut seen = HashSet::new();
+        let mut seen = FxHashSet::default();
         for ((input, content), scan) in read_inputs.iter().zip(contents).zip(&scans) {
             let Some(scan) = scan.probes.as_ref().map(|variants| variants.mode(mode)) else {
                 let detail = cc_header_probe_rejection(input, &aliases)?;
@@ -7200,8 +7201,8 @@ fn cc_resolve_read_set_probes(
         .iter()
         .enumerate()
         .map(|(position, input)| (input.content.clone(), position))
-        .collect::<rustc_hash::FxHashMap<_, _>>();
-    let mut seen = rustc_hash::FxHashSet::default();
+        .collect::<FxHashMap<_, _>>();
+    let mut seen = FxHashSet::default();
     for (content, scan) in contents.iter().zip(&scans).filter(|(content, _)| seen.insert(content.as_str())) {
         let modes = scan.probes.iter().flat_map(|variants| &variants.modes);
         let mut includes = modes.clone().flat_map(|mode| mode.includes.iter().cloned()).collect::<Vec<_>>();
@@ -7304,19 +7305,19 @@ struct CcHeaderCallForwarder {
 
 fn cc_header_probe_aliases<'a>(
     scans: impl Iterator<Item = &'a CcHeaderProbeScan>,
-) -> HashSet<String> {
+) -> FxHashSet<String> {
     cc_header_probe_aliases_from(scans, &["__has_include", "__has_include_next"])
 }
 
 fn cc_header_probe_aliases_from<'a>(
     scans: impl Iterator<Item = &'a CcHeaderProbeScan>,
     roots: &[&'static str],
-) -> HashSet<String> {
-    let mut edges = std::collections::HashMap::<&str, Vec<&str>>::new();
+) -> FxHashSet<String> {
+    let mut edges = FxHashMap::<&str, Vec<&str>>::default();
     for (alias, target) in scans.flat_map(|scan| &scan.aliases) {
         edges.entry(target).or_default().push(alias);
     }
-    let mut aliases = HashSet::new();
+    let mut aliases = FxHashSet::default();
     let mut pending: Vec<&str> = roots.to_vec();
     while let Some(target) = pending.pop() {
         if aliases.insert(target.to_owned())
@@ -7330,7 +7331,7 @@ fn cc_header_probe_aliases_from<'a>(
 
 fn cc_resolve_header_probes(
     scan: &CcHeaderProbeScan,
-    aliases: &HashSet<String>,
+    aliases: &FxHashSet<String>,
 ) -> Option<Vec<CcHeaderProbe>> {
     scan.uses
         .iter()
@@ -7341,8 +7342,8 @@ fn cc_resolve_header_probes(
 
 fn cc_header_probe_kinds(
     scan: &CcHeaderProbeScan,
-    includes: &HashSet<String>,
-    include_next: &HashSet<String>,
+    includes: &FxHashSet<String>,
+    include_next: &FxHashSet<String>,
 ) -> Vec<(bool, bool, Option<CcHeaderProbe>)> {
     scan.uses.iter().filter_map(|(name, probe)| {
         let ordinary = includes.contains(name);
@@ -7356,11 +7357,11 @@ fn cc_header_probe_kinds(
 /// glibc's `__GLIBC_USE_ ## feature`, cannot spell unrelated probe aliases.
 fn cc_header_probe_pastes_are_resolved<'a>(
     scans: impl Iterator<Item = &'a CcHeaderProbeScan>,
-    aliases: &HashSet<String>,
-) -> Result<bool> {
+    aliases: &FxHashSet<String>,
+) -> bool {
     let scans = scans.collect::<Vec<_>>();
-    let mut definitions = std::collections::HashMap::<&str, usize>::new();
-    let mut forwarders = std::collections::HashMap::<&str, Vec<&CcHeaderPasteForwarder>>::new();
+    let mut definitions = FxHashMap::<&str, usize>::default();
+    let mut forwarders = FxHashMap::<&str, Vec<&CcHeaderPasteForwarder>>::default();
     for (name, _, _) in scans.iter().flat_map(|scan| &scan.macro_uses) {
         *definitions.entry(name).or_default() += 1;
     }
@@ -7371,37 +7372,42 @@ fn cc_header_probe_pastes_are_resolved<'a>(
             .or_default()
             .push(forwarder);
     }
-    let mut edges = std::collections::HashMap::<&str, Vec<&str>>::new();
+    let mut users = FxHashMap::<&str, Vec<(&str, &[String], &CcHeaderMacroUse)>>::default();
     for (name, parameters, uses) in scans.iter().flat_map(|scan| &scan.macro_uses) {
         for used in uses {
-            if cc_paste_use_can_name_probe(used, parameters, &definitions, &forwarders, aliases)? {
-                edges.entry(&used.name).or_default().push(name);
-            }
+            users.entry(&used.name).or_default().push((name, parameters, used));
         }
     }
-    let mut pending = Vec::new();
-    for (name, pattern) in scans.iter().flat_map(|scan| &scan.pastes) {
-        let pattern = Regex::new(pattern)?;
-        if aliases.iter().any(|alias| pattern.is_match(alias)) {
-            pending.push(name.as_str());
-        }
-    }
-    let mut constructors = HashSet::new();
+    let mut pending = scans
+        .iter()
+        .flat_map(|scan| &scan.pastes)
+        .filter(|(_, pattern)| {
+            let pattern = cc_paste_pattern(pattern);
+            aliases.iter().any(|alias| cc_paste_can_spell(&pattern, alias.as_bytes()))
+        })
+        .map(|(name, _)| name.as_str())
+        .collect::<Vec<_>>();
+    // Few macros construct a name, so ask only about the uses of those.
+    let mut constructors = FxHashSet::default();
     while let Some(name) = pending.pop() {
         if constructors.insert(name)
-            && let Some(users) = edges.get(name)
+            && let Some(users) = users.get(name)
         {
-            pending.extend(users);
+            pending.extend(
+                users
+                    .iter()
+                    .filter(|(user, parameters, used)| {
+                        !constructors.contains(user)
+                            && cc_paste_use_can_name_probe(used, parameters, &definitions, &forwarders, aliases)
+                    })
+                    .map(|(user, ..)| *user),
+            );
         }
     }
-    for used in scans.iter().flat_map(|scan| &scan.conditionals) {
-        if constructors.contains(used.name.as_str())
-            && cc_paste_use_can_name_probe(used, &[], &definitions, &forwarders, aliases)?
-        {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+    !scans.iter().flat_map(|scan| &scan.conditionals).any(|used| {
+        constructors.contains(used.name.as_str())
+            && cc_paste_use_can_name_probe(used, &[], &definitions, &forwarders, aliases)
+    })
 }
 
 /// Forwarders that reach a paste helper through call-only indirection
@@ -7411,15 +7417,15 @@ fn cc_header_probe_pastes_are_resolved<'a>(
 /// are expanded before they reach the paste.
 fn cc_compose_paste_forwarders(
     scans: &[&CcHeaderProbeScan],
-    definitions: &std::collections::HashMap<&str, usize>,
+    definitions: &FxHashMap<&str, usize>,
 ) -> Vec<CcHeaderPasteForwarder> {
-    let mut known = std::collections::HashMap::<&str, Vec<CcHeaderPasteForwarder>>::new();
+    let mut known = FxHashMap::<&str, Vec<CcHeaderPasteForwarder>>::default();
     for forwarder in scans.iter().flat_map(|scan| &scan.paste_forwarders) {
         known.entry(&forwarder.name).or_default().push(forwarder.clone());
     }
     let calls = scans.iter().flat_map(|scan| &scan.call_forwarders).collect::<Vec<_>>();
     let mut composed = Vec::new();
-    let mut done = HashSet::new();
+    let mut done = FxHashSet::default();
     loop {
         let mut progressed = false;
         for call in &calls {
@@ -7472,26 +7478,26 @@ fn cc_compose_paste_forwarders(
 fn cc_paste_use_can_name_probe(
     used: &CcHeaderMacroUse,
     parameters: &[String],
-    definitions: &std::collections::HashMap<&str, usize>,
-    forwarders: &std::collections::HashMap<&str, Vec<&CcHeaderPasteForwarder>>,
-    aliases: &HashSet<String>,
-) -> Result<bool> {
+    definitions: &FxHashMap<&str, usize>,
+    forwarders: &FxHashMap<&str, Vec<&CcHeaderPasteForwarder>>,
+    aliases: &FxHashSet<String>,
+) -> bool {
     let Some(candidates) = forwarders.get(used.name.as_str()) else {
-        return Ok(true);
+        return true;
     };
     // An alternative definition may construct a name by another route.
     if definitions.get(used.name.as_str()) != Some(&candidates.len()) {
-        return Ok(true);
+        return true;
     }
     for forwarder in candidates {
         let arguments = match &forwarder.parameters {
             Some(formals) => match &used.arguments {
                 Some(arguments) if arguments.len() == formals.len() => Some((formals, arguments)),
-                _ => return Ok(true),
+                _ => return true,
             },
             None => None,
         };
-        let mut pattern = String::from("^");
+        let mut pattern = Vec::new();
         for part in &forwarder.parts {
             if let Some((formals, actuals)) = arguments
                 && let Some(index) = formals.iter().position(|formal| formal == part)
@@ -7502,22 +7508,66 @@ fn cc_paste_use_can_name_probe(
                         if !definitions.contains_key(literal.as_str())
                             && !parameters.contains(literal) =>
                     {
-                        pattern.push_str(&regex_lite::escape(literal))
+                        pattern.extend(literal.bytes().map(Some))
                     }
-                    _ => pattern.push_str(".*"),
+                    _ => pattern.push(None),
                 }
             } else {
-                pattern.push_str(&regex_lite::escape(part));
+                pattern.extend(part.bytes().map(Some));
             }
         }
-        pattern.push('$');
-        let pattern = Regex::new(&pattern)?;
-        if aliases.iter().any(|alias| pattern.is_match(alias)) {
-            return Ok(true);
+        if aliases.iter().any(|alias| cc_paste_can_spell(&pattern, alias.as_bytes())) {
+            return true;
         }
     }
-    Ok(false)
+    false
 }
+
+/// The recorded pattern of a paste: `^`, escaped text and `.*` for each
+/// operand that may be anything, then `$`. `None` stands for `.*`.
+fn cc_paste_pattern(pattern: &str) -> Vec<Option<u8>> {
+    let pattern = pattern.strip_prefix('^').unwrap_or(pattern);
+    let mut bytes = pattern.strip_suffix('$').unwrap_or(pattern).bytes();
+    let mut parts = Vec::with_capacity(pattern.len());
+    while let Some(byte) = bytes.next() {
+        match byte {
+            b'\\' => parts.extend(bytes.next().map(Some)),
+            // Text has its own dots escaped.
+            b'.' => {
+                bytes.next();
+                parts.push(None);
+            }
+            byte => parts.push(Some(byte)),
+        }
+    }
+    parts
+}
+
+/// Whether text with anything in place of each `None` can be `name`.
+fn cc_paste_can_spell(pattern: &[Option<u8>], name: &[u8]) -> bool {
+    let (mut at, mut next) = (0, 0);
+    let mut retry = None;
+    while let Some(byte) = name.get(at) {
+        match pattern.get(next) {
+            Some(None) => {
+                next += 1;
+                retry = Some((next, at));
+            }
+            Some(Some(expected)) if expected == byte => (at, next) = (at + 1, next + 1),
+            // The last `None` stands for one byte more. An earlier one
+            // cannot help: it already took as little as it could.
+            _ => {
+                let Some((after, from)) = &mut retry else {
+                    return false;
+                };
+                *from += 1;
+                (next, at) = (*after, *from);
+            }
+        }
+    }
+    pattern[next..].iter().all(Option::is_none)
+}
+
 
 /// `bytes` with every backslash-newline removed, the line splice the
 /// preprocessor applies before it sees tokens. CRLF line ends included.
@@ -7550,7 +7600,7 @@ fn cc_header_probes(text: &[u8]) -> Option<Vec<CcHeaderProbe>> {
     let mut expected_kinds = None;
     for scan in &scans.modes {
         let aliases = cc_header_probe_aliases(std::iter::once(scan));
-        if !cc_header_probe_pastes_are_resolved(std::iter::once(scan), &aliases).ok()? {
+        if !cc_header_probe_pastes_are_resolved(std::iter::once(scan), &aliases) {
             return None;
         }
         let probes = cc_resolve_header_probes(scan, &aliases)?;
@@ -7574,7 +7624,7 @@ fn cc_header_probes(text: &[u8]) -> Option<Vec<CcHeaderProbe>> {
     expected
 }
 
-fn cc_header_probe_rejection(input: &Path, aliases: &HashSet<String>) -> Result<String> {
+fn cc_header_probe_rejection(input: &Path, aliases: &FxHashSet<String>) -> Result<String> {
     let bytes = fs::read(input).with_context(|| format!("reading {}", input.display()))?;
     let Err(original) = cc_header_probe_scan_detail(&bytes, Some(aliases)) else {
         let mut end = 0;
@@ -7601,7 +7651,7 @@ fn cc_header_probe_rejection(input: &Path, aliases: &HashSet<String>) -> Result<
     Ok(format!(":{line}: {truncated}{suffix}"))
 }
 
-fn cc_header_dialect_probe_difference(text: &[u8], aliases: &HashSet<String>) -> bool {
+fn cc_header_dialect_probe_difference(text: &[u8], aliases: &FxHashSet<String>) -> bool {
     let Ok(scans) = cc_header_probe_scan_detail(text, None) else {
         return false;
     };
@@ -7626,7 +7676,7 @@ fn cc_header_probe_scan(text: &[u8]) -> Option<CcHeaderProbeVariants> {
 
 fn cc_header_probe_scan_detail(
     text: &[u8],
-    aliases: Option<&HashSet<String>>,
+    aliases: Option<&FxHashSet<String>>,
 ) -> std::result::Result<CcHeaderProbeVariants, usize> {
     let varies = text.contains(&b'$') || text.windows(3).any(|part| cc_trigraph(part).is_some());
     let mut modes = Vec::new();
@@ -7707,7 +7757,7 @@ fn cc_header_probe_scan_mode(
     original: &[u8],
     dollars: bool,
     trigraphs: bool,
-    aliases: Option<&HashSet<String>>,
+    aliases: Option<&FxHashSet<String>>,
 ) -> std::result::Result<CcHeaderProbeScan, usize> {
     let mut scan = CcHeaderProbeScan::default();
     let mut line: Vec<std::ops::Range<usize>> = Vec::new();
@@ -10417,62 +10467,60 @@ impl CcCompiler {
         // Validate resolution before accepting the memo and reuse this work
         // for the artifact key below.
         let mut memo_search = None;
-        let memo_hit = if matches!(&discovery, CcKeyDiscovery::Captured(_)) {
-            None
-        } else {
-            memo_key.as_ref().and_then(|key| {
+        // Two checkouts can record the same files with other searches, so a
+        // record whose search differs does not speak for the ones after it.
+        let mut accept = |key: &str, hash: &str, inputs: Vec<PathBuf>| -> Result<Option<(String, Vec<PathBuf>)>> {
+            if effective_source_date_epoch_for(&parsed.invocation_env).is_none()
+                && cc_time_macro_free_read_set(parsed, Some(&resolved), &inputs, ctx.file_hasher).is_none()
+            {
+                return Ok(None);
+            }
+            let Some((hash, expected_resolution)) = hash.split_once('@') else {
+                return Ok(None);
+            };
+            let contents = ctx.file_hasher.cc_content_hashes(&inputs)?;
+            let known_key = cc_known_search_key(key, &search_path, &inputs, &contents, &name_maps);
+            let known = || CC_KNOWN_SEARCHES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let kept = known().get(&known_key).cloned().filter(|search| search.still_holds());
+            let (includes, search) = match kept {
+                Some(search) => {
+                    let (path, name_maps) = (search_path.clone(), name_maps.clone());
+                    (CcSearchedIncludes::Kept { path, read_inputs: inputs.clone(), name_maps }, search)
+                }
+                None => {
+                    let includes = cc_unit_includes(
+                        parsed, search_path.clone(), &inputs, &name_maps, ctx.file_hasher,
+                    )?;
+                    let search = std::sync::Arc::new(includes.search(Some(ctx.file_hasher), None)?);
+                    if search.stamps.is_some() {
+                        let mut known = known();
+                        if known.len() >= CC_KNOWN_SEARCHES_CAP {
+                            known.clear();
+                        }
+                        known.insert(known_key, search.clone());
+                    }
+                    (CcSearchedIncludes::Known(includes), search)
+                }
+            };
+            if search.digest != expected_resolution {
+                log::debug!("cc preprocess memo: include resolution differs from the recorded one");
+                return Ok(None);
+            }
+            memo_search = Some((includes, search));
+            Ok(Some((hash.to_string(), inputs)))
+        };
+        let memo_hit = match &memo_key {
+            Some(key) if !matches!(&discovery, CcKeyDiscovery::Captured(_)) => {
                 let _trace = crate::phase_trace::phase("cc_memo_lookup");
                 ctx.file_hasher.cc_preprocess_memo_lookup(
                     key,
                     |name| cc_unmapped_path_candidates(name, &name_maps),
                     &|path| (!parsed.lists_assembler_source()).then(|| cc_mapped_content_hash(path, &name_maps)).flatten(),
-                )
-            })
+                    |hash, inputs| accept(key, hash, inputs),
+                )?
+            }
+            _ => None,
         };
-        let memo_hit = memo_hit
-            .map(|(hash, inputs)| -> Result<_> {
-                if effective_source_date_epoch_for(&parsed.invocation_env).is_none()
-                    && cc_time_macro_free_read_set(parsed, Some(&resolved), &inputs, ctx.file_hasher).is_none()
-                {
-                    return Ok(None);
-                }
-                let Some((hash, expected_resolution)) = hash.split_once('@') else {
-                    return Ok(None);
-                };
-                let contents = ctx.file_hasher.cc_content_hashes(&inputs)?;
-                let memo_key = memo_key.as_deref().unwrap_or_default();
-                let known_key = cc_known_search_key(memo_key, &search_path, &inputs, &contents, &name_maps);
-                let known = || CC_KNOWN_SEARCHES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                let kept = known().get(&known_key).cloned().filter(|search| search.still_holds());
-                let (includes, search) = match kept {
-                    Some(search) => {
-                        let (path, name_maps) = (search_path.clone(), name_maps.clone());
-                        (CcSearchedIncludes::Kept { path, read_inputs: inputs.clone(), name_maps }, search)
-                    }
-                    None => {
-                        let includes = cc_unit_includes(
-                            parsed, search_path.clone(), &inputs, &name_maps, ctx.file_hasher,
-                        )?;
-                        let search = std::sync::Arc::new(includes.search(Some(ctx.file_hasher), None)?);
-                        if search.stamps.is_some() {
-                            let mut known = known();
-                            if known.len() >= CC_KNOWN_SEARCHES_CAP {
-                                known.clear();
-                            }
-                            known.insert(known_key, search.clone());
-                        }
-                        (CcSearchedIncludes::Known(includes), search)
-                    }
-                };
-                if search.digest != expected_resolution {
-                    log::debug!("cc preprocess memo: include resolution differs from the recorded one");
-                    return Ok(None);
-                }
-                memo_search = Some((includes, search));
-                Ok(Some((hash.to_string(), inputs)))
-            })
-            .transpose()?
-            .flatten();
         let searched_places = memo_search.is_none().then(|| search_path.places());
         // The read set comes back with the expansion, from the memo when it
         // answers and from the dependency capture otherwise. It is what makes
