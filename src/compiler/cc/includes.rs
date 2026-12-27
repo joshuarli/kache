@@ -394,6 +394,7 @@ impl CcUnitIncludes {
         let mut names = Vec::new();
         let mut probes = Vec::new();
         let mut mapped_dirs: rustc_hash::FxHashMap<String, String> = Default::default();
+        let mut once = resolved.once.then(rustc_hash::FxHashMap::default);
         for (input, content) in inputs.iter().zip(contents) {
             let input = plain(input);
             let (own, file) = input.rsplit_once('/').unwrap_or(("", &input));
@@ -418,15 +419,15 @@ impl CcUnitIncludes {
                 probes.push(name(&probe.name.to_string_lossy(), probe.quoted, CcPlaces::Always));
             }
             read.push((input.clone(), format!("{}/{file}", beside.trim_end_matches('/'))));
+            if let Some(once) = &mut once {
+                once.insert(input, content.clone());
+            }
         }
         // The preprocessor names them in the order of inclusion, and a record
         // in its own.
         read.sort_unstable_by(|(_, left), (_, right)| left.cmp(right));
         read.dedup();
         let by_path = read.iter().enumerate().map(|(index, (path, _))| (path.clone(), index)).collect();
-        let once = resolved
-            .once
-            .then(|| inputs.iter().map(|input| plain(input)).zip(contents.iter().cloned()).collect());
         // Forced includes are looked for in the working directory first.
         let cwd_plain = plain(cwd);
         names.extend(cc_command_line_includes(&parsed.rest).into_iter().map(|name| CcSearchedName {
@@ -776,15 +777,18 @@ impl CcUnitIncludes {
     /// is returned for the key.
     fn fold_copies(&self, listings: &mut CcUnitListings, hasher: &mut blake3::Hasher) -> Option<String> {
         let contents = self.once.as_ref()?;
+        let mut first: rustc_hash::FxHashMap<&str, &(String, String)> = Default::default();
         let mut copies: BTreeMap<&str, Vec<&(String, String)>> = BTreeMap::new();
         for file in &self.read {
-            if let Some(content) = contents.get(&file.0) {
-                copies.entry(content).or_default().push(file);
+            if let Some(content) = contents.get(&file.0)
+                && let Some(first) = first.insert(content, file)
+            {
+                copies.entry(content).or_insert_with(|| vec![first]).push(file);
             }
         }
         let mut by_place: BTreeMap<_, Vec<&str>> = BTreeMap::new();
         let mut by_time: BTreeMap<_, Vec<&str>> = BTreeMap::new();
-        for (content, files) in copies.into_iter().filter(|(_, files)| files.len() > 1) {
+        for (content, files) in copies {
             for (path, mapped) in files {
                 if let Some(state) = cc_file_state(path) {
                     by_place.entry((state.device, state.inode)).or_default().push(mapped);
