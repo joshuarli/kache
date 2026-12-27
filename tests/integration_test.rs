@@ -4349,6 +4349,8 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
         /// All files are of one second at first. Then this one gets another
         /// text, or only another time.
         Twin(&'static str, Option<&'static str>),
+        /// This file is a minute newer than the others at first, and then not.
+        SameTime(&'static str),
     }
     const BASE: Case = Case {
         name: "",
@@ -4554,6 +4556,13 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
             ..BASE
         },
         Case {
+            name: "two copies that get the same time",
+            files: &[TWINS, ("a/x.h", COUNTS), ("b/x.h", COUNTS)],
+            change: Change::SameTime("b/x.h"),
+            compilers: &["gcc"],
+            ..BASE
+        },
+        Case {
             name: "a copy of a #pragma once header where only C looks",
             files: &[
                 ("unit.cc", "#include <sub/x.h>\n#include <sub/y.h>\n"),
@@ -4731,8 +4740,11 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
                 let time = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + age);
                 std::fs::File::options().append(true).open(root.join(file)).unwrap().set_modified(time).unwrap();
             };
-            if matches!(case.change, Change::Twin(..)) {
+            if matches!(case.change, Change::Twin(..) | Change::SameTime(_)) {
                 case.files.iter().for_each(|(file, _)| date(file, 0));
+            }
+            if let Change::SameTime(file) = case.change {
+                date(file, 60);
             }
             let flags = case.flags.iter().map(|flag| flag.replace('@', root.to_str().unwrap())).collect::<Vec<_>>();
             let mut args = vec![compiler, "-O0", "-g0"];
@@ -4782,6 +4794,7 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
                 }
                 Change::Twin(file, Some(text)) => write(file, text),
                 Change::Twin(file, None) => date(file, 60),
+                Change::SameTime(file) => date(file, 0),
                 Change::Precompiled(file) => {
                     write("other.h", "#define VALUE 2\n");
                     let mut command = std::process::Command::new(compiler);

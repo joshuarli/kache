@@ -310,6 +310,16 @@ fn cc_behind(path: &str) -> CcBehind {
     Some((found.dev(), found.ino(), found.is_dir()))
 }
 
+fn cc_file_state(path: &str) -> Option<CcDirectoryState> {
+    CcDirectoryState::read(Path::new(path)).ok().flatten()
+}
+
+/// The size and the second of a file, by which GCC first compares two that may
+/// be one.
+fn cc_seen_by_gcc(state: &CcDirectoryState) -> (u64, i64) {
+    (state.size, state.mtime_ns.div_euclid(1_000_000_000))
+}
+
 /// A file that a name finds somewhere in the search order.
 struct CcFound {
     /// Its place: the directories of the including file, then the others.
@@ -497,6 +507,7 @@ impl CcUnitIncludes {
         let compiled_from = compiled_from
             .map(|read| read.iter().map(|path| cc_plain_path(&path.to_string_lossy())).collect::<HashSet<_>>());
         self.search_names(&mut listings, &mut hasher, compiled_from.as_ref(), &mut passed_over)?;
+        self.fold_copies(&mut listings, &mut hasher);
         let availability = self.answers(&mut listings, file_hasher)?;
         hasher.update(availability.as_deref().unwrap_or_default().as_bytes());
         Ok(CcIncludeSearch {
@@ -748,26 +759,53 @@ impl CcUnitIncludes {
         Ok(())
     }
 
+    /// Which files that were read GCC would now take for one another, and read
+    /// only the first of: a checkout can give them one time.
+    fn fold_copies(&self, listings: &mut CcUnitListings, hasher: &mut blake3::Hasher) {
+        let Some(contents) = &self.once else {
+            return;
+        };
+        let mut copies: BTreeMap<&str, Vec<&(String, String)>> = BTreeMap::new();
+        for file in &self.read {
+            if let Some(content) = contents.get(&file.0) {
+                copies.entry(content).or_default().push(file);
+            }
+        }
+        for files in copies.into_values().filter(|files| files.len() > 1) {
+            let mut by_time: BTreeMap<_, Vec<(CcBehind, &str)>> = BTreeMap::new();
+            for (path, mapped) in files {
+                if let Some(state) = cc_file_state(path) {
+                    by_time.entry(cc_seen_by_gcc(&state)).or_default().push((cc_behind(path), mapped));
+                    listings.same.push((PathBuf::from(path), state));
+                }
+            }
+            // Two names of one file are no copies.
+            for same in by_time.into_values().filter(|same| same.iter().any(|(behind, _)| *behind != same[0].0)) {
+                for (_, mapped) in same {
+                    fold_cc_memo_field(hasher, b"same", mapped.as_bytes());
+                }
+            }
+        }
+    }
+
     /// The file that was read in place of `path`.
     fn twin(&self, path: &str, listings: &mut CcUnitListings) -> Option<(usize, CcRead)> {
         let contents = self.once.as_ref()?;
-        let state = |path: &str| CcDirectoryState::read(Path::new(path)).ok().flatten();
-        let seen = |state: &CcDirectoryState| (state.size, state.mtime_ns.div_euclid(1_000_000_000));
         let read = listings.by_size.get_or_insert_with(|| {
             let mut by_size: rustc_hash::FxHashMap<_, Vec<usize>> = Default::default();
             for (index, (path, _)) in self.read.iter().enumerate() {
-                if let Some(state) = state(path) {
-                    by_size.entry(seen(&state)).or_default().push(index);
+                if let Some(state) = cc_file_state(path) {
+                    by_size.entry(cc_seen_by_gcc(&state)).or_default().push(index);
                 }
             }
             by_size
         });
-        let twin = state(path)?;
-        let read = read.get(&seen(&twin))?;
+        let twin = cc_file_state(path)?;
+        let read = read.get(&cc_seen_by_gcc(&twin))?;
         let content = blake3::hash(&fs::read(path).ok()?).to_hex();
         let read = *read.iter().find(|&&read| contents.get(&self.read[read].0).is_some_and(|read| **read == *content))?;
         let first = &self.read[read].0;
-        listings.same.push((PathBuf::from(first), state(first)?));
+        listings.same.push((PathBuf::from(first), cc_file_state(first)?));
         listings.same.push((PathBuf::from(path), twin));
         Some((read, CcRead::Twin))
     }

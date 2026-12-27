@@ -41,16 +41,6 @@ Next: 148
 - **Fix with:** daemon-lifecycle
 - **Effort:** M
 
-### KACH-141 · P2 · Two #pragma once copies that get the same time restore an object built from both
-
-- **Area:** C/C++ keying, correctness
-- **Where:** src/compiler/cc/includes.rs (CcUnitIncludes::twin)
-- **Problem:** GCC reads two copies with different times both, and only the first once their times are the same, as after a fresh clone. The read set still holds, and the old object is restored. Reproduced by the reviewer of #359 with GCC 13. It matters where the header does something else the second time.
-- **Recommendation:** Record which files of the read set GCC would take for one another.
-- **Acceptance:** Making the times equal misses with GCC.
-- **Fix with:** root-cause
-- **Effort:** S
-
 ### KACH-22 · P3 · Changed-line mutation testing runs in no gate
 
 - **Area:** Tests
