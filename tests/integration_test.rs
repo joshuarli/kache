@@ -4621,6 +4621,40 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
             ..BASE
         },
         Case {
+            name: "the second of two links to one directory in a configuration file",
+            files: &[
+                PLAIN,
+                ("read/v.h", ONE),
+                ("other/v.h", "#define VALUE 2\n"),
+                ("empty/x", ""),
+                ("one/x", ""),
+                ("two/x", ""),
+                ("a.cfg", "-I one/l\n-I two/l\n"),
+            ],
+            links: &[("../empty", "one/l"), ("../empty", "two/l")],
+            flags: &["--config=@/a.cfg", "-Iread"],
+            change: Change::Link("../other", "two/l"),
+            compilers: &["clang"],
+            ..BASE
+        },
+        Case {
+            name: "the first of two links to one directory in a configuration file",
+            files: &[
+                PLAIN,
+                ("read/v.h", ONE),
+                ("other/v.h", "#define VALUE 2\n"),
+                ("empty/x", ""),
+                ("one/x", ""),
+                ("two/x", ""),
+                ("a.cfg", "-I one/l\n-I two/l\n"),
+            ],
+            links: &[("../empty", "one/l"), ("../empty", "two/l")],
+            flags: &["--config=@/a.cfg", "-Iread"],
+            change: Change::Link("../other", "one/l"),
+            compilers: &["clang"],
+            ..BASE
+        },
+        Case {
             name: "-iquote in a configuration file",
             files: &[("unit.c", "#include \"v.h\"\n"), ("read/v.h", ONE), ("first/x", ""), ("a.cfg", "-iquote first\n")],
             flags: &["--config=@/a.cfg", "-iquote", "read"],

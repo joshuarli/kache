@@ -182,16 +182,6 @@ Next: 148
 - **Fix with:** none
 - **Effort:** S
 
-### KACH-146 · P3 · A configuration file's directory that Clang drops as a repeated one is not watched
-
-- **Area:** C/C++ keying, correctness
-- **Where:** src/probe/include_dirs.rs (IncludeOrder::ask, places)
-- **Problem:** Clang leaves a directory of a configuration file out of its list when it is a link to one already listed. Kache keeps the list without it. When the link is pointed elsewhere, Clang searches the directory and Kache still returns the old object. Found by the reviewer of #360; older than that change.
-- **Recommendation:** Watch where the directories lead that the compiler reports as duplicates, beside those it reports as missing.
-- **Acceptance:** Pointing the link elsewhere misses, for -I and -isystem in a configuration file.
-- **Fix with:** root-cause
-- **Effort:** S
-
 ### KACH-35 · P4 · No read-only store mode for shared or CI caches
 
 - **Area:** Store
