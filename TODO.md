@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 146
+Next: 151
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -40,16 +40,6 @@ Next: 146
 - **Acceptance:** A test restarts the daemon, and another edits its config file, while a compile runs for longer than the limit; the compile succeeds and a new daemon serves the next one.
 - **Fix with:** daemon-lifecycle
 - **Effort:** M
-
-### KACH-141 · P2 · Two #pragma once copies that get the same time restore an object built from both
-
-- **Area:** C/C++ keying, correctness
-- **Where:** src/compiler/cc/includes.rs (CcUnitIncludes::twin)
-- **Problem:** GCC reads two copies with different times both, and only the first once their times are the same, as after a fresh clone. The read set still holds, and the old object is restored. Reproduced by the reviewer of #359 with GCC 13. It matters where the header does something else the second time.
-- **Recommendation:** Record which files of the read set GCC would take for one another.
-- **Acceptance:** Making the times equal misses with GCC.
-- **Fix with:** root-cause
-- **Effort:** S
 
 ### KACH-22 · P3 · Changed-line mutation testing runs in no gate
 
@@ -162,16 +152,6 @@ Next: 146
 - **Fix with:** native-inputs
 - **Effort:** S
 
-### KACH-142 · P3 · Smaller faults of the include search from the review of #359
-
-- **Area:** C/C++ keying, correctness
-- **Where:** src/compiler/cc/includes.rs, src/compiler/cc.rs (cc_scan_header_probe_line)
-- **Problem:** Reported by an expert, not repeated here: Clang with -Il -isystem b where l is a link to b that is then pointed elsewhere; and with GCC, _Pragma("once") that a -D macro gives, __has_include("a/h.h") followed by #import "b/h.h", and once-only copies that differ by a UTF-8 byte order mark alone.
-- **Recommendation:** Reproduce each first, then record what the compiler looked at.
-- **Acceptance:** Each case misses, or is shown not to happen.
-- **Fix with:** root-cause
-- **Effort:** S
-
 ### KACH-144 · P3 · No test covers the directories built into the compiler on macOS
 
 - **Area:** Tests, C/C++ keying
@@ -180,6 +160,16 @@ Next: 146
 - **Recommendation:** Try -isysroot with a made-up SDK directory on a Mac, and use it there if the compiler searches usr/local/include and usr/include below it.
 - **Acceptance:** The test makes a built-in directory on macOS too.
 - **Fix with:** none
+- **Effort:** S
+
+### KACH-149 · P3 · A dropped -I in a Clang configuration file is not the name that Clang prints
+
+- **Area:** C/C++ keying, correctness
+- **Where:** src/probe/include_dirs.rs (IncludeOrder::ask)
+- **Problem:** Clang leaves out an -I directory that a system directory repeats, and prints the name it keeps, not the one it drops. With -I p and -isystem q in a configuration file and p a link to q, pointing p elsewhere restores the old object. Reproduced by the reviewer of #361 with Clang 18; older than that change.
+- **Recommendation:** Watch the directories that configuration files name, read from the files themselves.
+- **Acceptance:** Pointing p elsewhere misses.
+- **Fix with:** root-cause
 - **Effort:** S
 
 ### KACH-35 · P4 · No read-only store mode for shared or CI caches
@@ -266,5 +256,35 @@ Next: 146
 - **Recommendation:** Take the names of the target and the version from what the compiler prints, and watch those directories too.
 - **Acceptance:** A header in such a directory that appears misses.
 - **Fix with:** root-cause
+- **Effort:** S
+
+### KACH-147 · P4 · With a colon in TMPDIR every cached C compile runs the preprocessor
+
+- **Area:** C/C++ keying, performance
+- **Where:** src/probe/include_dirs.rs (IncludeOrder::ask)
+- **Problem:** The search order probe names its marking directories in CPATH and the language variables, which a colon in the path splits. The marks are missing in the answer, the order counts as unknown, and each hit runs the preprocessor again. The object is right. Found by the reviewer of #360, which added the marks.
+- **Recommendation:** Run the probe in the temporary directory's own place with relative names for the variables, or make the marks elsewhere.
+- **Acceptance:** A warm hit runs no preprocessor with a colon in TMPDIR.
+- **Fix with:** root-cause
+- **Effort:** S
+
+### KACH-148 · P4 · Two more ways in which GCC passes by a copy of a header
+
+- **Area:** C/C++ keying, correctness
+- **Where:** src/compiler/cc/includes.rs (CcUnitIncludes::twin, fold_copies)
+- **Problem:** GCC passes by a header that equals one it knows, and nothing lists it as read. Kache misses an edit to it, and restores the old object, in two cases, both reproduced with GCC 13: the copies differ by a UTF-8 byte order mark alone; and __has_include("a/x.h") finds a file that is never included, and #import "b/x.h" then names an equal one.
+- **Recommendation:** Compare without the mark, and hold candidates against the files that a probe found too.
+- **Acceptance:** An edit to the copy misses in both cases.
+- **Fix with:** root-cause
+- **Effort:** S
+
+### KACH-150 · P4 · Two checkouts whose #pragma once copies differ in time never settle
+
+- **Area:** C/C++ keying, performance
+- **Where:** src/cache_key.rs (cc_preprocess_memo_lookup), src/compiler/cc.rs
+- **Problem:** Checkouts A and B share a cache, and two equal #pragma once headers have one time in A and two in B, or are one file in B. Both keep a record with the same files, and the lookup takes the first whose files are unchanged. When its include search differs, the preprocessor runs, although a later record would hold. It then runs on every hit in one of the two. The objects are right. Found by the reviewer of #361.
+- **Recommendation:** Go on to the next record when the include search differs.
+- **Acceptance:** Hits in both checkouts run no preprocessor after the first round.
+- **Fix with:** make-it-fast
 - **Effort:** S
 

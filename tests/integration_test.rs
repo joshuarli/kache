@@ -4349,6 +4349,8 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
         /// All files are of one second at first. Then this one gets another
         /// text, or only another time.
         Twin(&'static str, Option<&'static str>),
+        /// This file is a minute newer than the others at first, and then not.
+        SameTime(&'static str),
     }
     const BASE: Case = Case {
         name: "",
@@ -4554,6 +4556,64 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
             ..BASE
         },
         Case {
+            name: "-I of a link to an -isystem directory",
+            files: &[PLAIN, ("read/v.h", ONE), ("other/v.h", "#define VALUE 2\n")],
+            links: &[("read", "link")],
+            flags: &["-Ilink", "-isystem", "read"],
+            change: Change::Link("other", "link"),
+            ..BASE
+        },
+        Case {
+            name: "a copy where _Pragma(\"once\") comes from -D",
+            files: &[
+                TWINS,
+                ("a/x.h", "ONCE\n#ifdef VALUE\n#undef VALUE\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\n"),
+                ("b/x.h", "ONCE\n#ifdef VALUE\n#undef VALUE\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\n"),
+            ],
+            flags: &["-DONCE=_Pragma(\"once\")"],
+            change: Change::Twin("b/x.h", None),
+            compilers: &["gcc"],
+            ..BASE
+        },
+        Case {
+            name: "two copies that become one file",
+            files: &[TWINS, ("a/x.h", COUNTS), ("b/x.h", COUNTS)],
+            change: Change::Link("../a/x.h", "b/x.h"),
+            compilers: &["clang"],
+            ..BASE
+        },
+        Case {
+            name: "a macro stands for _Pragma(\"once\")",
+            files: &[
+                ("unit.c", "#include \"p.h\"\n#include \"a/x.h\"\n#include \"b/x.h\"\n"),
+                ("p.h", "#define ONCE _Pragma(\"once\")\n"),
+                ("a/x.h", "ONCE\n#ifdef VALUE\n#undef VALUE\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\n"),
+                ("b/x.h", "ONCE\n#ifdef VALUE\n#undef VALUE\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\n"),
+            ],
+            change: Change::Twin("b/x.h", None),
+            compilers: &["gcc"],
+            ..BASE
+        },
+        Case {
+            name: "a macro makes a _Pragma of its argument",
+            files: &[
+                ("unit.c", "#include \"p.h\"\n#include \"a/x.h\"\n#include \"b/x.h\"\n"),
+                ("p.h", "#define DO(x) _Pragma(#x)\n"),
+                ("a/x.h", "DO(once)\n#ifdef VALUE\n#undef VALUE\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\n"),
+                ("b/x.h", "DO(once)\n#ifdef VALUE\n#undef VALUE\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\n"),
+            ],
+            change: Change::Twin("b/x.h", None),
+            compilers: &["gcc"],
+            ..BASE
+        },
+        Case {
+            name: "two copies that get the same time",
+            files: &[TWINS, ("a/x.h", COUNTS), ("b/x.h", COUNTS)],
+            change: Change::SameTime("b/x.h"),
+            compilers: &["gcc"],
+            ..BASE
+        },
+        Case {
             name: "a copy of a #pragma once header where only C looks",
             files: &[
                 ("unit.cc", "#include <sub/x.h>\n#include <sub/y.h>\n"),
@@ -4617,6 +4677,40 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
             name: "-isystem in a configuration file",
             files: &[PLAIN, ("read/v.h", ONE), ("first/x", ""), ("a.cfg", "-isystem first\n")],
             flags: &["--config=@/a.cfg", "-isystem", "read"],
+            compilers: &["clang"],
+            ..BASE
+        },
+        Case {
+            name: "the second of two links to one directory in a configuration file",
+            files: &[
+                PLAIN,
+                ("read/v.h", ONE),
+                ("other/v.h", "#define VALUE 2\n"),
+                ("empty/x", ""),
+                ("one/x", ""),
+                ("two/x", ""),
+                ("a.cfg", "-I one/l\n-I two/l\n"),
+            ],
+            links: &[("../empty", "one/l"), ("../empty", "two/l")],
+            flags: &["--config=@/a.cfg", "-Iread"],
+            change: Change::Link("../other", "two/l"),
+            compilers: &["clang"],
+            ..BASE
+        },
+        Case {
+            name: "the first of two links to one directory in a configuration file",
+            files: &[
+                PLAIN,
+                ("read/v.h", ONE),
+                ("other/v.h", "#define VALUE 2\n"),
+                ("empty/x", ""),
+                ("one/x", ""),
+                ("two/x", ""),
+                ("a.cfg", "-I one/l\n-I two/l\n"),
+            ],
+            links: &[("../empty", "one/l"), ("../empty", "two/l")],
+            flags: &["--config=@/a.cfg", "-Iread"],
+            change: Change::Link("../other", "one/l"),
             compilers: &["clang"],
             ..BASE
         },
@@ -4697,8 +4791,11 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
                 let time = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + age);
                 std::fs::File::options().append(true).open(root.join(file)).unwrap().set_modified(time).unwrap();
             };
-            if matches!(case.change, Change::Twin(..)) {
+            if matches!(case.change, Change::Twin(..) | Change::SameTime(_)) {
                 case.files.iter().for_each(|(file, _)| date(file, 0));
+            }
+            if let Change::SameTime(file) = case.change {
+                date(file, 60);
             }
             let flags = case.flags.iter().map(|flag| flag.replace('@', root.to_str().unwrap())).collect::<Vec<_>>();
             let mut args = vec![compiler, "-O0", "-g0"];
@@ -4748,6 +4845,7 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
                 }
                 Change::Twin(file, Some(text)) => write(file, text),
                 Change::Twin(file, None) => date(file, 60),
+                Change::SameTime(file) => date(file, 0),
                 Change::Precompiled(file) => {
                     write("other.h", "#define VALUE 2\n");
                     let mut command = std::process::Command::new(compiler);
@@ -4763,6 +4861,53 @@ fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
             build("warm after the change", "local_hit", None);
             if before == after {
                 wrong.push(format!("{compiler}: {}: the change does not reach the compiler", case.name));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Two checkouts give equal headers other times. That counts only for headers
+/// that are read once, and a system header that mentions `_Pragma` makes none.
+#[test]
+fn test_cc_equal_headers_hit_in_two_checkouts_with_other_times() {
+    build_kache();
+    let texts = ["", "#ifndef G\n#define G\nint g;\n#endif\n"];
+    let mut wrong = Vec::new();
+    for compiler in ["gcc", "clang"] {
+        if common::skip_unless(common::tool_runs(compiler), compiler) {
+            continue;
+        }
+        for (index, text) in texts.iter().enumerate() {
+            let project = TempDir::new().unwrap();
+            let cache_dir = TempDir::new().unwrap();
+            let _cache_dir_daemon = common::DaemonGuard::new(kache_binary(), cache_dir.path());
+            for (checkout, age) in [("a", 0), ("b", 60)] {
+                let root = project.path().join(checkout);
+                for (file, text) in [
+                    ("unit.c", "#include \"warn.h\"\n#include \"one/config.h\"\n#include \"two/config.h\"\nint x;\n"),
+                    ("warn.h", "#define WARN(text) _Pragma(#text)\n#define NOTE _Pragma(\"GCC warning \\\"old\\\"\")\n"),
+                    ("one/config.h", text),
+                    ("two/config.h", text),
+                ] {
+                    std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+                    std::fs::write(root.join(file), text).unwrap();
+                    let age = if file.starts_with("two") { age } else { 0 };
+                    let time = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + age);
+                    std::fs::File::options().append(true).open(root.join(file)).unwrap().set_modified(time).unwrap();
+                }
+            }
+            for round in 0..3 {
+                for checkout in ["a", "b"] {
+                    let args = [compiler, "-O0", "-g0", "-c", "unit.c", "-o", "unit.o"];
+                    run_kache_cc(&project.path().join(checkout), cache_dir.path(), &args);
+                    let report = kache_report(cache_dir.path());
+                    let last = report["all_events"].as_seq().unwrap().last().unwrap();
+                    let found = (last["result"].as_str().unwrap(), last["preprocessor_runs"].as_u64().unwrap_or(0));
+                    if (round, checkout) != (0, "a") && found != ("local_hit", 0) {
+                        wrong.push(format!("{compiler}: text {index}, round {round}, {checkout}: {found:?}"));
+                    }
+                }
             }
         }
     }

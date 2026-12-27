@@ -94,7 +94,7 @@ impl IncludeOrder {
             return None;
         }
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let Some((searched, angled, absent)) = parse(&stderr, dir.path()) else {
+        let Some(Printed { searched, angled, absent, repeated }) = parse(&stderr, dir.path()) else {
             log::debug!("{compiler} -E -v printed no include search list");
             return None;
         };
@@ -105,6 +105,21 @@ impl IncludeOrder {
         // What the compiler called missing was missing, whatever is there now.
         let mut places = places(conventional_names(&probe.args, multiarch(&stderr).as_deref(), env), env);
         places.extend(absent.into_iter().map(|name| (name, None)));
+        // A link to a directory that is listed is searched once either of the
+        // two leads elsewhere.
+        for name in repeated {
+            let repeated = place(&name, env);
+            let listed = searched.iter().filter_map(|dir| match dir {
+                Searched::Dir(listed) | Searched::Framework(listed) => Some((listed.clone(), place(listed, env))),
+                Searched::Named(_) => None,
+            });
+            let same = listed.filter(|(_, place)| *place == repeated).collect::<Vec<_>>();
+            if repeated.is_none() || same.is_empty() {
+                return None;
+            }
+            places.extend(same);
+            places.push((name, repeated));
+        }
         Some(Self { searched, angled, places })
     }
 
@@ -170,21 +185,32 @@ fn multiarch(stderr: &str) -> Option<String> {
     }
 }
 
-/// The directories `-v` lists, how many of them come before the ones for
-/// `<name>`, and the ones it says it left out because they do not exist.
+/// What `-v` says of the search.
+#[derive(Debug, PartialEq, Eq)]
+struct Printed {
+    searched: Vec<Searched>,
+    /// How many of them come before the ones for `<name>`.
+    angled: usize,
+    /// Left out because they do not exist.
+    absent: Vec<String>,
+    /// Left out because the list has them under another name.
+    repeated: Vec<String>,
+}
+
 /// `marks` holds the directories that stand for others. `None` without a
 /// complete list, or when one is missing that every compile searches.
-fn parse(stderr: &str, marks: &Path) -> Option<(Vec<Searched>, usize, Vec<String>)> {
+fn parse(stderr: &str, marks: &Path) -> Option<Printed> {
     let mut searched = Vec::new();
     let mut angled = None;
     let mut absent = Vec::new();
+    let mut repeated = Vec::new();
     let mut listing = false;
     for line in stderr.lines() {
-        if let Some(name) = line
-            .strip_prefix("ignoring nonexistent directory \"")
-            .and_then(|rest| rest.strip_suffix('"'))
-        {
+        let ignored = |why: &str| line.strip_prefix(why)?.strip_prefix(" directory \"")?.strip_suffix('"');
+        if let Some(name) = ignored("ignoring nonexistent") {
             absent.push(name.to_string());
+        } else if let Some(name) = ignored("ignoring duplicate") {
+            repeated.push(name.to_string());
         } else if line.starts_with("#include ") && line.ends_with(" search starts here:") {
             listing = true;
             if line.starts_with("#include <") {
@@ -193,7 +219,7 @@ fn parse(stderr: &str, marks: &Path) -> Option<(Vec<Searched>, usize, Vec<String
         } else if line.starts_with("End of search list.") {
             let marked = |name: &&str| searched.contains(&Searched::Named(name.to_string()));
             let all = NAMED_BY_THE_BUILD.iter().filter(|name| !name.ends_with("_INCLUDE_PATH")).all(marked);
-            return angled.filter(|_| all).map(|angled| (searched, angled, absent));
+            return angled.filter(|_| all).map(|angled| Printed { searched, angled, absent, repeated });
         } else if listing
             && let Some(name) = line.strip_prefix(' ')
         {
@@ -247,7 +273,7 @@ Target: arm64-apple-darwin25.0.0
 End of search list.
 ";
 
-    fn parsed(stderr: &str) -> Option<(Vec<Searched>, usize, Vec<String>)> {
+    fn parsed(stderr: &str) -> Option<Printed> {
         parse(stderr, Path::new("/tmp/marks"))
     }
 
@@ -255,7 +281,7 @@ End of search list.
     fn the_list_keeps_its_order_and_names_what_was_missing() {
         let dir = |path: &str| Searched::Dir(path.to_string());
         let named = |name: &str| Searched::Named(name.to_string());
-        let (searched, angled, absent) = parsed(GCC).unwrap();
+        let Printed { searched, angled, absent, repeated } = parsed(GCC).unwrap();
         assert_eq!(
             searched,
             [
@@ -272,7 +298,8 @@ End of search list.
         );
         assert_eq!(angled, 1);
         assert_eq!(absent, ["/usr/local/include/x86_64-linux-gnu"]);
-        let (searched, angled, absent) = parsed(APPLE).unwrap();
+        assert_eq!(repeated, ["/usr/include/x86_64-linux-gnu"]);
+        let Printed { searched, angled, absent, repeated } = parsed(APPLE).unwrap();
         let sdk = "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk";
         assert_eq!(
             searched,
@@ -289,7 +316,7 @@ End of search list.
             ]
         );
         assert_eq!(angled, 2);
-        assert!(absent.is_empty());
+        assert!(absent.is_empty() && repeated.is_empty());
     }
 
     #[test]
