@@ -21,16 +21,6 @@ Next: 146
 - **Effort:** L
 - **Design:** [MBX campaign](docs/roadmap.md#campaign-mr-boxington-20-shootout)
 
-### KACH-126 · P1 · No test varies compiler flags and files together against the compiler
-
-- **Area:** Tests, C/C++ correctness
-- **Where:** tests, campaigns/cpp/oracle
-- **Problem:** Four classes of wrong hit were found by hand in two days: directories that share a mapped name, hidden headers, paths blanked from flags, and variables nothing named. The oracle's cases are fixed scenarios, so none of them failed.
-- **Recommendation:** Add a seeded fuzz that builds small trees with every include route, order swaps, -D paths, two checkouts and an older store, and compares each object with the compiler's. Give each file its own time.
-- **Acceptance:** A fixed seed set runs in CI, unchanged recompiles hit, and a build with a known fault fails it. No new dependency.
-- **Fix with:** reference-parity
-- **Effort:** L
-
 ### KACH-129 · P2 · A draining daemon breaks off compiles longer than 30 seconds
 
 - **Area:** Daemon lifecycle
