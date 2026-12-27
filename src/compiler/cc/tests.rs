@@ -11962,7 +11962,7 @@ fn header_probe_scanner_dialect_dependent_cross_header_alias_names_line() {
     let variants = cc_header_probe_scan(&raw).unwrap();
     let scan = variants.mode(1);
     let aliases = cc_header_probe_aliases(std::iter::once(scan));
-    assert!(!cc_header_probe_pastes_are_resolved(std::iter::once(scan), &aliases).unwrap());
+    assert!(!cc_header_probe_pastes_are_resolved(std::iter::once(scan), &aliases));
     let hasher = crate::cache_key::FileHasher::persistent(&dir.path().join("index3.sqlite"));
     let contents = hasher.cc_content_hashes(&inputs).unwrap();
     let error = match cc_resolve_read_set_probes(&inputs, &contents, "", &hasher) {
@@ -12126,4 +12126,27 @@ fn capability_probes_never_resolve_a_relative_compiler_from_their_own_directory(
     assert!(cc_driver_captures_dependencies_for(&parsed.program, &memo_dir, &env));
     assert_ne!(cc_driver_source_date_epoch_support(&parsed), CcSourceDateEpochSupport::None);
     assert!(!decoy_ran.exists(), "a probe ran the compiler below its temporary directory");
+}
+
+/// The plain matching has to answer as the recorded regular expression does.
+#[test]
+fn paste_patterns_match_like_their_regular_expressions() {
+    let words = |letters: &[&str], longest: usize| {
+        let mut words = vec![String::new()];
+        let mut last = words.clone();
+        for _ in 0..longest {
+            last = last.iter().flat_map(|word| letters.iter().map(move |letter| format!("{word}{letter}"))).collect();
+            words.extend(last.iter().cloned());
+        }
+        words
+    };
+    let names = words(&["a", "_", "$"], 5);
+    for pattern in words(&["a", "_", "\\$", ".*"], 5) {
+        let pattern = format!("^{pattern}$");
+        let regex = Regex::new(&pattern).unwrap();
+        let parts = cc_paste_pattern(&pattern);
+        for name in &names {
+            assert_eq!(cc_paste_can_spell(&parts, name.as_bytes()), regex.is_match(name), "{pattern} {name}");
+        }
+    }
 }
