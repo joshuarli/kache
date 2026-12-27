@@ -18758,8 +18758,9 @@ fn prefetch_skips_a_daemon_remembered_as_unresponsive() {
         let connections = Arc::clone(&connections);
         move || {
             for stream in listener.incoming() {
-                drop(stream);
+                // The client goes on as soon as the stream closes.
                 connections.fetch_add(1, Ordering::SeqCst);
+                drop(stream);
             }
         }
     });

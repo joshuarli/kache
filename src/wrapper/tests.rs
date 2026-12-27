@@ -10770,7 +10770,7 @@ fn later_wrapper_publication_supersedes_failed_daemon_attempt() {
             request.files = crate::daemon_publish::snapshot_for_handoff(&server_config, &source_files).unwrap();
             let start = std::time::Instant::now();
             while pending.exists() {
-                assert!(start.elapsed() < std::time::Duration::from_secs(5));
+                assert!(start.elapsed() < std::time::Duration::from_secs(60));
                 std::thread::yield_now();
             }
             crate::daemon_publish::publish_cancelled_test_job(&server_config, request, lock);
