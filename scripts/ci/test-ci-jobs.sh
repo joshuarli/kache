@@ -22,6 +22,20 @@ $freight_job
 EOF
 )
 [ "$freight_setup" = yes ] || fail 'Freight must install the host toolchain before the timed build'
+pair_setup=$(awk '
+  /- name: Restore the Cargo dependencies/ { cargo_cache = NR }
+  /shared-key: musl-release-.*-build-linux-musl/ { key = NR }
+  /- name: Measure Cargo on this runner/ { cargo = NR }
+  /- name: Check out Freight/ { checkout = NR }
+  /- name: Restore the dependencies that main built with Freight/ { freight_cache = NR }
+  /- name: Compare the plans with Cargo/ { plans = NR }
+  /- name: Build the release binaries with Freight/ { freight = NR }
+  END { if (cargo_cache && cargo_cache < key && key < cargo && cargo < checkout && checkout < freight_cache && freight_cache < plans && plans < freight) print "yes" }
+' <<EOF
+$freight_job
+EOF
+)
+[ "$pair_setup" = yes ] || fail 'paired builds must restore each cache and prefetch before its build'
 [ -n "$(block result)" ] || fail 'ci.yml has no result job'
 needs=$(block result | sed -n 's/^    needs: *\[\(.*\)\].*$/\1/p' | tr -d ' ' | tr ',' '\n' | sort)
 want=$(printf '%s\n' "$others" | grep -v '^freight-' | sort)

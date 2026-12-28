@@ -452,7 +452,7 @@ jobs:
     needs: [changes, reuse, image]
     if: ${{ !cancelled() && contains(fromJSON('["success","skipped"]'), needs.image.result) && ((needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '') || (github.event_name == 'push' && needs.changes.outputs.freight_cached != 'true')) }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     continue-on-error: true
     permissions:
       contents: read
@@ -477,13 +477,6 @@ jobs:
           persist-credentials: false
       - name: Install Rust toolchain
         run: rustup show active-toolchain
-      - name: Check out Freight
-        uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-          repository: laputa-systems/freight
-          ref: ${{ env.FREIGHT_REF }}
-          path: .work/freight
       # An entry that cache eviction removed since the lookup is built here instead (image.sh load).
       - name: Restore the Linux image
         id: image
@@ -509,7 +502,24 @@ jobs:
           load: true
           tags: kache-builder:${{ matrix.target }}
           cache-from: type=gha,scope=kache-${{ matrix.target }}
-      # As in the Cargo build, main's compiled dependencies, or those of an older lockfile.
+      - name: Restore the Cargo dependencies
+        id: cargo-dependencies
+        uses: swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: musl-release-${{ matrix.arch }}-build-linux-musl
+          save-if: false
+      - name: Prepare paired measurement directory
+        run: mkdir -p .work/pair
+      - name: Measure Cargo on this runner
+        timeout-minutes: 15
+        run: make freight-ci FREIGHT_STEP=cargo_pair
+      - name: Check out Freight
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          repository: laputa-systems/freight
+          ref: ${{ env.FREIGHT_REF }}
+          path: .work/freight
       - name: Restore the dependencies that main built with Freight
         id: dependencies
         uses: actions/cache/restore@v6.1.0
@@ -522,15 +532,20 @@ jobs:
       # The image has no curl, and Freight's bootstrap takes a runtime only from the user that runs it: root there.
       - name: Fetch and verify Freight's runtime and Buildlib
         run: sudo ./scripts/ci/freight.sh runtime
-      - name: Build the release binaries with Freight
-        timeout-minutes: 15
-        run: make freight-ci
       - name: Compare the plans with Cargo's
         timeout-minutes: 5
         run: make freight-ci FREIGHT_STEP=plans
+      - name: Build the release binaries with Freight
+        timeout-minutes: 15
+        run: make freight-ci
       - name: Return build output to the runner user
         if: always()
         run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
+      - name: Record paired cache matches
+        env:
+          CARGO_CACHE_HIT: ${{ steps.cargo-dependencies.outputs.cache-hit }}
+          FREIGHT_CACHE_HIT: ${{ steps.dependencies.outputs.cache-hit }}
+        run: ./scripts/ci/freight.sh pair_cache
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: freight-bins-musl-${{ matrix.arch }}
@@ -541,6 +556,9 @@ jobs:
             target/release/kache-cc-oracle
             target/release/e2e-fallback
             target/release/started-from
+            target/release/cargo-seconds
+            target/release/freight-seconds
+            target/release/pair-cache
           if-no-files-found: error
           retention-days: 1
       - name: Leave only the dependencies

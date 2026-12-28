@@ -55,10 +55,36 @@ build() {
   jobs=$(nproc)
   from=nothing
   [ ! -d target/release/build ] || from="main's cached dependencies"
+  start=$(date -u +%s)
   for package in $packages; do
     run_freight freight "$toolchain" . target --jobs "$jobs" --crates "$crates" -- --release -p "$package"
   done
+  end=$(date -u +%s)
+  [ "$end" -ge "$start" ] || die 'clock moved backwards during the Freight build'
+  if [ -f .work/pair/cargo-seconds ]; then
+    printf '%s\n' "$((end - start))" >target/release/freight-seconds
+    cp .work/pair/cargo-seconds target/release/cargo-seconds
+  fi
   echo "$from" >"$started_from"
+}
+
+cargo_pair() {
+  [ -f /.dockerenv ] || die 'the paired build runs only in the builder image'
+  mkdir -p .work/pair
+  rm -f .work/pair/cargo-seconds
+  cargo fetch --locked
+  start=$(date -u +%s)
+  for package in $packages; do
+    cargo build --release -p "$package"
+  done
+  end=$(date -u +%s)
+  [ "$end" -ge "$start" ] || die 'clock moved backwards during the Cargo build'
+  printf '%s\n' "$((end - start))" >.work/pair/cargo-seconds
+  rm -rf target
+}
+
+pair_cache() {
+  printf 'Cargo exact cache hit: %s; Freight exact cache hit: %s\n' "${CARGO_CACHE_HIT:-false}" "${FREIGHT_CACHE_HIT:-false}" >target/release/pair-cache
 }
 
 plans() {
@@ -118,12 +144,18 @@ report() {
   done
   echo
   echo "Every Freight binary is static. Freight's build step took $own s, starting from $from. Cargo's took $cargo s, starting from main's cached dependencies, and it also downloads the locked crates. These separate runner step times are not a paired comparison."
+  if [ -f target/release/cargo-seconds ] && [ -f target/release/freight-seconds ]; then
+    cargo_pair_seconds=$(cat target/release/cargo-seconds)
+    freight_pair_seconds=$(cat target/release/freight-seconds)
+    pair_cache_status=$(cat target/release/pair-cache)
+    echo "Same runner, same image: Cargo ${cargo_pair_seconds}s; Freight ${freight_pair_seconds}s. $pair_cache_status. Reused units are unknown, so this pair does not qualify the adoption gate."
+  fi
 }
 
 mode=${1:-}
 [ "$#" -eq 0 ] || shift
 case $mode in
-  runtime | build | plans | dependencies | key) "$mode" ;;
+  runtime | build | plans | dependencies | key | cargo_pair | pair_cache) "$mode" ;;
   report) report "$@" ;;
-  *) die 'usage: freight.sh runtime | build | plans | dependencies | key | report DIR REPOSITORY RUN ARCH' ;;
+  *) die 'usage: freight.sh runtime | build | plans | dependencies | key | cargo_pair | pair_cache | report DIR REPOSITORY RUN ARCH' ;;
 esac
