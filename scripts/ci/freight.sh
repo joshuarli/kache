@@ -3,6 +3,8 @@
 #
 #   freight.sh runtime   fetch and verify the XSH runtime and Buildlib that Freight pins; as the user of the next two
 #   freight.sh build     build into target/ in the kache-builder image, with no cargo left in the container
+#   freight.sh cargo_pair | units
+#       time Cargo before build, then replay both dependency states for untimed diagnostics
 #   freight.sh plans     compare Freight's plans with Cargo's unit graphs, in the same image
 #   freight.sh dependencies
 #       drop from target/ what a checkout builds again, so that main caches only the dependencies
@@ -30,6 +32,16 @@ run_freight() {
   RUNNER_TEMP=$PWD/.work/freight-runtime sh "$freight/bootstrap/buildlib-tasks" "$freight/src/$program.xsh" "$@"
 }
 
+snapshot() {
+  [ ! -L target ] || die 'target must not be a symlink'
+  [ ! -e "$1" ] && [ ! -L "$1" ] || die 'dependency snapshot already exists'
+  if [ -d target ]; then
+    cp -a target "$1"
+  else
+    mkdir "$1"
+  fi
+}
+
 runtime() {
   run_freight freight --help >/dev/null
 }
@@ -47,14 +59,22 @@ configure() {
   toolchain=$(rustc --print sysroot)
 }
 
-build() {
+prepare_freight() {
   [ -f /.dockerenv ] || die 'build deletes cargo, so it runs only in a throwaway container'
   configure
   find / -xdev -name cargo ! -type d -delete
+  hash -r
   ! command -v cargo || die 'cargo is still on PATH'
+}
+
+build() {
+  prepare_freight
   jobs=$(nproc)
   from=nothing
   [ ! -d target/release/build ] || from="main's cached dependencies"
+  if [ -d .work/pair/cargo-restore ]; then
+    snapshot .work/pair/freight-restore
+  fi
   start=$(date -u +%s)
   for package in $packages; do
     run_freight freight "$toolchain" . target --jobs "$jobs" --crates "$crates" -- --release -p "$package"
@@ -70,12 +90,10 @@ build() {
 
 cargo_pair() {
   [ -f /.dockerenv ] || die 'the paired build runs only in the builder image'
-  mkdir -p .work/pair
-  [ ! -e .work/pair/cargo-target ] || die 'the Cargo target is already parked'
-  [ ! -L .work/pair/cargo-target ] || die 'the parked Cargo target must not be a symlink'
-  [ ! -L target ] || die 'the Cargo target must not be a symlink'
-  rm -f .work/pair/cargo-seconds
+  [ -d .work ] && [ ! -L .work ] || die 'invalid trial workspace'
+  mkdir .work/pair
   cargo fetch --locked
+  snapshot .work/pair/cargo-restore
   start=$(date -u +%s)
   for package in $packages; do
     cargo build --release -p "$package"
@@ -84,6 +102,32 @@ cargo_pair() {
   [ "$end" -ge "$start" ] || die 'clock moved backwards during the Cargo build'
   printf '%s\n' "$((end - start))" >.work/pair/cargo-seconds
   mv target .work/pair/cargo-target
+}
+
+units() {
+  [ -f /.dockerenv ] || die 'unit comparison requires the disposable builder'
+  pair=.work/pair
+  for dir in "$pair" target "$pair/cargo-restore" "$pair/freight-restore"; do
+    [ -d "$dir" ] && [ ! -L "$dir" ] || die "invalid trial directory: $dir"
+  done
+  for dir in "$pair/timed" "$pair/cargo-observed" "$pair/freight-observed"; do
+    [ ! -e "$dir" ] && [ ! -L "$dir" ] || die "trial destination exists: $dir"
+  done
+  cargo fetch --locked
+  mv target "$pair/timed"
+  mv "$pair/cargo-restore" target
+  for package in $packages; do
+    cargo build --release -p "$package" --message-format=json-render-diagnostics >"$pair/cargo-$package.jsonl"
+  done
+  mv target "$pair/cargo-observed"
+  mv "$pair/freight-restore" target
+  prepare_freight
+  for package in $packages; do
+    run_freight freight "$toolchain" . target --jobs "$(nproc)" --crates "$crates" --report-units -- --release -p "$package" >"$pair/freight-$package.log"
+  done
+  mv target "$pair/freight-observed"
+  mv "$pair/timed" target
+  RUNNER_TEMP=$PWD/.work/freight-runtime sh "$freight/bootstrap/buildlib-tasks" scripts/ci/freight_report.xsh "$pair" >target/release/pair-units
 }
 
 pair_cache() {
@@ -147,18 +191,21 @@ report() {
   done
   echo
   echo "Every Freight binary is static. Freight's build step took $own s, starting from $from. Cargo's took $cargo s, starting from main's cached dependencies, and it also downloads the locked crates. These separate runner step times are not a paired comparison."
-  if [ -f target/release/cargo-seconds ] && [ -f target/release/freight-seconds ]; then
-    cargo_pair_seconds=$(cat target/release/cargo-seconds)
-    freight_pair_seconds=$(cat target/release/freight-seconds)
-    pair_cache_status=$(cat target/release/pair-cache)
-    echo "Same runner, same image: Cargo ${cargo_pair_seconds}s; Freight ${freight_pair_seconds}s. $pair_cache_status. Reused units are unknown, so this pair does not qualify the adoption gate."
-  fi
+  for receipt in cargo-seconds freight-seconds pair-cache pair-units; do
+    [ -s "target/release/$receipt" ] || die "missing paired evidence: $receipt"
+  done
+  cargo_pair_seconds=$(cat target/release/cargo-seconds)
+  freight_pair_seconds=$(cat target/release/freight-seconds)
+  pair_cache_status=$(cat target/release/pair-cache)
+  echo "Same runner and image. Cargo ${cargo_pair_seconds}s, Freight ${freight_pair_seconds}s. $pair_cache_status."
+  cat target/release/pair-units
+  echo 'Diagnostic evidence only. The production gate requires five comparable hosted changes and independent cancellation and reproducibility checks.'
 }
 
 mode=${1:-}
 [ "$#" -eq 0 ] || shift
 case $mode in
-  runtime | build | plans | dependencies | key | cargo_pair | pair_cache) "$mode" ;;
+  runtime | build | plans | dependencies | key | cargo_pair | pair_cache | units) "$mode" ;;
   report) report "$@" ;;
-  *) die 'usage: freight.sh runtime | build | plans | dependencies | key | cargo_pair | pair_cache | report DIR REPOSITORY RUN ARCH' ;;
+  *) die 'usage: freight.sh runtime | build | plans | dependencies | key | cargo_pair | pair_cache | units | report DIR REPOSITORY RUN ARCH' ;;
 esac

@@ -15,7 +15,7 @@ env:
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: 0
   # The commit of laputa-systems/freight that the Freight trial builds with.
-  FREIGHT_REF: 145e346dd799634b88be7f740a390cf24a9b5121
+  FREIGHT_REF: c4f39a4ae6f6768f136bb35a59426d0618bd2f44
 
 defaults:
   run:
@@ -508,8 +508,8 @@ jobs:
         with:
           shared-key: musl-release-${{ matrix.arch }}-build-linux-musl
           save-if: false
-      - name: Prepare paired measurement directory
-        run: mkdir -p .work/pair
+      - name: Prepare paired measurement workspace
+        run: mkdir -p .work
       - name: Measure Cargo on this runner
         timeout-minutes: 15
         run: make freight-ci FREIGHT_STEP=cargo_pair
@@ -520,6 +520,9 @@ jobs:
           repository: laputa-systems/freight
           ref: ${{ env.FREIGHT_REF }}
           path: .work/freight
+      - name: Reject incomplete or duplicated unit evidence
+        working-directory: scripts/ci
+        run: sh ../../.work/freight/bootstrap/xsht test freight_units_test.xsh
       - name: Restore the dependencies that main built with Freight
         id: dependencies
         uses: actions/cache/restore@v6.1.0
@@ -538,6 +541,9 @@ jobs:
       - name: Build the release binaries with Freight
         timeout-minutes: 15
         run: make freight-ci
+      - name: Compare units from the same restored inputs outside the timers
+        timeout-minutes: 25
+        run: make freight-ci FREIGHT_STEP=units
       - name: Return build output to the runner user
         if: always()
         run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
@@ -559,6 +565,7 @@ jobs:
             target/release/cargo-seconds
             target/release/freight-seconds
             target/release/pair-cache
+            target/release/pair-units
           if-no-files-found: error
           retention-days: 1
       - name: Leave only the dependencies

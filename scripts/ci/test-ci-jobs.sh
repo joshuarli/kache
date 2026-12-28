@@ -30,7 +30,9 @@ pair_setup=$(awk '
   /- name: Restore the dependencies that main built with Freight/ { freight_cache = NR }
   /- name: Compare the plans with Cargo/ { plans = NR }
   /- name: Build the release binaries with Freight/ { freight = NR }
-  END { if (cargo_cache && cargo_cache < key && key < cargo && cargo < checkout && checkout < freight_cache && freight_cache < plans && plans < freight) print "yes" }
+  /run: make freight-ci FREIGHT_STEP=units/ { units = NR }
+  /target\/release\/pair-units/ { evidence = NR }
+  END { if (cargo_cache && cargo_cache < key && key < cargo && cargo < checkout && checkout < freight_cache && freight_cache < plans && plans < freight && freight < units && units < evidence) print "yes" }
 ' <<EOF
 $freight_job
 EOF
