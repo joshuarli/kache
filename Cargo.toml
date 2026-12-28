@@ -2,7 +2,7 @@
 name = "kache"
 default-run = "kache"
 autobins = false
-version = "2.0.0-rc.2"
+version = "2.0.0-rc.3"
 edition = "2024"
 description = "Compiler cache for Rust and C/C++."
 license = "Apache-2.0"
@@ -54,29 +54,29 @@ exclude = ["tmp", ".work"]
 resolver = "3"
 
 [dependencies]
-kache-client = { version = "2.0.0-rc.2", path = "crates/kache-client" }
-kache-config = { version = "2.0.0-rc.2", path = "crates/kache-config" }
-kache-protocol = { version = "2.0.0-rc.2", path = "crates/kache-protocol" }
-kache-ipc = { version = "2.0.0-rc.2", path = "crates/kache-ipc" }
+kache-client = { version = "2.0.0-rc.3", path = "crates/kache-client" }
+kache-config = { version = "2.0.0-rc.3", path = "crates/kache-config" }
+kache-protocol = { version = "2.0.0-rc.3", path = "crates/kache-protocol" }
+kache-ipc = { version = "2.0.0-rc.3", path = "crates/kache-ipc" }
 foldhash = "0.2"
-kache-daemon = { version = "0.10.3", path = "crates/kache-daemon", default-features = false, features = ["wire", "local", "launch"] }
-kache-format = { version = "2.0.0-rc.2", path = "crates/kache-format" }
-kache-fs = { version = "2.0.0-rc.2", path = "crates/kache-fs" }
-kache-store = { version = "2.0.0-rc.2", path = "crates/kache-store" }
-kache-shims = { version = "2.0.0-rc.2", path = "crates/kache-shims" }
-kache-build = { version = "2.0.0-rc.2", path = "crates/kache-build" }
+kache-daemon = { version = "2.0.0-rc.3", path = "crates/kache-daemon", default-features = false, features = ["wire", "local", "launch"] }
+kache-format = { version = "2.0.0-rc.3", path = "crates/kache-format" }
+kache-fs = { version = "2.0.0-rc.3", path = "crates/kache-fs" }
+kache-store = { version = "2.0.0-rc.3", path = "crates/kache-store" }
+kache-shims = { version = "2.0.0-rc.3", path = "crates/kache-shims" }
+kache-build = { version = "2.0.0-rc.3", path = "crates/kache-build" }
 blake3 = "1"
-kache-core = { version = "2.0.0-rc.2", path = "crates/kache-core" }
-deser = { version = "0.10.2", features = ["derive"] }
-deser-json = "0.10.2"
-deser-toml = "0.10.2"
-deser-value = "0.10.2"
+kache-core = { version = "2.0.0-rc.3", path = "crates/kache-core" }
+deser = { package = "laputa-deser", registry = "mycrates", version = "=0.10.3", features = ["derive"] }
+deser-json = { package = "laputa-deser-json", registry = "mycrates", version = "=0.10.3" }
+deser-toml = { package = "laputa-deser-toml", registry = "mycrates", version = "=0.10.3" }
+deser-value = { package = "laputa-deser-value", registry = "mycrates", version = "=0.10.3" }
 rusqlite = { version = "0.42", features = ["bundled"] }
 filetime = "0.2"
 lexopt = "0.3"
 anyhow = "1"
 log = "0.4"
-kache-log = { version = "2.0.0-rc.2", path = "crates/kache-log" }
+kache-log = { version = "2.0.0-rc.3", path = "crates/kache-log" }
 zstd = "0.14"
 tar = { version = "0.4", default-features = false }
 getrandom = "0.4"
@@ -98,11 +98,11 @@ regex-lite = "0.1"
 rustc-hash = "2"
 
 [dev-dependencies]
-kache-core = { version = "2.0.0-rc.2", path = "crates/kache-core" }
-kache-config = { version = "2.0.0-rc.2", path = "crates/kache-config", features = ["test-support"] }
-kache-protocol = { version = "2.0.0-rc.2", path = "crates/kache-protocol", features = ["test-support"] }
-kache-store = { version = "2.0.0-rc.2", path = "crates/kache-store", features = ["test-support"] }
-kache-fs = { version = "2.0.0-rc.2", path = "crates/kache-fs", features = ["testing"] }
+kache-core = { version = "2.0.0-rc.3", path = "crates/kache-core" }
+kache-config = { version = "2.0.0-rc.3", path = "crates/kache-config", features = ["test-support"] }
+kache-protocol = { version = "2.0.0-rc.3", path = "crates/kache-protocol", features = ["test-support"] }
+kache-store = { version = "2.0.0-rc.3", path = "crates/kache-store", features = ["test-support"] }
+kache-fs = { version = "2.0.0-rc.3", path = "crates/kache-fs", features = ["testing"] }
 assert_cmd = "2"
 predicates = "3"
 
@@ -124,3 +124,9 @@ strip = true
 
 [lints.rust]
 warnings = "deny"
+
+[patch.crates-io]
+laputa-deser-core = { version = "=0.10.3", registry = "mycrates" }
+laputa-deser-derive = { version = "=0.10.3", registry = "mycrates" }
+laputa-deser-json = { version = "=0.10.3", registry = "mycrates" }
+laputa-deser-value = { version = "=0.10.3", registry = "mycrates" }

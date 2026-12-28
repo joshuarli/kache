@@ -1,6 +1,6 @@
 [package]
 name = "kache-client"
-version = "2.0.0-rc.2"
+version = "2.0.0-rc.3"
 edition = "2024"
 rust-version = "1.95"
 description = "Synchronous compiler client for the Kache daemon."
@@ -8,20 +8,20 @@ license = "Apache-2.0"
 repository = "https://github.com/joshuarli/kache"
 
 [dependencies]
-kache-config = { version = "2.0.0-rc.2", path = "../kache-config" }
-kache-ipc = { version = "2.0.0-rc.2", path = "../kache-ipc" }
-kache-protocol = { version = "2.0.0-rc.2", path = "../kache-protocol" }
+kache-config = { version = "2.0.0-rc.3", path = "../kache-config" }
+kache-ipc = { version = "2.0.0-rc.3", path = "../kache-ipc" }
+kache-protocol = { version = "2.0.0-rc.3", path = "../kache-protocol" }
 anyhow = "1"
 log = "0.4"
 libc = "0.2"
 
-kache-shims = { version = "2.0.0-rc.2", path = "../kache-shims" }
+kache-shims = { version = "2.0.0-rc.3", path = "../kache-shims" }
 
 [dev-dependencies]
 tempfile = "3"
-deser = { version = "0.10.2", features = ["derive"] }
-deser-json = "0.10.2"
-deser-value = "0.10.2"
+deser = { package = "laputa-deser", registry = "mycrates", version = "=0.10.3", features = ["derive"] }
+deser-json = { package = "laputa-deser-json", registry = "mycrates", version = "=0.10.3" }
+deser-value = { package = "laputa-deser-value", registry = "mycrates", version = "=0.10.3" }
 
 [build-dependencies]
 syn = { version = "3", default-features = false, features = ["derive", "parsing"] }

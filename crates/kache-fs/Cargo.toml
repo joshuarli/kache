@@ -1,6 +1,6 @@
 [package]
 name = "kache-fs"
-version = "2.0.0-rc.2"
+version = "2.0.0-rc.3"
 edition = "2024"
 rust-version = "1.95"
 description = "Filesystem measurements, file identity, native cloning and copying."
@@ -13,13 +13,13 @@ categories = ["filesystem", "development-tools::build-utils"]
 [dependencies]
 libc = "0.2"
 rustix = { version = "1.1", features = ["fs", "process"] }
-deser = { version = "0.10.2", features = ["derive"], optional = true }
+deser = { package = "laputa-deser", registry = "mycrates", version = "=0.10.3", features = ["derive"], optional = true }
 tempfile = { version = "3", optional = true }
 rustc-hash = "2"
 
 [dev-dependencies]
-deser-json = "0.10.2"
-deser-value = "0.10.2"
+deser-json = { package = "laputa-deser-json", registry = "mycrates", version = "=0.10.3" }
+deser-value = { package = "laputa-deser-value", registry = "mycrates", version = "=0.10.3" }
 
 [features]
 default = []
