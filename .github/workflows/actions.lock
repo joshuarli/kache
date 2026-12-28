@@ -16,6 +16,8 @@ workflows:
         - 'docker/setup-buildx-action@v4.4.1'
         - 'laputa-systems/buildlib@v0.16.1'
         - 'swatinem/rust-cache@v2.9.3'
+    '.github/workflows/fleet-policy.yml':
+        - 'actions/checkout@v7.0.1'
     '.github/workflows/lint.yml':
         - 'actions/checkout@v7.0.1'
         - 'laputa-systems/buildlib@v0.16.1'
