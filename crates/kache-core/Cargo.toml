@@ -1,6 +1,6 @@
 [package]
 name = "kache-core"
-version = "2.0.0-rc.2"
+version = "2.0.0-rc.3"
 edition = "2024"
 description = "Shared store options and build-timeline records for kache."
 license = "Apache-2.0"
