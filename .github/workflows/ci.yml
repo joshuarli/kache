@@ -475,6 +475,8 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      - name: Install Rust toolchain
+        run: rustup show active-toolchain
       - name: Check out Freight
         uses: actions/checkout@v7.0.1
         with:

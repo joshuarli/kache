@@ -117,7 +117,7 @@ report() {
       'BEGIN { printf "| %s | %d | %d | %.4f | %s |\n", name, before, after, after / before, same }'
   done
   echo
-  echo "Every Freight binary is static. Freight's build step took $own s, starting from $from. Cargo's took $cargo s, starting from main's cached dependencies, and it also downloads the locked crates."
+  echo "Every Freight binary is static. Freight's build step took $own s, starting from $from. Cargo's took $cargo s, starting from main's cached dependencies, and it also downloads the locked crates. These separate runner step times are not a paired comparison."
 }
 
 mode=${1:-}
