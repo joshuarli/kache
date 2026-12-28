@@ -71,6 +71,9 @@ build() {
 cargo_pair() {
   [ -f /.dockerenv ] || die 'the paired build runs only in the builder image'
   mkdir -p .work/pair
+  [ ! -e .work/pair/cargo-target ] || die 'the Cargo target is already parked'
+  [ ! -L .work/pair/cargo-target ] || die 'the parked Cargo target must not be a symlink'
+  [ ! -L target ] || die 'the Cargo target must not be a symlink'
   rm -f .work/pair/cargo-seconds
   cargo fetch --locked
   start=$(date -u +%s)
@@ -80,7 +83,7 @@ cargo_pair() {
   end=$(date -u +%s)
   [ "$end" -ge "$start" ] || die 'clock moved backwards during the Cargo build'
   printf '%s\n' "$((end - start))" >.work/pair/cargo-seconds
-  rm -rf target
+  mv target .work/pair/cargo-target
 }
 
 pair_cache() {
