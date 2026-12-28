@@ -13,8 +13,8 @@ awk -F '\t' '
 
 awk '
   NR == FNR { if ($1 in oracle) exit 1; oracle[$1] = $2; count++; next }
-  !($1 in oracle) { exit 1 }
-  { restored++; if (oracle[$1] != $2) { differences++; print $1 } }
+  !($1 in oracle) || ($1 in seen) { exit 1 }
+  { seen[$1] = 1; restored++; if (oracle[$1] != $2) { differences++; print $1 } }
   END { if (count != 42 || restored != 42 || differences != 4) exit 1 }
 ' "$records/kp-oracle.sums" "$records/kp-restore.sums" || { printf '%s\n' 'invalid artifact comparison' >&2; exit 1; }
 
