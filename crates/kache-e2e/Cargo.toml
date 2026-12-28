@@ -31,11 +31,11 @@ kache-core = { version = "2.0.0-rc.2", path = "../kache-core" }
 indexmap = "2"
 lexopt = "0.3"
 libc = "0.2"
-deser = { version = "0.10.2", features = ["derive", "indexmap"] }
-deser-json = "0.10.2"
-deser-value = "0.10.2"
+deser = { package = "laputa-deser", registry = "mycrates", version = "=0.10.3", features = ["derive", "indexmap"] }
+deser-json = { package = "laputa-deser-json", registry = "mycrates", version = "=0.10.3" }
+deser-value = { package = "laputa-deser-value", registry = "mycrates", version = "=0.10.3" }
 tempfile = "3"
-deser-toml = "0.10.2"
+deser-toml = { package = "laputa-deser-toml", registry = "mycrates", version = "=0.10.3" }
 rustc-hash = "2"
 
 [lints.rust]

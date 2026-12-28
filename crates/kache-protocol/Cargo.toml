@@ -13,12 +13,12 @@ test-support = []
 [dependencies]
 kache-format = { version = "2.0.0-rc.2", path = "../kache-format" }
 kache-core = { version = "2.0.0-rc.2", path = "../kache-core" }
-deser = { version = "0.10.2", features = ["derive"] }
+deser = { package = "laputa-deser", registry = "mycrates", version = "=0.10.3", features = ["derive"] }
 rustc-hash = "2"
 
 [dev-dependencies]
-deser-json = "0.10.2"
-deser-value = "0.10.2"
+deser-json = { package = "laputa-deser-json", registry = "mycrates", version = "=0.10.3" }
+deser-value = { package = "laputa-deser-value", registry = "mycrates", version = "=0.10.3" }
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -12,3 +12,12 @@ replace-with = "stuff"
 
 [source.stuff]
 registry = "sparse+https://crates.17166969.xyz/current/crates-io/"
+
+[registries.mycrates]
+index = "sparse+https://crates.17166969.xyz/current/registry/"
+
+[patch.crates-io]
+laputa-deser-core = { version = "=0.10.3", registry = "mycrates" }
+laputa-deser-derive = { version = "=0.10.3", registry = "mycrates" }
+laputa-deser-json = { version = "=0.10.3", registry = "mycrates" }
+laputa-deser-value = { version = "=0.10.3", registry = "mycrates" }

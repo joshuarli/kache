@@ -10,8 +10,8 @@ repository = "https://github.com/joshuarli/kache"
 [dependencies]
 kache-protocol = { version = "2.0.0-rc.2", path = "../kache-protocol" }
 kache-fs = { version = "2.0.0-rc.2", path = "../kache-fs", features = ["staging"] }
-deser = { version = "0.10.2", features = ["derive"] }
-deser-json = "0.10.2"
+deser = { package = "laputa-deser", registry = "mycrates", version = "=0.10.3", features = ["derive"] }
+deser-json = { package = "laputa-deser-json", registry = "mycrates", version = "=0.10.3" }
 log = "0.4"
 anyhow = "1"
 kache-daemon = { version = "0.10.3", path = "../kache-daemon", default-features = false, features = ["local"] }
