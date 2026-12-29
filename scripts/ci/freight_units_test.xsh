@@ -1,5 +1,16 @@
 use freight_units as evidence
 
+test replay_requires_identical_products [fs, error] { |ctx|
+  let timed = ctx.temp_root / "timed"
+  let replay = ctx.temp_root / "replayed"
+  timed.write("abc")
+  assert evidence.reproduced(timed, replay) is Err(_)
+  replay.write("abd")
+  assert evidence.reproduced(timed, replay) is Err(_)
+  replay.write("abc")
+  assert evidence.reproduced(timed, replay)? == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+}
+
 test launcher_is_a_pair_inside_one_script {
   let pair = ["kache_build_script_launcher", "kache_personality_probe"]
   assert evidence.launcher_calls({crates: ["app", @pair], scripts: 1})? == 2
@@ -39,4 +50,29 @@ test require_complete_unit_evidence {
   for bad in ["", report + report, report.replace("3 units", with: "2 units"), report.replace("\"c\"", with: "\"a\"")] {
     assert evidence.freight(bad) is Err(_)
   }
+}
+
+test require_the_cargo_elf_protections {
+  let pie = """  Type: DYN (Position-Independent Executable file)
+  Machine: Advanced Micro Devices X86-64
+  GNU_RELRO 0x1
+  GNU_STACK 0x0 0x0 0x0 0x0 0x0 RW 0
+ 0x1 (FLAGS_1) Flags: NOW PIE
+"""
+  let arm = pie.replace("Advanced Micro Devices X86-64", with: "AArch64")
+  let fixed = arm.replace("DYN", with: "EXEC").replace("NOW PIE", with: "")
+  assert evidence.protections(pie)? == .X86Pie
+  assert evidence.protections(arm)? == .ArmPie
+  assert evidence.protections(fixed)? == .ArmExec
+  for source in [pie, fixed] {
+    for bad in [
+      source + " INTERP ", source + " (NEEDED) ", source + " LOAD 0x0 RWE 0",
+      source.replace("GNU_RELRO", with: "NOTE"), source.replace(" RW ", with: " RWE "),
+      source.replace("GNU_STACK", with: "NOTE"),
+    ] {
+      assert evidence.protections(bad) is Err(_)
+    }
+  }
+  assert evidence.protections(pie.replace("NOW PIE", with: "PIE")) is Err(_)
+  assert evidence.protections(pie.replace("DYN", with: "EXEC")) is Err(_)
 }

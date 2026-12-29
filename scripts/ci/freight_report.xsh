@@ -1,6 +1,20 @@
 use freight_units as evidence
 
+proc inspect(file: Path) -> Result[evidence.Profile, Error] {
+  let report = run.capture --text LC_ALL=C readelf -W -hld $file
+  fail f"cannot inspect {file}: {report.stderr}" unless report.status.ok
+  evidence.protections(report.stdout)
+}
+
 cli main(dir: Path, compiler: Str) {
+  for name in ["kache", "kache-engine", "kache-scenario", "kache-cc-oracle", "e2e-fallback"] {
+    let cargo = inspect(dir / "cargo-target/release" / name)?
+    let freight = inspect(p"target/release" / name)?
+    fail f"{name}: ELF protections differ" unless freight == cargo
+    print f"{name}: both builds use {freight}, RELRO and a non-executable stack"
+    let digest = evidence.reproduced(p"target/release" / name, dir / "freight-observed/release" / name)?
+    print f"Freight timed and replayed {name} SHA-256 {digest}"
+  }
   for package in ["kache", "kache-e2e"] {
     let artifacts = evidence.cargo((dir / f"cargo-{package}.jsonl").read_text()?)?
     let tasks = evidence.freight((dir / f"freight-{package}.log").read_text()?)?
