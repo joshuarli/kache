@@ -17,6 +17,13 @@ jobs=$(awk '/^jobs:/ { in_jobs = 1; next } in_jobs && /^  [A-Za-z0-9_-]+:[[:spac
 others=$(printf '%s\n' "$jobs" | awk '$1 != "result"')
 block() { awk -v job="$1" '$0 == "  " job ":" { on = 1; next } on && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { exit } on { print }' "$ci_yml"; }
 freight_job=$(block freight-linux-musl)
+cargo_gate=$(block build-linux-musl | grep '^    if:')
+freight_gate=$(block freight-linux-musl | grep '^    if:')
+[ "$cargo_gate" = "$freight_gate" ] || fail 'main must seed Cargo whenever it seeds Freight'
+case "$cargo_gate" in
+  *"github.event_name == 'push' && needs.changes.outputs.freight_cached != 'true'"*) ;;
+  *) fail 'reused PR results must not suppress dependency refresh on main' ;;
+esac
 freight_setup=$(awk '/- name: Install Rust toolchain/ { install = NR } /run: rustup show active-toolchain/ && NR == install + 1 { setup = NR } /- name: Build the release binaries with Freight/ { build = NR } END { if (setup && build && setup < build) print "yes" }' <<EOF
 $freight_job
 EOF

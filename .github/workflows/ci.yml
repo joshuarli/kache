@@ -367,10 +367,12 @@ jobs:
 
   # The release kache, kache-engine and harness binaries that the e2e and oracle jobs run, built once per
   # target from this commit. Those jobs download them instead of each building its own copy.
+  # Only main can seed dependencies for subsequent PRs. Refresh both builders
+  # together even when a matching PR already tested the tree.
   build-linux-musl:
     name: build (Linux ${{ matrix.arch }} musl)
     needs: [changes, reuse, image]
-    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' && contains(fromJSON('["success","skipped"]'), needs.image.result) }}
+    if: ${{ !cancelled() && contains(fromJSON('["success","skipped"]'), needs.image.result) && ((needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '') || (github.event_name == 'push' && needs.changes.outputs.freight_cached != 'true')) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -542,7 +544,7 @@ jobs:
         timeout-minutes: 15
         run: make freight-ci
       - name: Compare units from the same restored inputs outside the timers
-        timeout-minutes: 25
+        timeout-minutes: 30
         run: make freight-ci FREIGHT_STEP=units
       - name: Return build output to the runner user
         if: always()

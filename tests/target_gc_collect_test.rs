@@ -386,7 +386,11 @@ fn in_a_terminal_cargo_still_colors_its_output() {
     // SAFETY: as for the primary.
     let secondary = unsafe { OwnedFd::from_raw_fd(secondary) };
     let mut command = project.command(&project.kache);
-    command.args(["cargo-gc", "run", "--", "build", "--offline"]).env_remove("CARGO_TERM_COLOR").stderr(Stdio::from(secondary));
+    command
+        .args(["cargo-gc", "run", "--", "build", "--offline"])
+        .env_remove("CARGO_TERM_COLOR")
+        .env_remove("NO_COLOR")
+        .stderr(Stdio::from(secondary));
     let mut child = command.spawn().unwrap();
     drop(command);
     let reader = std::thread::spawn(move || {
