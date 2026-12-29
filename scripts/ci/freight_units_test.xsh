@@ -1,5 +1,13 @@
 use freight_units as evidence
 
+test paired_work_includes_duplicate_compilers_and_scripts {
+  let calls = {crates: ["app", "app"], scripts: 1}
+  assert evidence.equivalent(calls, calls)
+  assert ! evidence.equivalent(calls, {crates: ["app"], scripts: 1})
+  assert ! evidence.equivalent(calls, {crates: ["app", "dep"], scripts: 1})
+  assert ! evidence.equivalent(calls, {crates: calls.crates, scripts: 0})
+}
+
 test replay_requires_identical_products [fs, error] { |ctx|
   let timed = ctx.temp_root / "timed"
   let replay = ctx.temp_root / "replayed"
