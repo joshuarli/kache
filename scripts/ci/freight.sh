@@ -4,7 +4,7 @@
 #   freight.sh runtime   fetch and verify the XSH runtime and Buildlib that Freight pins; as the user of the next two
 #   freight.sh build     build into target/ in the kache-builder image, with no cargo left in the container
 #   freight.sh cargo_pair | units
-#       time Cargo before build, then replay both dependency states for untimed diagnostics
+#       time Cargo before build, then replay both states and interrupt a separate Freight build
 #   freight.sh plans     compare Freight's plans with Cargo's unit graphs, in the same image
 #   freight.sh dependencies
 #       drop from target/ what a checkout builds again, so that main caches only the dependencies
@@ -107,7 +107,7 @@ cargo_pair() {
 trace_calls() {
   trace_file=$1
   shift
-  strace -f -qq --seccomp-bpf -e trace=execve -e status=successful -e signal=none -s 256 -o "$trace_file" -- "$@"
+  strace -f -q -ttt --seccomp-bpf -e trace=execve -e status=successful -e signal=none -s 256 -o "$trace_file" -- "$@"
 }
 
 units() {
@@ -136,6 +136,9 @@ units() {
   mv target "$pair/freight-observed"
   mv "$pair/timed" target
   RUNNER_TEMP=$PWD/.work/freight-runtime sh "$freight/bootstrap/buildlib-tasks" scripts/ci/freight_report.xsh "$pair" "$toolchain/bin/rustc" >target/release/pair-units
+  RUNNER_TEMP=$PWD/.work/freight-runtime sh "$freight/bootstrap/buildlib-tasks" scripts/ci/freight_cancel.xsh -- \
+    "$toolchain/bin/rustc" sh "$freight/bootstrap/buildlib-tasks" "$freight/src/freight.xsh" \
+    "$toolchain" . "$pair/interrupted" --jobs "$(nproc)" --crates "$crates" -- --release -p kache >>target/release/pair-units
 }
 
 pair_cache() {
