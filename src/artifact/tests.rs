@@ -82,6 +82,20 @@ fn refusal(result: Result<Stored, Failure>) -> String {
 }
 
 #[test]
+fn restore_preserves_existing_sibling_directories() {
+    let f = Fixture::new();
+    let (dir, receipt) = f.unit("unit");
+    f.put(&dir).unwrap();
+    let sibling = f.dest(&format!(".restored.kache-tmp-{}", std::process::id()));
+    fs::create_dir(&sibling).unwrap();
+    let marker = sibling.join("in-progress");
+    fs::write(&marker, b"other restore").unwrap();
+
+    f.get(&receipt.key, &f.dest("restored")).unwrap();
+    assert_eq!(fs::read(marker).unwrap(), b"other restore");
+}
+
+#[test]
 fn put_then_get_restores_every_file_byte_for_byte() {
     let f = Fixture::new();
     let (dir, receipt) = f.unit("unit");

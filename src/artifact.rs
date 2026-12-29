@@ -417,59 +417,54 @@ pub(crate) fn get(
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     fs::create_dir_all(parent).map_err(internal)?;
-    let base = dest
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let tmp = parent.join(format!(".{base}.kache-tmp-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&tmp);
-    fs::create_dir(&tmp).map_err(internal)?;
-    let restore = || -> Result<(), Failure> {
-        let items = receipt
-            .outputs
-            .iter()
-            .map(|o| (o.name.as_str(), o.blake3.as_str(), o.size, o.exec))
-            .chain(std::iter::once((
-                RECEIPT,
-                receipt_file.hash.as_str(),
-                receipt_file.size,
-                false,
-            )));
-        for (name, hash, size, exec) in items {
-            let mut src = fs::File::open(store.blob_path(hash))
+    let staging = tempfile::Builder::new()
+        .prefix(".kache-tmp-")
+        .tempdir_in(parent)
+        .map_err(internal)?;
+    let tmp = staging.path();
+    let items = receipt
+        .outputs
+        .iter()
+        .map(|o| (o.name.as_str(), o.blake3.as_str(), o.size, o.exec))
+        .chain(std::iter::once((
+            RECEIPT,
+            receipt_file.hash.as_str(),
+            receipt_file.size,
+            false,
+        )));
+    for (name, hash, size, exec) in items {
+        let mut src = fs::File::open(store.blob_path(hash))
+            .map_err(|e| corrupt(format!("{name}: {e}")))?;
+        let mut out = fs::File::create(tmp.join(name)).map_err(internal)?;
+        let mut hasher = blake3::Hasher::new();
+        let mut buf = vec![0u8; 1 << 16];
+        let mut len = 0u64;
+        loop {
+            let n = src
+                .read(&mut buf)
                 .map_err(|e| corrupt(format!("{name}: {e}")))?;
-            let mut out = fs::File::create(tmp.join(name)).map_err(internal)?;
-            let mut hasher = blake3::Hasher::new();
-            let mut buf = vec![0u8; 1 << 16];
-            let mut len = 0u64;
-            loop {
-                let n = src
-                    .read(&mut buf)
-                    .map_err(|e| corrupt(format!("{name}: {e}")))?;
-                if n == 0 {
-                    break;
-                }
-                hasher.update(&buf[..n]);
-                len += n as u64;
-                out.write_all(&buf[..n]).map_err(internal)?;
+            if n == 0 {
+                break;
             }
-            if len != size || hasher.finalize().to_hex().as_str() != hash {
-                return Err(corrupt(format!("{name}: blob does not match its digest")));
-            }
-            out.sync_all().map_err(internal)?;
-            set_mode(&tmp.join(name), exec).map_err(internal)?;
+            hasher.update(&buf[..n]);
+            len += n as u64;
+            out.write_all(&buf[..n]).map_err(internal)?;
         }
-        if dest.symlink_metadata().is_ok() {
-            return Err(Failure::Internal(format!(
-                "dest-dir {} appeared concurrently",
-                dest.display()
-            )));
+        if len != size || hasher.finalize().to_hex().as_str() != hash {
+            return Err(corrupt(format!("{name}: blob does not match its digest")));
         }
-        fs::rename(&tmp, dest).map_err(internal)
-    };
-    restore().inspect_err(|_| {
-        let _ = fs::remove_dir_all(&tmp);
-    })
+        out.sync_all().map_err(internal)?;
+        set_mode(&tmp.join(name), exec).map_err(internal)?;
+    }
+    if dest.symlink_metadata().is_ok() {
+        return Err(Failure::Internal(format!(
+            "dest-dir {} appeared concurrently",
+            dest.display()
+        )));
+    }
+    fs::rename(tmp, dest).map_err(internal)?;
+    let _ = staging.keep();
+    Ok(())
 }
 
 #[cfg(unix)]
