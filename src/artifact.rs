@@ -8,6 +8,7 @@
 //! re-hashed against the receipt. Synchronous; the daemon is not involved.
 
 use crate::config::Config;
+use crate::target_gc::signals;
 use deser::{Deserialize, Serialize};
 use kache_format::{CachedFile, is_safe_artifact_name, is_valid_cache_key, is_valid_crate_name};
 use kache_store::{ArtifactPolicy, ArtifactStore};
@@ -73,6 +74,8 @@ struct Receipt {
 /// Why a command did not succeed; the variant fixes the exit status.
 #[derive(Debug)]
 pub(crate) enum Failure {
+    Usage,
+    Interrupted(libc::c_int),
     /// Exit 3: the receipt or request was refused.
     Refused(String),
     /// Exit 4: nothing stored under that key.
@@ -86,6 +89,8 @@ pub(crate) enum Failure {
 impl Failure {
     fn exit(&self) -> u8 {
         match self {
+            Failure::Usage => 2,
+            Failure::Interrupted(signal) => 128 + *signal as u8,
             Failure::Refused(_) => 3,
             Failure::Miss | Failure::Corrupt(_) => 4,
             Failure::Internal(_) => 1,
@@ -93,6 +98,8 @@ impl Failure {
     }
     fn line(&self) -> String {
         match self {
+            Failure::Usage => USAGE.to_owned(),
+            Failure::Interrupted(signal) => format!("interrupted by signal {signal}"),
             Failure::Refused(reason) => format!("refused: {reason}"),
             Failure::Miss => "miss".to_owned(),
             Failure::Corrupt(reason) => format!("corrupt: {reason}"),
@@ -114,12 +121,14 @@ pub(crate) enum Stored {
     AlreadyPresent,
 }
 
-/// Entry point for `kache artifact ...`; returns the process exit status.
+const USAGE: &str = "usage: kache artifact put <unit-dir> | get <backend> <key> <dest-dir>";
+
 pub(crate) fn run(args: &[std::ffi::OsString]) -> u8 {
     let result = (|| {
         let trusted = trusted_from(std::env::var(TRUSTED_ENV).ok().as_deref());
         let args: Vec<&std::ffi::OsStr> = args.iter().map(|a| a.as_os_str()).collect();
         match args.as_slice() {
+            [flag] if *flag == "--help" || *flag == "-h" => Ok(USAGE),
             [cmd, dir] if *cmd == "put" => {
                 let config = load_config()?;
                 put(&config, &trusted, Path::new(dir)).map(|stored| match stored {
@@ -132,11 +141,10 @@ pub(crate) fn run(args: &[std::ffi::OsString]) -> u8 {
                     return refuse("backend and key must be UTF-8");
                 };
                 let config = load_config()?;
+                let _signals = signals::Signals::cancelling().map_err(internal)?;
                 get(&config, &trusted, backend, key, Path::new(dest)).map(|()| "restored")
             }
-            _ => Err(Failure::Internal(
-                "usage: kache artifact put <unit-dir> | get <backend> <key> <dest-dir>".to_owned(),
-            )),
+            _ => Err(Failure::Usage),
         }
     })();
     match result {
@@ -440,6 +448,9 @@ pub(crate) fn get(
         let mut buf = vec![0u8; 1 << 16];
         let mut len = 0u64;
         loop {
+            if let Some(signal) = signals::received() {
+                return Err(Failure::Interrupted(signal));
+            }
             let n = src
                 .read(&mut buf)
                 .map_err(|e| corrupt(format!("{name}: {e}")))?;
@@ -461,6 +472,9 @@ pub(crate) fn get(
             "dest-dir {} appeared concurrently",
             dest.display()
         )));
+    }
+    if let Some(signal) = signals::received() {
+        return Err(Failure::Interrupted(signal));
     }
     fs::rename(tmp, dest).map_err(internal)?;
     let _ = staging.keep();

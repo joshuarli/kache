@@ -4,6 +4,40 @@ use std::os::unix::fs::PermissionsExt;
 
 const BACKEND: &str = "forge:blake3-aaaa";
 
+#[test]
+fn distinguish_help_and_invalid_requests() {
+    assert_eq!(run(&["--help".into()]), 0);
+    assert_eq!(run(&["get".into()]), 2);
+    assert_eq!(run(&["unknown".into()]), 2);
+}
+
+#[test]
+fn interrupt_discards_staging_without_evicting_the_unit() {
+    const CHILD: &str = "KACHE_TEST_ARTIFACT_INTERRUPT_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "artifact::tests::interrupt_discards_staging_without_evicting_the_unit"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        return;
+    }
+    let fixture = Fixture::new();
+    let (dir, receipt) = fixture.unit("unit");
+    fixture.put(&dir).unwrap();
+    let dest = fixture.dest("restore/out");
+    let signals = signals::Signals::cancelling().unwrap();
+    // SAFETY: the isolated test process owns the installed SIGINT handler.
+    assert_eq!(unsafe { libc::raise(libc::SIGINT) }, 0);
+    assert_eq!(fixture.get(&receipt.key, &dest).unwrap_err().exit(), 130);
+    assert_eq!(fs::read_dir(dest.parent().unwrap()).unwrap().count(), 0);
+    drop(signals);
+    let _fresh = signals::Signals::cancelling().unwrap();
+    fixture.get(&receipt.key, &dest).unwrap();
+}
+
 fn hex(seed: u8) -> String {
     blake3::hash(&[seed]).to_hex().to_string()
 }

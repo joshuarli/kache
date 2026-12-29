@@ -12,7 +12,7 @@ mod lockfile;
 mod objects;
 mod outdated;
 pub(crate) mod printer;
-mod signals;
+pub(crate) mod signals;
 mod state;
 pub(crate) mod store;
 #[cfg(test)]
