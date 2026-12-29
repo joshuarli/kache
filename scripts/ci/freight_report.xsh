@@ -7,12 +7,17 @@ cli main(dir: Path, compiler: Str) {
     let cargo = evidence.executed((dir / f"cargo-{package}.trace").read_text()?, compiler)?
     let freight = evidence.executed((dir / f"freight-{package}.trace").read_text()?, compiler)?
     fail "missing Cargo compiler calls" when artifacts.compiled > 0 and cargo.crates.is_empty()
-    fail "Freight execution disagrees with its unit report" unless freight.crates.len() == tasks.compiled.len() and freight.scripts == tasks.scripts.len()
+    let cargo_nested = evidence.launcher_calls(cargo)?
+    let freight_nested = evidence.launcher_calls(freight)?
+    let launchers = [task for task in tasks.scripts if rx"^kache-[0-9a-f]{16}$".matches(task)]
+    fail f"{package}: expected {launchers.len() * 2} launcher calls, observed {freight_nested}" unless freight_nested == launchers.len() * 2
+    fail f"{package}: observed {freight.crates.len()} compiler calls and {freight.scripts} scripts for {tasks.compiled.len()} compile tasks and {tasks.scripts.len()} script tasks" unless freight.crates.len() == tasks.compiled.len() + freight_nested and freight.scripts == tasks.scripts.len()
     print f"{package} untimed replay — Cargo rustc {cargo.crates.len()}, scripts {cargo.scripts}. Freight rustc {freight.crates.len()}, scripts {freight.scripts}. Direct builds, zero cache-wrapper calls."
+    print f"Included in rustc totals from Kache's launcher build — Cargo {cargo_nested}, Freight {freight_nested}."
     if cargo.crates != freight.crates {
       print f"Cargo compiled {cargo.crates.join(", ")}"
       print f"Freight compiled {freight.crates.join(", ")}"
     }
-    print f"{package} — Cargo artifacts built {artifacts.compiled}, fresh {artifacts.fresh}. Freight compiler commands {tasks.compiled.len()}, scripts run {tasks.scripts.len()}, tasks reused {tasks.reused.len()}."
+    print f"{package} — Cargo artifacts built {artifacts.compiled}, fresh {artifacts.fresh}. Freight compile tasks {tasks.compiled.len()}, scripts run {tasks.scripts.len()}, tasks reused {tasks.reused.len()}."
   }
 }

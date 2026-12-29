@@ -11,6 +11,21 @@ type Event = {reason: Reason}
 type ArtifactEvent = {fresh: Bool}
 type FinishEvent = {success: Bool}
 type Executions = {crates: List[Str], scripts: Int}
+enum LauncherUnit: Str {
+  Launcher = "kache_build_script_launcher",
+  Personality = "kache_personality_probe",
+}
+
+## Kache's build.rs compiles the personality probe and the embedded launcher outside the unit graph.
+export pure launcher_calls(calls: Executions) -> Result[Int, Error] {
+  var nested: List[LauncherUnit] = []
+  for name in calls.crates {
+    if let Ok(unit) = name.require(LauncherUnit) { nested += [unit] }
+  }
+  if nested.is_empty() { return Ok(0) }
+  fail "incomplete launcher compilation" unless calls.scripts > 0 and nested == [Launcher, Personality]
+  nested.len()
+}
 
 ## Count successful execve calls from the direct, unwrapped builder replay.
 export pure executed(trace: Str, compiler: Str) -> Result[Executions, Error] {

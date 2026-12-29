@@ -1,5 +1,14 @@
 use freight_units as evidence
 
+test launcher_is_a_pair_inside_one_script {
+  let pair = ["kache_build_script_launcher", "kache_personality_probe"]
+  assert evidence.launcher_calls({crates: ["app", @pair], scripts: 1})? == 2
+  assert evidence.launcher_calls({crates: ["app"], scripts: 0})? == 0
+  assert evidence.launcher_calls({crates: pair, scripts: 0}) is Err(_)
+  assert evidence.launcher_calls({crates: [pair[0]], scripts: 1}) is Err(_)
+  assert evidence.launcher_calls({crates: [@pair, @pair], scripts: 2}) is Err(_)
+}
+
 test counts_executed_compilers_and_scripts_only {
   let trace = r"""
 1 execve("/bin/cargo", ["cargo", "build"], 0x10 /* 10 vars */) = 0
