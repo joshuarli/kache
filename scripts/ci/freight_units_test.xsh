@@ -22,16 +22,23 @@ test launcher_is_a_pair_inside_one_script {
 
 test counts_executed_compilers_and_scripts_only {
   let trace = r"""
-1 execve("/bin/cargo", ["cargo", "build"], 0x10 /* 10 vars */) = 0
-2 execve("/tool/bin/rustc", ["rustc", "-vV"], 0x10 /* 10 vars */) = 0
-3 execve("/tool/bin/rustc", ["rustc", "-", "--crate-name", "___", "--print=file-names"], 0x10 /* 10 vars */) = 0
-4 execve("/tool/bin/rustc", ["rustc", "--crate-name", "app"], 0x10 /* 10 vars */) = 0
-5 execve("/tool/bin/rustc", ["rustc", "--crate-name", "app"], 0x10 /* 10 vars */) = 0
-6 execve("/target/build/foo/key/out/build_script_build", ["build_script_build"], 0x10 /* 10 vars */) = 0
-7 execve("/usr/bin/clang", ["clang", "--crate-name", "other"], 0x10 /* 10 vars */) = 0
+1 1798575741.000001 execve("/bin/cargo", ["cargo", "build"], 0x10 /* 10 vars */) = 0
+2 1798575741.000002 execve("/tool/bin/rustc", ["rustc", "-vV"], 0x10 /* 10 vars */) = 0
+3 1798575741.000003 execve("/tool/bin/rustc", ["rustc", "-", "--crate-name", "___", "--print=file-names"], 0x10 /* 10 vars */) = 0
+4 1798575741.000004 execve("/tool/bin/rustc", ["rustc", "--crate-name", "app"], 0x10 /* 10 vars */) = 0
+5 1798575741.000005 execve("/tool/bin/rustc", ["rustc", "--crate-name", "app"], 0x10 /* 10 vars */) = 0
+6 1798575741.000006 execve("/target/build/foo/key/out/build_script_build", ["build_script_build"], 0x10 /* 10 vars */) = 0
+7 1798575741.000007 execve("/usr/bin/clang", ["clang", "--crate-name", "other"], 0x10 /* 10 vars */) = 0
+9 1798575741.000011 +++ exited with 0 +++
+5 1798575741.000012 +++ exited with 0 +++
+4 1798575742.000001 +++ exited with 0 +++
 """
   let counts = evidence.executed(trace, "/tool/bin/rustc")?
   assert counts.crates == ["app", "app"] and counts.scripts == 1
+  assert counts.timings == [{name: "app", elapsed_us: 7}, {name: "app", elapsed_us: 999997}]
+  for invalid in ["4 bogus", "4 1798575740.000001", "8 1798575742.000001", "4 1798575742.000001 +++ exited with 1 +++\n4 1798575742.000001"] {
+    assert evidence.executed(trace.replace("4 1798575742.000001", with: invalid), "/tool/bin/rustc") is Err(_)
+  }
   for invalid in ["", trace.replace("/tool/bin/rustc", with: "/other/rustc"), trace.replace("/bin/cargo", with: "/bin/kache"), trace.replace(" = 0", with: " = -1 ENOENT")] {
     assert evidence.executed(invalid, "/tool/bin/rustc") is Err(_)
   }

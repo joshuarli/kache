@@ -107,7 +107,7 @@ cargo_pair() {
 trace_calls() {
   trace_file=$1
   shift
-  strace -f -qq --seccomp-bpf -e trace=execve -e status=successful -e signal=none -s 256 -o "$trace_file" -- "$@"
+  strace -f -q -ttt --seccomp-bpf -e trace=execve -e status=successful -e signal=none -s 256 -o "$trace_file" -- "$@"
 }
 
 units() {

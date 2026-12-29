@@ -23,6 +23,11 @@ cli main(dir: Path, compiler: Str) {
     fail "missing Cargo compiler calls" when artifacts.compiled > 0 and cargo.crates.is_empty()
     let cargo_nested = evidence.launcher_calls(cargo)?
     let freight_nested = evidence.launcher_calls(freight)?
+    for builder in [{name: "Cargo", calls: cargo}, {name: "Freight", calls: freight}] {
+      for call in builder.calls.timings {
+        print f"{package} {builder.name} traced replay rustc {call.name} elapsed {call.elapsed_us} us"
+      }
+    }
     let launchers = [task for task in tasks.scripts if rx"^kache-[0-9a-f]{16}$".matches(task)]
     fail f"{package}: expected {launchers.len() * 2} launcher calls, observed {freight_nested}" unless freight_nested == launchers.len() * 2
     fail f"{package}: observed {freight.crates.len()} compiler calls and {freight.scripts} scripts for {tasks.compiled.len()} compile tasks and {tasks.scripts.len()} script tasks" unless freight.crates.len() == tasks.compiled.len() + freight_nested and freight.scripts == tasks.scripts.len()

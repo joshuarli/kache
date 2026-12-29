@@ -10,7 +10,10 @@ enum Reason: Str {
 type Event = {reason: Reason}
 type ArtifactEvent = {fresh: Bool}
 type FinishEvent = {success: Bool}
-type Executions = {crates: List[Str], scripts: Int}
+type Compilation = {name: Str, start: Int}
+type Counts = {crates: List[Str], scripts: Int}
+type Timing = {name: Str, elapsed_us: Int}
+type Executions = {crates: List[Str], scripts: Int, timings: List[Timing]}
 
 ## Static Linux release profiles, from GNU readelf -W -hld.
 export enum Profile: Str {
@@ -46,22 +49,36 @@ enum LauncherUnit: Str {
 }
 
 ## Kache's build.rs compiles the personality probe and the embedded launcher outside the unit graph.
-export pure launcher_calls(calls: Executions) -> Result[Int, Error] {
-  var nested: List[LauncherUnit] = []
-  for name in calls.crates {
-    if let Ok(unit) = name.require(LauncherUnit) { nested += [unit] }
+export pure launcher_calls(calls: Counts) -> Result[Int, Error] {
+  let nested: List[LauncherUnit] = collect {
+    for name in calls.crates {
+      if let Ok(unit) = name.require(LauncherUnit) { yield unit }
+    }
   }
-  if nested.is_empty() { return Ok(0) }
+  return Ok(0) when nested.is_empty()
   fail "incomplete launcher compilation" unless calls.scripts > 0 and nested == [Launcher, Personality]
   nested.len()
 }
 
 ## Count successful execve calls from the direct, unwrapped builder replay.
 export pure executed(trace: Str, compiler: Str) -> Result[Executions, Error] {
-  var crates: List[Str] = []
   var scripts = 0
   fail "missing execution trace" when trace.trim() == ""
+  var timings: List[Timing] = []
+  var active: Map[Compilation] = {}
   for line in trace.lines() {
+    let words = line.words()
+    fail "missing process or timestamp" unless words.len() >= 3 and rx"^[0-9]+$".matches(words[0]) and rx"^[0-9]{10}\.[0-9]{6}$".matches(words[1])
+    let pid = words[0]
+    let now = words[1].replace(".", with: "") as Int
+    if pid in active {
+      let call = active[pid]
+      fail f"incomplete compiler run for {call.name}" unless line.ends_with(" +++ exited with 0 +++") and now >= call.start
+      timings += [{name: call.name, elapsed_us: now - call.start}]
+      active = active.remove(pid)
+      continue
+    }
+    continue when words[2] == "+++"
     let fields = line.split("\"")
     fail "incomplete execution trace" unless fields.len() >= 3 and fields[0].ends_with("execve(") and line.ends_with("= 0")
     let program = Path(fields[1])
@@ -72,13 +89,14 @@ export pure executed(trace: Str, compiler: Str) -> Result[Executions, Error] {
       if parts.len() > 1 {
         let crate = parts[1].split("\"")[0]
         fail "unexpected compiler or crate" unless fields[1] == compiler and parts.len() == 2 and crate != ""
-        crates += [crate] unless crate == "___"
+        active[pid] = {name: crate, start: now} unless crate == "___"
       }
     } else if name.starts_with("build_script_") and program.parent().name() == "out" {
       scripts += 1
     }
   }
-  {crates: crates |> sort |> collect(), scripts}
+  fail "missing compiler exits" unless active.is_empty()
+  {crates: [call.name for call in timings] |> sort |> collect(), scripts, timings}
 }
 
 ## Count completed Cargo artifacts by their fresh flag.
