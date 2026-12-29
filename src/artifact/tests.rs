@@ -251,6 +251,50 @@ fn put_refuses_without_an_allowlist_and_without_receipt() {
 }
 
 #[test]
+fn concurrent_publishers_restore_isolated_backend_units() {
+    let f = Fixture::new();
+    let (dir, receipt) = f.unit("forge");
+    let (other, mut alternate) = f.unit("alternate");
+    alternate.backend = "other".into();
+    let bytes = b"different compiler";
+    fs::write(other.join("lib.rlib"), bytes).unwrap();
+    alternate.outputs[0].blake3 = blake3::hash(bytes).to_hex().to_string();
+    alternate.outputs[0].size = bytes.len() as u64;
+    f.write_receipt(&other, &alternate);
+    assert_eq!(receipt.key, alternate.key);
+
+    let units = [(&dir, &receipt), (&other, &alternate)];
+    let start = std::sync::Barrier::new(2 * units.len());
+    let fixture = &f;
+    let barrier = &start;
+    std::thread::scope(|scope| {
+        for (index, (unit, expected)) in units.into_iter().chain(units).enumerate() {
+            let dest = f.dest(&format!("build-{index}/unit"));
+            scope.spawn(move || {
+                barrier.wait();
+                fixture.put(unit).unwrap();
+                get(&fixture.config, &fixture.trusted, &expected.backend, &expected.key, &dest, None)
+                    .unwrap();
+                for entry in fs::read_dir(unit).unwrap() {
+                    let entry = entry.unwrap();
+                    assert_eq!(
+                        fs::read(entry.path()).unwrap(),
+                        fs::read(dest.join(entry.file_name())).unwrap()
+                    );
+                }
+                fs::write(dest.join("lib.rlib"), b"edited locally").unwrap();
+            });
+        }
+    });
+    assert_eq!(Store::open(&f.config).unwrap().entry_count().unwrap(), 2);
+    for (index, (unit, expected)) in units.into_iter().enumerate() {
+        let dest = f.dest(&format!("relocated-{index}"));
+        get(&f.config, &f.trusted, &expected.backend, &expected.key, &dest, None).unwrap();
+        assert_eq!(fs::read(dest.join("lib.rlib")).unwrap(), fs::read(unit.join("lib.rlib")).unwrap());
+    }
+}
+
+#[test]
 fn get_misses_and_refuses_untrusted_backends() {
     let f = Fixture::new();
     let (dir, receipt) = f.unit("unit");
