@@ -158,8 +158,10 @@ plans() {
 }
 
 key() {
-  lockfile=$(sha256sum Cargo.lock)
-  echo "key=${FREIGHT_REF:?}-${lockfile%% *}"
+  # The changes job has a sparse working tree. Its index includes every workspace manifest.
+  inputs=$(git ls-files --stage --error-unmatch -- Cargo.lock Cargo.toml '*/Cargo.toml' .cargo/config.toml rust-toolchain.toml)
+  digest=$(printf '%s\n' "$inputs" | sha256sum)
+  echo "key=${FREIGHT_REF:?}-${digest%% *}"
 }
 
 dependencies() {
