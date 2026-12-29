@@ -1,5 +1,16 @@
 use freight_units as evidence
 
+test replay_requires_identical_products [fs, error] { |ctx|
+  let timed = ctx.temp_root / "timed"
+  let replay = ctx.temp_root / "replayed"
+  timed.write("abc")
+  assert evidence.reproduced(timed, replay) is Err(_)
+  replay.write("abd")
+  assert evidence.reproduced(timed, replay) is Err(_)
+  replay.write("abc")
+  assert evidence.reproduced(timed, replay)? == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+}
+
 test launcher_is_a_pair_inside_one_script {
   let pair = ["kache_build_script_launcher", "kache_personality_probe"]
   assert evidence.launcher_calls({crates: ["app", @pair], scripts: 1})? == 2

@@ -11,6 +11,14 @@ type Event = {reason: Reason}
 type ArtifactEvent = {fresh: Bool}
 type FinishEvent = {success: Bool}
 type Executions = {crates: List[Str], scripts: Int}
+
+## Compare the timed output with a second build from its pre-timing dependency snapshot.
+export proc reproduced(timed: Path, replay: Path) -> Result[Str, Error] {
+  let digest = hash.digest_file(timed, "sha256")?
+  fail f"Freight replay differs for {timed}" unless digest == hash.digest_file(replay, "sha256")?
+  digest.hex()
+}
+
 enum LauncherUnit: Str {
   Launcher = "kache_build_script_launcher",
   Personality = "kache_personality_probe",

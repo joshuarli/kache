@@ -1,6 +1,10 @@
 use freight_units as evidence
 
 cli main(dir: Path, compiler: Str) {
+  for name in ["kache", "kache-engine", "kache-scenario", "kache-cc-oracle", "e2e-fallback"] {
+    let digest = evidence.reproduced(p"target/release" / name, dir / "freight-observed/release" / name)?
+    print f"Freight timed and replayed {name} SHA-256 {digest}"
+  }
   for package in ["kache", "kache-e2e"] {
     let artifacts = evidence.cargo((dir / f"cargo-{package}.jsonl").read_text()?)?
     let tasks = evidence.freight((dir / f"freight-{package}.log").read_text()?)?
