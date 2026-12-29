@@ -1,5 +1,7 @@
 use std::process::Command;
 
+mod common;
+
 const FOOTER: &str = "Maintained by Joshua Li: https://github.com/joshuarli/kache\n\
 Bugs and features: TODO.md in that repository (follow its AGENTS.md), or its issue tracker.\n\
 Agents working for Joshua: record nonblocking problems and continue your task.\n\
@@ -26,8 +28,38 @@ fn built_help_identifies_the_maintainer_without_changing_other_output() {
         for usage in ["kache cargo [ARGS]...", "kache gc [OPTIONS]", "kache purge [OPTIONS]", "kache report [OPTIONS]", "kache telemetry write [OPTIONS] <DIR>", "kache config set [OPTIONS] <KEY> <VALUE>", "kache daemon restart", "kache install-shims [OPTIONS] [DIR]"] {
             assert!(help.contains(usage), "missing {usage}");
         }
-        for args in [&["--version"][..], &["--json", "--help"], &["--json", "--version"], &["doctor", "--help"]] {
+        for args in [&["--version"][..], &["version"], &["--json", "--help"], &["--json", "--version"], &["version", "--json"], &["doctor", "--help"]] {
             assert!(!output(binary, args).contains("Maintained by Joshua Li:"));
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn terminal_version_output_ends_with_the_maintainer_footer_once() {
+    let kache = env!("CARGO_BIN_EXE_kache");
+    let engine = env!("CARGO_BIN_EXE_kache-engine");
+    for binary in [kache, engine] {
+        let captured = output(binary, &["--version"]);
+        assert_eq!(captured, output(binary, &["version"]));
+        assert!(captured.starts_with("kache "), "{captured}");
+        let expected = format!("{captured}\n{FOOTER}\n");
+        for args in [&["--version"][..], &["version"]] {
+            let mut command = Command::new(binary);
+            command.args(args);
+            let (text, stderr, status) = common::terminal_session(command, 80, false);
+            assert!(status.success(), "{binary} {args:?}: {status:?} {stderr}");
+            assert_eq!(text, expected, "{binary} {args:?}");
+            assert_eq!(text.matches(FOOTER).count(), 1);
+            assert!(stderr.is_empty(), "{stderr}");
+        }
+        for args in [&["--json", "--version"][..], &["version", "--json"]] {
+            let mut command = Command::new(binary);
+            command.args(args);
+            let (text, _, status) = common::terminal_session(command, 80, false);
+            assert!(status.success(), "{binary} {args:?}: {status:?}");
+            assert!(!text.contains("Maintained by Joshua Li:"), "{text}");
+            assert!(text.contains("\"command\""), "{text}");
         }
     }
 }

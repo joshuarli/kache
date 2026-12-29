@@ -17,6 +17,8 @@ use tempfile::TempDir;
 // so the bootstrap helpers in `common` stay unused here.
 mod common;
 use common::{hermetic_command, settle_writes, stop_daemon};
+#[cfg(unix)]
+use common::terminal_session;
 
 fn kache_bin() -> &'static Path {
     static BIN: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
@@ -177,15 +179,6 @@ fn scaffold_lib(name: &str, body: &str) -> TempDir {
     .unwrap();
     std::fs::write(project.path().join("src/lib.rs"), body).unwrap();
     project
-}
-
-/// True if a working C compiler is on PATH (clang or cc).
-fn cc_available() -> bool {
-    std::process::Command::new("cc")
-        .arg("--version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
 }
 
 // ── version / help / dispatch ───────────────────────────────────────────────
@@ -887,111 +880,6 @@ fn terminal_run(
 ) -> (String, std::process::ExitStatus) {
     let (text, _, status) = terminal_session(command, columns, false);
     (text, status)
-}
-
-/// Run `command` with its stdout on a terminal `columns` wide, and its stdin
-/// too when `stdin_terminal`. Returns the terminal's text, stderr and status.
-#[cfg(unix)]
-fn terminal_session(
-    mut command: std::process::Command,
-    columns: u16,
-    stdin_terminal: bool,
-) -> (String, String, std::process::ExitStatus) {
-    use std::io::Read;
-    use std::os::fd::FromRawFd;
-    use std::os::unix::process::CommandExt;
-    use std::process::Stdio;
-    let (mut master, mut slave) = (-1, -1);
-    let mut size = libc::winsize {
-        ws_row: 24,
-        ws_col: columns,
-        ws_xpixel: 0,
-        ws_ypixel: 0,
-    };
-    // SAFETY: openpty initializes both descriptors; size points to a valid
-    // winsize. Null name and termios request the platform defaults.
-    assert_eq!(
-        unsafe {
-            libc::openpty(
-                &mut master,
-                &mut slave,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                &raw mut size,
-            )
-        },
-        0
-    );
-    // SAFETY: both descriptors are open and owned by this function. Close on
-    // exec prevents fixture children from retaining the master's descriptor.
-    unsafe {
-        assert_eq!(libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC), 0);
-        assert_eq!(libc::fcntl(slave, libc::F_SETFD, libc::FD_CLOEXEC), 0);
-    }
-    // SAFETY: each descriptor is transferred to exactly one owning File.
-    let (mut master, slave) = unsafe {
-        (
-            std::fs::File::from_raw_fd(master),
-            std::fs::File::from_raw_fd(slave),
-        )
-    };
-    // SAFETY: after fork, these system calls attach the child's session to its
-    // stdout terminal. No allocation or shared Rust state is accessed here.
-    unsafe {
-        command.pre_exec(|| {
-            if libc::setsid() == -1
-                || libc::ioctl(libc::STDOUT_FILENO, libc::TIOCSCTTY as _, 0) == -1
-            {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    let stdin = if stdin_terminal {
-        Stdio::from(slave.try_clone().unwrap())
-    } else {
-        Stdio::null()
-    };
-    let child = command
-        .stdin(stdin)
-        .stdout(slave.try_clone().unwrap())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    drop(command);
-    drop(slave);
-    // Nobody types at this terminal: a command that waits for input is
-    // killed instead of hanging the test.
-    let (done, finished) = std::sync::mpsc::channel::<()>();
-    let pid = child.id() as libc::pid_t;
-    let watchdog = std::thread::spawn(move || {
-        if finished
-            .recv_timeout(std::time::Duration::from_secs(30))
-            .is_err()
-        {
-            // SAFETY: the child has not been waited on yet, so the pid is
-            // still the child's.
-            unsafe { libc::kill(pid, libc::SIGKILL) };
-        }
-    });
-    let mut bytes = Vec::new();
-    let mut buffer = [0; 4096];
-    loop {
-        match master.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(n) => bytes.extend_from_slice(&buffer[..n]),
-            Err(error) if error.raw_os_error() == Some(libc::EIO) => break,
-            Err(error) => panic!("reading terminal output: {error}"),
-        }
-    }
-    let output = child.wait_with_output().unwrap();
-    drop(done);
-    watchdog.join().unwrap();
-    (
-        String::from_utf8(bytes).unwrap().replace("\r\n", "\n"),
-        String::from_utf8(output.stderr).unwrap(),
-        output.status,
-    )
 }
 
 #[cfg(unix)]
@@ -2385,6 +2273,40 @@ fn init_with_user_systemd_installs_the_login_service() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn init_reports_a_current_login_service_as_configured_and_leaves_it_alone() {
+    let e = env();
+    let path = fake_systemd_path(&e.home.join("fake-bin"), "exit 0");
+    let unit = e.home.join(".config/systemd/user/kache.service");
+    e.cmd()
+        .env("PATH", &path)
+        .args(["init", "--no-shell"])
+        .write_stdin("y\ny\nn\n")
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("Service installed"));
+    let installed = std::fs::read_to_string(&unit).unwrap();
+
+    e.cmd()
+        .env("PATH", &path)
+        .args(["init", "--no-shell"])
+        .write_stdin("y\ny\nn\n")
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(format!(
+            "Login service: configured ({})",
+            unit.display()
+        )))
+        .stdout(predicates::str::contains("Service installed").not())
+        .stdout(predicates::str::contains("Background service:").not());
+    assert_eq!(
+        std::fs::read_to_string(&unit).unwrap(),
+        installed,
+        "a current unit is not rewritten"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn init_updates_a_login_service_that_runs_another_binary() {
     let e = env();
     let unit = e.home.join(".config/systemd/user/kache.service");
@@ -3349,8 +3271,7 @@ fn cc_link_invocation_passes_through() {
     // A compile+link cc invocation (no -c) isn't a cacheable single-source
     // compile, so kache refuses and passes through to the real compiler.
     // Covers run_cc's refuse->cc_passthrough path.
-    if !cc_available() {
-        eprintln!("skipping cc_link_invocation_passes_through: no cc on PATH");
+    if common::skip_unless(common::tool_runs("cc"), "a working C compiler named `cc`") {
         return;
     }
     let e = env();
@@ -3391,8 +3312,7 @@ fn cc_compile_roundtrips_through_cache() {
     // second run is a local hit served from the cache. Exercises run_cc's
     // full happy path: cache_key, store.get/put, restore_cc_from_cache,
     // cc_cache_entry_satisfies_invocation, LocalHit logging.
-    if !cc_available() {
-        eprintln!("skipping cc_compile_roundtrips_through_cache: no cc on PATH");
+    if common::skip_unless(common::tool_runs("cc"), "a working C compiler named `cc`") {
         return;
     }
     let e = env();
@@ -3460,8 +3380,7 @@ fn cc_compile_with_depinfo_roundtrips() {
     // cc_depinfo_rewrite_root (Some), rewrite_depinfo_outputs (Relativize on
     // store + Expand on restore), and cc_cache_entry_satisfies_invocation's
     // has_depinfo requirement.
-    if !cc_available() {
-        eprintln!("skipping cc_compile_with_depinfo_roundtrips: no cc on PATH");
+    if common::skip_unless(common::tool_runs("cc"), "a working C compiler named `cc`") {
         return;
     }
     let e = env();
@@ -3507,8 +3426,7 @@ fn cc_entry_lacking_depfile_is_evicted_then_recached() {
     // (object only) can't satisfy a later invocation that needs a depfile,
     // run_cc evicts it and recompiles, then re-caches a complete entry.
     // Covers the cc_cache_entry_satisfies_invocation==false eviction arm.
-    if !cc_available() {
-        eprintln!("skipping cc_entry_lacking_depfile_is_evicted_then_recached: no cc on PATH");
+    if common::skip_unless(common::tool_runs("cc"), "a working C compiler named `cc`") {
         return;
     }
     let e = env();

@@ -393,8 +393,9 @@ pub fn hermetic_command(
 }
 
 /// Makes the kache processes `command` starts wait for the event log lock and for a cold
-/// daemon as long as a loaded host needs. Telemetry and daemon startup have short budgets
-/// that fall back or drop a record, which a test asserting on either must not depend on.
+/// daemon as long as a loaded host needs. Both have short budgets with a fallback (an event
+/// kept beside the log, a compile without the daemon), which a test that reads the raw log or
+/// needs the daemon must not depend on.
 pub fn patient_command(command: &mut Command) -> &mut Command {
     command
         .env("KACHE_TEST_EVENT_LOCK_WAIT_MS", "60000")
@@ -613,10 +614,183 @@ pub fn stop_daemon(stop: &mut Command, runtime_dir: &Path) {
     let _ = wait_for_daemon_lock_release(&lock_path, Duration::from_secs(45));
 }
 
+/// Set to anything but empty or `0` to make a skipped prerequisite fail the
+/// test. CI sets it, so a runner that lost its compiler fails instead of
+/// passing tests that exercised nothing.
+pub const DENY_SKIPS_ENV: &str = "KACHE_TEST_DENY_SKIPS";
+
+/// Whether `tool --version` runs, for tests that need the tool.
+pub fn tool_runs(tool: &str) -> bool {
+    Command::new(tool)
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
+/// Report that the calling test needs `what` and return true when it is
+/// missing, for `if skip_unless(..) { return; }`. Fails the test instead
+/// under [`DENY_SKIPS_ENV`].
+pub fn skip_unless(available: bool, what: &str) -> bool {
+    skip_unless_with(
+        available,
+        what,
+        skips_denied(std::env::var_os(DENY_SKIPS_ENV).as_deref()),
+    )
+}
+
+pub fn skips_denied(setting: Option<&OsStr>) -> bool {
+    setting.is_some_and(|value| !value.is_empty() && value != "0")
+}
+
+pub fn skip_unless_with(available: bool, what: &str, deny: bool) -> bool {
+    if available {
+        return false;
+    }
+    assert!(!deny, "this test needs {what}, and {DENY_SKIPS_ENV} forbids skipping it");
+    eprintln!("skipping: needs {what}");
+    true
+}
+
+/// Report that this host cannot exercise the calling test and return
+/// `limited`. Unlike [`skip_unless`] it is never denied: root, for one, ignores
+/// the mode bits those tests set, and a runner that is not root proves them.
+pub fn skip_if_host_limit(limited: bool, why: &str) -> bool {
+    if limited {
+        eprintln!("skipping: {why}");
+    }
+    limited
+}
+
+/// Whether the process with this PID exists and has not exited. A zombie its
+/// parent has not reaped has exited. The OS answers through the daemon crate's
+/// process watch, so a PID that was reused reads as the process that holds it
+/// now: callers wait on a child they spawned, or on a PID that stays unused
+/// for the test's duration.
+pub fn process_is_running(pid: u32) -> bool {
+    let pid = kache_daemon::ProcessId::new(pid).expect("a PID under test is not zero");
+    kache_daemon::local::process_state(pid) != kache_daemon::local::ProcessState::Exited
+}
+
+/// Send SIGKILL to a process a failing test must not leave behind.
+#[cfg(unix)]
+pub fn force_kill(pid: u32) {
+    let pid = libc::pid_t::try_from(pid).expect("a PID fits pid_t");
+    // SAFETY: kill takes two integers and dereferences nothing. A stale PID
+    // can only fail with ESRCH, which the caller has no use for.
+    unsafe {
+        libc::kill(pid, libc::SIGKILL);
+    }
+}
+
 /// Whether this process runs as root, for tests whose mode-bit setup root's
 /// writes would bypass.
 #[cfg(unix)]
 pub fn running_as_root() -> bool {
     // SAFETY: `geteuid` takes no arguments, touches no memory and cannot fail.
     unsafe { libc::geteuid() == 0 }
+}
+
+/// Run `command` with its stdout on a terminal `columns` wide, and its stdin
+/// too when `stdin_terminal`. Returns the terminal's text, stderr and status.
+#[cfg(unix)]
+pub fn terminal_session(
+    mut command: std::process::Command,
+    columns: u16,
+    stdin_terminal: bool,
+) -> (String, String, std::process::ExitStatus) {
+    use std::io::Read;
+    use std::os::fd::FromRawFd;
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    let (mut master, mut slave) = (-1, -1);
+    let mut size = libc::winsize {
+        ws_row: 24,
+        ws_col: columns,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    // SAFETY: openpty initializes both descriptors; size points to a valid
+    // winsize. Null name and termios request the platform defaults.
+    assert_eq!(
+        unsafe {
+            libc::openpty(
+                &mut master,
+                &mut slave,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &raw mut size,
+            )
+        },
+        0
+    );
+    // SAFETY: both descriptors are open and owned by this function. Close on
+    // exec prevents fixture children from retaining the master's descriptor.
+    unsafe {
+        assert_eq!(libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC), 0);
+        assert_eq!(libc::fcntl(slave, libc::F_SETFD, libc::FD_CLOEXEC), 0);
+    }
+    // SAFETY: each descriptor is transferred to exactly one owning File.
+    let (mut master, slave) = unsafe {
+        (
+            std::fs::File::from_raw_fd(master),
+            std::fs::File::from_raw_fd(slave),
+        )
+    };
+    // SAFETY: after fork, these system calls attach the child's session to its
+    // stdout terminal. No allocation or shared Rust state is accessed here.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() == -1
+                || libc::ioctl(libc::STDOUT_FILENO, libc::TIOCSCTTY as _, 0) == -1
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let stdin = if stdin_terminal {
+        Stdio::from(slave.try_clone().unwrap())
+    } else {
+        Stdio::null()
+    };
+    let child = command
+        .stdin(stdin)
+        .stdout(slave.try_clone().unwrap())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(command);
+    drop(slave);
+    // Nobody types at this terminal: a command that waits for input is
+    // killed instead of hanging the test.
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    let pid = child.id() as libc::pid_t;
+    let watchdog = std::thread::spawn(move || {
+        if finished
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .is_err()
+        {
+            // SAFETY: the child has not been waited on yet, so the pid is
+            // still the child's.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+    });
+    let mut bytes = Vec::new();
+    let mut buffer = [0; 4096];
+    loop {
+        match master.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => bytes.extend_from_slice(&buffer[..n]),
+            Err(error) if error.raw_os_error() == Some(libc::EIO) => break,
+            Err(error) => panic!("reading terminal output: {error}"),
+        }
+    }
+    let output = child.wait_with_output().unwrap();
+    drop(done);
+    watchdog.join().unwrap();
+    (
+        String::from_utf8(bytes).unwrap().replace("\r\n", "\n"),
+        String::from_utf8(output.stderr).unwrap(),
+        output.status,
+    )
 }

@@ -36,7 +36,6 @@ impl ::buffa::Message for CacheLookup {
     /// encoded size exceeds the 2 GiB protobuf limit yields a value
     /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
     /// points reject, never a silently wrapped size.
-    #[allow(clippy::let_and_return)]
     fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
@@ -132,7 +131,6 @@ impl ::buffa::Message for CacheResult {
     /// encoded size exceeds the 2 GiB protobuf limit yields a value
     /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
     /// points reject, never a silently wrapped size.
-    #[allow(clippy::let_and_return)]
     fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;

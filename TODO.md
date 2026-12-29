@@ -1,5 +1,5 @@
 Prefix: KACH
-Next: 107
+Next: 152
 
 ### KACH-26 · P1 · Reach ccache-level local C/C++ compatibility
 
@@ -21,94 +21,43 @@ Next: 107
 - **Effort:** L
 - **Design:** [MBX campaign](docs/roadmap.md#campaign-mr-boxington-20-shootout)
 
+### KACH-126 · P1 · No test varies compiler flags and files together against the compiler
+
+- **Area:** Tests, C/C++ correctness
+- **Where:** tests, campaigns/cpp/oracle
+- **Problem:** Four classes of wrong hit were found by hand in two days: directories that share a mapped name, hidden headers, paths blanked from flags, and variables nothing named. The oracle's cases are fixed scenarios, so none of them failed.
+- **Recommendation:** Add a seeded fuzz that builds small trees with every include route, order swaps, -D paths, two checkouts and an older store, and compares each object with the compiler's. Give each file its own time.
+- **Acceptance:** A fixed seed set runs in CI, unchanged recompiles hit, and a build with a known fault fails it. No new dependency.
+- **Fix with:** reference-parity
+- **Effort:** L
+
+### KACH-129 · P2 · A draining daemon breaks off compiles longer than 30 seconds
+
+- **Area:** Daemon lifecycle
+- **Where:** src/daemon.rs (CONNECTION_HANDLER_DRAIN_TIMEOUT, accept_loop, kache-config-watch)
+- **Problem:** With a compiler that takes 60 seconds, `kache daemon restart` after 4 seconds ends the build with "daemon compilation did not complete; the compiler will not be run again locally". An edit of the config file drains the daemon the same way within 15 seconds (from the code, not reproduced). The limit exists for clients that connect and stay silent, but it also ends handlers whose compiler still runs.
+- **Recommendation:** Wait without a limit for handlers that have accepted a compile, as the client does, and keep the limit for the others. Give up the socket and the run lock first, so that a new daemon can start meanwhile.
+- **Acceptance:** A test restarts the daemon, and another edits its config file, while a compile runs for longer than the limit; the compile succeeds and a new daemon serves the next one.
+- **Fix with:** daemon-lifecycle
+- **Effort:** M
+
+### KACH-151 · P2 · The first Rust edit after a cached build compiles the edited crate from scratch
+
+- **Area:** Performance, incremental compilation
+- **Where:** src/incremental_policy.rs, src/wrapper.rs, src/daemon_execution.rs
+- **Problem:** A build that Kache served or compiled leaves no incremental state, so the first edit of a crate compiles it from nothing and creates the state. In this workspace that edit takes 28 s, against 6 s with plain Cargo (three rounds, 4 cores); in ripgrep 3.9 s against 0.9 s. Later edits are as fast as plain Cargo. The state of the largest crate here is 270 MB.
+- **Recommendation:** Create the state in the background after a build whose workspace crates were hits, at low priority and stopped by the next build. rustc accepted a state made with another output directory: the compile after an edit took 9 to 10 s instead of 17 to 25 s. Sharing the state between checkouts is MBX-04 (KACH-96).
+- **Acceptance:** In this workspace the first edit a minute after a cached build takes at most 1.5 times as long as with plain Cargo, and a build that starts meanwhile is not slower.
+- **Fix with:** make-it-fast
+- **Effort:** M
+
 ### KACH-22 · P3 · Changed-line mutation testing runs in no gate
 
 - **Area:** Tests
 - **Where:** `Makefile:pr`, `Makefile:mutants-diff`, `.github/workflows/ci.yml`
-- **Problem:** `make mutants-diff` exists and AGENTS.md relies on it, but no workflow runs it, so surviving mutants in key derivation, publication and restore branches are found only when a developer runs `make pr` with cargo-mutants installed. Evidence from the KACH-58 lane (2026-12-18): `cargo mutants --list` over the workspace lists 21,782 mutants after the config cleanup. The blanket `replace && with || in run_parsed_rustc` exclusion had lost its justification (the `clean_incremental` line it named is gone) and hid 15 mutants in src/wrapper.rs; they are now in scope and have never been mutation-run, so the first lane run may report survivors there. Eleven more exclude_re entries match no mutant in `cargo mutants --list --no-config` and can be pruned once the lane runs: src/notice.rs `replace terminal ->`, `kani_proofs::`, `replace default_cache_executables -> bool with true`, `delete ! in install_shims`, `replace try_collect_slots .* with Ok(None)`, `src/cache_fs.rs:.*replace statfs_total_bytes_macos`, the `pin_kache` guard, `replace > with >= in tree_stamp`, `replace += with *= in Scheduler::wait_for_permit`, the `cc_first_include_dir_providing_cached` guard and `replace > with >= in FileHashCache<'_>::get_cc_preprocess_memo`.
+- **Problem:** `make mutants-diff` exists and AGENTS.md relies on it, but no workflow runs it, so surviving mutants in key derivation, publication and restore branches are found only when a developer runs `make pr` with cargo-mutants installed. Evidence from the KACH-58 lane (2026-12-18): `cargo mutants --list` over the workspace lists 21,782 mutants after the config cleanup. The blanket `replace && with || in run_parsed_rustc` exclusion had lost its justification (the `clean_incremental` line it named is gone) and hid 15 mutants in src/wrapper.rs; they are now in scope and have never been mutation-run, so the first lane run may report survivors there. Ten more exclude_re entries match no mutant in `cargo mutants --list --no-config` and can be pruned once the lane runs: src/notice.rs `replace terminal ->`, `kani_proofs::`, `replace default_cache_executables -> bool with true`, `delete ! in install_shims`, `replace try_collect_slots .* with Ok(None)`, `src/cache_fs.rs:.*replace statfs_total_bytes_macos`, the `pin_kache` guard, `replace > with >= in tree_stamp`, `replace += with *= in Scheduler::wait_for_permit`, and `replace > with >= in FileHashCache<'_>::get_cc_preprocess_memo`.
 - **Recommendation:** Run `make mutants-diff` against the merge base on pull requests that touch Rust, with the pinned cargo-mutants version.
 - **Fix with:** none
-- **Effort:** S
-
-### KACH-37 · P3 · ExtraInputsSnapshot optional fields are re-asserted Some by eight production expects (was DSLP-91)
-
-- **Area:** Types · extra inputs
-- **Where:** src/extra_inputs.rs
-- **Problem:** ExtraInputsSnapshot::digest and provider.package.crate_name are Option, while 8 production expect calls re-assert they are Some; the declaration-path list is also duplicated.
-- **Recommendation:** Split the type into resolved and unresolved forms so the invariant is carried by the type, and keep one declaration-path list.
-- **Fix with:** make-invalid-states-unrepresentable
-- **Effort:** M
-
-### KACH-38 · P3 · EventTailer is test-only yet the sole reader of the event-log rotation marker (was DSLP-92)
-
-- **Area:** Dead code · events
-- **Where:** src/events.rs:607
-- **Problem:** EventTailer exists only for tests but is the only code that reads the rotation marker, so the marker format is specified only by test code inside the production module.
-- **Recommendation:** Move EventTailer and its tests to tests/ with the rotation format documented, or remove both if the marker has no consumer.
-- **Fix with:** dead-code-archaeology
-- **Effort:** S
-
-### KACH-39 · P3 · Launcher build and install paths lack a decisive test (was DSLP-98)
-
-- **Area:** Tests · build
-- **Where:** build.rs (link_flags), tests/build_script_launcher_test.rs
-- **Problem:** link_flags is untested because build scripts are not test targets, and build_script_launcher_test still passes with a 0-byte embedded launcher.
-- **Recommendation:** Move link_flags into launcher/compile.rs with unit tests, and assert the installed launcher bytes equal the embedded ones.
-- **Fix with:** test-audit
-- **Effort:** S
-
-### KACH-40 · P3 · kache-e2e fixture results treat status and phase names as unchecked strings (was DSLP-104)
-
-- **Area:** Types · kache-e2e results
-- **Where:** crates/kache-e2e/src/fixture.rs (FixtureResult.status), crates/kache-e2e/src/result.rs (PhaseResult.status, PhaseResult.phase), compared as literals at about 36 sites in runner.rs, fixture_runner.rs, result.rs, tests/strict_gate.rs and fixture.rs
-- **Problem:** status holds a closed set (pass, fail, skip) and PhaseResult.phase holds a name Phase::name() already produces, but both are String compared as literals at about 36 sites, so a misspelled status compiles and matches nothing.
-- **Recommendation:** Replace both with a #[non_exhaustive] enum carrying the same wire strings, behind a results.json compatibility decision.
-- **Fix with:** make-invalid-states-unrepresentable
-- **Effort:** S
-
-### KACH-41 · P3 · The kache-e2e negative-control verdict has no test because it sits beside process::exit (was DSLP-105)
-
-- **Area:** Tests · kache-e2e
-- **Where:** crates/kache-e2e/src/fixture_runner.rs (run: the want-pass, passed, verdict and exit-code decision)
-- **Problem:** The negative-control verdict (VACUOUS, falsifiable, exit 1) is decided inside fixture_runner::run next to process::exit, so no test reaches it; the assertion surface has no guard.
-- **Recommendation:** Extract the decision into a pure function over (want-pass, passed, verdict) and test its truth table, leaving run to map the result to an exit code.
-- **Fix with:** test-audit
-- **Effort:** S
-
-### KACH-42 · P3 · build_script's second-run settle path has no test (was DSLP-107)
-
-- **Area:** Tests · build script
-- **Where:** src/build_script.rs:598-621 (run_cached, InputsChanged branch with reruns_settle)
-- **Problem:** reruns_settle and mark_unsettled are unit-tested alone, but the branch that replays after a script rewrote a file it declared is reached by no lib test, because run_cached loads Config, opens the real store and spawns the preserved script.
-- **Recommendation:** Add an integration test where a script rewrites a declared file, asserting one rerun and an unsettled: marker on the second failure.
-- **Fix with:** test-audit
-- **Effort:** M
-
-### KACH-46 · P3 · scheduler pressure ENABLED and set_enabled are test-only and the doc names a removed knob (was DSLP-117)
-
-- **Area:** Dead code · scheduler
-- **Where:** src/scheduler/pressure.rs:36 (ENABLED, set_enabled), src/main.rs:1233 (InvocationPressureScope::enter(true)), src/scheduler.rs
-- **Problem:** pressure::ENABLED and pressure::set_enabled are only written by tests; production enters pressure through InvocationPressureScope::enter(true). The doc comment still names [cache] scheduler_memory_pressure, a knob removed in c2eca807. Cleaning it up spans main.rs and scheduler.rs, outside the component that found it.
-- **Recommendation:** Remove ENABLED and set_enabled in favour of the invocation scope the production path already uses, and drop the stale knob from the doc comment.
-- **Fix with:** dead-code-archaeology
-- **Effort:** S
-
-### KACH-52 · P3 · 28 test early returns skip silently when a prerequisite is missing (was DSLP-96)
-
-- **Area:** Tests
-- **Where:** tests/ (e.g. missing cc, running as root)
-- **Problem:** Tests print 'skipping' and return, so a CI host missing cc or running as root passes them without exercising anything.
-- **Recommendation:** Route them through a common::skip_unless helper that panics when KACHE_TEST_DENY_SKIPS is set, and set it in CI.
-- **Fix with:** test-audit
-- **Effort:** S
-
-### KACH-62 · P3 · init printing 'Login service: configured (<path>)' has no test (was DSLP-113)
-
-- **Area:** Tests · CLI init
-- **Where:** src/cli.rs (init login-service line, src/cli.rs:6212); tests/cli_commands_test.rs:2299 onward (Linux-only fake-systemd runs assert the install, skip and update lines only)
-- **Problem:** The installed-and-current service branch that prints 'Login service: configured (<path>)' is unasserted: the existing service tests are Linux-only fake-systemd runs that check the install, skip and update lines, so this line is provable on neither macOS nor the existing Linux fake.
-- **Recommendation:** Extend the fake-systemd service fixture to an already-configured, current service and assert the configured line.
-- **Fix with:** test-audit
 - **Effort:** S
 
 ### KACH-63 · P3 · Linux CRT driver probes carry 144 uncovered lines that macOS cannot exercise (was DSLP-121)
@@ -124,37 +73,10 @@ Next: 107
 
 - **Area:** Cache directory security
 - **Where:** crates/kache-config/src/config.rs:1349, crates/kache-fs/src/home.rs:32
-- **Problem:** If neither an environment nor passwd home is available, the default cache falls back to /tmp/kache. The behavior when that directory already belongs to a different user was not verified; a shared or attacker-controlled cache could affect stored artifacts.
+- **Problem:** If neither an environment nor passwd home is available, the default cache falls back to /tmp/kache. The behavior when that directory already belongs to a different user was not verified; a shared or attacker-controlled cache could affect stored artifacts. Evidence 2026-12-18: Still open. `default_cache_dir_for` (crates/kache-config/src/config.rs) returns the fixed shared `/tmp/kache` when no home resolves, and `Store::open` (crates/kache-store/src/store.rs) runs a bare `create_dir_all` with no owner, mode or symlink check; no code verifies ownership of the cache directory anywhere. A fix changes the default location (a per-uid directory), decides whether an unsafe pre-existing directory is a hard error (the function is infallible and main.rs depends on that), and checks every creator of the directory. That is a contract decision, and the cross-account experiment needs a second account this lane does not have.
 - **Recommendation:** Exercise the fallback with a pre-existing directory owned by another account and require safe ownership and symlink handling or a private per-user fallback.
 - **Fix with:** security
 - **Effort:** M
-
-### KACH-75 · P3 · Consolidate unsafe process-liveness probes in integration tests
-
-- **Area:** Tests and process handling
-- **Where:** tests/unknown_compiler_probe_test.rs:20, tests/engine_bootstrap_test.rs:416
-- **Problem:** Two test files independently call libc::kill with signal zero to check process liveness, and the unsafe blocks lack a safety explanation.
-- **Recommendation:** Share a process-liveness helper with a documented safety invariant and preserve both test cases.
-- **Fix with:** lifecycle-concurrency
-- **Effort:** S
-
-### KACH-76 · P3 · Remove fallible unwraps from end-to-end harness code
-
-- **Area:** End-to-end harness
-- **Where:** crates/kache-e2e/src/cc_bench/mod.rs, crates/kache-e2e/src/cc_oracle/gcov.rs, crates/kache-e2e/src/bench_profile.rs, crates/kache-e2e/src/bench_runner.rs
-- **Problem:** Production unwrap and expect calls in benchmark and oracle paths can abort the harness rather than report an error, and block crate-wide checks for these operations.
-- **Recommendation:** Check each call's invariant, propagate recoverable failures, and adopt the applicable lint when the paths are covered.
-- **Fix with:** error-model
-- **Effort:** M
-
-### KACH-88 · P3 · Terminal version output omits the owned maintainer footer
-
-- **Area:** Owned-tool CLI
-- **Where:** `src/cli_args.rs`; `tests/owned_help_test.rs`; `3e9bb2bbbf2f`; https://github.com/joshuarli/usr/blob/d90ae42ca55055ff4a665b861168ac77ee87feb9/dotfiles/base/.agents/standards/design-cli.md#owned-tools
-- **Problem:** The provenance-verified macOS installation returned success for `kache --version`, `kache-engine --version` with stdout on a pseudoterminal. Its version response lacked the exact owned maintainer line. The redirected response also had no footer. Terminal version output is a support discovery path.
-- **Recommendation:** Implement both `--version` and the `version` subcommand. Show the same maintainer footer once in both terminal responses. Preserve the existing redirected and structured version formats. Keep `-v` as an alias only where it already means version, and preserve verbose or other meanings elsewhere. Test both required forms on a PTY and under capture.
-- **Fix with:** none
-- **Effort:** S
 
 ### KACH-91 · P3 · Share a remote store across fleet repositories through stuff
 
@@ -201,13 +123,63 @@ Next: 107
 - **Fix with:** none
 - **Effort:** L
 
-### KACH-106 · P3 · Ignored fixture test fixture_unavailable_security_labels asserts the opposite of the shipped label policy
+### KACH-111 · P3 · A daemon started by a build stays in the build's cgroup
 
-- **Area:** Tests · daemon admission
-- **Where:** src/daemon_execution.rs:675 (fixture_unavailable_security_labels); src/daemon_execution_linux.rs (is_missing_label, permits_delegation_with_trust)
-- **Problem:** Commit 305b950e made an EINVAL or ENOENT read of /proc/<pid>/attr/current on both sides count as no label infrastructure, so delegation is permitted. The #[ignore] test still asserts `!trusted_execution_available()` under the same EINVAL, so `cargo test -p kache --lib -- --ignored --exact daemon::execution::tests::fixture_unavailable_security_labels` fails on a Linux host whose kernel has no label LSM (observed 2026-12-18, assertion at src/daemon_execution.rs:678). Its only runner, scripts/test-unavailable-proc-labels.sh with tests/fixtures/proc-attr-unavailable.c, ran nothing in CI and was deleted by the KACH-61 lane; the preload also has no effect on a statically linked musl test binary.
-- **Recommendation:** Delete the ignored test, or rewrite it to assert the shipped policy for EINVAL, ENOENT and an other read error (permitted, permitted, refused) against the fixture directory that the neighbouring tests use, with no LD_PRELOAD.
-- **Fix with:** test-audit
+- **Area:** Daemon lifecycle, Linux
+- **Where:** the automatic start in src/daemon.rs; usr docs/host-admission.md records the effect
+- **Problem:** The daemon that a build starts outlives it and keeps the build's cgroup alive. On a host where each job has a memory reservation, that reservation stays taken: 4 GiB for 43 minutes and 1 GiB for 26 hours on Threadripper on 2026-12-23, 10 GiB for seven minutes the day before.
+- **Recommendation:** Check first whether `kache daemon install` or a service on such hosts is enough, because a build then finds a running daemon. If builds must still be able to start one, add a setting that turns the automatic start off, and use it inside budgeted jobs; local hits and stores work without a daemon. Do not move processes between cgroups from kache.
+- **Fix with:** lifecycle-concurrency
+- **Effort:** S
+
+### KACH-128 · P3 · The include-search tests miss some faults
+
+- **Area:** Tests, C/C++ correctness
+- **Where:** tests/integration_test.rs, src/compiler/cc/tests.rs
+- **Problem:** An expert review of KACH-112 and KACH-114 changed the code and no test failed when the C++ and Objective-C variables, the SDK directories or the source's own directory were dropped from the search, or when the memo schema and the __TIMESTAMP__ names stayed as before. It also found that a directory that can be entered but not listed (mode 0711) under -isystem stops caching, which is safe. Reported by the reviewer, not repeated here.
+- **Recommendation:** Add a case for each: C++ with CPLUS_INCLUDE_PATH, -isysroot, a file in a subdirectory beside the source, and the two schemas.
+- **Acceptance:** Each change named here fails a test.
+- **Fix with:** root-cause
+- **Effort:** S
+
+### KACH-130 · P3 · A toolchain part beyond the driver can change and restore an old object
+
+- **Area:** C/C++ keying, correctness
+- **Where:** src/probe/cache.rs, src/compiler/cc.rs
+- **Problem:** From a review of KACH-114 and its fix, not repeated here: the key does not notice an assembler that appears later in a COMPILER_PATH directory, cc1 replaced in place, an as script that calls another program, objcopy with -gsplit-dwarf, or an edited specs file that GCC reads without being told.
+- **Recommendation:** Ask the driver which programs it runs (-###) and key each by its bytes, as is done for the assembler. Look up the implicit specs file with -print-file-name=specs.
+- **Acceptance:** Each of the five changes misses with GCC, and an unchanged compile still hits without another process.
+- **Fix with:** native-inputs
+- **Effort:** M
+
+### KACH-138 · P3 · A newer GCC that Clang picks up for C++ headers leaves the old directory list in use
+
+- **Area:** C/C++ keying, correctness
+- **Where:** src/probe/include_dirs.rs
+- **Problem:** Clang takes the C++ headers of the newest GCC it finds. When one is installed beside the old one, the list that Kache keeps stays the old one. Reported by the reviewer of #358 with --sysroot, not repeated here.
+- **Recommendation:** Watch the directory that holds the versions beside the directories listed.
+- **Acceptance:** Adding a newer version directory misses.
+- **Fix with:** native-inputs
+- **Effort:** S
+
+### KACH-144 · P3 · No test covers the directories built into the compiler on macOS
+
+- **Area:** Tests, C/C++ keying
+- **Where:** tests/integration_test.rs (test_cc_hit_follows_every_directory_the_compiler_searches)
+- **Problem:** On Linux the test makes built-in directories with --sysroot. Apple's Clang takes the SDK instead, so on macOS the test names the directories with -isystem, and a header that appears in the SDK or in /usr/local/include is not tried.
+- **Recommendation:** Try -isysroot with a made-up SDK directory on a Mac, and use it there if the compiler searches usr/local/include and usr/include below it.
+- **Acceptance:** The test makes a built-in directory on macOS too.
+- **Fix with:** none
+- **Effort:** S
+
+### KACH-149 · P3 · A dropped -I in a Clang configuration file is not the name that Clang prints
+
+- **Area:** C/C++ keying, correctness
+- **Where:** src/probe/include_dirs.rs (IncludeOrder::ask)
+- **Problem:** Clang leaves out an -I directory that a system directory repeats, and prints the name it keeps, not the one it drops. With -I p and -isystem q in a configuration file and p a link to q, pointing p elsewhere restores the old object. Reproduced by the reviewer of #361 with Clang 18; older than that change.
+- **Recommendation:** Watch the directories that configuration files name, read from the files themselves.
+- **Acceptance:** Pointing p elsewhere misses.
+- **Fix with:** root-cause
 - **Effort:** S
 
 ### KACH-35 · P4 · No read-only store mode for shared or CI caches
@@ -219,164 +191,100 @@ Next: 107
 - **Fix with:** none
 - **Effort:** M
 
-### KACH-36 · P4 · Reject symlinked artifacts when importing downloaded entries (was DSLP-90)
-
-- **Area:** Store imports
-- **Where:** crates/kache-store/src/store.rs:3252, crates/kache-store/src/store.rs:3457
-- **Problem:** Downloaded entry validation follows symlinks while checking and hashing artifacts, then can move the link into the blob store and change permissions on its target. The path currently has no production caller but is exposed by the published store library.
-- **Recommendation:** Decide whether to remove the unused import path or harden it against symlinks and replacement races before using it with remote data; cover the outside-file permission and mutable-blob cases.
-- **Fix with:** os-boundaries
-- **Effort:** S
-
-### KACH-43 · P4 · bench/short.py samples.json timestamps have no in-repo reader (was DSLP-109)
-
-- **Area:** Dead code · bench
-- **Where:** scripts/bench/short.py and scripts/bench-contention.py:1198 (SampleRecord started_monotonic_s, ended_monotonic_s)
-- **Problem:** started_monotonic_s and ended_monotonic_s are written into samples.json but no reader in the repository consumes them, so whether they are an external contract or dead weight is unknown.
-- **Recommendation:** Confirm whether the persisted samples are read outside the repository; if not, drop the two fields from SampleRecord.
-- **Fix with:** dead-code-archaeology
-- **Effort:** S
-
 ### KACH-44 · P4 · Published kache-store methods and link helpers have no production caller (was DSLP-110)
 
 - **Area:** Needs owner · kache-store
-- **Where:** crates/kache-store/src/store.rs (blobs_at_least, keys_for_crates, wait_for_committed_with_timeout, reconcile_blob_index, import_verified_restored_entries), crates/kache-store/src/link.rs:1387 (rebase_depinfo_content), crates/kache-store/src/link.rs:104 (set_shared_hardlink_restores),
-- **Problem:** Five Store methods and two link.rs functions are called only from the crate's own tests; no production code, doc or other crate references them. kache-store is published, so none was removed. import_verified_restored_entries is the remote-storage import AGENTS.md defers, and [cache] shared_hardlink_restores is applied through the invocation scope rather than by calling set_shared_hardlink_restores.
-- **Recommendation:** Confirm whether an out-of-tree consumer uses any of the seven; if not, delete them with their tests, keeping import_verified_restored_entries until remote storage returns.
+- **Where:** crates/kache-store/src/store.rs (reconcile_blob_index, import_verified_restored_entries), crates/kache-store/src/link.rs (set_shared_hardlink_restores, SHARED_HARDLINK_RESTORES)
+- **Problem:** Three published items remain after blobs_at_least, keys_for_crates (with CrateHistoryEntry), wait_for_committed_with_timeout and rebase_depinfo_content were deleted. crates.io lists no dependent of kache-store outside the kache workspace (reverse dependencies: kache only, checked 2026-12-18). Remaining: import_verified_restored_entries is the remote-storage import the roadmap defers and is kept. reconcile_blob_index is the strict, non-dropping variant; its six tests are the only specification of the strict refusal that reconcile_blob_index_dropping_unverifiable relaxes, so removing it means collapsing the drop_unverifiable flag too. set_shared_hardlink_restores is called only from link.rs tests: commit e5d57abd removed the [cache] shared_hardlink_restores knob, so production can never enable shared restores, yet docs/deduplication.mdx still documents the knob and scripts/bench-contention.py still writes it into the benchmark config.
+- **Recommendation:** Delete the shared-restore mode (policy cell, static, setter, the `shared` branches in hardlink_or_copy, SHARED_TEST_LOCK and its nine test sites, the shared-policy arm of concurrent_invocations_keep_opposite_link_policies_separate) with the stale doc sentence and bench config line; decide whether the strict reconcile mode stays.
 - **Fix with:** dead-code-archaeology
-- **Effort:** S
+- **Effort:** M
 
-### KACH-45 · P4 · cache_key test module serializes on one lock and 27 tests can pass without asserting (was DSLP-114)
+### KACH-45 · P4 · cache_key test module serializes on one lock (was DSLP-114)
 
 - **Area:** Tests · cache key
-- **Where:** src/cache_key/tests.rs (25 tests return when rustc is missing, 2 when the cache directory is unwritable; 126 tests share key_test_lock)
-- **Problem:** 126 tests take the process-wide key_test_lock to mutate environment variables, making the module effectively serial (47 to 56 s of test time). Separately, 25 tests start with 'if !rustc_available() { return; }' and 2 return after 'skipping: <dir> is not writable', so they pass without asserting in an environment that lacks the prerequisite.
-- **Recommendation:** Inject the environment through KeyEnv and InvocationEnv (already used by the newer tests) so the module can run in parallel, and turn the rustc-missing returns into assertions since cargo test guarantees rustc on PATH.
+- **Where:** src/cache_key/tests.rs (126 tests share key_test_lock)
+- **Problem:** 126 tests take the process-wide key_test_lock to mutate environment variables, making the module effectively serial (47 to 56 s of test time). The tests that returned silently when rustc was missing or the cache directory was unwritable now assert instead.
+- **Recommendation:** Inject the environment through KeyEnv and InvocationEnv (already used by the newer tests) so the module can run in parallel.
 - **Fix with:** test-audit
 - **Effort:** M
-
-### KACH-47 · P4 · The input-race suppression truth table restates the production expression (was DSLP-118)
-
-- **Area:** Tests · wrapper
-- **Where:** src/wrapper.rs (should_skip_cache_store_for_input_race), src/wrapper/tests.rs (input_race_store_suppression_truth_table)
-- **Problem:** The truth table copies the production expression instead of listing expected results for the sixteen combinations, so it can catch operator faults but not a wrong specification.
-- **Recommendation:** Replace the expression-shaped assertion with explicit expected results for all sixteen combinations.
-- **Fix with:** test-audit
-- **Effort:** S
-
-### KACH-48 · P4 · default_cache_executables is pinned only by scripts/check-docs.sh text, and its unit test compares against cfg! (was DSLP-123)
-
-- **Area:** Tests · kache-config
-- **Where:** crates/kache-config/src/config/tests.rs:95 (default_cache_executables compares against cfg!), crates/kache-config/src/config.rs:1315, scripts/check-docs.sh:88 (pins the literal body)
-- **Problem:** The unit test asserts default_cache_executables() equals a cfg! expression that restates the same condition, so it cannot catch a flipped body. The only real pin is check-docs.sh's literal-body text match, which nothing in CI runs.
-- **Recommendation:** Assert the literal expected value in the unit test instead of a cfg! expression, so the body is pinned where the test actually runs.
-- **Fix with:** test-audit
-- **Effort:** S
-
-### KACH-49 · P4 · Surface failed toolchain and Cargo config copies in fixture worktrees (was DSLP-103)
-
-- **Area:** End-to-end fixtures
-- **Where:** crates/kache-e2e/src/source.rs:41
-- **Problem:** Fixture relocation ignores errors copying the toolchain pin and the nearest Cargo configuration, so a failed copy can run a build without the intended toolchain or registry configuration.
-- **Recommendation:** Propagate copy and directory creation errors when a pin or configuration exists, and test the failed-copy behavior.
-- **Fix with:** error-model
-- **Effort:** S
-
-### KACH-54 · P4 · Support-crate public items have no reference outside the repository (was DSLP-112)
-
-- **Area:** Needs owner · support crates
-- **Where:** crates/kache-protocol/src/fallback.rs:24 (Attempt::terminal_code), crates/kache-protocol/src/prediction.rs:22 (SharedPrediction, PlainRow), crates/kache-core/src/time.rs:506 (Parts::month_day_clock), crates/kache-core/src/time.rs:245 (UtcTime::format_sqlite), crates/kache-protocol/src/execution/process.rs:32 (Stdio::QUIET)
-- **Problem:** Each of these five public items has no reference anywhere in the tree beyond its definition (format_sqlite only from a cli test, Stdio::QUIET only from a kache-ipc test). Every crate here is published, and SharedPrediction sits in a wire type module where removal could break a remote reader, so none was deleted.
-- **Recommendation:** Confirm whether an out-of-tree consumer uses any of them; if not, delete the unused ones and keep SharedPrediction only if a remote reader needs it.
-- **Fix with:** dead-code-archaeology
-- **Effort:** S
-
-### KACH-55 · P4 · kache-protocol's Request::PublishCc has no unit test (was DSLP-116)
-
-- **Area:** Tests · protocol
-- **Where:** crates/kache-protocol (Request::PublishCc, the one Request variant not constructed in only_build_requests_keep_the_machine_busy_and_only_some_declare_a_release)
-- **Problem:** The per-variant busy-ness and client-release table test covers every Request variant except PublishCc, which needs a BuildEvent to construct, so it stays covered only through the daemon.
-- **Recommendation:** Construct a BuildEvent fixture and add PublishCc to the table test.
-- **Fix with:** test-audit
-- **Effort:** S
-
-### KACH-56 · P4 · kache-ipc defines invalid and unknown identically in two modules (was DSLP-120)
-
-- **Area:** Dead code · kache-ipc
-- **Where:** crates/kache-ipc/src/execution/unix_client.rs and crates/kache-ipc/src/execution/workspace.rs (invalid, unknown)
-- **Problem:** The two helper functions are defined identically in both modules; the duplication was noted for the parent and not changed.
-- **Recommendation:** Hoist the two helpers into one shared module and import them in both files.
-- **Fix with:** dead-code-archaeology
-- **Effort:** S
-
-### KACH-65 · P4 · The elapsed-millis cast idiom repeats 42 times across the wrapper and neighbours (was DSLP-119)
-
-- **Area:** Types · duration casts
-- **Where:** src/wrapper.rs (42 elapsed().as_millis() as u64 and Duration conversions), src/cli.rs, src/daemon.rs, src/build_script.rs, src/wrapper/hit.rs:28 and rustc_hit.rs:49
-- **Problem:** The wrapper and neighboring modules repeatedly narrow elapsed milliseconds to u64 for telemetry. A shared conversion could express the intended range policy consistently.
-- **Recommendation:** Add one Duration-to-milliseconds helper in a shared module and route the 42 sites through it, so the lint can be adopted once.
-- **Fix with:** make-invalid-states-unrepresentable
-- **Effort:** S
-
-### KACH-67 · P4 · kache-config's file-write feature, EnvOverrides and FileConfig writers have no consumer in the tree (was DSLP-102)
-
-- **Area:** Needs owner · kache-config
-- **Where:** crates/kache-config/src/config.rs (update_file_config_at, save_file_config_to, EnvOverrides, load_raw_file_config_from, user_bypass_reason, cache_dir_for_path, user_config_path, host_config_path_for, config_file_fingerprint, volume_store_for, DEFAULT_* constants)
-- **Problem:** kache-config is publishable and no workspace caller uses the file-write surface (Config::update_file_config_at, Config::save_file_config_to) or EnvOverrides; several public items have no reference anywhere in the tree (Config::cache_dir_for_path, DEFAULT_DAEMON_IDLE_TIMEOUT_SECS, DEFAULT_GC_MAX_AGE_HOURS, DEFAULT_MIN_STORE_COMPILE_MS), and the unused set looks like the remains of a config editor. Deleting them is a decision about supported API, not a dead-code cut.
-- **Recommendation:** Decide whether file-write, EnvOverrides and the FileConfig writers are supported API; if they are not, delete them with their tests in one commit.
-- **Fix with:** dead-code-archaeology
-- **Effort:** M
-
-### KACH-68 · P4 · store.rs sign and truncation casts are mostly behind .max(0) but not fully audited (was DSLP-111)
-
-- **Area:** Types · kache-store
-- **Where:** crates/kache-store/src/store.rs (cast_sign_loss 20 hits, cast_possible_truncation 8 hits; guarded at 5266, 5752, 5842, 5875-5878, 6336, 6338)
-- **Problem:** Most of the 28 casts are i64-to-u64 behind .max(0), but the remaining unguarded ones were filed rather than changed because no witness shows a defect.
-- **Recommendation:** Audit each unguarded cast in store.rs against its invariant and either add the missing guard or record why it cannot underflow.
-- **Fix with:** make-invalid-states-unrepresentable
-- **Effort:** S
-
-### KACH-69 · P4 · Redundant clones in the cache-key and build-script hot paths (was DSLP-115)
-
-- **Area:** Dead code · clones
-- **Where:** src/cache_key.rs (path.clone() in workspace_tree_digest, resolved.clone() in the cc input lookup), src/build_script.rs:536 (options.clone() before Store::open_with_options)
-- **Problem:** Three clones are the last use of their value, so clippy::redundant_clone fires and each is a needless allocation on a key or build-script path. They were left because dropping a clone is not a type, defect or dead-code change.
-- **Recommendation:** Drop the three clones and keep clippy::redundant_clone at warn over the crate.
-- **Fix with:** dead-code-archaeology
-- **Effort:** S
-
-### KACH-70 · P4 · Narrow leftover visibility and remove redundant helpers (was DSLP-94)
-
-- **Area:** Types · dead code
-- **Where:** src/extra_inputs.rs, src/daemon_execution.rs, src/daemon.rs, src/incremental_policy.rs, src/main.rs, src/config.rs
-- **Problem:** Several src modules expose items beyond their callers, six test-only helpers live outside the tests module, a pure truth-table test is Linux-gated, three clones appear redundant, and config_path_lock is exported at two paths.
-- **Recommendation:** Verify callers, narrow visibility, move test-only helpers, run the pure test on all supported hosts, remove redundant clones, and choose one config_path_lock export.
-- **Fix with:** none
-- **Effort:** S
 
 ### KACH-71 · P4 · Resolve config, fixture and filesystem typing and test gaps (was DSLP-103)
 
 - **Area:** Types · dead code
 - **Where:** crates/kache-config/src/config.rs, crates/kache-config/src/invocation.rs, crates/kache-e2e/src/lib.rs, crates/kache-e2e/src/result.rs, crates/kache-e2e/src/cc_oracle/, crates/kache-e2e/src/bin/, crates/kache-fs/src/
-- **Problem:** Config helpers accept Result<FileConfig> but discard errors reported separately, two doc comments appear misplaced, and an absolute-cwd check is redundant. The end-to-end harness has identity and unused helpers, wildcard oracle matches, string errors, and untested wrapper binaries. Filesystem code retains an identity path helper, an unexported returned type, unnamed extent flags, a type named Clone, unsafe operations without safety explanations, untested passwd and XDG fallbacks, and six public methods without known consumers: DirSizing::is_partial, DirSizing::shared_ratio, FileSizing::frees_nothing, VolumeUsage::used_ratio, CloneSketch::shares_with and InodeLedger::distinct_inodes. A directory sorting mutation is observable on ext4 but not APFS.
+- **Problem:** Config helpers accept Result<FileConfig> but discard errors reported separately, two doc comments appear misplaced, and an absolute-cwd check is redundant. The end-to-end harness has identity and unused helpers, wildcard oracle matches, string errors, and untested wrapper binaries. Filesystem code retains an identity path helper, an unexported returned type, unnamed extent flags, a type named Clone, unsafe operations without safety explanations, untested passwd and XDG fallbacks, and six public methods without known consumers: DirSizing::is_partial, DirSizing::shared_ratio, FileSizing::frees_nothing, VolumeUsage::used_ratio, CloneSketch::shares_with and InodeLedger::distinct_inodes. A directory sorting mutation is observable on ext4 but not APFS. P4 cleanup review: Reviewed and left open: it spans three crates and needs per-item caller checks and design choices (config error typing, oracle match exhaustiveness, new tests for untested bins and passwd/XDG fallbacks), beyond a P4 cleanup slice. The six public fs methods have no consumer outside kache-fs's own tests in this workspace.
 - **Recommendation:** Check callers and invariants before narrowing config types or deleting identity helpers; make oracle matches exhaustive, review error types and binary coverage, clarify filesystem names and safety invariants, test home resolution, and determine whether the public methods have external consumers.
 - **Fix with:** make-invalid-states-unrepresentable
 - **Effort:** L
 
-### KACH-72 · P4 · Narrow visibility and cover compiler-probe skips (was DSLP-124)
+### KACH-131 · P4 · Small C/C++ wrong hits that a review left
 
-- **Area:** Types · dead code
-- **Where:** src/cache_key.rs and src/compiler/* (unreachable_pub: 25 in cache_key.rs, 81 in the compiler files, 24 in cli.rs), src/compiler/cc/tests.rs:830 (recognizes_unknown_wrapper_via_probe returns when no C compiler is installed), src/cli.rs:603 (machine.clone() at its last use), src/cli.rs:684 (render_stats is a #[cfg(test)] helper with three consumers)
-- **Problem:** Several cache-key, compiler and CLI items are public within private modules. recognizes_unknown_wrapper_via_probe silently returns when no C compiler is installed, and a CLI value appears to be cloned at its last use.
-- **Recommendation:** Adopt unreachable_pub once across src/ and narrow the flagged items to pub(crate); route the no-compiler skip through the common::skip_unless helper or assert the expected refusal; drop the last-use clone in cli.rs.
-- **Fix with:** test-audit
+- **Area:** C/C++ keying, correctness
+- **Where:** src/compiler/cc.rs
+- **Problem:** From a review, not repeated here: .file or .loc in a .S file without -g records the working directory; a clang.cfg with a comment that is not UTF-8 hides edits of its @inc.cfg; TZ=:/path edited, or TZDIR changed, with __TIMESTAMP__; -DP=<checkout>/x against -DP=/kache/cc-root/x.
+- **Recommendation:** Reproduce each first, then key what the compiler read.
+- **Acceptance:** Each case misses, or is shown not to happen.
+- **Fix with:** native-inputs
 - **Effort:** S
 
-### KACH-73 · P4 · Resolve unused cross configuration and empty default feature (was DSLP-101)
+### KACH-132 · P4 · GCC's shortened name of a linked system header hides the link when a macro pastes the name
 
-- **Area:** Build configuration
-- **Where:** Cross.toml, Cargo.toml [features]
-- **Problem:** The cross configuration has no repository caller and the root package declares an empty default feature. External consumers of the configuration and published feature contract are unknown.
-- **Recommendation:** Confirm external consumers before removing either unused configuration.
-- **Fix with:** dead-code-archaeology
+- **Area:** C/C++ keying, correctness
+- **Where:** src/compiler/cc/includes.rs
+- **Problem:** GCC prints the canonical path of a system header when that is shorter. The include search finds the link again by the name in the source. When the name is put together by a macro (#include STR(sys/v.h)) nothing says that a link was read, and pointing it elsewhere restores the old object.
+- **Recommendation:** Take the name of a computed include from the preprocessor's own output, or leave the unit out of the memo when GCC printed a canonical name and an include was computed.
+- **Acceptance:** Repointing the link misses with GCC.
+- **Fix with:** native-inputs
 - **Effort:** S
+
+### KACH-139 · P4 · A file that two builds name differently is not stored while it is new
+
+- **Area:** C/C++ keying, performance
+- **Where:** src/cache_key.rs (inputs_changed_since_keyed)
+- **Problem:** GCC names a header read/./part/v.h when the include says ./part/v.h, and read/part/v.h otherwise. When a compile takes the one after the record had the other, the two fingerprints of the file differ in their path alone. Within two seconds of a write the unit then counts as changed during the build and is not stored. The object is right.
+- **Recommendation:** Compare the stamps of the two fingerprints without the paths, which are equal as paths there.
+- **Acceptance:** Such a unit is stored at once.
+- **Fix with:** root-cause
+- **Effort:** S
+
+### KACH-143 · P4 · Many #pragma once headers of one size and second make a hit slow
+
+- **Area:** C/C++ keying, performance
+- **Where:** src/compiler/cc/includes.rs (CcUnitIncludes::twin)
+- **Problem:** Each unread candidate is held against every read file of the same size and second. An expert measured a warm hit at 90 ms instead of 42 with 2,000 such headers, and 650 instead of 110 with 6,000. Generated headers in a fresh clone look like that.
+- **Recommendation:** Look the file up by size, second and content.
+- **Acceptance:** 2,000 such headers cost no more than headers of different sizes.
+- **Fix with:** root-cause
+- **Effort:** S
+
+### KACH-145 · P4 · A target directory that appears below COMPILER_PATH is not noticed
+
+- **Area:** C/C++ keying, correctness
+- **Where:** src/probe/include_dirs.rs (conventional_names)
+- **Problem:** GCC also searches T/TARGET/include and T/TARGET/VERSION/include for each T in COMPILER_PATH. The search order that Kache keeps includes them when they are there, and T/include when it appears, but not these two when they appear later.
+- **Recommendation:** Take the names of the target and the version from what the compiler prints, and watch those directories too.
+- **Acceptance:** A header in such a directory that appears misses.
+- **Fix with:** root-cause
+- **Effort:** S
+
+### KACH-147 · P4 · With a colon in TMPDIR every cached C compile runs the preprocessor
+
+- **Area:** C/C++ keying, performance
+- **Where:** src/probe/include_dirs.rs (IncludeOrder::ask)
+- **Problem:** The search order probe names its marking directories in CPATH and the language variables, which a colon in the path splits. The marks are missing in the answer, the order counts as unknown, and each hit runs the preprocessor again. The object is right. Found by the reviewer of #360, which added the marks.
+- **Recommendation:** Run the probe in the temporary directory's own place with relative names for the variables, or make the marks elsewhere.
+- **Acceptance:** A warm hit runs no preprocessor with a colon in TMPDIR.
+- **Fix with:** root-cause
+- **Effort:** S
+
+### KACH-148 · P4 · Two more ways in which GCC passes by a copy of a header
+
+- **Area:** C/C++ keying, correctness
+- **Where:** src/compiler/cc/includes.rs (CcUnitIncludes::twin, fold_copies)
+- **Problem:** GCC passes by a header that equals one it knows, and nothing lists it as read. Kache misses an edit to it, and restores the old object, in two cases, both reproduced with GCC 13: the copies differ by a UTF-8 byte order mark alone; and __has_include("a/x.h") finds a file that is never included, and #import "b/x.h" then names an equal one.
+- **Recommendation:** Compare without the mark, and hold candidates against the files that a probe found too.
+- **Acceptance:** An edit to the copy misses in both cases.
+- **Fix with:** root-cause
+- **Effort:** S
+

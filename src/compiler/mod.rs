@@ -12,14 +12,14 @@ use std::path::{Path, PathBuf};
 use crate::invocation::InvocationEnv;
 use crate::link::LinkStrategy;
 
-pub mod cc;
-pub mod flags;
-pub mod platform;
-pub mod rustc;
+pub(crate) mod cc;
+pub(crate) mod flags;
+pub(crate) mod platform;
+pub(crate) mod rustc;
 
-pub use platform::{Loadability, Platform};
+pub(crate) use platform::{Loadability, Platform};
 
-pub use crate::compile::CompileResult;
+pub(crate) use crate::compile::CompileResult;
 
 /// Stable adapter identifier.
 ///
@@ -28,14 +28,14 @@ pub use crate::compile::CompileResult;
 /// adapters bring their own ids without forcing kache to define an abstract
 /// "kind" hierarchy up front.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct CompilerId(&'static str);
+pub(crate) struct CompilerId(&'static str);
 
 impl CompilerId {
-    pub const fn new(id: &'static str) -> Self {
+    pub(crate) const fn new(id: &'static str) -> Self {
         Self(id)
     }
 
-    pub const fn as_str(self) -> &'static str {
+    pub(crate) const fn as_str(self) -> &'static str {
         self.0
     }
 }
@@ -48,7 +48,7 @@ impl std::fmt::Display for CompilerId {
 
 /// Module-owned adapter descriptor used for argv detection.
 #[derive(Debug, Clone, Copy)]
-pub struct CompilerAdapter {
+pub(crate) struct CompilerAdapter {
     id: CompilerId,
     display_name: &'static str,
     recognizes: fn(&[String], &InvocationEnv) -> bool,
@@ -67,16 +67,16 @@ impl CompilerAdapter {
         }
     }
 
-    pub const fn id(self) -> CompilerId {
+    pub(crate) const fn id(self) -> CompilerId {
         self.id
     }
 
-    pub const fn display_name(self) -> &'static str {
+    pub(crate) const fn display_name(self) -> &'static str {
         self.display_name
     }
 
     #[cfg(test)]
-    pub fn recognizes(self, args: &[String]) -> bool {
+    pub(crate) fn recognizes(self, args: &[String]) -> bool {
         self.recognizes_for(args, &InvocationEnv::capture())
     }
 
@@ -112,7 +112,7 @@ impl CompilerAdapter {
 /// describing the deferral, rather than running into a "NotACompile"
 /// variant whose name lies about feasibility.
 #[derive(Debug, Clone)]
-pub enum RefuseReason {
+pub(crate) enum RefuseReason {
     /// Not a primary compilation (e.g. `--print`, `-vV`, query mode).
     NotPrimary,
     /// Kache could cache this with engineering effort but doesn't yet.
@@ -129,7 +129,7 @@ impl RefuseReason {
     /// with [`category`](Self::category), which gives the coarse class. Used
     /// by the wrapper for the structured passthrough reason and by reporting.
     /// The string is a contract — changing it is observable.
-    pub fn description(&self) -> &'static str {
+    pub(crate) fn description(&self) -> &'static str {
         match self {
             RefuseReason::NotPrimary => "query / probe (--print, -vV)",
             RefuseReason::Unsupported(detail) => detail,
@@ -141,7 +141,7 @@ impl RefuseReason {
     /// compilation at all; `unsupported` is a real compile kache could cache
     /// with engineering effort but doesn't model yet (its detail reads
     /// "— not yet"). Neither is a failure — the build runs the compiler.
-    pub fn category(&self) -> &'static str {
+    pub(crate) fn category(&self) -> &'static str {
         match self {
             RefuseReason::NotPrimary => "not-a-compile",
             RefuseReason::Unsupported(_) => "unsupported",
@@ -150,7 +150,7 @@ impl RefuseReason {
 }
 
 /// Compiler-agnostic context passed to [`Compiler::cache_key`].
-pub struct KeyCtx<'a, 'db> {
+pub(crate) struct KeyCtx<'a, 'db> {
     /// Client environment captured for this compilation, including declared key inputs.
     pub invocation_env: &'a crate::invocation::InvocationEnv,
     pub file_hasher: &'a crate::cache_key::FileHasher<'db>,
@@ -198,7 +198,7 @@ pub struct KeyCtx<'a, 'db> {
 /// touching shared code; the safe default for an unrecognized kind is
 /// `Hardlink` + no post-processing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ArtifactKind {
+pub(crate) enum ArtifactKind {
     /// Linkable static library (`.rlib`, future C/C++ `.a` / `.lib`).
     Library,
     /// Dynamic library (`.dylib`, `.so`, `.dll`). Mutable post-build on
@@ -243,7 +243,7 @@ impl ArtifactKind {
     /// dynamic libraries, and Rust metadata rewritten by cargo fix) must end
     /// up as independent files without CoW reflink, so mutations cannot reach the
     /// cache blob. Immutable kinds may share an inode (hardlink fallback).
-    pub fn link_strategy(self) -> LinkStrategy {
+    pub(crate) fn link_strategy(self) -> LinkStrategy {
         match self {
             ArtifactKind::Executable | ArtifactKind::DynamicLibrary | ArtifactKind::WasmModule => {
                 LinkStrategy::Copy
@@ -266,7 +266,7 @@ impl ArtifactKind {
 /// later represent directory/discovered outputs without making the store
 /// infer names from paths.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Artifact {
+pub(crate) struct Artifact {
     pub path: PathBuf,
     pub store_name: String,
     pub kind: ArtifactKind,
@@ -280,20 +280,20 @@ pub struct Artifact {
 /// C/C++ and Rust grow side-output modeling without changing the cache
 /// format in the same PR.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ArtifactSet {
+pub(crate) struct ArtifactSet {
     outputs: Vec<Artifact>,
 }
 
 impl ArtifactSet {
-    pub fn new(outputs: Vec<Artifact>) -> Self {
+    pub(crate) fn new(outputs: Vec<Artifact>) -> Self {
         Self { outputs }
     }
 
-    pub fn empty() -> Self {
+    pub(crate) fn empty() -> Self {
         Self::default()
     }
 
-    pub fn from_output_files(
+    pub(crate) fn from_output_files(
         output_files: Vec<(PathBuf, String)>,
         classify: impl Fn(&str) -> ArtifactKind,
     ) -> Self {
@@ -313,22 +313,22 @@ impl ArtifactSet {
         )
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.outputs.is_empty()
     }
 
     /// Append one artifact kache produced itself (not a compiler output) —
     /// today the store-time debug bundle tar. The
     /// caller owns keeping `path` alive until the store put has hashed it.
-    pub fn push(&mut self, artifact: Artifact) {
+    pub(crate) fn push(&mut self, artifact: Artifact) {
         self.outputs.push(artifact);
     }
 
-    pub fn outputs(&self) -> &[Artifact] {
+    pub(crate) fn outputs(&self) -> &[Artifact] {
         &self.outputs
     }
 
-    pub fn total_size(&self) -> u64 {
+    pub(crate) fn total_size(&self) -> u64 {
         self.outputs
             .iter()
             .map(|artifact| {
@@ -354,7 +354,7 @@ impl ArtifactSet {
 /// across kache: [`Compiler::classify_output`] implementations delegate
 /// to it for the known-extension cases. Adding a new artifact extension
 /// happens here, not at every call site that does suffix matching.
-pub fn classify_by_filename(name: &str) -> ArtifactKind {
+pub(crate) fn classify_by_filename(name: &str) -> ArtifactKind {
     // kache-produced debug-bundle tar (`<bin>.dsym.tar`, see #319). Checked
     // before the extension match because `Path::extension` sees only "tar",
     // which would land in `Other("unknown-ext")` — and restore dispatches the
@@ -400,9 +400,9 @@ pub fn classify_by_filename(name: &str) -> ArtifactKind {
 /// the values [`emit_kind_for_filename`] can return. A
 /// requested kind outside this set is ignored by the gate so it never refuses on
 /// a kind kache can't map to a stored file.
-pub use kache_format::GATED_EMIT_KINDS;
+pub(crate) use kache_format::GATED_EMIT_KINDS;
 
-pub fn emit_kind_for_filename(name: &str) -> Option<&'static str> {
+pub(crate) fn emit_kind_for_filename(name: &str) -> Option<&'static str> {
     let ext = std::path::Path::new(name)
         .extension()
         .and_then(|e| e.to_str())
@@ -434,7 +434,7 @@ pub fn emit_kind_for_filename(name: &str) -> Option<&'static str> {
 /// this way so future cases (distribution signing, supply-chain attestation)
 /// add a new variant rather than a new action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SigningPurpose {
+pub(crate) enum SigningPurpose {
     /// Re-establish a signature so the OS will load this artifact.
     /// macOS arm64 → ad-hoc codesign. Linux / Windows → no-op today.
     OsLoading,
@@ -459,7 +459,7 @@ pub enum SigningPurpose {
 /// condition in [`plan_post_restore`]. The wrapper restore loop does not
 /// change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PostRestoreAction {
+pub(crate) enum PostRestoreAction {
     /// Rewrite absolute paths inside a `.d` (dep-info) file so cargo's
     /// freshness stat()s find them in the current worktree's `target/`.
     ExpandDepInfoPaths,
@@ -484,7 +484,7 @@ pub enum PostRestoreAction {
 /// Today the plan only depends on `kind`. When `Platform` lands as a
 /// first-class abstraction, this signature gains `&platform` and signing
 /// becomes conditional on the platform actually requiring it.
-pub fn plan_post_restore(kind: ArtifactKind) -> Vec<PostRestoreAction> {
+pub(crate) fn plan_post_restore(kind: ArtifactKind) -> Vec<PostRestoreAction> {
     let mut plan = Vec::new();
     if matches!(kind, ArtifactKind::DepInfo) {
         plan.push(PostRestoreAction::ExpandDepInfoPaths);
@@ -514,7 +514,7 @@ impl PostRestoreAction {
     /// False for actions that hand the file to an external OS tool
     /// (codesign), which needs a real, writable, private file on disk;
     /// those run via [`Self::apply`] after materialization.
-    pub fn is_content_transform(self) -> bool {
+    pub(crate) fn is_content_transform(self) -> bool {
         match self {
             PostRestoreAction::ExpandDepInfoPaths => true,
             // Unpacking creates *sibling* files on disk from an
@@ -537,7 +537,7 @@ impl PostRestoreAction {
     ///
     /// Only meaningful when [`Self::is_content_transform`] is true;
     /// other actions return the input unchanged.
-    pub fn transform(self, content: Vec<u8>, anchor: &std::path::Path) -> Vec<u8> {
+    pub(crate) fn transform(self, content: Vec<u8>, anchor: &std::path::Path) -> Vec<u8> {
         match self {
             PostRestoreAction::ExpandDepInfoPaths => {
                 // dep-info is UTF-8 text. If a `.d` somehow is not valid
@@ -574,7 +574,7 @@ impl PostRestoreAction {
     /// explicitly — rather than calling `platform::current()` here —
     /// keeps tests deterministic: a unit test can inject a counting /
     /// failing / no-op platform.
-    pub fn apply(&self, path: &std::path::Path, platform: &dyn Platform) -> Result<Loadability> {
+    pub(crate) fn apply(&self, path: &std::path::Path, platform: &dyn Platform) -> Result<Loadability> {
         match self {
             PostRestoreAction::Sign(SigningPurpose::OsLoading) => {
                 // Verify-then-sign lives inside the platform impl so
@@ -736,7 +736,7 @@ fn unpack_debug_bundle_with_cap(tar_path: &std::path::Path, max_bytes: u64) -> R
 /// Implementations are state-light. Each owns its native parsed
 /// representation as `Self::Parsed` so we don't flatten compiler-specific
 /// shapes into one generic struct.
-pub trait Compiler {
+pub(crate) trait Compiler {
     type Parsed;
 
     fn id(&self) -> CompilerId;
@@ -770,7 +770,7 @@ pub trait Compiler {
 /// Registration is deliberately concrete and local: adding an adapter means
 /// adding its module-owned descriptor here, with no broad enum of possible
 /// future tool kinds.
-pub const COMPILER_ADAPTERS: &[CompilerAdapter] = &[rustc::ADAPTER, cc::ADAPTER];
+pub(crate) const COMPILER_ADAPTERS: &[CompilerAdapter] = &[rustc::ADAPTER, cc::ADAPTER];
 
 /// Detect which compiler adapter an argv vector is invoking.
 ///
@@ -781,7 +781,7 @@ pub const COMPILER_ADAPTERS: &[CompilerAdapter] = &[rustc::ADAPTER, cc::ADAPTER]
 /// fall through to direct execution (or to compiler-family probe
 /// handling via [`cc::CcCompiler::recognizes_family_probe`], which is its own
 /// concern, not an adapter).
-pub fn detect_compiler(args: &[String]) -> Option<&'static CompilerAdapter> {
+pub(crate) fn detect_compiler(args: &[String]) -> Option<&'static CompilerAdapter> {
     detect_compiler_for(args, &InvocationEnv::capture())
 }
 
@@ -884,7 +884,7 @@ pub(crate) fn is_passthrough_compiler_invocation_with(
 /// version, configuration and lint arguments folded in (see
 /// `cache_key::clippy_identity`). Every other driver stays uncached.
 #[cfg(test)]
-pub fn is_cacheable_workspace_wrapper_chain(args: &[String]) -> bool {
+pub(crate) fn is_cacheable_workspace_wrapper_chain(args: &[String]) -> bool {
     is_cacheable_workspace_wrapper_chain_for(args, &InvocationEnv::capture())
 }
 
@@ -904,7 +904,7 @@ pub(crate) fn is_clippy_driver(program: &str) -> bool {
         .is_some_and(|name| name == "clippy-driver")
 }
 
-pub fn is_workspace_wrapper_chain(args: &[String]) -> bool {
+pub(crate) fn is_workspace_wrapper_chain(args: &[String]) -> bool {
     is_workspace_wrapper_chain_for(args, &InvocationEnv::capture())
 }
 
@@ -2911,7 +2911,7 @@ mod shim_tests {
     fn run_path_fixture(name: &str) {
         // The child inherits the environment, so take it while no config
         // test has swapped `KACHE_CONFIG`.
-        let _lock = crate::config::tests::config_path_lock();
+        let _lock = crate::config::config_path_lock();
         let fixture = format!("compiler::shim_tests::{name}");
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--ignored", "--exact", &fixture, "--test-threads=1"])

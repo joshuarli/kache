@@ -1,1 +1,1 @@
-pub use kache_fs::volume::*;
+pub(crate) use kache_fs::volume::*;

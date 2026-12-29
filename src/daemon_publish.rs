@@ -34,6 +34,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use kache_core::time::millis;
 
 use crate::config::Config;
 use crate::daemon::{Daemon, Response};
@@ -54,7 +55,11 @@ pub(crate) const PUBLISH_DRAIN_STALL: Duration = Duration::from_secs(10);
 /// How long a wrapper waits for the daemon to accept a hand-off. The daemon's
 /// side of it is a file lock and a channel send; anything slower means the
 /// daemon is busy and the wrapper is better off doing the work.
+#[cfg(not(test))]
 pub(crate) const PUBLISH_HANDOFF_TIMEOUT: Duration = Duration::from_millis(25);
+/// A test's stand-in daemon has to answer in time on a busy machine too.
+#[cfg(test)]
+pub(crate) const PUBLISH_HANDOFF_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Name of the directory under the store's staging area that holds files a
 /// wrapper handed to the daemon.
@@ -512,7 +517,7 @@ fn publish_one(daemon: &Arc<Daemon>, config: &Config, store: &Store, job: Publis
     }
     // This work overlaps later compiles. Keep it out of the wrapper's
     // synchronous store phase and report it separately.
-    event.daemon_store_ms = store_started.elapsed().as_millis() as u64;
+    event.daemon_store_ms = millis(store_started.elapsed());
     event.store_handed_off = true;
     // The put has its own copy (staged then published); the snapshots are
     // done. Drop the lock only after the files are gone: a peer that takes

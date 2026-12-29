@@ -1,6 +1,6 @@
 [package]
 name = "kache-store"
-version = "2.0.0-rc.2"
+version = "2.0.0-rc.3"
 edition = "2024"
 rust-version = "1.95"
 description = "Local content-addressed artifact storage for kache."
@@ -18,13 +18,13 @@ name = "bench-cc-memos"
 required-features = ["test-support"]
 
 [dependencies]
-kache-core = { version = "2.0.0-rc.2", path = "../kache-core" }
-kache-format = { version = "2.0.0-rc.2", path = "../kache-format" }
-kache-fs = { version = "2.0.0-rc.2", path = "../kache-fs", features = ["staging"] }
+kache-core = { version = "2.0.0-rc.3", path = "../kache-core" }
+kache-format = { version = "2.0.0-rc.3", path = "../kache-format" }
+kache-fs = { version = "2.0.0-rc.3", path = "../kache-fs", features = ["staging"] }
 anyhow = "1"
 rusqlite = { version = "0.42", features = ["bundled"] }
-deser = { version = "0.10.2", features = ["derive"] }
-deser-json = "0.10.2"
+deser = { package = "laputa-deser", registry = "mycrates", version = "=0.10.3", features = ["derive"] }
+deser-json = { package = "laputa-deser-json", registry = "mycrates", version = "=0.10.3" }
 blake3 = "1"
 libc = "0.2"
 log = "0.4"
@@ -33,13 +33,9 @@ rustc-hash = "2"
 
 [dev-dependencies]
 filetime = "0.2"
-deser-value = "0.10.2"
+deser-value = { package = "laputa-deser-value", registry = "mycrates", version = "=0.10.3" }
 
 [lints.rust]
 unreachable_pub = "warn"
 
 # Preserve the lint settings of the binary these modules came from.
-[lints.clippy]
-redundant_clone = "warn"
-permissions_set_readonly_false = "allow"
-too_many_arguments = "allow"

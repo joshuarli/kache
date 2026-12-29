@@ -2,6 +2,7 @@
 //! column tables, and the number, byte, duration and path forms every command
 //! prints the same way. JSON output does not go through here.
 
+use kache_core::time::millis;
 #[cfg(not(test))]
 use std::io::IsTerminal;
 use std::path::Path;
@@ -442,7 +443,7 @@ impl Ticker {
                 let started = std::time::Instant::now();
                 let mut frame = 0;
                 while !stop.load(std::sync::atomic::Ordering::Relaxed) {
-                    let elapsed = duration_ms(started.elapsed().as_millis() as u64);
+                    let elapsed = duration_ms(millis(started.elapsed()));
                     let mut err = std::io::stderr().lock();
                     let _ = write!(err, "\r\x1b[2K{} {label} {elapsed}", FRAMES[frame]);
                     let _ = err.flush();

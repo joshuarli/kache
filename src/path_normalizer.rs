@@ -167,7 +167,7 @@ struct ConfiguredSourceRootGroup {
 /// `$CARGO_TARGET_DIR` shouldn't make every cache key generation
 /// fail; the worst case is the rule doesn't apply for that build.
 #[derive(Debug, Clone)]
-pub struct PathNormalizer {
+pub(crate) struct PathNormalizer {
     rules: Vec<Rule>,
     /// Number of validated `[paths].base_dirs` entries. Keep this separate
     /// from the expanded/deduplicated rules: two configured symlinks may
@@ -218,7 +218,7 @@ impl PathNormalizer {
     /// purely for relocate-style scenarios where build artifacts
     /// flow through tempdirs.
     #[cfg(test)]
-    pub fn from_env(workspace_root: Option<&Path>) -> Self {
+    pub(crate) fn from_env(workspace_root: Option<&Path>) -> Self {
         Self::from_invocation(workspace_root, &crate::invocation::InvocationEnv::capture())
     }
 
@@ -369,7 +369,7 @@ impl PathNormalizer {
 
     /// Opt plain env vars or scoped `rustc_crate_name:VAR` assertions into
     /// path-only key normalization, e.g. from `[cache] path_only_env_vars`.
-    pub fn with_path_only_env_vars(mut self, vars: Vec<String>) -> Self {
+    pub(crate) fn with_path_only_env_vars(mut self, vars: Vec<String>) -> Self {
         self.path_only_env_vars = vars;
         self
     }
@@ -419,7 +419,7 @@ impl PathNormalizer {
     /// `<BASE_DIR_N>` key sentinel and `/kache/base-dir-N` compiler target.
     /// Within this explicit list, longer prefixes are placed first so an
     /// overlapping child root wins over its parent.
-    pub fn with_base_dirs(mut self, base_dirs: &[String]) -> Self {
+    pub(crate) fn with_base_dirs(mut self, base_dirs: &[String]) -> Self {
         let (configured, mut extra_rules) = configured_base_dir_rules(base_dirs);
         self.configured_base_dir_count = configured.len();
 
@@ -485,13 +485,13 @@ impl PathNormalizer {
     /// Number of machine-independent configured base-dir sentinels. This is
     /// safe to fold into a cache key: it distinguishes configured from
     /// unconfigured clients without hashing the machine-local prefixes.
-    pub fn configured_base_dir_count(&self) -> usize {
+    pub(crate) fn configured_base_dir_count(&self) -> usize {
         self.configured_base_dir_count
     }
 
     /// The configured path-only env-var allowlist and scoped assertions
     /// (excluding built-in OUT_DIR handling).
-    pub fn path_only_env_vars(&self) -> &[String] {
+    pub(crate) fn path_only_env_vars(&self) -> &[String] {
         &self.path_only_env_vars
     }
 
@@ -673,7 +673,7 @@ impl PathNormalizer {
     /// Must be applied identically on the cache-key side ([`crate::wrapper`]) and
     /// the injection side ([`crate::compiler::rustc`]) — same lockstep contract
     /// as the rest of the rule set.
-    pub fn with_rust_src_rule(mut self, sysroot: Option<&Path>, commit_hash: Option<&str>) -> Self {
+    pub(crate) fn with_rust_src_rule(mut self, sysroot: Option<&Path>, commit_hash: Option<&str>) -> Self {
         let (Some(sysroot), Some(hash)) = (sysroot, commit_hash) else {
             return self;
         };
@@ -711,7 +711,7 @@ impl PathNormalizer {
     /// Used in tests and as a sentinel "no normalization configured"
     /// state in code paths where the env-derived constructor isn't
     /// applicable.
-    pub fn empty() -> Self {
+    pub(crate) fn empty() -> Self {
         Self {
             rules: Vec::new(),
             configured_base_dir_count: 0,
@@ -747,7 +747,7 @@ impl PathNormalizer {
     /// NFD input does not match an NFC rule prefix even when they
     /// look identical. Callers that need cross-form sharing must
     /// agree on one encoding before calling.
-    pub fn normalize<S: AsRef<str>>(&self, s: S) -> String {
+    pub(crate) fn normalize<S: AsRef<str>>(&self, s: S) -> String {
         let mut out: String = s.as_ref().to_string();
         for rule in &self.rules {
             if rule.prefix.is_empty() {
@@ -786,7 +786,7 @@ impl PathNormalizer {
     /// path-composition pass needed. A workspace member (not under
     /// `$CARGO_HOME`) still maps to `/proc/self/cwd`. Same idea puts `<RUST_SRC>`
     /// above `<RUSTUP_HOME>` so std sources become `/rustc/<hash>/...`.
-    pub fn remap_args(&self) -> Vec<String> {
+    pub(crate) fn remap_args(&self) -> Vec<String> {
         // Stable-sort by ascending rank so the highest-precedence container is
         // emitted LAST and wins under rustc's last-match-wins. Stable keeps the
         // relative order of same-rank rules (e.g. a sentinel's Windows shape

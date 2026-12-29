@@ -1175,7 +1175,6 @@ def run_batches(args, arms, mirror, work, data):
                     f"{args.project} sample {sample + 1}/{args.samples}: {arm} {phase}",
                     flush=True,
                 )
-                began = time.monotonic()
                 result = run_phase(
                     args,
                     binary,
@@ -1195,8 +1194,6 @@ def run_batches(args, arms, mirror, work, data):
                         "cold_seed": sample // args.cold_every,
                         "arm": arm,
                         "position": position,
-                        "started_monotonic_s": began,
-                        "ended_monotonic_s": time.monotonic(),
                         **result,
                     }
                 )

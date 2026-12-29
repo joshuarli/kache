@@ -11,6 +11,7 @@
     "timeline",
     "timing",
     "storage",
+    "miss_reasons",
     "top_misses",
     "top_hits",
     "all_events",
@@ -706,6 +707,13 @@
         }
       }
     },
+    "miss_reasons": {
+      "type": "array",
+      "description": "Compiled misses and duplicates in the window, grouped by their single recorded reason and sorted by compile time descending.",
+      "items": {
+        "$ref": "#/definitions/MissReasonTotal"
+      }
+    },
     "top_misses": {
       "type": "array",
       "items": {
@@ -843,6 +851,34 @@
     }
   },
   "definitions": {
+    "MissReasonTotal": {
+      "type": "object",
+      "required": [
+        "reason",
+        "count",
+        "compile_time_ms",
+        "share_pct"
+      ],
+      "properties": {
+        "reason": {
+          "type": "string",
+          "description": "Store failure, rejected entry, same key compiled before, first compile, changed key groups named as a sorted set joined by ' + ', or nothing recorded."
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "compile_time_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "share_pct": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 100.0
+        }
+      }
+    },
     "CrateDetail": {
       "type": "object",
       "required": [

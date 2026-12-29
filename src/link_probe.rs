@@ -16,7 +16,7 @@ use std::path::Path;
 
 /// Outcome of [`probe_link_layout`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LinkLayoutReport {
+pub(crate) struct LinkLayoutReport {
     /// Whether `link(source_tmp, staging_tmp)` succeeded.
     pub hardlink_supported: bool,
     /// `io::ErrorKind` name on failure (`CrossesDevices`, …), else `None`.
@@ -47,7 +47,7 @@ pub struct LinkLayoutReport {
 /// removes both. On success reports `hardlink_supported = true`; on failure
 /// classifies the errno and gathers mount/owner/FICLONE context. Best-effort:
 /// missing context is `None`, never an error.
-pub fn probe_link_layout(build_dir: &Path, staging_dir: &Path) -> LinkLayoutReport {
+pub(crate) fn probe_link_layout(build_dir: &Path, staging_dir: &Path) -> LinkLayoutReport {
     let pid = std::process::id();
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

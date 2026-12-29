@@ -4,7 +4,8 @@ use std::ffi::OsString;
 use std::process::Command;
 
 /// Run the thin compiler client, or replace it with the companion CLI engine.
-pub fn run(version: &str) -> Result<i32> {
+/// The engine has to be of the same `version`, and a daemon of the same `build`.
+pub fn run(version: &str, build: &str) -> Result<i32> {
     let started_at = std::time::Instant::now();
     let args = std::env::args_os().collect::<Vec<_>>();
     anyhow::ensure!(
@@ -44,7 +45,7 @@ pub fn run(version: &str) -> Result<i32> {
                     executable: &executable,
                     files: &files,
                     terminal,
-                    client_version: version,
+                    client_version: build,
                 };
                 let socket = config.socket_path();
                 match execution.handoff_with_trust(&socket, config.trust_daemon_execution)? {

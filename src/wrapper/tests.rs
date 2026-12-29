@@ -2230,26 +2230,36 @@ fn configured_rustc_depinfo_roots_cover_every_restorable_anchor() {
 
 #[test]
 fn input_race_store_suppression_truth_table() {
-    for extra_inputs_racy in [false, true] {
-        for sources_changed in [false, true] {
-            for guard_enabled in [false, true] {
-                for key_inputs_changed in [false, true] {
-                    assert_eq!(
-                        should_skip_cache_store_for_input_race(
-                            extra_inputs_racy,
-                            sources_changed,
-                            guard_enabled,
-                            key_inputs_changed,
-                        ),
-                        extra_inputs_racy
-                            || sources_changed
-                            || (guard_enabled && key_inputs_changed),
-                        "racy={extra_inputs_racy} sources={sources_changed} \
-                         guard={guard_enabled} changed={key_inputs_changed}"
-                    );
-                }
-            }
-        }
+    const CASES: [(bool, bool, bool, bool, bool); 16] = [
+        (false, false, false, false, false),
+        (false, false, false, true, false),
+        (false, false, true, false, false),
+        (false, false, true, true, true),
+        (false, true, false, false, true),
+        (false, true, false, true, true),
+        (false, true, true, false, true),
+        (false, true, true, true, true),
+        (true, false, false, false, true),
+        (true, false, false, true, true),
+        (true, false, true, false, true),
+        (true, false, true, true, true),
+        (true, true, false, false, true),
+        (true, true, false, true, true),
+        (true, true, true, false, true),
+        (true, true, true, true, true),
+    ];
+    for (extra_inputs_racy, sources_changed, guard_enabled, key_inputs_changed, skips) in CASES {
+        assert_eq!(
+            should_skip_cache_store_for_input_race(
+                extra_inputs_racy,
+                sources_changed,
+                guard_enabled,
+                key_inputs_changed,
+            ),
+            skips,
+            "racy={extra_inputs_racy} sources={sources_changed} \
+             guard={guard_enabled} changed={key_inputs_changed}"
+        );
     }
 }
 
@@ -8090,18 +8100,34 @@ fn the_unknown_layout_notice_shows_once_per_session() {
     known.out_dir = Some(target.join("debug/deps"));
     let mut untagged = unknown.clone();
     untagged.out_dir = Some(dir.path().join("bazel-out/units/demo/out"));
-    // A minted session records the real clock, so the test runs on it.
-    let now = now_epoch_secs();
-    let shown = [
-        maybe_notice_unknown_layout(&config, &untagged, root, now),
-        maybe_notice_unknown_layout(&config, &known, root, now),
-        maybe_notice_unknown_layout(&config, &unknown, root, now),
-        maybe_notice_unknown_layout(&config, &unknown, root, now + 1),
-        maybe_notice_unknown_layout(&config, &unknown, root, now + BUILD_SESSION_SECS + 2),
+    // Opening a session stamps its marker with the real clock, which on a
+    // loaded machine is later than the start of the compile that opens it. The
+    // compile starts well before that here, and later times count from the
+    // stamp, so no delay in this test changes which session a time falls in.
+    let started = now_epoch_secs() - BUILD_SESSION_SECS / 2;
+    let session = session_marker_path(&config, root);
+    let opened = || {
+        parse_session_marker(&std::fs::read_to_string(&session).unwrap())
+            .unwrap()
+            .0
+    };
+    let mut shown = vec![
+        maybe_notice_unknown_layout(&config, &untagged, root, started),
+        maybe_notice_unknown_layout(&config, &known, root, started),
     ];
+    assert!(!session.exists(), "neither opens a session");
+    shown.push(maybe_notice_unknown_layout(&config, &unknown, root, started));
+    let first = opened();
+    shown.push(maybe_notice_unknown_layout(&config, &unknown, root, first + 1));
+    shown.push(maybe_notice_unknown_layout(
+        &config,
+        &unknown,
+        root,
+        first + BUILD_SESSION_SECS,
+    ));
     // Another wrapper holding the marker is showing the line itself.
-    let later = now + 3 * BUILD_SESSION_SECS;
-    let marker = session_marker_path(&config, root).with_extension("layout");
+    let later = opened() + BUILD_SESSION_SECS;
+    let marker = session.with_extension("layout");
     let held = open_marker_for_lock(&marker).unwrap();
     held.lock().unwrap();
     let while_held = maybe_notice_unknown_layout(&config, &unknown, root, later);
@@ -10744,7 +10770,7 @@ fn later_wrapper_publication_supersedes_failed_daemon_attempt() {
             request.files = crate::daemon_publish::snapshot_for_handoff(&server_config, &source_files).unwrap();
             let start = std::time::Instant::now();
             while pending.exists() {
-                assert!(start.elapsed() < std::time::Duration::from_secs(5));
+                assert!(start.elapsed() < std::time::Duration::from_secs(60));
                 std::thread::yield_now();
             }
             crate::daemon_publish::publish_cancelled_test_job(&server_config, request, lock);

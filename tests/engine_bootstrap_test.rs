@@ -398,7 +398,7 @@ fn killing_a_client_stops_its_native_compiler() {
     let ready = Instant::now() + Duration::from_secs(5);
     let pid = loop {
         if let Ok(value) = std::fs::read_to_string(&marker)
-            && let Ok(pid) = value.parse::<i32>()
+            && let Ok(pid) = value.parse::<u32>()
         {
             break pid;
         }
@@ -413,21 +413,12 @@ fn killing_a_client_stops_its_native_compiler() {
     client.wait().unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        #[cfg(target_os = "linux")]
-        let zombie = std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
-            stat.rsplit_once(") ")
-                .is_some_and(|(_, state)| state.starts_with('Z'))
-        });
-        #[cfg(not(target_os = "linux"))]
-        let zombie = false;
-        if zombie || unsafe { libc::kill(pid, 0) } != 0 {
+        if !common::process_is_running(pid) {
             break;
         }
         if Instant::now() >= deadline {
             // This PID still belongs to the fixture's sleeping compiler.
-            unsafe {
-                libc::kill(pid, libc::SIGKILL);
-            }
+            common::force_kill(pid);
             panic!("client exit left its compiler alive");
         }
         std::thread::sleep(Duration::from_millis(10));

@@ -817,6 +817,19 @@ mod tests {
         assert_ne!(collect_profile(&profile, Some(&run), keep_one()).unwrap().outcome, Outcome::UnnamedUnits);
     }
 
+    /// An interrupted collection does not wait for the state lock, and a concurrent test's
+    /// fork holds an inherited copy of the lock's descriptor until it execs.
+    fn collect_uncontended(profile: &Path, settings: Settings) -> Report {
+        for _ in 0..100 {
+            let report = collect_profile(profile, None, settings).unwrap();
+            if report.outcome != Outcome::CollectorBusy {
+                return report;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the state lock of {} stayed held", profile.display());
+    }
+
     #[test]
     fn an_interrupt_stops_before_the_next_unit_and_keeps_the_state_readable() {
         let dir = tempfile::tempdir().unwrap();
@@ -829,9 +842,9 @@ mod tests {
         collect_profile(profile, None, keep_one()).unwrap();
         fs::File::options().write(true).open(new.join("fingerprint/invoked.timestamp")).unwrap().set_modified(SystemTime::now() + Duration::from_secs(1)).unwrap();
         let interrupted = Settings { interrupted: || true, ..keep_one() };
-        let preview = collect_profile(profile, None, Settings { mode: Mode::DryRun, ..interrupted }).unwrap();
+        let preview = collect_uncontended(profile, Settings { mode: Mode::DryRun, ..interrupted });
         assert_eq!(preview.removals.len(), 1, "{preview:?}");
-        let report = collect_profile(profile, None, interrupted).unwrap();
+        let report = collect_uncontended(profile, interrupted);
         assert_eq!(report.outcome, Outcome::Interrupted, "{report:?}");
         assert!(report.removals.is_empty() && old.is_dir() && new.is_dir());
         assert!(!profile.join(".kache-gc/trash").exists() || state::empty_trash(&profile.join(".kache-gc/trash")).unwrap() == 0);

@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 const MAX_FILES: usize = 4096;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ConfigInputs {
+pub(crate) struct ConfigInputs {
     files: Vec<String>,
     dirs: Vec<String>,
     digest: String,
@@ -24,7 +24,7 @@ pub struct ConfigInputs {
 impl ConfigInputs {
     /// Read the loaded configuration files and search directories from the
     /// driver's `-###` stderr, or `None` for a driver that names neither.
-    pub fn from_driver_output(stderr: &str) -> Option<Self> {
+    pub(crate) fn from_driver_output(stderr: &str) -> Option<Self> {
         let mut files: Vec<PathBuf> = Vec::new();
         let mut dirs: Vec<PathBuf> = Vec::new();
         for line in stderr.lines() {
@@ -56,7 +56,12 @@ impl ConfigInputs {
         Some(Self { files, dirs, digest })
     }
 
-    pub fn is_current(&self) -> bool {
+    /// The files loaded, each with the files it includes.
+    pub(crate) fn files(&self) -> &[String] {
+        &self.files
+    }
+
+    pub(crate) fn is_current(&self) -> bool {
         fingerprint(&self.files, &self.dirs) == self.digest
     }
 }
@@ -64,14 +69,23 @@ impl ConfigInputs {
 /// The `@name` includes of one configuration file; a relative name is
 /// taken from the including file's directory.
 fn direct_includes(file: &Path) -> Vec<PathBuf> {
-    let Ok(text) = std::fs::read_to_string(file) else {
-        return Vec::new();
-    };
     let base = file.parent().unwrap_or(Path::new(""));
-    text.lines()
-        .flat_map(tokens)
+    words(file)
+        .unwrap_or_default()
+        .iter()
         .filter_map(|token| token.strip_prefix('@').map(|name| base.join(name)))
         .collect()
+}
+
+/// The flags of one configuration file, without those of the files it includes.
+pub(crate) fn config_file_flags(file: &Path) -> std::io::Result<Vec<String>> {
+    Ok(words(file)?.into_iter().filter(|word| !word.starts_with('@')).collect())
+}
+
+fn words(file: &Path) -> std::io::Result<Vec<String>> {
+    // A comment can be in any encoding.
+    let text = std::fs::read(file)?;
+    Ok(String::from_utf8_lossy(&text).lines().flat_map(tokens).collect())
 }
 
 /// Whitespace-separated words of one configuration line, honouring quotes

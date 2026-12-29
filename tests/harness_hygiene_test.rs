@@ -1,9 +1,8 @@
 mod common;
 
-use common::{
-    DaemonGuard, hermetic_command, isolated_config_path, kache_binary, patient_command,
-    settle_writes, without_cargo_shims,
-};
+use common::{hermetic_command, without_cargo_shims};
+#[cfg(target_os = "linux")]
+use common::{DaemonGuard, isolated_config_path, kache_binary, patient_command, settle_writes};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 

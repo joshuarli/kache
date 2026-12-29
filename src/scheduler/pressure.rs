@@ -17,7 +17,6 @@
 //!   limit rather than the host's.
 //! - Elsewhere, and when nothing can be read: no pressure.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// How long one reading of the pressure is reused. Admission polls every few
@@ -29,20 +28,13 @@ const SAMPLE_FOR: Duration = Duration::from_millis(250);
 #[cfg(any(test, target_os = "linux"))]
 pub(crate) const PSI_SOME_AVG10: f64 = 10.0;
 
-/// `[cache] scheduler_memory_pressure`, set once at wrapper startup.
-static ENABLED: AtomicBool = AtomicBool::new(true);
-
-#[cfg(test)]
-pub(crate) fn set_enabled(enabled: bool) {
-    ENABLED.store(enabled, Ordering::Relaxed);
-}
-
 thread_local! {
     static INVOCATION_ENABLED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
-/// Scheduler policy for one synchronous request. Machine pressure samples may
-/// be reused; a client's opt-out must remain local to its invocation.
+/// Scheduler policy for one synchronous request. Pressure counts unless an
+/// invocation says otherwise. Machine pressure samples may be reused; a
+/// client's opt-out must remain local to its invocation.
 pub(crate) struct InvocationPressureScope {
     previous: Option<bool>,
     _thread: std::marker::PhantomData<std::rc::Rc<()>>,
@@ -77,10 +69,7 @@ pub(crate) fn force(pressured: Option<bool>) {
 
 /// Whether admission should hold back now.
 pub(crate) fn now() -> bool {
-    if !INVOCATION_ENABLED.with(|slot| {
-        slot.get()
-            .unwrap_or_else(|| ENABLED.load(Ordering::Relaxed))
-    }) {
+    if !INVOCATION_ENABLED.with(|slot| slot.get().unwrap_or(true)) {
         return false;
     }
     #[cfg(test)]
@@ -239,8 +228,6 @@ mod tests {
 
     #[test]
     fn a_forced_answer_replaces_the_machine_until_cleared() {
-        let _lock = crate::test_support::process_state_test_lock();
-        set_enabled(true);
         let live = under_pressure();
         force(Some(!live));
         assert_eq!(now(), !live, "the pin replaces whatever the machine says");
@@ -302,12 +289,13 @@ mod tests {
     }
 
     #[test]
-    fn the_switch_turns_pressure_off() {
-        let _guard = crate::test_support::process_state_test_lock();
+    fn an_invocation_can_turn_pressure_off_and_it_counts_again_afterwards() {
         force(Some(true));
-        set_enabled(false);
-        assert!(!now());
-        set_enabled(true);
+        assert!(now(), "pressure counts when nothing says otherwise");
+        {
+            let _scope = InvocationPressureScope::enter(false);
+            assert!(!now());
+        }
         assert!(now());
         force(None);
     }

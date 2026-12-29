@@ -24,6 +24,11 @@ attached() {
 	done
 	return 1
 }
+# XFS on a loop device left 31,046 kworkers on a shared Linux 7.3.9 host and exhausted its PIDs.
+if [ "$CGC_FS" = xfs ] && ! grep -qw hypervisor /proc/cpuinfo; then
+	echo "container.sh: refusing to mount XFS on a loop device outside a virtual machine: it can exhaust the host's PIDs; run the container daemon in a disposable VM" >&2
+	exit 2
+fi
 trap cleanup EXIT
 case "$CGC_FS" in
 xfs | ext4-image)

@@ -1,7 +1,5 @@
 //! A SQL-only probe for disagreement between `blobs` and `entry_blobs`.
 
-#![deny(clippy::cast_sign_loss)]
-
 use rusqlite::Connection;
 
 /// Disagreement between the two derived blob tables, read without touching

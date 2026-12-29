@@ -1,6 +1,6 @@
 [package]
 name = "kache-core"
-version = "2.0.0-rc.2"
+version = "2.0.0-rc.3"
 edition = "2024"
 description = "Shared store options and build-timeline records for kache."
 license = "Apache-2.0"
@@ -11,11 +11,11 @@ keywords = ["build-cache", "cache"]
 categories = ["development-tools::build-utils", "caching"]
 
 [dependencies]
-deser = { version = "0.10.2", features = ["derive"] }
+deser = { package = "laputa-deser", registry = "mycrates", version = "=0.10.3", features = ["derive"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [dev-dependencies]
-deser-json = "0.10.2"
-deser-value = "0.10.2"
+deser-json = { package = "laputa-deser-json", registry = "mycrates", version = "=0.10.3" }
+deser-value = { package = "laputa-deser-value", registry = "mycrates", version = "=0.10.3" }

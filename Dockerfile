@@ -1,7 +1,7 @@
-FROM ghcr.io/joshuarli/musl-toolchain@sha256:c0219cb1f54adf5f28879ca646b21363ef2a0aefcd0b5d08654712ef061454c6 AS rust
+FROM ghcr.io/joshuarli/musl-toolchain@sha256:80d45e1dafb577675f41466c9f29fc10f022b016994e0845639950ec58fdf326 AS rust
 FROM oci.17166969.xyz/fleet/alpine@sha256:2d75a80170d9754876d0afe00242df944d95f78d69098c39b1651fcb5aa789c4
 ADD --checksum=sha256:720a05ea4b6dbac75d19bb8fd9540e5083a429f0023aeb2bb08f19f97a1eb8dd https://mirror.17166969.xyz/current/alpine/keys/stuff-078fd572.rsa.pub /etc/apk/keys/stuff-078fd572.rsa.pub
-COPY --from=oci.17166969.xyz/owned-tools@sha256:17b15658eaa48a259182d74f7b3cef5269a3f706f88a29ac07ce511db32ede1e /opt/laputa /opt/laputa
+COPY --from=oci.17166969.xyz/owned-tools@sha256:34f326ac32264fd3561f4133fc887d8fba20cec52f2d7eb75e68f5a0defffbf9 /opt/laputa /opt/laputa
 ENV PATH=$PATH:/opt/laputa/bin
 
 ARG TARGETARCH

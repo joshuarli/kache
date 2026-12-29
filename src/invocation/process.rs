@@ -6,6 +6,10 @@ use std::io::{self, Read};
 use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
+
+use kache_daemon::ProcessId;
+use kache_daemon::local::ProcessHandle;
 
 #[derive(Clone, Default)]
 pub(crate) struct Cancellation(Arc<Request>);
@@ -215,12 +219,8 @@ impl Child {
             .unwrap_or_else(|poison| poison.into_inner());
         if running.child.remote() {
             drop(running);
-            loop {
-                if let Some(status) = self.try_wait()? {
-                    return Ok(status);
-                }
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
+            let pid = self.pid;
+            return wait_remote(pid, REMOTE_RECHECK, || self.try_wait());
         }
         if !running.controlled || running.status.is_some() {
             drop(running);
@@ -272,6 +272,43 @@ impl Drop for Child {
         if running.controlled && running.status.is_none() {
             let _ = running.kill();
             let _ = running.wait(true);
+        }
+    }
+}
+
+/// How long a remote wait trusts the exit event alone. Asking the client again
+/// also notices a client that disconnected while its compiler kept running.
+const REMOTE_RECHECK: Duration = Duration::from_millis(250);
+
+/// Wait for a compiler that belongs to the client process.
+///
+/// Only the client can reap it, so `try_wait` asks the client for the status.
+/// The exit event decides when to ask: macOS can stretch a short sleep to tens
+/// of milliseconds, which a polling loop would add to every compile.
+fn wait_remote(
+    pid: u32,
+    recheck: Duration,
+    mut try_wait: impl FnMut() -> io::Result<Option<ExitStatus>>,
+) -> io::Result<ExitStatus> {
+    // A live client keeps an exited compiler unreaped until it reports the
+    // status, so the PID names this compiler until then.
+    // The event only saves time: without one, keep asking the client.
+    let mut exit = ProcessId::new(pid)
+        .and_then(|pid| ProcessHandle::open(pid).ok())
+        .filter(|exit| !exit.is_pid_only());
+    loop {
+        if let Some(status) = try_wait()? {
+            return Ok(status);
+        }
+        match exit.as_mut() {
+            Some(event) => {
+                // Ask as soon as it fires. The client may not be able to reap
+                // yet, so later asks fall back to the sleep below.
+                if !matches!(event.wait_until(Instant::now() + recheck), Ok(false)) {
+                    exit = None;
+                }
+            }
+            None => std::thread::sleep(Duration::from_millis(10)),
         }
     }
 }
@@ -484,6 +521,72 @@ mod tests {
         });
         finished.recv_timeout(std::time::Duration::from_secs(30)).expect("test did not finish");
         worker.join().unwrap();
+    }
+
+    #[test]
+    fn remote_wait_returns_on_the_exit_event_before_the_recheck() {
+        guarded(|| {
+            let mut child = Command::new("/bin/cat").stdin(Stdio::piped()).spawn().unwrap();
+            let pid = child.id();
+            let stdin = child.stdin.take();
+            let (asked, first_ask) = std::sync::mpsc::channel();
+            let release = std::thread::spawn(move || {
+                first_ask.recv().unwrap();
+                std::thread::sleep(Duration::from_millis(500));
+                drop(stdin);
+            });
+            let mut asks = 0;
+            let status = wait_remote(pid, Duration::from_secs(3600), || {
+                asks += 1;
+                let status = child.try_wait()?;
+                let _ = asked.send(());
+                Ok(status)
+            });
+            release.join().unwrap();
+            assert!(status.unwrap().success());
+            // One before the event, one after, and one more if the event came
+            // before the child could be reaped. Polling asks far more often.
+            assert!(asks <= 3, "{asks} asks");
+        });
+    }
+
+    #[test]
+    fn remote_wait_paces_asks_after_the_exit_event() {
+        guarded(|| {
+            let mut child = shell("exit 0").spawn().unwrap();
+            let pid = child.id();
+            let started = Instant::now();
+            let mut asks = 0;
+            let status = wait_remote(pid, Duration::from_secs(3600), || {
+                asks += 1;
+                if started.elapsed() < Duration::from_millis(300) {
+                    return Ok(None);
+                }
+                child.try_wait()
+            });
+            assert!(status.unwrap().success());
+            assert!(asks <= 40, "{asks} asks in {:?}", started.elapsed());
+        });
+    }
+
+    #[test]
+    fn remote_wait_rechecks_and_returns_the_clients_error() {
+        guarded(|| {
+            let mut child = shell("exec sleep 300").spawn().unwrap();
+            let mut asks = 0;
+            let error = wait_remote(child.id(), Duration::from_millis(1), || {
+                asks += 1;
+                if asks == 3 {
+                    return Err(io::Error::new(io::ErrorKind::BrokenPipe, "client disconnected"));
+                }
+                Ok(None)
+            });
+            child.kill().unwrap();
+            child.wait().unwrap();
+            let error = error.unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+            assert_eq!(asks, 3);
+        });
     }
 
     #[test]

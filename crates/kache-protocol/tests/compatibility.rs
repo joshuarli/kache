@@ -1,6 +1,6 @@
 use kache_protocol::{
     CompileFinishedRequest, CompileStartedRequest, DaemonHealth, EffectiveConfig, GcRequest,
-    HashFilesRequest, PrestageRequest, Request, StatsRequest, TransferEvent,
+    HashFilesRequest, PrestageRequest, PublishCcRequest, Request, StatsRequest, TransferEvent,
 };
 use deser_value::{from_value, to_value, value};
 
@@ -116,6 +116,16 @@ fn only_build_requests_keep_the_machine_busy_and_only_some_declare_a_release() {
         target_dir: "/target".into(),
     };
     let hash_files = HashFilesRequest { files: Vec::new() };
+    let publish_cc: PublishCcRequest = from_value(&value!({
+        "cache_key": "key", "crate_name": "example", "target": "x86_64-unknown-linux-gnu",
+        "files": [], "stdout": "", "stderr": "", "compile_time_ms": 1,
+        "client_version": "2.0.0",
+        "event": {
+            "ts": "2026-12-18T00:00:00Z", "crate_name": "example", "result": "miss",
+            "elapsed_ms": 1, "size": 0
+        }
+    }))
+    .unwrap();
 
     for (request, busy, release) in [
         (Request::Stats(stats(Some("2.0.0"))), false, Some("2.0.0")),
@@ -124,6 +134,7 @@ fn only_build_requests_keep_the_machine_busy_and_only_some_declare_a_release() {
         (Request::CompileFinished(finished), true, None),
         (Request::HashFiles(hash_files), true, None),
         (Request::Prestage(prestage), true, None),
+        (Request::PublishCc(Box::new(publish_cc)), true, Some("2.0.0")),
         (Request::GcHint, true, None),
         (Request::Gc(gc()), false, None),
         (Request::GcV2(gc()), false, None),

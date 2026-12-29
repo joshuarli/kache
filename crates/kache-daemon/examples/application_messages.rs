@@ -9,7 +9,7 @@ const LOOKUP: u32 = 1;
 const CACHE_LOOKUP: u64 = 1 << 16;
 
 #[rustfmt::skip]
-#[allow(clippy::all, dead_code)]
+#[allow(dead_code)]
 mod payload { include!("support/cache.rs"); }
 use payload::{CacheLookup, CacheResult};
 

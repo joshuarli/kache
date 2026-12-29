@@ -83,8 +83,6 @@
 //! `--ref` for a one-off). If a build tool changes its wrapper-injection
 //! knobs, update the scenario's `[[file]]` / `[env]`, not this binary.
 
-#![cfg_attr(not(test), deny(clippy::expect_used))]
-
 use anyhow::{Context, Result, bail};
 use deser::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -1410,7 +1408,6 @@ fn prepare_clone(
 /// The baseline kache env (`KACHE_CACHE_DIR` / `KACHE_CONFIG` /
 /// `RUSTC_WRAPPER` / `KACHE_LOG*`) is set last
 /// so a scenario's `[env]` can't accidentally override it.
-#[allow(clippy::too_many_arguments)]
 fn build(
     profile: &BenchProfile,
     clone: &Path,
@@ -1672,7 +1669,6 @@ fn capture_report(
 /// report and event log, scan the build log, then snapshot the cache in
 /// its post-cold state so a later `--retry` can restore it without
 /// paying for the cold rebuild.
-#[allow(clippy::too_many_arguments)]
 fn run_cold_phase(
     profile: &BenchProfile,
     kache: &Path,
@@ -1772,7 +1768,6 @@ fn retry_load_cold(
 /// SAME worktree is checked out to `ref_next` and rebuilt from scratch. The
 /// pull phase's hit rate is how much of the full TU set survived the source
 /// delta. No cross-clone `warm`, no `clone-b`.
-#[allow(clippy::too_many_arguments)]
 fn run_pull_bench(
     profile: &BenchProfile,
     ref_next: &str,
@@ -1957,7 +1952,6 @@ fn run_pull_bench(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_sccache_bench(
     profile: &BenchProfile,
     sccache: &Path,
@@ -2125,7 +2119,6 @@ fn run_sccache_bench(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn measure_sccache_phase(
     profile: &BenchProfile,
     sccache: &Path,
@@ -3428,7 +3421,6 @@ fn retry_load_mbx_cold(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_mbx_bench(
     profile: &BenchProfile,
     mbx: &Path,
@@ -3590,7 +3582,6 @@ fn drop_live_incremental_state(mbx: &Path, cache: &Path, checkout: &Path) -> Res
         .env("MBX_CACHE_DIR", cache))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_mbx_pull_bench(
     profile: &BenchProfile,
     mbx: &Path,

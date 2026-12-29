@@ -736,7 +736,7 @@ impl GroupedHasher {
 /// failed late still names the externs it hashed. Every field starts empty or
 /// `false` and is filled only on the paths that produce it.
 #[derive(Debug, Default)]
-pub struct KeyOutputs {
+pub(crate) struct KeyOutputs {
     /// Per-group digests of the key, for the event log and `explain_miss`.
     /// Set only once the whole key was hashed.
     pub fields: Option<FxHashMap<String, String>>,
@@ -806,7 +806,7 @@ pub struct KeyOutputs {
 /// behind it, so a record can check that the trees have not moved since
 /// ([`TreeGuard::held`]).
 #[derive(Debug, Clone)]
-pub struct TreeGuard {
+pub(crate) struct TreeGuard {
     pub digest: String,
     walks: Vec<GuardWalk>,
 }
@@ -1001,7 +1001,7 @@ fn tree_guard_of(
 
 /// The native archives a key hashed, with the unit's native search dirs.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct KeyedNativeArchives {
+pub(crate) struct KeyedNativeArchives {
     /// Archives whose content the key folded.
     pub archives: Vec<PathBuf>,
     /// The keyed archives the unit's rlib carries, through a bundled `-l
@@ -1016,7 +1016,7 @@ pub struct KeyedNativeArchives {
 
 /// A keyed archive an rlib bundles, and how rustc stores it there.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BundledArchive {
+pub(crate) struct BundledArchive {
     pub path: PathBuf,
     /// Stored as one member named after the archive file (`+whole-archive`)
     /// rather than member by member.
@@ -1026,7 +1026,7 @@ pub struct BundledArchive {
 /// Marker recorded for an extern whose artifact could not be hashed — a
 /// sysroot crate (`std`, `core`), whose identity rides on rustc version + name
 /// instead. Distinct from any real hash, so it never reads as a content match.
-pub const EXTERN_UNREADABLE: &str = "(sysroot)";
+pub(crate) const EXTERN_UNREADABLE: &str = "(sysroot)";
 
 /// Cap on entries digested for the tree guard. A crate directory past this is
 /// a build tree or a monorepo root, and the pre-pass stays cheaper than
@@ -1650,7 +1650,7 @@ impl Drop for InvocationKeyScope {
 /// unit can exist; without it, the wrapper keys from the dep-info the compile
 /// writes early and stops the compile on a hit ([`set_compile_while_keying`]).
 #[derive(Debug)]
-pub struct DeferredDiscovery {
+pub(crate) struct DeferredDiscovery {
     pub miss_certain: bool,
 }
 
@@ -1667,7 +1667,7 @@ impl std::error::Error for DeferredDiscovery {}
 /// the dep-info pre-pass would only repeat what the compile is about to
 /// emit; the wrapper compiles, hands the emitted closure to
 /// [`provide_dep_info`] and keys again.
-pub fn set_defer_discovery(allowed: bool) {
+pub(crate) fn set_defer_discovery(allowed: bool) {
     DEFER_DISCOVERY.with(|cell| cell.set(allowed));
 }
 
@@ -1675,7 +1675,7 @@ pub fn set_defer_discovery(allowed: bool) {
 /// the compile takes to write its own dep-info, so the wrapper starts the
 /// compile, keys from that dep-info, and stops the compile if the key hits.
 /// Only meaningful with [`set_defer_discovery`] on.
-pub fn set_compile_while_keying(allowed: bool) {
+pub(crate) fn set_compile_while_keying(allowed: bool) {
     COMPILE_WHILE_KEYING.with(|cell| cell.set(allowed));
 }
 
@@ -1685,14 +1685,14 @@ pub fn set_compile_while_keying(allowed: bool) {
 /// compile ([`KeyOutputs::tree_guard`]). It rides with the emitted closure,
 /// so a changed tree still rejects that prediction rather than blessing old
 /// inputs with a new digest.
-pub fn provide_dep_info(dep_info: DepInfo, tree: Option<TreeGuard>) {
+pub(crate) fn provide_dep_info(dep_info: DepInfo, tree: Option<TreeGuard>) {
     PROVIDED_DEP_INFO.with(|cell| *cell.borrow_mut() = Some((dep_info, tree)));
 }
 
 /// Is a closure from [`provide_dep_info`] waiting for the next key? It came
 /// from a compile, so that key must arm the too-new guard: an input written
 /// since may not be what the compiler read.
-pub fn dep_info_provided() -> bool {
+pub(crate) fn dep_info_provided() -> bool {
     PROVIDED_DEP_INFO.with(|cell| cell.borrow().is_some())
 }
 
@@ -1723,7 +1723,7 @@ pub(crate) fn provided_dep_info_sources_for(
 /// The closure rustc wrote to `path` during the compile whose crate root is
 /// `source_file`: the same content the pre-pass reads from its own output.
 #[cfg(test)]
-pub fn dep_info_from_emitted(path: &Path, source_file: &Path) -> Result<DepInfo> {
+pub(crate) fn dep_info_from_emitted(path: &Path, source_file: &Path) -> Result<DepInfo> {
     dep_info_from_emitted_for(path, source_file, &InvocationEnv::capture())
 }
 
@@ -2847,7 +2847,7 @@ fn ancestor_top_digest(directory: &Path, file_hasher: &FileHasher<'_>) -> Option
                     && name.as_encoded_bytes().starts_with(b".")
                     && name != ".git" =>
             {
-                let roots = vec![TreeRoot::new(path.clone(), b"dot_dir", &[])];
+                let roots = vec![TreeRoot::new(path, b"dot_dir", &[])];
                 format!(
                     "dir:{}",
                     tree_digest(roots, file_hasher, CRATE_TREE_MAX_ENTRIES)?
@@ -3072,7 +3072,7 @@ fn dep_info_pre_pass_for(args: &RustcArgs, env: &InvocationEnv) -> Result<Option
 ///
 /// The outputs come back whether or not the key does, and belong to this
 /// computation alone: nothing carries over from an earlier one (#609).
-pub fn compute_cache_key_with_outputs(
+pub(crate) fn compute_cache_key_with_outputs(
     args: &RustcArgs,
     file_hasher: &FileHasher<'_>,
     path_normalizer: &PathNormalizer,
@@ -3549,6 +3549,12 @@ fn compute_key_into(
             crate_name,
             normalized
         );
+    }
+
+    // The scope decides which outputs the remaps above reach.
+    for scope in &args.remap_path_scopes {
+        fold_field(&mut hasher, b"argv_remap_path_scope.v1:", scope.as_bytes());
+        log::trace!("[key:{}] argv --remap-path-scope={}", crate_name, scope);
     }
 
     // RUSTC_BOOTSTRAP changes what rustc accepts — nightly-only
@@ -4319,7 +4325,7 @@ fn resolve_native_static_lib(
 /// with DWARF-bearing Mach-O members may share its structural digest across
 /// checkouts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StaticLibUse {
+pub(crate) enum StaticLibUse {
     /// The archive's path never reaches the output: rustc bundles it into its
     /// rlib (or staticlib) output, or ld64 strips it through the
     /// `-oso_prefix` kache injects. A later cached debug link names rlib
@@ -6416,7 +6422,7 @@ fn compute_static_lib_hash_for(
 /// This is a struct (not a tuple) so we can add fields later without
 /// breaking call sites. Future candidates: `target_json_hash`, timing metrics.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DepInfo {
+pub(crate) struct DepInfo {
     /// All source files the crate depends on (sorted, absolute paths).
     /// Includes the crate root, module files, `include!()` targets, etc.
     pub source_files: Vec<std::path::PathBuf>,
@@ -7235,7 +7241,7 @@ fn prediction_identity_in_env(
 /// `(absolute path, mtime, ctime, size)` across wrapper processes. In a workspace
 /// with 30 crates that all depend on `serde`, the serde rlib gets hashed once
 /// instead of 30 times.
-pub struct FileHasher<'db> {
+pub(crate) struct FileHasher<'db> {
     pub(crate) invocation_env: InvocationEnv,
     cache: Option<FileHashCache<'db>>,
     daemon_socket: Option<PathBuf>,
@@ -7296,7 +7302,7 @@ struct TooNewGuard {
 }
 
 #[derive(Debug, Default, Clone, Copy)]
-pub struct FileHashStats {
+pub(crate) struct FileHashStats {
     pub cache_hits: u64,
     pub cache_misses: u64,
     pub bytes_hashed: u64,
@@ -7368,7 +7374,7 @@ pub(crate) const CC_INPUT_CHANGED_WHILE_SCANNED: &str = "an input changed while 
 
 impl FileHasher<'static> {
     #[cfg(test)]
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::new_for(&InvocationEnv::capture())
     }
 
@@ -7393,7 +7399,7 @@ impl FileHasher<'static> {
     }
 
     #[cfg(test)]
-    pub fn persistent(index_db_path: &Path) -> Self {
+    pub(crate) fn persistent(index_db_path: &Path) -> Self {
         match FileHashCache::open(index_db_path) {
             Ok(cache) => FileHasher {
                 invocation_env: InvocationEnv::capture(),
@@ -7438,7 +7444,7 @@ impl<'db> FileHasher<'db> {
     /// index (another process holds the write lock for longer than the short
     /// wait here) drops them rather than stalling a hit; the next process
     /// hashes those files again.
-    pub fn flush_memo(&self) {
+    pub(crate) fn flush_memo(&self) {
         let mut pending = std::mem::take(&mut *self.pending_memo.borrow_mut());
         pending.retain(|(observed, _)| observed.settled());
         if pending.is_empty() {
@@ -7591,13 +7597,13 @@ impl<'db> FileHasher<'db> {
     /// `invocation_start_ns` (the build's start, read from [`stamp_clock_ns`]),
     /// allowing for coarse file clocks ([`stamp_written_since`]). A `start` of
     /// 0 leaves the guard disabled.
-    pub fn arm_too_new_guard(&mut self, invocation_start_ns: i64, margin_ns: i64) {
+    pub(crate) fn arm_too_new_guard(&mut self, invocation_start_ns: i64, margin_ns: i64) {
         self.too_new.invocation_start_ns = invocation_start_ns;
         self.too_new.margin_ns = margin_ns;
     }
 
     /// Whether any hashed input was "too new" since the guard was armed.
-    pub fn too_new(&self) -> bool {
+    pub(crate) fn too_new(&self) -> bool {
         self.too_new.saw_too_new.get()
     }
 
@@ -7612,7 +7618,7 @@ impl<'db> FileHasher<'db> {
     /// Drain the fingerprints hashed while the guard was armed. The wrapper
     /// carries them past the compile and hands them to
     /// [`FileHasher::guarded_inputs_unchanged_since_hash`].
-    pub fn take_guarded_inputs(&self) -> Vec<ObservedFingerprint> {
+    pub(crate) fn take_guarded_inputs(&self) -> Vec<ObservedFingerprint> {
         std::mem::take(&mut *self.guard_inputs.borrow_mut())
     }
 
@@ -7626,7 +7632,7 @@ impl<'db> FileHasher<'db> {
     /// Fails closed: an empty set, a missing or changed file, or an input
     /// without an inode (non-Unix, where replace-by-rename is invisible)
     /// never excuses a tripped guard.
-    pub fn guarded_inputs_unchanged_since_hash(inputs: &[ObservedFingerprint]) -> bool {
+    pub(crate) fn guarded_inputs_unchanged_since_hash(inputs: &[ObservedFingerprint]) -> bool {
         if inputs.is_empty() {
             return false;
         }
@@ -7647,7 +7653,7 @@ impl<'db> FileHasher<'db> {
     /// elsewhere, as store ingest and Cargo's uplift do while its dependents
     /// compile, moves it and leaves the bytes alone. So a rewrite that keeps
     /// the size and write time is missed.
-    pub fn guarded_inputs_moved_since_hash(inputs: &[ObservedFingerprint]) -> bool {
+    pub(crate) fn guarded_inputs_moved_since_hash(inputs: &[ObservedFingerprint]) -> bool {
         inputs.iter().any(|input| {
             let expected = &input.fingerprint;
             FileFingerprint::from_path(Path::new(&expected.path)).map_or(true, |current| {
@@ -7694,6 +7700,15 @@ impl<'db> FileHasher<'db> {
         })
     }
 
+    /// The invocation may have read another state of the tree than the one the
+    /// key describes.
+    pub(crate) fn note_changed(&self) {
+        if self.too_new.invocation_start_ns > 0 {
+            self.too_new.saw_too_new.set(true);
+            self.too_new.saw_write_since_start.set(true);
+        }
+    }
+
     /// Include availability can change the read set even when the newly
     /// available header was not read. Its stamp uses the same write guard.
     pub(crate) fn note_too_new(&self, fingerprint: &FileFingerprint) {
@@ -7719,7 +7734,7 @@ impl<'db> FileHasher<'db> {
         }
     }
 
-    pub fn stats(&self) -> FileHashStats {
+    pub(crate) fn stats(&self) -> FileHashStats {
         FileHashStats {
             cache_hits: self.stats.cache_hits.get(),
             cache_misses: self.stats.cache_misses.get(),
@@ -7885,33 +7900,41 @@ impl<'db> FileHasher<'db> {
     /// write has moved it; an input observed sooner was recorded without a
     /// stamp and is compared by content every time. Any database, decoding,
     /// or metadata uncertainty is still a miss.
-    pub(crate) fn cc_preprocess_memo_lookup(
+    pub(crate) fn cc_preprocess_memo_lookup<T>(
         &self,
         memo_key: &str,
         resolve: impl Fn(&str) -> Vec<PathBuf>,
         mapped_content: &impl Fn(&Path) -> Option<CcContentHashes>,
-    ) -> Option<(String, Vec<PathBuf>)> {
-        let cache = self.cache.as_ref()?;
+        mut accept: impl FnMut(&str, Vec<PathBuf>) -> Result<Option<T>>,
+    ) -> Result<Option<T>> {
+        let Some(cache) = &self.cache else {
+            return Ok(None);
+        };
         let records = match cache.get_cc_preprocess_memos(memo_key) {
             Ok(records) => records,
             Err(error) => {
                 log::debug!("cc preprocess memo lookup failed: {error}");
-                return None;
+                return Ok(None);
             }
         };
         if records.is_empty() {
             log::debug!("cc preprocess memo: no read set recorded for {memo_key}");
         }
-        let (record, satisfied) = records.into_iter().find_map(|record| {
-            let satisfied = self.memo_record_is_unchanged(&record, &resolve, mapped_content)?;
-            Some((record, satisfied))
-        })?;
-        if record.needs_touch
-            && let Err(error) = cache.touch_cc_preprocess_memo(memo_key, &record.preprocessed_hash)
-        {
-            log::debug!("cc preprocess memo touch failed: {error}");
+        for record in records {
+            let Some(satisfied) = self.memo_record_is_unchanged(&record, &resolve, mapped_content) else {
+                continue;
+            };
+            let Some(accepted) = accept(&record.preprocessed_hash, satisfied)? else {
+                continue;
+            };
+            if record.needs_touch
+                && let Err(error) = cache.touch_cc_preprocess_memo(memo_key, &record.preprocessed_hash)
+            {
+                log::debug!("cc preprocess memo touch failed: {error}");
+            }
+            return Ok(Some(accepted));
         }
-        Some((record.preprocessed_hash, satisfied))
+        Ok(None)
     }
 
     /// The paths that hold every input of `record` unchanged, in order, or
@@ -7993,7 +8016,7 @@ impl<'db> FileHasher<'db> {
                 // any input the key hashed.
                 self.guard_input(&current);
                 self.recent_hashes.borrow_mut().insert(
-                    resolved.clone(),
+                    resolved,
                     RecentHash {
                         hash: expected.content.clone(),
                         fingerprint: Some(current.fingerprint),
@@ -8328,7 +8351,7 @@ impl<'db> FileHasher<'db> {
         }
     }
 
-    pub fn prefetch(&self, paths: &[&Path]) {
+    pub(crate) fn prefetch(&self, paths: &[&Path]) {
         let _trace = crate::phase_trace::phase("input_hash_prefetch");
         let Some(socket_path) = &self.daemon_socket else {
             return;
@@ -8393,7 +8416,7 @@ impl<'db> FileHasher<'db> {
     }
 
     /// Hash a file's contents, using the persistent cache when available.
-    pub fn hash(&self, path: &Path) -> Result<String> {
+    pub(crate) fn hash(&self, path: &Path) -> Result<String> {
         self.hash_and_record(path).map(|recent| recent.hash)
     }
 
@@ -8749,7 +8772,7 @@ impl<'db> FileHasher<'db> {
     /// Scoped to `static=` (this method) on purpose — `.rlib`s are also `ar`
     /// archives but are hashed whole via [`Self::hash`].
     /// Hash a native static archive for a known [`StaticLibUse`].
-    pub fn hash_static_lib_for(&self, path: &Path, usage: StaticLibUse) -> Result<String> {
+    pub(crate) fn hash_static_lib_for(&self, path: &Path, usage: StaticLibUse) -> Result<String> {
         let resolved = self.resolve_path(path)?;
         let path = resolved.as_path();
         // Without a persistent cache (daemonless / tests), compute directly —
@@ -9080,7 +9103,7 @@ fn is_panic_header(line: &str) -> bool {
 /// propagates the error so the wrapper passes through to the real compiler and
 /// never stores an entry keyed off an incomplete input set.
 #[cfg(test)]
-pub fn run_dep_info_pass(
+pub(crate) fn run_dep_info_pass(
     rustc: &Path,
     inner_rustc: Option<&Path>,
     source_file: &Path,
@@ -9917,14 +9940,18 @@ fn tool_version_cache_path_for(
         "{}:{}:{}:{}",
         canon.display(),
         mtime,
-        toolchain_selector_fingerprint(
-            env.var_os("RUSTUP_TOOLCHAIN").as_deref(),
-            env.cwd(),
-            rustup_home
-                .as_ref()
-                .map(|home| home.join("settings.toml"))
-                .as_deref(),
-        ),
+        if is_toolchain_binary(&canon) {
+            String::new()
+        } else {
+            toolchain_selector_fingerprint(
+                env.var_os("RUSTUP_TOOLCHAIN").as_deref(),
+                env.cwd(),
+                rustup_home
+                    .as_ref()
+                    .map(|home| home.join("settings.toml"))
+                    .as_deref(),
+            )
+        },
         installed_toolchains_fingerprint(
             rustup_home
                 .as_ref()
@@ -9940,6 +9967,19 @@ fn tool_version_cache_path_for(
     )))
 }
 
+/// Whether `canonical` is a toolchain's own binary rather than a rustup shim:
+/// it sits in the `bin` of a sysroot, without `rustup` beside it. Shims are
+/// links or copies of the `rustup` next to them, and only they read the
+/// toolchain-selection state.
+fn is_toolchain_binary(canonical: &Path) -> bool {
+    let Some(bin) = canonical.parent() else {
+        return false;
+    };
+    bin.file_name() == Some(OsStr::new("bin"))
+        && bin.with_file_name("lib").join("rustlib").is_dir()
+        && !bin.join(format!("rustup{}", std::env::consts::EXE_SUFFIX)).exists()
+}
+
 /// The rustup toolchain-selection state that can redirect an unchanged shim
 /// binary (`~/.cargo/bin/rustc` is rustup itself) to a different toolchain:
 /// path + mtime alone then serve a stale version, sysroot, or linker string
@@ -9951,21 +9991,25 @@ fn tool_version_cache_path_for(
 /// preserved timestamp. The nearest directory with either toolchain-file
 /// spelling contributes BOTH spellings, sidestepping rustup's precedence
 /// rules entirely — whichever file actually wins, changing it changes the
-/// fingerprint. For a non-shim binary all this costs is a cheap re-probe
-/// on the rare occasions the selection state changes.
+/// fingerprint. `RUSTUP_TOOLCHAIN`, which rustup's own `cargo` shim sets,
+/// overrides every toolchain file, so with it none is read: dependencies that
+/// ship one would otherwise each probe the same toolchain again.
 fn toolchain_selector_fingerprint(
     rustup_toolchain: Option<&std::ffi::OsStr>,
     cwd: Option<&Path>,
     rustup_settings: Option<&Path>,
 ) -> String {
     let mut fp = String::new();
+    let rustup_toolchain = rustup_toolchain.filter(|toolchain| !toolchain.is_empty());
     if let Some(toolchain) = rustup_toolchain {
         fp.push_str("env:");
         fp.push_str(&toolchain.to_string_lossy());
     }
     // Rustup resolves toolchain files from the cwd upward; the nearest
     // directory holding one ends the search.
-    if let Some(cwd) = cwd {
+    if let Some(cwd) = cwd
+        && rustup_toolchain.is_none()
+    {
         'search: for dir in cwd.ancestors() {
             let mut found = false;
             for name in ["rust-toolchain", "rust-toolchain.toml"] {
@@ -11538,7 +11582,8 @@ mod tool_probe_snapshot_tests {
         assert_eq!(second.parent(), first.parent());
 
         // The same compiler path can change selection without its metadata
-        // changing. Both client env and nearest toolchain files invalidate it.
+        // changing. The client env invalidates it, and so does the nearest
+        // toolchain file when no env override hides that file.
         let (cwd, original, _) = &invocations[0];
         let mut changed = original.clone();
         changed.set("RUSTUP_TOOLCHAIN", "nightly");
@@ -11553,6 +11598,7 @@ mod tool_probe_snapshot_tests {
             "[toolchain]\nchannel='beta'\n",
         )
         .unwrap();
+        let mut changed = original.clone();
         changed.set("PROBE_TOKEN", "beta");
         assert!(
             get_rustc_version_for(Path::new("rustc"), &changed)

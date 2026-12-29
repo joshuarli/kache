@@ -29,11 +29,6 @@ impl Stdio {
         stdout: Stream::Pipe,
         stderr: Stream::Pipe,
     };
-    pub const QUIET: Self = Self {
-        stdin: Stream::Null,
-        stdout: Stream::Null,
-        stderr: Stream::Null,
-    };
     pub const STDOUT: Self = Self {
         stdin: Stream::Null,
         stdout: Stream::Pipe,

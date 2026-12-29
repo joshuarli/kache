@@ -5,6 +5,7 @@
 use crate::config::Config;
 use crate::store::Store;
 use anyhow::Result;
+use kache_core::time::millis;
 use kache_fs::VolumeUsage;
 use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
@@ -111,7 +112,7 @@ fn recover_with(config: &Config, record: impl FnOnce(&Path, u64) -> Result<()>) 
             kache_fs::volume_usage(&config.cache_dir),
         )
     })?;
-    stats.duration_ms = started.elapsed().as_millis() as u64;
+    stats.duration_ms = millis(started.elapsed());
     crate::report::record_gc_run(
         config,
         "disk-recovery",

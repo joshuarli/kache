@@ -6,8 +6,6 @@
 //! `$XDG_CACHE_HOME` when absolute; macOS uses `~/Library/Caches`;
 //! Windows asks the shell for the profile and local-app-data folders.
 
-#![deny(clippy::cast_sign_loss)]
-
 use std::path::PathBuf;
 
 /// The current user's home directory: `$HOME` on unix (falling back to

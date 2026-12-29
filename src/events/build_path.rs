@@ -50,6 +50,14 @@ pub(crate) fn lock_for_build(
     }
 }
 
+/// Whether `error` is [`lock_for_build`] giving up on a lock another process
+/// held for the whole budget.
+pub(super) fn lock_was_busy(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|error| error.kind() == std::io::ErrorKind::WouldBlock)
+}
+
 /// Snapshot a bounded tail under a nonblocking shared lock. Rotation and torn
 /// records still use the same sidecar protocol as the full reporting readers.
 fn recent_bytes(path: &Path) -> Result<Vec<u8>> {
@@ -98,6 +106,10 @@ mod tests {
         let mut bytes = deser_json::to_string(&event).map(String::into_bytes).unwrap();
         bytes.push(b'\n');
         bytes
+    }
+
+    fn crate_names(path: &Path) -> Vec<String> {
+        read_events(path).unwrap().into_iter().map(|event| event.crate_name).collect()
     }
 
     #[test]
@@ -199,7 +211,7 @@ mod tests {
     }
 
     #[test]
-    fn build_writes_and_rotations_defer_a_busy_log() {
+    fn a_busy_log_defers_rotations_and_keeps_the_event_beside_it() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("events.jsonl");
         fs::write(&path, line("original")).unwrap();
@@ -212,13 +224,16 @@ mod tests {
             reader.unlock().unwrap();
         });
         let event = BuildEvent::new_for_test("next", EventResult::Miss);
-        assert!(log_event_for_build(&path, &event).is_err());
+        log_event_for_build(&path, &event).unwrap();
         assert!(rotate_events_if_needed(&path, 1, 1, dir.path()).is_err());
         assert!(rotate_transfers_if_needed(&path, 1, 1).is_err());
         assert_eq!(fs::read(&path).unwrap(), line("original"));
         drop(release_tx);
         holder.join().unwrap();
-        log_event_for_build(&path, &event).unwrap();
-        assert_eq!(read_events(&path).unwrap().len(), 2);
+        assert_eq!(crate_names(&path), ["original", "next"], "a reader counts the kept event");
+        log_event_for_build(&path, &BuildEvent::new_for_test("last", EventResult::Miss)).unwrap();
+        assert_eq!(crate_names(&path), ["original", "next", "last"]);
+        assert!(!pending::exist(&path), "the writer moved the kept event into the log");
+        assert_eq!(fs::read(&path).unwrap().iter().filter(|&&byte| byte == b'\n').count(), 3);
     }
 }

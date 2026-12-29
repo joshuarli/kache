@@ -101,7 +101,7 @@ The arm order alternates every phase. The harness checks:
 
 - **ext4**: the host's file system, through a bind mount into the `kache-builder:x86_64-unknown-linux-musl` container. kache restores by copy or hardlink here.
 - **ext4 loop images** (`ext4-image`): one sparse image per arm, formatted with `mkfs.ext4 -m 0` in a privileged container, holding the arm's checkouts, targets and store. The concurrent scenario ran on these.
-- **XFS with reflink** (`xfs`): one sparse image per arm, formatted with `mkfs.xfs -m reflink=1`. kache stores by reflink and restores by reflink here, so a restored unit shares its blocks with the store.
+- **XFS with reflink** (`xfs`): one sparse image per arm, formatted with `mkfs.xfs -m reflink=1`. kache stores by reflink and restores by reflink here, so a restored unit shares its blocks with the store. `container.sh` refuses this mode unless the kernel runs in a virtual machine: on a shared Linux 7.3.9 host, a file-heavy benchmark on loop-mounted XFS left 31,046 `xfs-conv/loop0` kworkers behind and exhausted the host's PIDs. Point `DOCKER_HOST` at a daemon in a disposable VM.
 - **btrfs**: not measured. The host's kernel has no btrfs module loaded.
 - **APFS**: not measured. It needs a Mac; the command is below.
 

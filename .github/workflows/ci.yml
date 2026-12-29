@@ -14,12 +14,101 @@ concurrency:
 env:
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: 0
+  # The commit of laputa-systems/freight that the Freight trial builds with.
+  FREIGHT_REF: c4f39a4ae6f6768f136bb35a59426d0618bd2f44
 
 defaults:
   run:
     shell: bash -euo pipefail {0}
 
 jobs:
+  # Maps the paths this pull request changes to job groups from scripts/ci/changed-paths.txt. The jobs
+  # below that build, test or run something run only for the `code` group, and `ci result` reports
+  # them all, so a change that cannot affect them still reports every required check. A push to main
+  # is filtered against the tip it replaced when that tip is its parent and its run of this workflow
+  # passed; anything else, and anything the table does not name, runs every group.
+  changes:
+    name: changes
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      code: ${{ fromJSON(steps.paths.outputs.groups).code }}
+      key_x86_64: ${{ steps.image.outputs.key_x86_64 }}
+      key_arm64: ${{ steps.image.outputs.key_arm64 }}
+      image_matrix: ${{ steps.missing.outputs.matrix }}
+      freight_key: ${{ steps.freight.outputs.key }}
+      freight_cached: ${{ steps.freight-x86_64.outputs.cache-hit == 'true' && steps.freight-arm64.outputs.cache-hit == 'true' }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          sparse-checkout: |
+            scripts/ci
+            Cargo.lock
+            Dockerfile
+            rust-toolchain.toml
+      - name: Map the changed paths to job groups
+        id: paths
+        uses: laputa-systems/buildlib/ci-filter@v0.16.1
+        with:
+          mode: changes
+          table: scripts/ci/changed-paths.txt
+      # The Linux jobs load the builder image from the cache entry named by this hash of its inputs
+      # (the Dockerfile and the toolchain pin it copies) instead of each building it.
+      - name: Name the builder images
+        id: image
+        run: ./scripts/ci/image.sh keys >>"$GITHUB_OUTPUT"
+      - name: Look up the x86_64 builder image
+        id: image-x86_64
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: kache-builder.tar
+          key: ${{ steps.image.outputs.key_x86_64 }}
+          lookup-only: true
+      - name: Look up the ARM64 builder image
+        id: image-arm64
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: kache-builder.tar
+          key: ${{ steps.image.outputs.key_arm64 }}
+          lookup-only: true
+      # The architectures whose image is not cached yet, as an `image` job matrix; empty when none is needed.
+      - name: List the builder images to build
+        id: missing
+        env:
+          CODE: ${{ fromJSON(steps.paths.outputs.groups).code }}
+          EVENT: ${{ github.event_name }}
+          HIT_X86_64: ${{ steps.image-x86_64.outputs.cache-hit }}
+          HIT_ARM64: ${{ steps.image-arm64.outputs.cache-hit }}
+        run: echo "matrix=$(./scripts/ci/image.sh matrix "$CODE" "$EVENT" "$HIT_X86_64" "$HIT_ARM64")" >>"$GITHUB_OUTPUT"
+      - name: Name the Freight trial's caches
+        id: freight
+        run: ./scripts/ci/freight.sh key >>"$GITHUB_OUTPUT"
+      - name: Look up the x86_64 cache of the Freight trial
+        id: freight-x86_64
+        if: github.event_name == 'push'
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: |
+            target
+            .work/freight-crates
+          key: freight-${{ steps.image.outputs.key_x86_64 }}-${{ steps.freight.outputs.key }}
+          lookup-only: true
+      - name: Look up the ARM64 cache of the Freight trial
+        id: freight-arm64
+        if: github.event_name == 'push'
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: |
+            target
+            .work/freight-crates
+          key: freight-${{ steps.image.outputs.key_arm64 }}-${{ steps.freight.outputs.key }}
+          lookup-only: true
+
   # A push to main whose tree a pull request run of this workflow already passed (the merge it tested is
   # this commit's tree and its head is this commit or a parent) skips the Linux jobs below. A pull request
   # run skips this job without a runner. A failed lookup runs everything.
@@ -43,7 +132,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: >-
-          ./scripts/ci/reuse.sh find "$GITHUB_REPOSITORY" "$GITHUB_SHA" .github/workflows/ci.yml ci-tree
+          ./scripts/ci/reuse.sh find "$GITHUB_REPOSITORY" "$GITHUB_SHA" .github/workflows/ci.yml ci-tree 'ci result'
           'build (Linux' 'test (Linux' 'e2e (Linux' 'cc-oracle (Linux' >>"$GITHUB_OUTPUT"
       - name: Report the run that passed this tree
         if: steps.find.outputs.run != ''
@@ -54,7 +143,8 @@ jobs:
   macos:
     name: test (macOS)
     runs-on: xcode-27
-    if: vars.KACHE_MACOS_CI != 'off'
+    needs: changes
+    if: vars.KACHE_MACOS_CI != 'off' && needs.changes.outputs.code == 'true'
     timeout-minutes: 30
     permissions:
       contents: read
@@ -70,13 +160,17 @@ jobs:
       - uses: swatinem/rust-cache@v2.9.3
         with:
           key: macos-26
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Test
+        env:
+          KACHE_TEST_DENY_SKIPS: "1"
         run: make test
 
   e2e-macos:
     name: e2e (macOS)
     runs-on: xcode-27
-    if: vars.KACHE_MACOS_CI != 'off'
+    needs: changes
+    if: vars.KACHE_MACOS_CI != 'off' && needs.changes.outputs.code == 'true'
     timeout-minutes: 45
     permissions:
       contents: read
@@ -92,7 +186,8 @@ jobs:
       - uses: swatinem/rust-cache@v2.9.3
         with:
           key: macos-26-e2e
-      - uses: laputa-systems/buildlib/setup@v0.15.0
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: laputa-systems/buildlib/setup@v0.16.1
         with:
           tools: cmake gluon
           lock: .github/tools.lock.json
@@ -114,7 +209,8 @@ jobs:
   cc-oracle-negative-macos:
     name: cc-oracle negative control (macOS, ${{ matrix.control }})
     runs-on: xcode-27
-    if: vars.KACHE_MACOS_CI != 'off'
+    needs: changes
+    if: vars.KACHE_MACOS_CI != 'off' && needs.changes.outputs.code == 'true'
     timeout-minutes: 30
     permissions:
       contents: read
@@ -131,6 +227,7 @@ jobs:
       - uses: swatinem/rust-cache@v2.9.3
         with:
           key: cc-oracle-negative-macos
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: C/C++ oracle negative control
         run: make cc-oracle-negative-control CC_ORACLE_CONTROLS=${{ matrix.control }}
       - name: Upload oracle reports
@@ -142,10 +239,46 @@ jobs:
           include-hidden-files: true
           if-no-files-found: warn
 
+  # Builds the Linux builder image for an architecture whose cache entry is missing, and caches it for the
+  # jobs below to load. It does not run when the entry exists, which is nearly always: the entry changes only
+  # with the Dockerfile or the toolchain pin. A push to main fills the entry even when it reuses a pull
+  # request run, so that later pull requests find it on main.
+  image:
+    name: image (Linux ${{ matrix.arch }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.image_matrix != '' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.changes.outputs.image_matrix) }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4.4.1
+      - name: Build Linux image
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: kache-builder:${{ matrix.target }}
+          cache-from: type=gha,scope=kache-${{ matrix.target }}
+      - name: Save the image
+        run: docker save --output kache-builder.tar kache-builder:${{ matrix.target }} && ls -l kache-builder.tar
+      - uses: actions/cache/save@v6.1.0
+        with:
+          path: kache-builder.tar
+          key: ${{ matrix.arch == 'x86_64' && needs.changes.outputs.key_x86_64 || needs.changes.outputs.key_arm64 }}
+
   linux-musl:
     name: test (Linux ${{ matrix.arch }} musl, ${{ matrix.shard }}/3)
-    needs: reuse
-    if: ${{ !cancelled() && needs.reuse.outputs.run == '' }}
+    needs: [changes, reuse, image]
+    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' && contains(fromJSON('["success","skipped"]'), needs.image.result) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     permissions:
@@ -196,10 +329,26 @@ jobs:
       - uses: swatinem/rust-cache@v2.9.3
         with:
           key: musl-test-${{ matrix.arch }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check the shards run every test once
         run: ./scripts/ci/test-shard.sh check 3
+      # An entry that cache eviction removed since the lookup is built here instead (image.sh load).
+      - name: Restore the Linux image
+        id: image
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: kache-builder.tar
+          key: ${{ matrix.arch == 'x86_64' && needs.changes.outputs.key_x86_64 || needs.changes.outputs.key_arm64 }}
+      - name: Load the Linux image
+        id: load
+        env:
+          HIT: ${{ steps.image.outputs.cache-hit }}
+          KEY: ${{ matrix.arch == 'x86_64' && needs.changes.outputs.key_x86_64 || needs.changes.outputs.key_arm64 }}
+        run: ./scripts/ci/image.sh load "$HIT" "$KEY"
       - uses: docker/setup-buildx-action@v4.4.1
+        if: steps.load.outputs.fallback == 'true'
       - name: Build Linux image
+        if: steps.load.outputs.fallback == 'true'
         uses: docker/build-push-action@v7.4.0
         with:
           context: .
@@ -208,8 +357,9 @@ jobs:
           load: true
           tags: kache-builder:${{ matrix.target }}
           cache-from: type=gha,scope=kache-${{ matrix.target }}
-          cache-to: ${{ matrix.shard == 1 && format('type=gha,mode=max,scope=kache-{0}', matrix.target) || '' }}
       - name: test in image
+        env:
+          KACHE_TEST_DENY_SKIPS: "1"
         run: make test-ci TARGET="${{ matrix.target }}" PLATFORM="${{ matrix.platform }}" TEST_GOAL=test-shard SHARD=${{ matrix.shard }} SHARDS=3
       - name: Return build output to the runner user
         if: always()
@@ -219,8 +369,8 @@ jobs:
   # target from this commit. Those jobs download them instead of each building its own copy.
   build-linux-musl:
     name: build (Linux ${{ matrix.arch }} musl)
-    needs: reuse
-    if: ${{ !cancelled() && needs.reuse.outputs.run == '' }}
+    needs: [changes, reuse, image]
+    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' && contains(fromJSON('["success","skipped"]'), needs.image.result) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -249,8 +399,24 @@ jobs:
       - uses: swatinem/rust-cache@v2.9.3
         with:
           key: musl-release-${{ matrix.arch }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # An entry that cache eviction removed since the lookup is built here instead (image.sh load).
+      - name: Restore the Linux image
+        id: image
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: kache-builder.tar
+          key: ${{ matrix.arch == 'x86_64' && needs.changes.outputs.key_x86_64 || needs.changes.outputs.key_arm64 }}
+      - name: Load the Linux image
+        id: load
+        env:
+          HIT: ${{ steps.image.outputs.cache-hit }}
+          KEY: ${{ matrix.arch == 'x86_64' && needs.changes.outputs.key_x86_64 || needs.changes.outputs.key_arm64 }}
+        run: ./scripts/ci/image.sh load "$HIT" "$KEY"
       - uses: docker/setup-buildx-action@v4.4.1
+        if: steps.load.outputs.fallback == 'true'
       - name: Build Linux image
+        if: steps.load.outputs.fallback == 'true'
         uses: docker/build-push-action@v7.4.0
         with:
           context: .
@@ -276,10 +442,267 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # The same release binaries built by Freight without Cargo. A trial: only the job below takes them, and the
+  # Cargo binaries stay the ones CI tests. Both jobs have continue-on-error, so a failure turns them red
+  # while the run still passes, and `ci result` waits for neither; the step timeouts keep a hang a failure, since a
+  # cancelled job would fail the run.
+  # A push to main also runs this job to fill a missing cache entry, even when it reuses a pull request run.
+  freight-linux-musl:
+    name: freight (Linux ${{ matrix.arch }} musl)
+    needs: [changes, reuse, image]
+    if: ${{ !cancelled() && contains(fromJSON('["success","skipped"]'), needs.image.result) && ((needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '') || (github.event_name == 'push' && needs.changes.outputs.freight_cached != 'true')) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    continue-on-error: true
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-26.04
+            target: x86_64-unknown-linux-musl
+            platform: linux/amd64
+          - arch: ARM64
+            runner: ubuntu-26.04-arm
+            target: aarch64-unknown-linux-musl
+            platform: linux/arm64
+    env:
+      TARGET: ${{ matrix.target }}
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: rustup show active-toolchain
+      # An entry that cache eviction removed since the lookup is built here instead (image.sh load).
+      - name: Restore the Linux image
+        id: image
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: kache-builder.tar
+          key: ${{ matrix.arch == 'x86_64' && needs.changes.outputs.key_x86_64 || needs.changes.outputs.key_arm64 }}
+      - name: Load the Linux image
+        id: load
+        env:
+          HIT: ${{ steps.image.outputs.cache-hit }}
+          KEY: ${{ matrix.arch == 'x86_64' && needs.changes.outputs.key_x86_64 || needs.changes.outputs.key_arm64 }}
+        run: ./scripts/ci/image.sh load "$HIT" "$KEY"
+      - uses: docker/setup-buildx-action@v4.4.1
+        if: steps.load.outputs.fallback == 'true'
+      - name: Build Linux image
+        if: steps.load.outputs.fallback == 'true'
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: kache-builder:${{ matrix.target }}
+          cache-from: type=gha,scope=kache-${{ matrix.target }}
+      - name: Restore the Cargo dependencies
+        id: cargo-dependencies
+        uses: swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: musl-release-${{ matrix.arch }}-build-linux-musl
+          save-if: false
+      - name: Prepare paired measurement workspace
+        run: mkdir -p .work
+      - name: Measure Cargo on this runner
+        timeout-minutes: 15
+        run: make freight-ci FREIGHT_STEP=cargo_pair
+      - name: Check out Freight
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          repository: laputa-systems/freight
+          ref: ${{ env.FREIGHT_REF }}
+          path: .work/freight
+      - name: Reject incomplete or duplicated unit evidence
+        working-directory: scripts/ci
+        run: sh ../../.work/freight/bootstrap/xsht test freight_units_test.xsh
+      - name: Restore the dependencies that main built with Freight
+        id: dependencies
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: |
+            target
+            .work/freight-crates
+          key: freight-${{ matrix.arch == 'x86_64' && needs.changes.outputs.key_x86_64 || needs.changes.outputs.key_arm64 }}-${{ needs.changes.outputs.freight_key }}
+          restore-keys: freight-${{ matrix.arch == 'x86_64' && needs.changes.outputs.key_x86_64 || needs.changes.outputs.key_arm64 }}-${{ env.FREIGHT_REF }}-
+      # The image has no curl, and Freight's bootstrap takes a runtime only from the user that runs it: root there.
+      - name: Fetch and verify Freight's runtime and Buildlib
+        run: sudo ./scripts/ci/freight.sh runtime
+      - name: Compare the plans with Cargo's
+        timeout-minutes: 5
+        run: make freight-ci FREIGHT_STEP=plans
+      - name: Build the release binaries with Freight
+        timeout-minutes: 15
+        run: make freight-ci
+      - name: Compare units from the same restored inputs outside the timers
+        timeout-minutes: 25
+        run: make freight-ci FREIGHT_STEP=units
+      - name: Return build output to the runner user
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
+      - name: Record paired cache matches
+        env:
+          CARGO_CACHE_HIT: ${{ steps.cargo-dependencies.outputs.cache-hit }}
+          FREIGHT_CACHE_HIT: ${{ steps.dependencies.outputs.cache-hit }}
+        run: ./scripts/ci/freight.sh pair_cache
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: freight-bins-musl-${{ matrix.arch }}
+          path: |
+            target/release/kache
+            target/release/kache-engine
+            target/release/kache-scenario
+            target/release/kache-cc-oracle
+            target/release/e2e-fallback
+            target/release/started-from
+            target/release/cargo-seconds
+            target/release/freight-seconds
+            target/release/pair-cache
+            target/release/pair-units
+          if-no-files-found: error
+          retention-days: 1
+      - name: Leave only the dependencies
+        if: github.ref == 'refs/heads/main' && steps.dependencies.outputs.cache-hit != 'true'
+        run: ./scripts/ci/freight.sh dependencies
+      - uses: actions/cache/save@v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.dependencies.outputs.cache-hit != 'true'
+        with:
+          path: |
+            target
+            .work/freight-crates
+          key: ${{ steps.dependencies.outputs.cache-primary-key }}
+
+  # What the Cargo binaries go through, on Freight's: the e2e and its negative control, and the C/C++ oracle with
+  # every negative control, one toolchain to a job. It waits for the last required jobs, so that a pull request does not
+  # wait for a runner that the trial holds.
+  freight-check-linux-musl:
+    name: freight check (Linux ${{ matrix.arch }} musl, ${{ matrix.check }})
+    needs: [changes, reuse, image, build-linux-musl, freight-linux-musl, cc-oracle-linux-musl]
+    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' && contains(fromJSON('["success","skipped"]'), needs.image.result) && needs.build-linux-musl.result == 'success' && needs.freight-linux-musl.result == 'success' && needs.cc-oracle-linux-musl.result == 'success' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-26.04
+            target: x86_64-unknown-linux-musl
+            platform: linux/amd64
+            check: e2e
+          - arch: x86_64
+            runner: ubuntu-26.04
+            target: x86_64-unknown-linux-musl
+            platform: linux/amd64
+            check: gcc
+          - arch: x86_64
+            runner: ubuntu-26.04
+            target: x86_64-unknown-linux-musl
+            platform: linux/amd64
+            check: clang
+          - arch: ARM64
+            runner: ubuntu-26.04-arm
+            target: aarch64-unknown-linux-musl
+            platform: linux/arm64
+            check: e2e
+          - arch: ARM64
+            runner: ubuntu-26.04-arm
+            target: aarch64-unknown-linux-musl
+            platform: linux/arm64
+            check: gcc
+          - arch: ARM64
+            runner: ubuntu-26.04-arm
+            target: aarch64-unknown-linux-musl
+            platform: linux/arm64
+            check: clang
+    env:
+      TARGET: ${{ matrix.target }}
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      # An entry that cache eviction removed since the lookup is built here instead (image.sh load).
+      - name: Restore the Linux image
+        id: image
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: kache-builder.tar
+          key: ${{ matrix.arch == 'x86_64' && needs.changes.outputs.key_x86_64 || needs.changes.outputs.key_arm64 }}
+      - name: Load the Linux image
+        id: load
+        env:
+          HIT: ${{ steps.image.outputs.cache-hit }}
+          KEY: ${{ matrix.arch == 'x86_64' && needs.changes.outputs.key_x86_64 || needs.changes.outputs.key_arm64 }}
+        run: ./scripts/ci/image.sh load "$HIT" "$KEY"
+      - uses: docker/setup-buildx-action@v4.4.1
+        if: steps.load.outputs.fallback == 'true'
+      - name: Build Linux image
+        if: steps.load.outputs.fallback == 'true'
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: kache-builder:${{ matrix.target }}
+          cache-from: type=gha,scope=kache-${{ matrix.target }}
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: freight-bins-musl-${{ matrix.arch }}
+          path: target/release
+      - name: Make the downloaded binaries executable
+        run: chmod +x target/release/*
+      - uses: actions/download-artifact@v8.0.2
+        if: matrix.check == 'e2e'
+        with:
+          name: release-bins-musl-${{ matrix.arch }}
+          path: .work/cargo-bins
+      - name: Compare the binaries and the build times with Cargo's
+        if: matrix.check == 'e2e'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCH: ${{ matrix.arch }}
+        run: ./scripts/ci/freight.sh report .work/cargo-bins "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$ARCH" >>"$GITHUB_STEP_SUMMARY"
+      - name: e2e and e2e negative control on Freight's binaries
+        if: matrix.check == 'e2e'
+        timeout-minutes: 20
+        run: make e2e-ci E2E_GOALS="e2e-run e2e-negative-control-run"
+      - name: C/C++ oracle on Freight's binaries
+        if: matrix.check != 'e2e'
+        timeout-minutes: 30
+        run: make cc-oracle-ci CC_ORACLE_SHARD_GOAL=cc-oracle-shard-run
+        env:
+          TOOLCHAINS: ${{ matrix.check }}
+          CC_ORACLE_SHARD_BASE: 1
+          CC_ORACLE_SHARD_CONTROLS: stale-output omit-sidecar disabled-invalidation cache-disabled reference-failure wrong-effective-args
+      - name: Return build output to the runner user
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
+      - name: Upload oracle reports
+        if: always() && matrix.check != 'e2e'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: cc-oracle-freight-${{ matrix.arch }}-${{ matrix.check }}-${{ github.run_id }}
+          path: .work/tmp/cc-oracle/*/report.*
+          include-hidden-files: true
+          if-no-files-found: warn
+
   e2e-linux-musl:
     name: e2e (Linux ${{ matrix.arch }} musl)
-    needs: [reuse, build-linux-musl]
-    if: ${{ !cancelled() && needs.reuse.outputs.run == '' && needs.build-linux-musl.result == 'success' }}
+    needs: [changes, reuse, image, build-linux-musl]
+    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' && contains(fromJSON('["success","skipped"]'), needs.image.result) && needs.build-linux-musl.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -303,8 +726,23 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      # An entry that cache eviction removed since the lookup is built here instead (image.sh load).
+      - name: Restore the Linux image
+        id: image
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: kache-builder.tar
+          key: ${{ matrix.arch == 'x86_64' && needs.changes.outputs.key_x86_64 || needs.changes.outputs.key_arm64 }}
+      - name: Load the Linux image
+        id: load
+        env:
+          HIT: ${{ steps.image.outputs.cache-hit }}
+          KEY: ${{ matrix.arch == 'x86_64' && needs.changes.outputs.key_x86_64 || needs.changes.outputs.key_arm64 }}
+        run: ./scripts/ci/image.sh load "$HIT" "$KEY"
       - uses: docker/setup-buildx-action@v4.4.1
+        if: steps.load.outputs.fallback == 'true'
       - name: Build Linux image
+        if: steps.load.outputs.fallback == 'true'
         uses: docker/build-push-action@v7.4.0
         with:
           context: .
@@ -334,8 +772,8 @@ jobs:
 
   cc-oracle-linux-musl:
     name: cc-oracle (Linux ${{ matrix.arch }} musl, ${{ matrix.shard }}/4)
-    needs: [reuse, build-linux-musl]
-    if: ${{ !cancelled() && needs.reuse.outputs.run == '' && needs.build-linux-musl.result == 'success' }}
+    needs: [changes, reuse, image, build-linux-musl]
+    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' && contains(fromJSON('["success","skipped"]'), needs.image.result) && needs.build-linux-musl.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:
@@ -415,8 +853,23 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      # An entry that cache eviction removed since the lookup is built here instead (image.sh load).
+      - name: Restore the Linux image
+        id: image
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: kache-builder.tar
+          key: ${{ matrix.arch == 'x86_64' && needs.changes.outputs.key_x86_64 || needs.changes.outputs.key_arm64 }}
+      - name: Load the Linux image
+        id: load
+        env:
+          HIT: ${{ steps.image.outputs.cache-hit }}
+          KEY: ${{ matrix.arch == 'x86_64' && needs.changes.outputs.key_x86_64 || needs.changes.outputs.key_arm64 }}
+        run: ./scripts/ci/image.sh load "$HIT" "$KEY"
       - uses: docker/setup-buildx-action@v4.4.1
+        if: steps.load.outputs.fallback == 'true'
       - name: Build Linux image
+        if: steps.load.outputs.fallback == 'true'
         uses: docker/build-push-action@v7.4.0
         with:
           context: .
@@ -453,8 +906,8 @@ jobs:
   # names the tree it tests, so that the push of the same tree can reuse this run (scripts/ci/reuse.sh).
   build-linux-glibc:
     name: build (Linux ${{ matrix.arch }} glibc)
-    needs: reuse
-    if: ${{ !cancelled() && needs.reuse.outputs.run == '' }}
+    needs: [changes, reuse]
+    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -479,6 +932,7 @@ jobs:
       - uses: swatinem/rust-cache@v2.9.3
         with:
           key: e2e-linux-glibc-${{ matrix.arch }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check that the reuse lookup accepts only a passing run of the tree
         run: ./scripts/ci/test-reuse.sh
       - name: Build the release binaries
@@ -508,8 +962,8 @@ jobs:
 
   cc-oracle-linux-glibc:
     name: cc-oracle (Linux ${{ matrix.arch }} glibc, ${{ matrix.shard }}/4)
-    needs: [reuse, build-linux-glibc]
-    if: ${{ !cancelled() && needs.reuse.outputs.run == '' && needs.build-linux-glibc.result == 'success' }}
+    needs: [changes, reuse, build-linux-glibc]
+    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' && needs.build-linux-glibc.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:
@@ -598,8 +1052,8 @@ jobs:
 
   e2e-linux-glibc:
     name: e2e (Linux ${{ matrix.arch }} glibc)
-    needs: [reuse, build-linux-glibc]
-    if: ${{ !cancelled() && needs.reuse.outputs.run == '' && needs.build-linux-glibc.result == 'success' }}
+    needs: [changes, reuse, build-linux-glibc]
+    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' && needs.build-linux-glibc.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -628,7 +1082,7 @@ jobs:
             build-essential \
             gcc-riscv64-linux-gnu \
             gcc-arm-linux-gnueabihf
-      - uses: laputa-systems/buildlib/setup@v0.15.0
+      - uses: laputa-systems/buildlib/setup@v0.16.1
         with:
           tools: cmake gluon
           lock: .github/tools.lock.json
@@ -663,3 +1117,21 @@ jobs:
           name: e2e-results-glibc-${{ matrix.arch }}-${{ github.run_id }}
           path: tmp/e2e/
           if-no-files-found: warn
+
+  # The check that reports for the whole workflow, except the Freight trial. A job the filter, the reuse lookup or a disabled macOS
+  # runner skipped counts as passed; a failed or cancelled job, or a failed filter, fails it.
+  result:
+    name: ci result
+    if: ${{ always() }}
+    needs: [changes, reuse, image, macos, e2e-macos, cc-oracle-negative-macos, linux-musl, build-linux-musl, e2e-linux-musl, cc-oracle-linux-musl, build-linux-glibc, cc-oracle-linux-glibc, e2e-linux-glibc]
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Report the jobs' results
+        uses: laputa-systems/buildlib/ci-filter@v0.16.1
+        with:
+          mode: aggregate
+          needs: ${{ toJSON(needs) }}
+          skippable: '*'

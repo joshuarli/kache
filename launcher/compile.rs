@@ -65,6 +65,69 @@ pub(crate) fn build(
     command.output()
 }
 
+/// The link options for the launcher: the target's linker, the `-C` options
+/// of its rustflags that decide how a binary links, and, on glibc Linux, an
+/// explicit libc.
+///
+/// The launcher's own `link(name = "c")` puts libc before the standard rlibs
+/// on the link line. nixpkgs builds compiler_builtins' C code with a stack
+/// protector, and on aarch64 glibc exports `__stack_chk_guard` from ld.so,
+/// which the linker then cannot reach (NixOS/nixpkgs#561411). A std binary gets
+/// libc again after its rlibs; this one needs it asked for.
+/// `encoded_rustflags` is Cargo's `CARGO_ENCODED_RUSTFLAGS`.
+pub(crate) fn link_options(
+    linker: Option<OsString>,
+    encoded_rustflags: &str,
+    glibc_linux: bool,
+) -> Vec<OsString> {
+    let mut options = Vec::new();
+    if let Some(linker) = linker {
+        let mut flag = OsString::from("linker=");
+        flag.push(linker);
+        options.push("-C".into());
+        options.push(flag);
+    }
+    options.extend(
+        link_flags(encoded_rustflags.split('\x1f').filter(|flag| !flag.is_empty()))
+            .into_iter()
+            .map(OsString::from),
+    );
+    if glibc_linux {
+        options.extend(["-C".into(), "link-arg=-lc".into()]);
+    }
+    options
+}
+
+/// The `-C` options from the target's rustflags that decide how a binary
+/// links. Everything else (coverage instrumentation, lints, cfgs) is kache's
+/// own business, not the launcher's.
+fn link_flags<'a>(mut flags: impl Iterator<Item = &'a str>) -> Vec<String> {
+    const LINK_OPTIONS: &[&str] = &[
+        "linker",
+        "linker-flavor",
+        "link-arg",
+        "link-args",
+        "link-self-contained",
+        "target-feature",
+    ];
+    let mut kept = Vec::new();
+    while let Some(flag) = flags.next() {
+        let option = match flag.strip_prefix("-C") {
+            Some("") => match flags.next() {
+                Some(option) => option,
+                None => break,
+            },
+            Some(option) => option,
+            None => continue,
+        };
+        let name = option.split_once('=').map_or(option, |(name, _)| name);
+        if LINK_OPTIONS.contains(&name) {
+            kept.push(format!("-C{option}"));
+        }
+    }
+    kept
+}
+
 /// Read the actual function personality, ignoring declarations and strings.
 /// The name is passed through without decoding or reproducing rustc's hash.
 fn personality_symbol(ir: &str) -> Result<&str, &'static str> {
@@ -91,7 +154,78 @@ fn personality_symbol(ir: &str) -> Result<&str, &'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::personality_symbol;
+    use super::{link_options, personality_symbol};
+    use std::ffi::OsString;
+
+    fn strings(options: Vec<OsString>) -> Vec<String> {
+        options
+            .into_iter()
+            .map(|option| option.into_string().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn only_link_deciding_rustflags_reach_the_launcher() {
+        let encoded = [
+            "-Cinstrument-coverage",
+            "-Clinker-flavor=gcc",
+            "--cfg=coverage",
+            "-C",
+            "link-arg=-fuse-ld=lld",
+            "-Ccodegen-units=1",
+            "-Clink-args=-Wl,--as-needed",
+            "-C",
+            "target-feature=+crt-static",
+            "-Clink-self-contained=yes",
+            "-Cembed-bitcode=no",
+            "-Dwarnings",
+            "-Clinker",
+            "-C",
+        ]
+        .join("\x1f");
+        assert_eq!(
+            strings(link_options(None, &encoded, false)),
+            [
+                "-Clinker-flavor=gcc",
+                "-Clink-arg=-fuse-ld=lld",
+                "-Clink-args=-Wl,--as-needed",
+                "-Ctarget-feature=+crt-static",
+                "-Clink-self-contained=yes",
+                "-Clinker",
+            ],
+            "split and joined spellings are kept, everything else dropped, a dangling -C ends the list"
+        );
+    }
+
+    #[test]
+    fn an_empty_or_separator_only_rustflags_string_adds_nothing() {
+        assert!(link_options(None, "", false).is_empty());
+        assert!(link_options(None, "\x1f\x1f", false).is_empty());
+    }
+
+    #[test]
+    fn the_cargo_linker_comes_first_and_glibc_asks_for_libc_last() {
+        assert_eq!(
+            strings(link_options(
+                Some("/opt/cc".into()),
+                "-Clink-arg=-fuse-ld=lld",
+                true
+            )),
+            [
+                "-C",
+                "linker=/opt/cc",
+                "-Clink-arg=-fuse-ld=lld",
+                "-C",
+                "link-arg=-lc",
+            ]
+        );
+        assert!(
+            !strings(link_options(Some("/opt/cc".into()), "", false))
+                .iter()
+                .any(|option| option.contains("-lc")),
+            "only glibc targets name libc explicitly"
+        );
+    }
 
     #[test]
     fn reads_legacy_and_distinct_compiler_names() {

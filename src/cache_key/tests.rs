@@ -1431,6 +1431,16 @@ fn toolchain_selector_fingerprint_tracks_every_selection_source() {
              the .toml sibling is untouched"
     );
 
+    // Rustup reads no toolchain file under an override; an empty one is none.
+    assert_eq!(
+        toolchain_selector_fingerprint(Some(OsStr::new("1.93.0")), Some(&project), None),
+        pinned
+    );
+    assert_eq!(
+        toolchain_selector_fingerprint(Some(OsStr::new("")), Some(&project), None),
+        with_edited
+    );
+
     let settings = dir.path().join("settings.toml");
     std::fs::write(&settings, "default_toolchain = \"stable\"").unwrap();
     let with_default = toolchain_selector_fingerprint(None, Some(&project), Some(&settings));
@@ -5988,16 +5998,15 @@ fn env_text_key_bytes_preserves_utf8_and_distinguishes_invalid() {
 }
 
 /// The write persists where the read looks, creating the cache directory
-/// on a fresh machine. Skipped where that directory cannot be created
-/// (a sandboxed build with no writable home).
+/// on a fresh machine.
 #[test]
 fn tool_version_cache_write_is_read_back() {
     let _lock = key_test_lock();
     let cache_dir = crate::config::default_cache_dir();
-    if std::fs::create_dir_all(&cache_dir).is_err() || tempfile::tempfile_in(&cache_dir).is_err() {
-        eprintln!("skipping: {} is not writable", cache_dir.display());
-        return;
-    }
+    std::fs::create_dir_all(&cache_dir)
+        .unwrap_or_else(|e| panic!("create {}: {e}", cache_dir.display()));
+    tempfile::tempfile_in(&cache_dir)
+        .unwrap_or_else(|e| panic!("{} is not writable: {e}", cache_dir.display()));
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("rustc-probe");
     std::fs::write(&binary, b"not really rustc").unwrap();
@@ -6088,9 +6097,7 @@ fn clippy_identity_follows_version_config_and_lint_arguments() {
 #[test]
 fn configured_base_dirs_key_the_set_and_not_where_the_roots_are() {
     let _lock = key_test_lock();
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("lib.rs");
     std::fs::write(&source, "pub fn value() {}\n").unwrap();
@@ -6198,6 +6205,46 @@ fn tool_version_cache_path_is_a_named_file_in_the_cache_dir() {
     assert!(digest.bytes().all(|byte| byte.is_ascii_hexdigit()));
 }
 
+/// A dependency that ships a `rust-toolchain` file redirects a rustup shim,
+/// but not a compiler named by its place in a sysroot: probing that one again
+/// for each such directory cost two compiler launches per crate.
+#[test]
+fn toolchain_files_split_the_version_cache_of_shims_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let rustc = format!("rustc{}", std::env::consts::EXE_SUFFIX);
+    let shim = dir.path().join("cargo").join("bin").join(&rustc);
+    let sysroot = dir.path().join("toolchain");
+    let direct = sysroot.join("bin").join(&rustc);
+    for binary in [&shim, &direct] {
+        std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+        kache_fs::testutil::write_executable(binary, "#!/bin/sh\n");
+    }
+    // A shared prefix can hold a sysroot's files next to rustup's shims.
+    for prefix in [&sysroot, &dir.path().join("cargo")] {
+        std::fs::create_dir_all(prefix.join("lib").join("rustlib")).unwrap();
+    }
+    let rustup = format!("rustup{}", std::env::consts::EXE_SUFFIX);
+    std::fs::write(shim.with_file_name(rustup), "").unwrap();
+
+    let cached = |binary: &Path, package: &str| {
+        let cwd = dir.path().join(package);
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::write(cwd.join("rust-toolchain"), package).unwrap();
+        let env = InvocationEnv::from_parts(
+            [
+                ("KACHE_CACHE_DIR", dir.path().join("cache").into_os_string()),
+                ("RUSTUP_HOME", dir.path().join("rustup").into_os_string()),
+            ],
+            Some(cwd),
+            None,
+            dir.path().to_path_buf(),
+        );
+        tool_version_cache_path_for(binary, "rustc-ver", &env).unwrap()
+    };
+    assert_eq!(cached(&direct, "first"), cached(&direct, "second"));
+    assert_ne!(cached(&shim, "first"), cached(&shim, "second"));
+}
+
 /// Cargo passes a bare `rustc` when the toolchain's `bin` directory is on
 /// PATH without rustup's proxy. It must find the same cache file as the
 /// file a spawn runs; before, it found none and every call spawned
@@ -6298,10 +6345,10 @@ fn rustc_version_after_toolchain_update_fixture() {
 #[test]
 fn rustc_version_follows_a_toolchain_update_behind_its_shim() {
     let cache_dir = crate::config::default_cache_dir();
-    if std::fs::create_dir_all(&cache_dir).is_err() || tempfile::tempfile_in(&cache_dir).is_err() {
-        eprintln!("skipping: {} is not writable", cache_dir.display());
-        return;
-    }
+    std::fs::create_dir_all(&cache_dir)
+        .unwrap_or_else(|e| panic!("create {}: {e}", cache_dir.display()));
+    tempfile::tempfile_in(&cache_dir)
+        .unwrap_or_else(|e| panic!("{} is not writable: {e}", cache_dir.display()));
     let dir = tempfile::tempdir().unwrap();
     let output = std::process::Command::new(
         std::env::current_exe().expect("resolve cache-key test executable"),
@@ -9646,6 +9693,23 @@ fn frontend_jobs_spellings_share_a_key_and_values_remain_ordered() {
 }
 
 #[test]
+fn remap_scope_spellings_share_a_key_and_scopes_diverge() {
+    let _lock = key_test_lock();
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("lib.rs");
+    std::fs::write(&source, b"pub fn hello() {}").unwrap();
+
+    let none = key_of_flags(&flag_base(&source, &[]));
+    let separated = key_of_flags(&flag_base(&source, &["--remap-path-scope", "object"]));
+    let attached = key_of_flags(&flag_base(&source, &["--remap-path-scope=object"]));
+    let all = key_of_flags(&flag_base(&source, &["--remap-path-scope=all"]));
+
+    assert_ne!(none, attached, "a scope must affect the key");
+    assert_eq!(separated, attached, "both rustc spellings are equivalent");
+    assert_ne!(attached, all, "the selected scope must affect the key");
+}
+
+#[test]
 fn response_file_flags_share_inline_key_and_track_contents() {
     let _lock = key_test_lock();
     let dir = tempfile::tempdir().unwrap();
@@ -12633,7 +12697,8 @@ fn header_scans_share_content_and_warm_memos_do_not_reread_small_headers() {
     first.cc_preprocess_memo_record_if_unchanged("memo", &"a".repeat(64), &inputs, &no_mapping);
     let warm = FileHasher::persistent(&db);
     let (_, satisfied) = warm
-        .cc_preprocess_memo_lookup("memo", no_remap, &no_mapping)
+        .cc_preprocess_memo_lookup("memo", no_remap, &no_mapping, any_search)
+        .unwrap()
         .unwrap();
     assert_eq!(warm.stats().bytes_hashed, 0);
     assert_eq!(
@@ -12742,7 +12807,8 @@ fn memo_hash_validation_accepts_resolution_proofs_and_rejects_malformed_ones() {
         hasher.cc_preprocess_memo_record_if_unchanged(&key, &hash, &inputs, &no_mapping);
         assert_eq!(
             hasher
-                .cc_preprocess_memo_lookup(&key, no_remap, &no_mapping)
+                .cc_preprocess_memo_lookup(&key, no_remap, &no_mapping, any_search)
+                .unwrap()
                 .is_some(),
             valid,
             "{hash}"
@@ -12850,7 +12916,8 @@ fn cc_preprocess_memo_requires_every_input_fingerprint_to_match() {
     hasher.cc_preprocess_memo_record_if_unchanged("memo-key", &pp_hash, &inputs, &no_mapping);
     assert_eq!(
         hasher
-            .cc_preprocess_memo_lookup("memo-key", no_remap, &no_mapping)
+            .cc_preprocess_memo_lookup("memo-key", no_remap, &no_mapping, any_search)
+            .unwrap()
             .map(|(hash, _)| hash)
             .as_deref(),
         Some(pp_hash.as_str())
@@ -12865,11 +12932,11 @@ fn cc_preprocess_memo_requires_every_input_fingerprint_to_match() {
         .put_cc_preprocess_memo("non-hex-hash", &"z".repeat(64), &inputs_json)
         .unwrap();
     assert_eq!(
-        hasher.cc_preprocess_memo_lookup("short-hash", no_remap, &no_mapping),
+        hasher.cc_preprocess_memo_lookup("short-hash", no_remap, &no_mapping, any_search).unwrap(),
         None
     );
     assert_eq!(
-        hasher.cc_preprocess_memo_lookup("non-hex-hash", no_remap, &no_mapping),
+        hasher.cc_preprocess_memo_lookup("non-hex-hash", no_remap, &no_mapping, any_search).unwrap(),
         None
     );
 
@@ -12881,7 +12948,8 @@ fn cc_preprocess_memo_requires_every_input_fingerprint_to_match() {
     fresh_hasher.arm_too_new_guard(i64::MAX, 0);
     assert_eq!(
         fresh_hasher
-            .cc_preprocess_memo_lookup("memo-key", no_remap, &no_mapping)
+            .cc_preprocess_memo_lookup("memo-key", no_remap, &no_mapping, any_search)
+            .unwrap()
             .map(|(hash, _)| hash)
             .as_deref(),
         Some(pp_hash.as_str()),
@@ -12901,7 +12969,7 @@ fn cc_preprocess_memo_requires_every_input_fingerprint_to_match() {
 
     std::fs::write(&header, "#define VALUE 12345\n").unwrap();
     assert_eq!(
-        hasher.cc_preprocess_memo_lookup("memo-key", no_remap, &no_mapping),
+        hasher.cc_preprocess_memo_lookup("memo-key", no_remap, &no_mapping, any_search).unwrap(),
         None,
         "a changed transitive header must force preprocessing"
     );
@@ -12931,6 +12999,11 @@ fn content_hashes(bytes: &[u8], mapped: &[u8]) -> CcContentHashes {
         raw: blake3::hash(bytes).to_hex().to_string(),
         mapped: blake3::hash(mapped).to_hex().to_string(),
     }
+}
+
+/// Tests without an include search take the first unchanged record.
+fn any_search(hash: &str, inputs: Vec<PathBuf>) -> Result<Option<(String, Vec<PathBuf>)>> {
+    Ok(Some((hash.to_owned(), inputs)))
 }
 
 /// A resolver for tests that record and read in one place: the recorded
@@ -12988,7 +13061,8 @@ fn cc_preprocess_memo_compares_contents_as_the_expansion_sees_them() {
     let resolve_in_b = |name: &str| vec![b.join(name.trim_start_matches("<root>/"))];
     assert_eq!(
         FileHasher::persistent(&db)
-            .cc_preprocess_memo_lookup("memo-key", resolve_in_b, &map_under(&b))
+            .cc_preprocess_memo_lookup("memo-key", resolve_in_b, &map_under(&b), any_search)
+            .unwrap()
             .map(|(hash, _)| hash)
             .as_deref(),
         Some(pp_hash.as_str()),
@@ -13005,8 +13079,9 @@ fn cc_preprocess_memo_compares_contents_as_the_expansion_sees_them() {
         FileHasher::persistent(&db).cc_preprocess_memo_lookup(
             "memo-key",
             resolve_in_b,
-            &map_under(&b)
-        ),
+            &map_under(&b),
+            any_search,
+        ).unwrap(),
         None,
         "a header that gained a definition must force a fresh preprocess"
     );
@@ -13050,8 +13125,9 @@ fn cc_preprocess_memo_ignores_the_recording_tree_when_reading_another() {
         FileHasher::persistent(&db).cc_preprocess_memo_lookup(
             "memo-key",
             resolve_in_relocated,
-            &no_mapping
-        ),
+            &no_mapping,
+            any_search,
+        ).unwrap(),
         None,
         "the edited copy must miss even though the original is unchanged"
     );
@@ -13061,7 +13137,8 @@ fn cc_preprocess_memo_ignores_the_recording_tree_when_reading_another() {
     std::fs::write(source_of(&relocated), "int v(void) { return 1; }\n").unwrap();
     assert_eq!(
         FileHasher::persistent(&db)
-            .cc_preprocess_memo_lookup("memo-key", resolve_in_relocated, &no_mapping)
+            .cc_preprocess_memo_lookup("memo-key", resolve_in_relocated, &no_mapping, any_search)
+            .unwrap()
             .map(|(hash, _)| hash)
             .as_deref(),
         Some(pp_hash.as_str()),
@@ -13119,7 +13196,8 @@ fn cc_preprocess_memo_survives_new_metadata_for_unchanged_bytes() {
     let reader = FileHasher::persistent(&db);
     assert_eq!(
         reader
-            .cc_preprocess_memo_lookup("memo-key", no_remap, &no_mapping)
+            .cc_preprocess_memo_lookup("memo-key", no_remap, &no_mapping, any_search)
+            .unwrap()
             .map(|(hash, _)| hash)
             .as_deref(),
         Some(pp_hash.as_str()),
@@ -13130,7 +13208,7 @@ fn cc_preprocess_memo_survives_new_metadata_for_unchanged_bytes() {
     std::fs::write(&header, "#define VALUE 2\n").unwrap();
     filetime::set_file_mtime(&header, filetime::FileTime::from_unix_time(2, 0)).unwrap();
     assert_eq!(
-        FileHasher::persistent(&db).cc_preprocess_memo_lookup("memo-key", no_remap, &no_mapping),
+        FileHasher::persistent(&db).cc_preprocess_memo_lookup("memo-key", no_remap, &no_mapping, any_search).unwrap(),
         None,
         "changed bytes must force a fresh preprocess"
     );
@@ -13170,7 +13248,8 @@ fn a_stamp_observed_before_it_settled_never_answers_a_lookup() {
     let reads_on_lookup = |file: &str| {
         let hasher = FileHasher::persistent(&db);
         let hit = hasher
-            .cc_preprocess_memo_lookup(file, no_remap, &no_mapping)
+            .cc_preprocess_memo_lookup(file, no_remap, &no_mapping, any_search)
+            .unwrap()
             .map(|(hash, _)| hash);
         assert_eq!(hit.as_deref(), Some(digest.as_str()), "{file}");
         hasher.stats().cache_misses
@@ -13220,7 +13299,8 @@ fn an_input_a_memo_hit_proved_by_stamp_is_rechecked() {
     hasher.arm_too_new_guard(past_the_write(&inputs[0].fingerprint), 0);
     assert!(
         hasher
-            .cc_preprocess_memo_lookup("memo-key", no_remap, &no_mapping)
+            .cc_preprocess_memo_lookup("memo-key", no_remap, &no_mapping, any_search)
+            .unwrap()
             .is_some()
     );
     assert_eq!(hasher.stats().cache_misses, 0, "proved by its stamp");
@@ -15733,16 +15813,15 @@ fn key_computation_returns_unit_identity() {
 }
 
 /// True if a bare `rustc` is invocable. `compute_cache_key` forks
-/// rustc for the version probe and dep-info pre-pass; without it
-/// the key still computes (the pre-pass falls back) but the
-/// matrix's intent is to exercise the real path. Guard-skip when
-/// absent, consistent with other compiler-forking tests.
-fn rustc_available() -> bool {
-    std::process::Command::new("rustc")
+/// rustc for the version probe and dep-info pre-pass. `cargo test`
+/// guarantees it, so its absence fails the test instead of skipping it.
+fn require_rustc() {
+    let found = std::process::Command::new("rustc")
         .arg("--version")
         .output()
         .map(|o| o.status.success())
-        .unwrap_or(false)
+        .unwrap_or(false);
+    assert!(found, "rustc must be on PATH under cargo test");
 }
 
 #[cfg(unix)]
@@ -15835,9 +15914,7 @@ fn restore_env_var(key: &str, old: Option<std::ffi::OsString>) {
 #[test]
 fn opt_out_key_is_path_local_but_default_stays_portable() {
     let _lock = key_test_lock();
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let old_var = std::env::var_os("KACHE_RUSTC_PATH_NORMALIZE");
     let old_cwd = std::env::current_dir().unwrap();
 
@@ -15892,9 +15969,7 @@ fn opt_out_key_is_path_local_but_default_stays_portable() {
 #[test]
 fn opt_out_key_folds_all_normalizer_prefixes_not_just_home() {
     let _lock = key_test_lock();
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let old_var = std::env::var_os("KACHE_RUSTC_PATH_NORMALIZE");
     let old_target = std::env::var_os("CARGO_TARGET_DIR");
 
@@ -15951,9 +16026,7 @@ fn opt_out_key_folds_all_normalizer_prefixes_not_just_home() {
 #[test]
 fn coverage_key_is_path_local() {
     let _lock = key_test_lock();
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let old_cwd = std::env::current_dir().unwrap();
     // Force the opt-out OFF so this test exercises the COVERAGE `remap:none`
     // path specifically. If `KACHE_RUSTC_PATH_NORMALIZE=0` were set in the
@@ -15995,9 +16068,7 @@ fn coverage_key_is_path_local() {
 #[test]
 fn key_rustc_bootstrap_presence_changes_key_but_empty_is_identity() {
     let _lock = key_test_lock();
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("lib.rs");
     std::fs::write(&src, "pub fn f() {}\n").unwrap();
@@ -16026,9 +16097,7 @@ fn key_cargo_encoded_rustflags_changes_key() {
     // cargo passes flags via CARGO_ENCODED_RUSTFLAGS (\x1f-separated); they
     // affect codegen, so they must be folded into the key.
     let _lock = key_test_lock();
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("lib.rs");
     std::fs::write(&src, "pub fn f() {}\n").unwrap();
@@ -16054,9 +16123,7 @@ fn key_cargo_cfg_env_changes_key() {
     // CARGO_CFG_* vars (cargo's reflection of `--cfg`) are folded into the
     // key so a build-script cfg change diverges it.
     let _lock = key_test_lock();
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let var = "CARGO_CFG_KACHE_TEST_FLAG";
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("lib.rs");
@@ -16080,9 +16147,7 @@ fn key_cargo_cfg_env_changes_key() {
 #[test]
 fn key_matrix_rustc_version_changes_key() {
     let _lock = key_test_lock();
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
 
     let dir = tempfile::tempdir().unwrap();
     let rustc_a = write_rustc_version_wrapper(
@@ -16114,9 +16179,7 @@ fn key_matrix_rustc_version_changes_key() {
 #[test]
 fn key_matrix_manifest_dir_runtime_env_path_changes_key_across_workspaces() {
     let _lock = key_test_lock();
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
 
     let dir = tempfile::tempdir().unwrap();
     let workspace_a = dir.path().join("checkout-a");
@@ -16177,9 +16240,7 @@ fn key_matrix_manifest_dir_runtime_env_path_changes_key_across_workspaces() {
 #[test]
 fn key_matrix_out_dir_include_pattern_stays_stable_across_workspaces() {
     let _lock = key_test_lock();
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
 
     let dir = tempfile::tempdir().unwrap();
     let workspace_a = dir.path().join("checkout-a");
@@ -16248,9 +16309,7 @@ pub fn value() -> u8 {
 #[test]
 fn key_matrix_out_dir_dual_pattern_diverges_across_workspaces() {
     let _lock = key_test_lock();
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
 
     let dir = tempfile::tempdir().unwrap();
     let workspace_a = dir.path().join("checkout-a");
@@ -16325,9 +16384,7 @@ fn key_matrix_emit_changes_key() {
     // `cargo build` runs --emit=link (-> .rlib). Same crate, same
     // everything else the key hashes => without hashing `emit` the
     // two collide and a check entry could be served to a build.
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let _lock = key_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("lib.rs");
@@ -16347,9 +16404,7 @@ fn key_matrix_emit_changes_key() {
 
 #[test]
 fn key_matrix_opt_level_changes_key() {
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let _lock = key_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("lib.rs");
@@ -16369,9 +16424,7 @@ fn key_matrix_opt_level_changes_key() {
 
 #[test]
 fn key_matrix_debug_assertions_changes_key() {
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let _lock = key_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("lib.rs");
@@ -16391,9 +16444,7 @@ fn key_matrix_debug_assertions_changes_key() {
 
 #[test]
 fn key_matrix_cfg_changes_key() {
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let _lock = key_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("lib.rs");
@@ -16412,9 +16463,7 @@ fn key_matrix_cfg_changes_key() {
 
 #[test]
 fn key_matrix_feature_changes_key() {
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let _lock = key_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("lib.rs");
@@ -16434,9 +16483,7 @@ fn key_matrix_feature_changes_key() {
 
 #[test]
 fn key_matrix_edition_changes_key() {
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let _lock = key_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("lib.rs");
@@ -16456,9 +16503,7 @@ fn key_matrix_edition_changes_key() {
 
 #[test]
 fn key_matrix_target_changes_key() {
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let _lock = key_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("lib.rs");
@@ -16481,9 +16526,7 @@ fn key_matrix_target_changes_key() {
 
 #[test]
 fn key_matrix_crate_type_changes_key() {
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let _lock = key_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("lib.rs");
@@ -16506,9 +16549,7 @@ fn key_matrix_crate_type_changes_key() {
 
 #[test]
 fn key_matrix_rustflags_env_changes_key() {
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let _lock = key_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("lib.rs");
@@ -16694,9 +16735,7 @@ fn key_matrix_direct_remap_path_prefix_is_keyed_portably_and_in_order() {
 /// — and changing the stable `to` target must still diverge the key.
 #[test]
 fn key_matrix_rustflags_remap_path_prefix_stable_across_checkouts() {
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let _lock = key_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("lib.rs");
@@ -16725,9 +16764,7 @@ fn key_matrix_rustflags_remap_path_prefix_stable_across_checkouts() {
 /// cache-key divergence; this test pins the fix.
 #[test]
 fn key_matrix_rustflags_whitespace_does_not_change_key() {
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let _lock = key_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("lib.rs");
@@ -16762,9 +16799,7 @@ fn key_matrix_outcome_lint_configuration_changes_key() {
     // Since a hit replays success, the key MUST move (review
     // finding #2) — otherwise an entry stored without the gate
     // serves green to a build the gate should have failed.
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let _lock = key_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("lib.rs");
@@ -16834,9 +16869,7 @@ fn key_matrix_outcome_lint_configuration_changes_key() {
 
 #[test]
 fn check_cfg_values_are_not_path_normalized() {
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let _lock = key_test_lock();
     let root = tempfile::tempdir().unwrap();
     let key_at = |workspace: &Path, with_check_cfg: bool| {
@@ -16887,9 +16920,7 @@ fn key_matrix_outcome_lint_gates_key_by_pairing_not_multiset() {
     // swap forbids unsafe_code (no `#[allow]` escape) and denies
     // warnings. Same token multiset, different outcomes — so the key
     // must distinguish them.
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let _lock = key_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("lib.rs");
@@ -16929,9 +16960,7 @@ fn key_matrix_outcome_lint_gates_key_by_pairing_not_multiset() {
 #[test]
 fn key_matrix_error_format_changes_key() {
     // Hits replay diagnostics as well as artifact bytes.
-    if !rustc_available() {
-        return;
-    }
+    require_rustc();
     let _lock = key_test_lock();
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("lib.rs");
@@ -18502,7 +18531,8 @@ fn cc_preprocess_memo_finds_an_earlier_read_set_after_a_revert() {
     };
     let found = |hasher: &FileHasher<'_>| {
         hasher
-            .cc_preprocess_memo_lookup("unit", no_remap, &no_mapping)
+            .cc_preprocess_memo_lookup("unit", no_remap, &no_mapping, any_search)
+            .unwrap()
             .map(|(hash, _)| hash)
     };
     let (before, edited) = ("b".repeat(64), "e".repeat(64));
@@ -18728,8 +18758,9 @@ fn prefetch_skips_a_daemon_remembered_as_unresponsive() {
         let connections = Arc::clone(&connections);
         move || {
             for stream in listener.incoming() {
-                drop(stream);
+                // The client goes on as soon as the stream closes.
                 connections.fetch_add(1, Ordering::SeqCst);
+                drop(stream);
             }
         }
     });

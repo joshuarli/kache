@@ -961,6 +961,67 @@ fn report_window_narrows_events_and_labels_itself() {
     assert_eq!(json["meta"]["since_secs"], 900);
 }
 
+#[test]
+fn miss_reasons_use_pre_window_history_and_render_every_format() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = crate::test_support::test_config(dir.path().join("cache"));
+    let fields = |args: &str, sources: &str| {
+        let mut map = rustc_hash::FxHashMap::default();
+        map.insert("args".to_string(), args.to_string());
+        map.insert("externs".to_string(), "e1".to_string());
+        map.insert("sources".to_string(), sources.to_string());
+        map
+    };
+    let mut old_hit = test_event("edited", EventResult::LocalHit, 5, 50, 10, "old-hit");
+    old_hit.ts = UtcTime::now() - std::time::Duration::from_secs(3 * 3600);
+    old_hit.key_fields = fields("a1", "s1");
+    let mut current = test_event("edited", EventResult::Miss, 700, 600, 10, "new-miss");
+    current.key_fields = fields("a1", "s2");
+    let mut cold = test_event("cold", EventResult::Miss, 500, 400, 10, "cold-key");
+    cold.key_fields = fields("a1", "s1");
+    for event in [&old_hit, &current, &cold] {
+        events::log_event(&config.event_log_path(), event).unwrap();
+    }
+
+    let window = SinceWindow::parse("15m").unwrap();
+    let report = generate_report(&config, window, 10).unwrap();
+    assert_eq!(report.miss_reasons.len(), 2);
+    assert_eq!(report.miss_reasons[0].reason, "sources");
+    assert_eq!(report.miss_reasons[0].count, 1);
+    assert_eq!(report.miss_reasons[0].compile_time_ms, 600);
+    assert_eq!(report.miss_reasons[0].share_pct, 60.0);
+    assert_eq!(report.miss_reasons[1].reason, "first compile");
+    assert_eq!(report.miss_reasons[1].compile_time_ms, 400);
+    assert_eq!(report.miss_reasons[1].share_pct, 40.0);
+
+    let json_text = format_json(&report).unwrap();
+    let json: deser_value::Value = deser_json::from_str(&json_text).unwrap();
+    assert_eq!(json["miss_reasons"][0]["reason"], "sources");
+    assert_eq!(json["miss_reasons"][0]["count"], 1);
+    assert_eq!(json["miss_reasons"][0]["compile_time_ms"], 600);
+    assert_eq!(json["miss_reasons"][0]["share_pct"].as_f64(), Some(60.0));
+    let schema: deser_value::Value = deser_json::from_str(REPORT_SCHEMA_JSON).unwrap();
+    validate_json_value(&json, &schema, &schema, "report");
+
+    let text = format_text(&report);
+    assert!(text.contains("Miss reasons"), "{text}");
+    assert!(text_row(&text, "sources").is_some(), "{text}");
+    assert!(text.contains("600 ms"), "{text}");
+    assert!(text.contains("60.0%"), "{text}");
+
+    let markdown = format_markdown(&report);
+    assert!(markdown.contains("#### Miss reasons"), "{markdown}");
+    assert!(markdown.contains("| sources | 1 | 600 ms | 60.0% |"), "{markdown}");
+    assert!(markdown.contains("Miss reasons: 0 hits, 2 misses"), "{markdown}");
+    assert!(markdown.contains("top reason: sources (1 miss)"), "{markdown}");
+
+    let github = format_github(&report);
+    assert!(github.contains("Miss reasons"), "{github}");
+    assert!(github.contains("| sources | 1 | 600 ms | 60.0% |"), "{github}");
+    assert!(github.contains("Miss reasons: 0 hits, 2 misses"), "{github}");
+    assert!(github.contains("top reason: sources (1 miss)"), "{github}");
+}
+
 /// A report written before `meta.since` existed still gets a heading.
 #[test]
 fn window_label_falls_back_to_whole_hours() {

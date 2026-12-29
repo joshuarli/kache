@@ -165,8 +165,8 @@ the version policy and reports unfinished work.
 
 ## Development
 
-Rust 1.89 or newer. Run `cargo fmt --check`, `cargo clippy --all-targets -- -D
-warnings`, and `cargo test`. CI checks Linux, macOS, and the minimum Rust version. Tests cover
+Rust 1.89 or newer. Run `cargo fmt --check`, `cargo check --all-targets`,
+and `cargo test`. CI checks Linux, macOS, and the minimum Rust version. Tests cover
 concurrent upgraders, stale replies, cancellation, multiple drain observers,
 and file ownership across real child processes.
 

@@ -4,19 +4,8 @@ use deser::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-pub const DEFAULT_DAEMON_IDLE_TIMEOUT_SECS: u64 = 0;
-
 /// Default in-flight heartbeat cadence.
 pub const DEFAULT_HEARTBEAT_SECS: u64 = 30;
-/// Put-side admission control is off by default. A non-zero threshold skips
-/// local retention of compiles faster than the threshold.
-pub const DEFAULT_MIN_STORE_COMPILE_MS: u64 = 0;
-
-/// Age-based retention applied automatically by unattended GC sweeps, in
-/// hours. This is opt-in because enabling a retention deadline on upgrade
-/// would immediately delete previously valid cold entries.
-pub const DEFAULT_GC_MAX_AGE_HOURS: u64 = 0;
-
 /// Disk-share store budget when `KACHE_MAX_SIZE` / `[cache] local_max_size`
 /// are unset. 5% of the volume that holds the store, rounded to the nearest
 /// GiB, then clamped to 5GiB..=100GiB. A failed size probe falls back to
@@ -47,17 +36,6 @@ pub struct VolumeStore {
     /// budget is the disk share of the filesystem that holds it, measured
     /// when GC sweeps it.
     pub max_size: Option<u64>,
-}
-
-/// Join a relative path onto the process cwd so `[cache.volumes]` keys, which
-/// are absolute, can match compiler `-o` paths that cargo passes relatively.
-fn absolutize_volume_path(path: &Path) -> PathBuf {
-    if path.is_absolute() {
-        return path.to_path_buf();
-    }
-    std::env::current_dir()
-        .map(|cwd| cwd.join(path))
-        .unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// Fixed event-log rotation threshold. Rotation keeps the build in
@@ -278,28 +256,6 @@ pub struct CacheFileConfig {
     pub key_env_vars: Option<Vec<String>>,
 }
 
-/// Tracks which config fields have active env var overrides.
-pub struct EnvOverrides {
-    pub cache_dir: bool,
-    pub max_size: bool,
-    pub cache_executables: bool,
-    pub key_salt: bool,
-}
-
-impl EnvOverrides {
-    pub fn detect() -> Self {
-        // When the pinned config sets `ignore_env`, gated env vars no longer win,
-        // so they must NOT show as env-locked in the TUI.
-        let ignore_env = Config::ignore_env_enabled(&Config::load_file_config());
-        Self {
-            cache_dir: env_or_ignored("KACHE_CACHE_DIR", ignore_env).is_ok(),
-            max_size: env_or_ignored("KACHE_MAX_SIZE", ignore_env).is_ok(),
-            cache_executables: env_or_ignored("KACHE_CACHE_EXECUTABLES", ignore_env).is_ok(),
-            key_salt: env_or_ignored("KACHE_KEY_SALT", ignore_env).is_ok(),
-        }
-    }
-}
-
 /// Normalize a list of user-declared cc flags: trim each, drop empties,
 /// dedupe while preserving first-seen order. Keeps the cache-key fold
 /// deterministic and the allow-list free of accidental blanks.
@@ -479,19 +435,6 @@ const ENV_FILE_KEYS: &[(&str, &str)] = &[
 /// File-backed environment overrides as `(variable, configuration key)` pairs.
 pub fn file_environment_overrides() -> impl Iterator<Item = (&'static str, &'static str)> {
     ENV_FILE_KEYS.iter().copied()
-}
-
-/// Read a `KACHE_*` env var, unless the pinned config asked to ignore env
-/// (`[cache] ignore_env = true`). Returns `Err(NotPresent)` when locked, so
-/// every existing env -> file -> default fallback arm transparently skips the
-/// env value and takes the file/default. A drop-in for `std::env::var` on the
-/// file-backed settings (see [`IGNORE_ENV_GATED_VARS`]).
-fn env_or_ignored(name: &str, ignore_env: bool) -> Result<String, std::env::VarError> {
-    if ignore_env {
-        Err(std::env::VarError::NotPresent)
-    } else {
-        std::env::var(name)
-    }
 }
 
 fn env_or_ignored_for(
@@ -770,71 +713,6 @@ impl Config {
         Self::load_resolved_for(&InvocationEnv::capture(), file_config)
     }
 
-    #[cfg(test)]
-    /// Load a raw FileConfig, without env overrides or defaults, from an
-    /// explicit path. Returns `(config, file_existed)`. A file that exists but
-    /// does not read or parse is an error, so the editor never starts from
-    /// defaults and saves them over the user's file.
-    pub fn load_raw_file_config_from(config_path: &std::path::Path) -> Result<(FileConfig, bool)> {
-        let content = match std::fs::read_to_string(config_path) {
-            Ok(content) => content,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok((FileConfig::default(), false));
-            }
-            Err(error) => {
-                return Err(error).with_context(|| format!("reading {}", config_path.display()));
-            }
-        };
-        let config = deser_toml::from_str(&content).map_err(|error| {
-            anyhow::anyhow!(
-                "{} is not a valid kache config: {}",
-                config_path.display(),
-                describe_toml_error(&error)
-            )
-        })?;
-        Ok((config, true))
-    }
-
-    /// Serialize and write a FileConfig to an explicit path.
-    pub fn save_file_config_to(config: &FileConfig, path: &std::path::Path) -> Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).context("creating config directory")?;
-        }
-        let content = deser_toml::to_string(config).context("serializing config")?;
-        std::fs::write(path, content).context("writing config file")?;
-        Ok(())
-    }
-
-    /// Replace the file at `path` with `after`. A missing file is created.
-    /// An existing file that is not valid TOML is left untouched and returned
-    /// as an error. Comments and keys the schema does not know are dropped.
-    /// When `before` and `after` serialize to the same value, the file bytes
-    /// stay as they are.
-    #[cfg(feature = "file-write")]
-    pub fn update_file_config_at(
-        path: &std::path::Path,
-        before: &FileConfig,
-        after: &FileConfig,
-    ) -> Result<()> {
-        let existing = match std::fs::read_to_string(path) {
-            Ok(existing) => Some(existing),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => {
-                return Err(error).with_context(|| format!("reading {}", path.display()));
-            }
-        };
-        if let Some(existing) = &existing {
-            deser_toml::from_str::<deser_value::Value>(existing)
-                .with_context(|| format!("{} is not valid TOML", path.display()))?;
-        }
-        let before = deser_value::to_value(&before).context("serializing config")?;
-        let after_value = deser_value::to_value(&after).context("serializing config")?;
-        if existing.is_some() && before == after_value {
-            return Ok(());
-        }
-        Self::save_file_config_to(after, path)
-    }
-
     /// Load the chosen file laid over the host layer (see [`HOST_CONFIG_PATH`]).
     /// The chosen file is still picked exactly as before; the host file only
     /// fills in the keys it leaves unset.
@@ -952,24 +830,8 @@ impl Config {
         self.cache_dir.join("store")
     }
 
-    /// Shard store dir serving `path`, if its volume is mapped in
-    /// `[cache.volumes]`. Longest normalized-prefix match, so `/mnt` and
-    /// `/mnt/biglake` can coexist with the tighter root winning. `None`
-    /// means the main store (plus the cross-volume advisory on a real
-    /// cross-mount build). Relative `path`s are joined onto the process cwd
-    /// before matching; Unix keys only match absolute roots.
-    pub fn volume_store_for(&self, path: &Path) -> Option<&Path> {
-        Self::match_volume_store(&self.volume_stores, &absolutize_volume_path(path))
-    }
-
     pub fn volume_store_for_invocation(&self, path: &Path, env: &InvocationEnv) -> Option<&Path> {
         Self::match_volume_store(&self.volume_stores, &env.resolve(path)?)
-    }
-
-    /// Cache dir the wrapper should open for artifacts produced at `path`.
-    /// A mapped volume uses that shard; anything else uses the main store.
-    pub fn cache_dir_for_path(&self, path: &Path) -> &Path {
-        self.volume_store_for(path).unwrap_or(&self.cache_dir)
     }
 
     /// Config whose `cache_dir` is the shard for `path`. Runtime dir, socket,
@@ -1156,23 +1018,7 @@ impl Config {
             .source_excluded(source_path, roots)
     }
 
-    /// First matching user bypass rule for this invocation, or `None`.
-    ///
-    /// Fail-closed by construction: a rule can only
-    /// decline caching, so a misconfiguration costs hit rate and can never
-    /// produce a wrong artifact. Evaluated before key computation, next to the
-    /// existing `exclude` check, and the returned string becomes the
-    /// passthrough reason so `kache report` names the rule that fired.
-    ///
-    /// `crate_name` is matched exactly; `argv` entries match as substrings of
-    /// any single argument; `env` entries are `NAME=VALUE` for an exact value
-    /// or a bare `NAME` for presence alone.
-    pub fn user_bypass_reason(crate_name: &str, argv: &[String]) -> Option<String> {
-        ProjectRules::from_file_config(&Self::load_file_config())
-            .user_bypass_reason(crate_name, argv)
-    }
-
-    /// Pure core of [`Self::user_bypass_reason`], with the rule lists and env
+    /// Pure core of [`ProjectRules::user_bypass_reason_for`], with the rule lists and env
     /// lookup injected so the matching semantics are testable without touching
     /// process-global env or the config file.
     fn user_bypass_reason_with(
@@ -1447,6 +1293,17 @@ impl ProjectRules {
         })
     }
 
+    /// First matching user bypass rule for this invocation, or `None`.
+    ///
+    /// Fail-closed by construction: a rule can only decline caching, so a
+    /// misconfiguration costs hit rate and can never produce a wrong
+    /// artifact. Evaluated before key computation, next to the existing
+    /// `exclude` check, and the returned string becomes the passthrough
+    /// reason so `kache report` names the rule that fired.
+    ///
+    /// `crate_name` is matched exactly; `argv` entries match as substrings of
+    /// any single argument; `env` entries are `NAME=VALUE` for an exact value
+    /// or a bare `NAME` for presence alone.
     pub fn user_bypass_reason_for(
         &self,
         crate_name: &str,
@@ -1461,12 +1318,6 @@ impl ProjectRules {
             &self.bypass_env,
             |name| invocation.var(name).ok(),
         )
-    }
-
-    /// First matching user bypass rule for this invocation, or `None`. See
-    /// [`Config::user_bypass_reason`].
-    pub fn user_bypass_reason(&self, crate_name: &str, argv: &[String]) -> Option<String> {
-        self.user_bypass_reason_for(crate_name, argv, &InvocationEnv::capture())
     }
 }
 
@@ -2055,29 +1906,6 @@ fn config_file_path_for(invocation: &InvocationEnv) -> PathBuf {
                 .join(".config")
         });
     base.join("kache/config.toml")
-}
-
-/// A fingerprint of the *active config file* — its resolved path plus content,
-/// or a stable sentinel when the file is absent. The daemon records this at
-/// startup and self-restarts when it changes, so editing e.g. `local_max_size`
-/// takes effect on the next build without a manual `kache daemon stop`.
-///
-/// Only the file is fingerprinted, not env overrides: a running process's
-/// environment is fixed for its lifetime, so the file is the only thing that
-/// can change under a live daemon. Resolved the same way the daemon loads its
-/// config, so it always tracks the exact file in effect.
-#[cfg(any(test, feature = "test-support"))]
-pub fn config_file_fingerprint() -> String {
-    ConfigFileProvenance::current().fingerprint
-}
-
-/// The user's own config file: `KACHE_CONFIG`, else the user config. Never a
-/// project's `.kache.toml`, for settings that belong to the machine.
-pub fn user_config_path() -> PathBuf {
-    resolve_config_path_from(
-        std::env::var("KACHE_CONFIG").ok().map(|s| shellexpand(&s)),
-        None,
-    )
 }
 
 fn resolve_config_path_from(

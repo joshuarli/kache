@@ -93,9 +93,8 @@ fn relative_volume_routing_uses_the_client_directory() {
 /// Pinned as a test because this is a deliberate platform default.
 #[test]
 fn cache_executables_defaults_on_for_linux_and_macos() {
-    assert_eq!(
+    assert!(
         default_cache_executables(),
-        cfg!(target_os = "linux") || cfg!(target_os = "macos"),
         "executables default on for Linux and macOS (see #319)"
     );
 }
@@ -471,19 +470,19 @@ fn config_file_fingerprint_tracks_content_and_presence() {
     let _g = set_kache_config_for_test(&cfg);
 
     // Absent file has a stable fingerprint, distinct from any present file.
-    let absent = config_file_fingerprint();
-    assert_eq!(absent, config_file_fingerprint(), "absent must be stable");
+    let absent = ConfigFileProvenance::current().fingerprint;
+    assert_eq!(absent, ConfigFileProvenance::current().fingerprint, "absent must be stable");
 
     std::fs::write(
         &cfg,
         "[cache]\nignore_env = true\nlocal_max_size = \"10GiB\"\n",
     )
     .unwrap();
-    let v10 = config_file_fingerprint();
+    let v10 = ConfigFileProvenance::current().fingerprint;
     assert_ne!(absent, v10, "present must differ from absent");
     assert_eq!(
         v10,
-        config_file_fingerprint(),
+        ConfigFileProvenance::current().fingerprint,
         "same content must be stable"
     );
     let (loaded, loaded_provenance) = Config::load_with_provenance().unwrap();
@@ -497,7 +496,7 @@ fn config_file_fingerprint_tracks_content_and_presence() {
         "[cache]\nignore_env = true\nlocal_max_size = \"20GiB\"\n",
     )
     .unwrap();
-    assert_ne!(v10, config_file_fingerprint(), "content change must re-key");
+    assert_ne!(v10, ConfigFileProvenance::current().fingerprint, "content change must re-key");
     assert_ne!(
         loaded_provenance.fingerprint,
         config_file_provenance_at(loaded_provenance.path.clone()).fingerprint,
@@ -1307,10 +1306,19 @@ fn volume_store_for_routes_by_toml_config() {
     );
     {
         assert_eq!(
-            config.volume_store_for(Path::new("/mnt/biglake/work/a.rlib")),
+            config.volume_store_for_invocation(
+                Path::new("/mnt/biglake/work/a.rlib"),
+                &InvocationEnv::capture()
+            ),
             Some(Path::new("/mnt/biglake/kache-test-store"))
         );
-        assert_eq!(config.volume_store_for(Path::new("/home/u/a.rlib")), None);
+        assert_eq!(
+            config.volume_store_for_invocation(
+                Path::new("/home/u/a.rlib"),
+                &InvocationEnv::capture()
+            ),
+            None
+        );
         let routed = config.routed_for_path(Path::new("/mnt/biglake/work/a.rlib"));
         assert_eq!(
             routed.cache_dir,
@@ -1320,16 +1328,6 @@ fn volume_store_for_routes_by_toml_config() {
         let unmapped = config.routed_for_path(Path::new("/home/u/a.rlib"));
         assert_eq!(unmapped.cache_dir, config.cache_dir);
     }
-}
-
-#[test]
-fn absolutize_volume_path_keeps_absolute_and_joins_relative() {
-    let abs = Path::new("/tmp/kache-vol-abs");
-    assert_eq!(absolutize_volume_path(abs), abs);
-    let rel = absolutize_volume_path(Path::new("kache-vol-rel"));
-    assert!(rel.is_absolute(), "relative paths must join onto cwd");
-    assert!(rel.ends_with("kache-vol-rel"));
-    assert_ne!(rel, PathBuf::new());
 }
 
 #[test]
@@ -1711,16 +1709,6 @@ fn path_only_entries_naming_the_manifest_dir_are_reported_inert() {
 }
 
 #[test]
-fn test_env_overrides_detect() {
-    let _lock = crate::testing::config_path_lock();
-    let _g1 = crate::testing::set_env_for_test("KACHE_KEY_SALT", Some(std::ffi::OsStr::new("salt")));
-    let _g2 = crate::testing::set_env_for_test("KACHE_MAX_SIZE", Some(std::ffi::OsStr::new("10GiB")));
-    let overrides = EnvOverrides::detect();
-    assert!(overrides.key_salt);
-    assert!(overrides.max_size);
-}
-
-#[test]
 fn test_config_path_resolution() {
     let config = Config {
         key_salt: None,
@@ -2072,13 +2060,19 @@ fn user_bypass_rules_match_crate_argv_and_env() {
     );
 }
 
-/// Drives the real entry point, which reads the rule lists out of the
+/// Drives the real load path, which reads the rule lists out of the
 /// active config file. The matcher tests above inject their lists, so they
-/// leave the loading half unproven: a `user_bypass_reason` that always
+/// leave the loading half unproven: a `user_bypass_reason_for` that always
 /// returned `None` would silently stop enforcing every configured rule and
 /// still pass them.
 #[test]
 fn user_bypass_reason_reads_rules_from_the_config_file() {
+    let reason = |crate_name: &str, argv: &[String]| {
+        Config::load()
+            .unwrap()
+            .project_rules
+            .user_bypass_reason_for(crate_name, argv, &InvocationEnv::capture())
+    };
     let _lock = config_path_lock();
     let dir = tempfile::tempdir().unwrap();
     let config_path = dir.path().join("config.toml");
@@ -2094,21 +2088,21 @@ fn user_bypass_reason_reads_rules_from_the_config_file() {
     let _offline = NamedEnvGuard::remove("SQLX_OFFLINE");
 
     let plain = vec!["rustc".to_string(), "src/lib.rs".to_string()];
-    assert_eq!(Config::user_bypass_reason("app", &plain), None);
+    assert_eq!(reason("app", &plain), None);
     assert_eq!(
-        Config::user_bypass_reason("mutants-runner", &plain).as_deref(),
+        reason("mutants-runner", &plain).as_deref(),
         Some("bypass rule: crate mutants-runner")
     );
 
     let unpretty = vec!["rustc".to_string(), "-Zunpretty=expanded".to_string()];
     assert_eq!(
-        Config::user_bypass_reason("app", &unpretty).as_deref(),
+        reason("app", &unpretty).as_deref(),
         Some("bypass rule: argv contains -Zunpretty")
     );
 
     let _online = NamedEnvGuard::set("SQLX_OFFLINE", "false");
     assert_eq!(
-        Config::user_bypass_reason("app", &plain).as_deref(),
+        reason("app", &plain).as_deref(),
         Some("bypass rule: env SQLX_OFFLINE=false")
     );
 }
@@ -2247,36 +2241,6 @@ fn test_resolve_config_path_prefers_kache_config() {
 }
 
 #[test]
-fn test_load_and_save_raw_file_config_use_resolved_path() {
-    let _guard = config_path_lock();
-
-    let dir = tempfile::tempdir().unwrap();
-    let config_path = dir.path().join("managed/config.toml");
-    let _env_guard = set_kache_config_for_test(&config_path);
-
-    let config = FileConfig {
-        cc: None,
-        paths: None,
-        workspace: None,
-        cargo_gc: None,
-        cache: Some(CacheFileConfig {
-            local_store: Some("/tmp/managed-cache".to_string()),
-            ..Default::default()
-        }),
-    };
-
-    Config::save_file_config_to(&config, &resolve_config_path()).unwrap();
-    assert!(config_path.exists());
-
-    let (loaded, existed) = Config::load_raw_file_config_from(&resolve_config_path()).unwrap();
-    assert!(existed);
-    assert_eq!(
-        loaded.cache.as_ref().and_then(|c| c.local_store.as_deref()),
-        Some("/tmp/managed-cache")
-    );
-}
-
-#[test]
 fn test_shellexpand_no_tilde() {
     let path = shellexpand("/absolute/path");
     assert_eq!(path, PathBuf::from("/absolute/path"));
@@ -2343,175 +2307,6 @@ fn test_kache_config_env_expands_bare_tilde() {
 }
 
 #[test]
-fn test_save_and_load_file_config() {
-    let dir = tempfile::tempdir().unwrap();
-    let config_path = dir.path().join("kache/config.toml");
-
-    let config = FileConfig {
-        cc: None,
-        paths: None,
-        workspace: None,
-        cargo_gc: None,
-        cache: Some(CacheFileConfig {
-            bypass_env: None,
-            bypass_argv: None,
-            bypass_crates: None,
-            volumes: None,
-            trust_daemon_execution: None,
-
-
-
-            ignore_env: None,
-            key_salt: None,
-            path_only_env_vars: None,
-            key_env_vars: None,
-            local_store: Some("/tmp/my-cache".to_string()),
-            runtime_dir: Some("/tmp/my-runtime".to_string()),
-            local_max_size: Some("10GiB".to_string()),
-            cache_executables: Some(true),
-            explain_miss: None,
-            exclude: None,
-        }),
-    };
-
-    Config::save_file_config_to(&config, &config_path).unwrap();
-    assert!(config_path.exists());
-
-    let (loaded, existed) = Config::load_raw_file_config_from(&config_path).unwrap();
-    assert!(existed);
-    assert_eq!(
-        loaded.cache.as_ref().unwrap().local_store.as_deref(),
-        Some("/tmp/my-cache")
-    );
-    assert_eq!(
-        loaded.cache.as_ref().unwrap().runtime_dir.as_deref(),
-        Some("/tmp/my-runtime")
-    );
-}
-
-#[test]
-fn test_load_raw_file_config_nonexistent() {
-    let dir = tempfile::tempdir().unwrap();
-    let config_path = dir.path().join("nonexistent/config.toml");
-
-    let (config, existed) = Config::load_raw_file_config_from(&config_path).unwrap();
-    assert!(!existed);
-    assert!(config.cache.is_none());
-}
-
-#[test]
-fn raw_config_roundtrip_preserves_workspace_table() {
-    let dir = tempfile::tempdir().unwrap();
-    let source = dir.path().join("source.toml");
-    let saved = dir.path().join("saved.toml");
-    std::fs::write(
-            &source,
-            "[cache]\nlocal_max_size='1GiB'\n\n[[workspace.extra_inputs]]\ncrates=['macro-provider']\ninputs=['shared/value.txt']\npropagate_to_dependents=true\n",
-        )
-        .unwrap();
-
-    let (config, existed) = Config::load_raw_file_config_from(&source).unwrap();
-    assert!(existed);
-    Config::save_file_config_to(&config, &saved).unwrap();
-
-    let original: deser_value::Value = deser_toml::from_str(&std::fs::read_to_string(source).unwrap()).unwrap();
-    let roundtripped: deser_value::Value =
-        deser_toml::from_str(&std::fs::read_to_string(saved).unwrap()).unwrap();
-    assert_eq!(roundtripped.get("workspace"), original.get("workspace"));
-}
-
-#[test]
-fn raw_config_load_rejects_a_file_that_does_not_parse() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("config.toml");
-    std::fs::write(&path, "[cache]\nlocal_max_size = = \"1GiB\"\n").unwrap();
-
-    let error = Config::load_raw_file_config_from(&path)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains(&path.display().to_string()), "{error}");
-    assert!(error.contains("line 2"), "{error}");
-    assert!(!error.contains('\n'), "one line: {error}");
-}
-
-#[cfg(feature = "file-write")]
-#[test]
-fn update_file_config_rewrites_the_file_without_comments_or_unknown_keys() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("config.toml");
-    let source = r#"# my kache settings
-[cache]
-local_max_size = "40GiB" # keep it small
-retired_setting = true
-exclude = ["vendor/**"]
-
-[cache.retired]
-# unknown table
-user-agent = "old/1.0"
-bucket = "b"
-"#;
-    std::fs::write(&path, source).unwrap();
-    let (before, _) = Config::load_raw_file_config_from(&path).unwrap();
-    let mut after = before.clone();
-    let cache = after.cache.as_mut().unwrap();
-    cache.local_max_size = Some("55GiB".into());
-    cache.key_salt = Some("custom".into());
-    cache.exclude = None;
-
-    Config::update_file_config_at(&path, &before, &after).unwrap();
-
-    let (loaded, _) = Config::load_raw_file_config_from(&path).unwrap();
-    let cache = loaded.cache.unwrap();
-    assert_eq!(cache.local_max_size.as_deref(), Some("55GiB"));
-    assert_eq!(cache.key_salt.as_deref(), Some("custom"));
-    assert!(cache.exclude.is_none());
-    let written = std::fs::read_to_string(&path).unwrap();
-    for dropped in ["my kache settings", "keep it small", "retired_setting", "user-agent", "bucket"] {
-        assert!(!written.contains(dropped), "{dropped} survived: {written}");
-    }
-}
-
-#[test]
-fn config_file_read_errors_other_than_missing_are_reported() {
-    // A directory exists but cannot be read as a file.
-    let dir = tempfile::tempdir().unwrap();
-    let error = Config::load_raw_file_config_from(dir.path()).unwrap_err();
-    assert!(error.to_string().starts_with("reading "), "{error:#}");
-
-    #[cfg(feature = "file-write")]
-    {
-        let config = FileConfig::default();
-        let error = Config::update_file_config_at(dir.path(), &config, &config).unwrap_err();
-        assert!(error.to_string().starts_with("reading "), "{error:#}");
-    }
-}
-
-#[cfg(feature = "file-write")]
-#[test]
-fn update_file_config_adds_a_table_the_file_lacks() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("config.toml");
-    std::fs::write(&path, "# mine\n[cache]\nlocal_store = \"~/s\"\n").unwrap();
-    let (before, _) = Config::load_raw_file_config_from(&path).unwrap();
-    let mut after = before.clone();
-    after.paths = Some(PathsFileConfig {
-        base_dirs: Some(vec!["/src".into()]),
-    });
-
-    Config::update_file_config_at(&path, &before, &after).unwrap();
-
-    let (loaded, _) = Config::load_raw_file_config_from(&path).unwrap();
-    assert_eq!(
-        loaded.cache.unwrap().local_store.as_deref(),
-        Some("~/s")
-    );
-    assert_eq!(
-        loaded.paths.unwrap().base_dirs.as_deref(),
-        Some(["/src".to_string()].as_slice())
-    );
-}
-
-#[test]
 fn describe_toml_error_is_one_line_with_position_and_message() {
     let parse = deser_toml::from_str::<deser_value::Map>("a = = 1").unwrap_err();
     assert_eq!(
@@ -2523,72 +2318,6 @@ fn describe_toml_error_is_one_line_with_position_and_message() {
     table.insert("cache", deser_value::Value::from(1));
     let schema = deser_value::from_value::<FileConfig>(&deser_value::Value::from(table)).unwrap_err();
     assert_eq!(describe_toml_error(&schema), schema.message().trim());
-}
-
-#[cfg(feature = "file-write")]
-#[test]
-fn update_file_config_leaves_an_unchanged_file_byte_for_byte() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("config.toml");
-    let source = "# note\n[cache]\nlocal_store = '~/store'  # mine\n[unknown]\nkeep = 7\n";
-    std::fs::write(&path, source).unwrap();
-    let (before, _) = Config::load_raw_file_config_from(&path).unwrap();
-    let unchanged = before.clone();
-
-    Config::update_file_config_at(&path, &before, &unchanged).unwrap();
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
-
-    let mut changed = before.clone();
-    changed.cc = Some(CcFileConfig {
-        extra_allowlist_flags: Some(vec!["-fno-x".into()]),
-    });
-    Config::update_file_config_at(&path, &before, &changed).unwrap();
-    let written = std::fs::read_to_string(&path).unwrap();
-    assert_ne!(written, source);
-    assert!(written.contains("-fno-x"), "{written}");
-}
-
-#[cfg(feature = "file-write")]
-#[test]
-fn update_file_config_creates_a_missing_file_even_when_values_match() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("nested/config.toml");
-    let config = FileConfig::default();
-
-    Config::update_file_config_at(&path, &config, &config).unwrap();
-
-    assert_eq!(
-        std::fs::read_to_string(&path).unwrap(),
-        deser_toml::to_string(&config).unwrap()
-    );
-    let (loaded, exists) = Config::load_raw_file_config_from(&path).unwrap();
-    assert!(exists);
-    assert_eq!(
-        deser_value::to_value(&loaded).unwrap(),
-        deser_value::to_value(&config).unwrap()
-    );
-}
-
-#[cfg(feature = "file-write")]
-#[test]
-fn update_file_config_rejects_invalid_existing_bytes_without_writing() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("config.toml");
-    let config = FileConfig::default();
-    for (source, message) in [
-        (
-            b"[cache".as_slice(),
-            format!("{} is not valid TOML", path.display()),
-        ),
-        (b"\xff".as_slice(), format!("reading {}", path.display())),
-    ] {
-        std::fs::write(&path, source).unwrap();
-
-        let error = Config::update_file_config_at(&path, &config, &config).unwrap_err();
-
-        assert_eq!(error.to_string(), message);
-        assert_eq!(std::fs::read(&path).unwrap(), source);
-    }
 }
 
 #[test]
@@ -2678,15 +2407,8 @@ fn test_normalize_cc_flags_trims_dedupes_and_drops_empty() {
 
 
 #[test]
-fn the_default_floor_is_ten_gib_and_the_user_file_never_a_project_one() {
+fn the_default_floor_is_ten_gib() {
     assert_eq!(DEFAULT_RECOVERY_FLOOR, 10 * 1024 * 1024 * 1024);
-    let _lock = config_path_lock();
-    let dir = tempfile::tempdir().unwrap();
-    let chosen = dir.path().join("chosen.toml");
-    let _set = set_env_for_test("KACHE_CONFIG", Some(chosen.as_os_str()));
-    assert_eq!(user_config_path(), chosen);
-    let _unset = set_env_for_test("KACHE_CONFIG", None);
-    assert_eq!(user_config_path(), config_file_path());
 }
 
 #[test]

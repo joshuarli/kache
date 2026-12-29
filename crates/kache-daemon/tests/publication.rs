@@ -137,10 +137,6 @@ fn a_slot_waits_for_its_lock_holder_and_times_out_while_it_stays() {
     assert!(!path.exists());
 
     let release = std::thread::spawn(move || {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "The holder keeps the slot lock for a measured time so the publisher must wait for it."
-        )]
         std::thread::sleep(Duration::from_millis(100));
         drop(holder);
     });

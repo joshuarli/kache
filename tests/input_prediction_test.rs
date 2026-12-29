@@ -1720,8 +1720,10 @@ fn an_unreadable_directory_in_the_workspace_keeps_predictions() {
     let a = unit.checkout("a");
     let pgdata = Readable(a.join("pgdata"));
     std::fs::set_permissions(&pgdata.0, std::fs::Permissions::from_mode(0o000)).unwrap();
-    if std::fs::read_dir(&pgdata.0).is_ok() {
-        eprintln!("skipped: this user reads past permissions");
+    if common::skip_if_host_limit(
+        std::fs::read_dir(&pgdata.0).is_ok(),
+        "this user reads past permissions",
+    ) {
         return;
     }
     assert_eq!(unit.build(&a, true, None).result, "miss");
@@ -2006,8 +2008,7 @@ impl EmptyOutDirMacro {
 #[cfg(unix)]
 fn predicts_on_the_shared_out_dir(with_macro: bool) {
     // As root nothing is aliased: the mode bits would not stop root's writes.
-    if common::running_as_root() {
-        eprintln!("skipping the shared OUT_DIR test as root");
+    if common::skip_if_host_limit(common::running_as_root(), "the shared OUT_DIR test as root") {
         return;
     }
     build_kache();

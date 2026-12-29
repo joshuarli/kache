@@ -9,7 +9,8 @@ Runs campaigns/cargo-gc/replay.py COMMAND in a container, with the kache
 checkout mounted read-only at /k and the scratch directory at /w.
 
   FS       ext4:       the run lives in the scratch directory, on the host's file system
-           xfs:        each arm lives on its own reflink XFS file system in a loop image
+           xfs:        each arm lives on its own reflink XFS file system in a loop image;
+                       refused unless the container daemon runs in a virtual machine
            ext4-image: each arm lives on its own ext4 file system in a loop image
                        The images are made in a privileged container, kept in
                        <scratch>/images across a --resume, and left for you to remove

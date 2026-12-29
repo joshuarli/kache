@@ -413,9 +413,7 @@ impl AdaptiveUnit {
         Some(Lease {
             unit: self.clone(),
             kind: LeaseKind::Active,
-            completion: Completion::Active {
-                state: busy.clone(),
-            },
+            completion: Completion::Active { state: busy },
             _lock: lock,
         })
     }

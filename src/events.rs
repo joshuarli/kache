@@ -7,9 +7,10 @@ use std::path::{Path, PathBuf};
 
 mod build_path;
 use build_path::LogLock;
+mod pending;
 pub(crate) use build_path::{lock_for_build, recent_events_for_build};
 
-pub use kache_protocol::{BuildEvent, EventResult, MissReason};
+pub(crate) use kache_protocol::{BuildEvent, EventResult, MissReason};
 
 /// A liveness ping for an in-flight compile,
 /// appended to the same `events.jsonl` stream by the wrapper's monitor thread
@@ -30,7 +31,7 @@ pub use kache_protocol::{BuildEvent, EventResult, MissReason};
 /// `schema` is the heartbeat record's OWN version lineage (starting at
 /// [`HEARTBEAT_SCHEMA`] = 1), independent of `BuildEvent::schema`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct HeartbeatEvent {
+pub(crate) struct HeartbeatEvent {
     /// Always [`HEARTBEAT_EVENT_TAG`] — the discriminator for jsonl consumers.
     pub event: String,
     pub ts: UtcTime,
@@ -54,44 +55,21 @@ pub struct HeartbeatEvent {
 }
 
 /// Discriminator value of [`HeartbeatEvent::event`].
-pub const HEARTBEAT_EVENT_TAG: &str = "heartbeat";
+pub(crate) const HEARTBEAT_EVENT_TAG: &str = "heartbeat";
 
 /// Current [`HeartbeatEvent::schema`] version.
-pub const HEARTBEAT_SCHEMA: u32 = 1;
+pub(crate) const HEARTBEAT_SCHEMA: u32 = 1;
 
-/// One parsed line of the event log, for the rotation tests' tail reader.
-/// Existing [`BuildEvent`]-only readers keep their narrow view and skip
-/// heartbeat lines by parse failure.
-#[derive(Debug, Clone)]
 #[cfg(test)]
-pub enum EventRecord {
-    // Boxed: BuildEvent is ~350 bytes vs the heartbeat's ~140 (clippy
-    // large_enum_variant), and records are consumed one at a time.
-    Build(Box<BuildEvent>),
-    Heartbeat(HeartbeatEvent),
-}
-
-/// Parse one event-log line into whichever record type it is. Heartbeats are
-/// tried first: a heartbeat line can never parse as a `BuildEvent` (missing
-/// required fields), but the reverse must also never happen, which the
-/// required `event` tag guarantees.
+mod tailer;
 #[cfg(test)]
-fn parse_event_line(line: &str) -> Option<EventRecord> {
-    if let Ok(hb) = deser_json::from_str::<HeartbeatEvent>(line) {
-        if hb.event == HEARTBEAT_EVENT_TAG {
-            return Some(EventRecord::Heartbeat(hb));
-        }
-        return None;
-    }
-    deser_json::from_str::<BuildEvent>(line)
-        .ok()
-        .map(|e| EventRecord::Build(Box::new(e)))
-}
+pub(crate) use tailer::{EventRecord, EventTailer};
 
 /// Append one serialized JSON line under the exclusive sidecar lock — the
 /// shared tail of [`log_event_for_build`] and [`log_heartbeat`], so every writer has the
-/// same interleaving guarantee across concurrent wrapper processes.
-fn append_log_line(event_log_path: &Path, line: String, lock_mode: LogLock) -> Result<()> {
+/// same interleaving guarantee across concurrent wrapper processes. Whoever
+/// gets the lock also moves in events that [`pending`] kept while it was busy.
+fn append_log_line(event_log_path: &Path, line: &str, lock_mode: LogLock) -> Result<()> {
     if let Some(parent) = event_log_path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -107,6 +85,8 @@ fn append_log_line(event_log_path: &Path, line: String, lock_mode: LogLock) -> R
         .context("opening event log")?;
 
     let write_result = (|| -> Result<()> {
+        let mut backlog = pending::Backlog::take(event_log_path);
+        backlog.skip_already_logged(&mut file)?;
         // A writer can die after a short write, leaving an unterminated JSON
         // fragment at EOF. Appending the next event straight onto it would
         // merge two records into one unparseable line, losing the VALID event
@@ -124,9 +104,12 @@ fn append_log_line(event_log_path: &Path, line: String, lock_mode: LogLock) -> R
             }
         }
 
-        let mut bytes = line.into_bytes();
+        let mut bytes = backlog.bytes();
+        bytes.extend_from_slice(line.as_bytes());
         bytes.push(b'\n');
-        file.write_all(&bytes).context("writing event to log")
+        file.write_all(&bytes).context("writing event to log")?;
+        backlog.finish();
+        Ok(())
     })();
     lock.unlock().context("unlocking event log")?;
     write_result
@@ -135,37 +118,40 @@ fn append_log_line(event_log_path: &Path, line: String, lock_mode: LogLock) -> R
 /// Append one JSON record to a JSONL log under the same exclusive sidecar lock
 /// as the event log, for logs outside the event, summary and transfer set such
 /// as the machine-level session records in the cache dir.
-pub fn append_json_line<T: Serialize>(log_path: &Path, record: &T) -> Result<()> {
+pub(crate) fn append_json_line<T: Serialize>(log_path: &Path, record: &T) -> Result<()> {
     let line = deser_json::to_string(record).context("serializing log record")?;
-    append_log_line(log_path, line, LogLock::Wait)
+    append_log_line(log_path, &line, LogLock::Wait)
 }
 
 /// Append a build event to the event log file.
 /// Uses an exclusive sidecar file lock so concurrent wrapper processes cannot
 /// interleave JSON lines.
 #[cfg(test)]
-pub fn log_event(event_log_path: &Path, event: &BuildEvent) -> Result<()> {
+pub(crate) fn log_event(event_log_path: &Path, event: &BuildEvent) -> Result<()> {
     append_log_line(
         event_log_path,
-        deser_json::to_string(event).context("serializing event")?,
+        &deser_json::to_string(event).context("serializing event")?,
         LogLock::Wait,
     )
 }
 
-/// Append optional build telemetry with a bounded wait for the sidecar lock.
+/// Record a build's event with a bounded wait for the sidecar lock. When the
+/// lock stays busy the event is kept beside the log ([`pending`]), where every
+/// reader counts it and the next writer moves it into the log.
 pub(crate) fn log_event_for_build(event_log_path: &Path, event: &BuildEvent) -> Result<()> {
-    append_log_line(
-        event_log_path,
-        deser_json::to_string(event).context("serializing event")?,
-        LogLock::Build,
-    )
+    let line = deser_json::to_string(event).context("serializing event")?;
+    match append_log_line(event_log_path, &line, LogLock::Build) {
+        Err(error) if build_path::lock_was_busy(&error) => pending::defer(event_log_path, &line),
+        logged => logged,
+    }
 }
 
-/// Append a heartbeat line to the event log.
-pub fn log_heartbeat(event_log_path: &Path, event: &HeartbeatEvent) -> Result<()> {
+/// Append a heartbeat line to the event log. A liveness ping is worth nothing
+/// later, so one that finds the log busy is not kept.
+pub(crate) fn log_heartbeat(event_log_path: &Path, event: &HeartbeatEvent) -> Result<()> {
     append_log_line(
         event_log_path,
-        deser_json::to_string(event).context("serializing heartbeat")?,
+        &deser_json::to_string(event).context("serializing heartbeat")?,
         LogLock::Build,
     )
 }
@@ -184,7 +170,7 @@ const TYPICAL_WINDOW: usize = 20;
 /// events with a recorded compile cost for the crate, dropping samples more
 /// than 3σ from the window median (a one-off `-j1` or thermally-throttled
 /// build must not wreck the estimate).
-pub fn typical_compile_ms(event_log_path: &Path, crate_name: &str, root: &str) -> Option<u64> {
+pub(crate) fn typical_compile_ms(event_log_path: &Path, crate_name: &str, root: &str) -> Option<u64> {
     let events = recent_events_for_build(event_log_path).ok()?;
     let samples: Vec<u64> = events
         .iter()
@@ -233,37 +219,49 @@ fn median(samples: &[u64]) -> Option<u64> {
 }
 
 /// Read all events from the event log.
-pub fn read_events(event_log_path: &Path) -> Result<Vec<BuildEvent>> {
+pub(crate) fn read_events(event_log_path: &Path) -> Result<Vec<BuildEvent>> {
     Ok(read_events_and(event_log_path, || ())?.0)
 }
 
-/// Read all events from the event log, and call `also` under the same shared
-/// lock. A rotation replaces the log under the exclusive lock before it folds
+/// Read all events from the event log and those still [`pending`] beside it,
+/// and call `also` under the same shared lock. A rotation replaces the log under the exclusive lock before it folds
 /// the dropped events into the savings ledger, so reading the ledger in
 /// `also` never sees an event in both.
-pub fn read_events_and<T>(
+pub(crate) fn read_events_and<T>(
     event_log_path: &Path,
     also: impl FnOnce() -> T,
 ) -> Result<(Vec<BuildEvent>, T)> {
-    if !event_log_path.exists() {
+    if !event_log_path.exists() && !pending::exist(event_log_path) {
         return Ok((Vec::new(), also()));
     }
 
     let lock = open_log_lock(event_log_path).context("opening event log lock")?;
     lock.lock_shared().context("locking event log for read")?;
 
-    let file = File::open(event_log_path).context("opening event log")?;
-    let reader = BufReader::new(&file);
+    let pending = pending::read_all(event_log_path);
+    // Pending events the log holds too: a writer died while moving them.
+    let kept: std::collections::HashSet<&[u8]> = pending.iter().map(Vec::as_slice).collect();
+    let mut moved = std::collections::HashSet::new();
     let mut events = Vec::new();
-
-    for line in reader.split(b'\n') {
-        let line = line?;
-        match deser_json::from_slice::<BuildEvent>(&line) {
-            Ok(event) => events.push(event),
-            Err(e) => {
-                log::debug!("skipping invalid event line: {}", e);
+    let mut push = |line: &[u8]| match deser_json::from_slice::<BuildEvent>(line) {
+        Ok(event) => events.push(event),
+        Err(e) => log::debug!("skipping invalid event line: {}", e),
+    };
+    match File::open(event_log_path) {
+        Ok(file) => {
+            for line in BufReader::new(&file).split(b'\n') {
+                let line = line?;
+                push(&line);
+                if !kept.is_empty() && kept.contains(line.as_slice()) {
+                    moved.insert(line);
+                }
             }
         }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e).context("opening event log"),
+    }
+    for line in pending.iter().filter(|line| !moved.contains(*line)) {
+        push(line);
     }
 
     let extra = also();
@@ -278,7 +276,7 @@ pub fn read_events_and<T>(
 /// The archive is read first. A rotation drops lines from the log before it
 /// archives them, so a rotation between the two reads can only leave its
 /// lines out of this answer, never count them twice.
-pub fn read_events_since(event_log_path: &Path, since: UtcTime) -> Result<Vec<BuildEvent>> {
+pub(crate) fn read_events_since(event_log_path: &Path, since: UtcTime) -> Result<Vec<BuildEvent>> {
     let mut events = Vec::new();
     for segment in archive_segments_since(event_log_path, since) {
         let before = events.len();
@@ -348,7 +346,7 @@ pub fn read_events_since(event_log_path: &Path, since: UtcTime) -> Result<Vec<Bu
 /// once written, so a total over the same segments is the same total; a new
 /// segment is added to it, and when one leaves the window the total is made
 /// again. The segment the window starts in, and the log, are read each time.
-pub fn event_stats_since(event_log_path: &Path, since: UtcTime) -> Result<EventStats> {
+pub(crate) fn event_stats_since(event_log_path: &Path, since: UtcTime) -> Result<EventStats> {
     static MEMO: std::sync::Mutex<InsideStatsMemo> = std::sync::Mutex::new(Vec::new());
     event_stats_since_with_memo(event_log_path, since, &MEMO)
 }
@@ -533,7 +531,7 @@ const EVENT_ARCHIVE_MAX_BYTES: u64 = 512 << 20;
 
 /// The directory beside the event log that holds the events rotations moved
 /// out of it: `events.jsonl` keeps them in `events.jsonl.archive/`.
-pub fn event_archive_dir(event_log_path: &Path) -> PathBuf {
+pub(crate) fn event_archive_dir(event_log_path: &Path) -> PathBuf {
     let mut name = event_log_path
         .file_name()
         .map(|name| name.to_os_string())
@@ -679,6 +677,21 @@ fn prune_event_archive(
 /// shared lock. A byte position alone cannot distinguish the retained old
 /// lines at the head of a rotated file from newly appended ones; the marker
 /// records enough to map an old cursor onto the new file exactly.
+///
+/// The format is one JSON object in `<log>.rotation`, replaced atomically
+/// after the log itself, so a crash between the two leaves the previous
+/// marker. `generation` starts at 1 and rises by one per rotation; `prev_len`
+/// counts the complete lines the log held before it was rotated and
+/// `retained_len` the bytes it kept, a byte-exact suffix of those `prev_len`
+/// bytes, so a reader holding the cursor `p` in the old log resumes at
+/// `min(p - (prev_len - retained_len), retained_len)` in the new one.
+/// `cut_session` is omitted unless the rotation cut into a build session.
+/// A reader whose generation trails by more than one cannot map its cursor
+/// and restarts at the head; a missing or unreadable marker means no
+/// rotation is known. Production code reads `generation` and `cut_session`
+/// (the next rotation and the report's incomplete-session notice); a
+/// following reader needs all three counters, and the test-only
+/// [`tailer::EventTailer`] is the reference for it.
 #[derive(Serialize, Deserialize)]
 struct RotationMarker {
     /// Monotonic rotation count. The pre-marker state is generation 0.
@@ -703,181 +716,6 @@ fn rotation_marker_path(log_path: &Path) -> PathBuf {
 fn read_rotation_marker(log_path: &Path) -> Option<RotationMarker> {
     let content = fs::read_to_string(rotation_marker_path(log_path)).ok()?;
     deser_json::from_str(&content).ok()
-}
-
-/// Tail the event log, returning new events since the last known position.
-/// Only the rotation tests read through this; production readers use the
-/// whole-log functions below.
-#[cfg(test)]
-pub struct EventTailer {
-    path: PathBuf,
-    position: u64,
-    /// Last rotation-marker generation this tailer reconciled its cursor with.
-    generation: u64,
-    file: Option<File>,
-}
-
-#[cfg(test)]
-impl EventTailer {
-    /// Start from the beginning.
-    #[cfg(test)]
-    pub fn from_start(path: PathBuf) -> Self {
-        let file = File::open(&path).ok();
-        let generation = read_rotation_marker(&path)
-            .map(|m| m.generation)
-            .unwrap_or(0);
-        EventTailer {
-            path,
-            position: 0,
-            generation,
-            file,
-        }
-    }
-
-    /// Read new build events since last poll. Note that log rotation is lossy
-    /// and may discard events that were never polled. Heartbeat lines are
-    /// skipped — use [`EventTailer::poll_records`] for the mixed stream (all
-    /// live consumers do; this narrow view is kept for the rotation/truncation
-    /// tests and future builds-only consumers).
-    #[cfg(test)]
-    pub fn poll(&mut self) -> Result<Vec<BuildEvent>> {
-        Ok(self
-            .poll_records()?
-            .into_iter()
-            .filter_map(|r| match r {
-                EventRecord::Build(e) => Some(*e),
-                EventRecord::Heartbeat(_) => None,
-            })
-            .collect())
-    }
-
-    /// Read all new records since last poll — build events AND heartbeats.
-    #[cfg(test)]
-    pub fn poll_records(&mut self) -> Result<Vec<EventRecord>> {
-        // Nothing was ever logged: don't create the lock sidecar in a
-        // directory that doesn't exist yet.
-        if let Some(parent) = self.path.parent()
-            && !parent.exists()
-        {
-            return Ok(Vec::new());
-        }
-
-        // Hold the shared sidecar lock across the whole rotation-check → read
-        // → cursor-update transaction: it excludes a
-        // writer's in-progress append (a torn final line) and a rotation
-        // landing between the rotation check and the read.
-        let lock = open_log_lock(&self.path).context("opening event log lock")?;
-        lock.lock_shared().context("locking event log for poll")?;
-        let res = self.poll_records_locked();
-        let _ = lock.unlock();
-        res
-    }
-
-    #[cfg(test)]
-    fn poll_records_locked(&mut self) -> Result<Vec<EventRecord>> {
-        if self.file.is_none() {
-            match File::open(&self.path) {
-                Ok(file) => self.file = Some(file),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-                Err(e) => return Err(e.into()),
-            }
-        }
-
-        // Rotation reconciliation, exact path first (#528): a single rotation
-        // recorded by the marker maps the old cursor onto the new file — the
-        // retained tail we already returned is skipped, retained-but-never-
-        // delivered bytes are not.
-        let mut handled_rotation = false;
-        if let Some(marker) = read_rotation_marker(&self.path) {
-            if marker.generation == self.generation + 1 {
-                let dropped = marker.prev_len.saturating_sub(marker.retained_len);
-                self.position = self
-                    .position
-                    .saturating_sub(dropped)
-                    .min(marker.retained_len);
-                self.generation = marker.generation;
-                handled_rotation = true;
-            } else if marker.generation != self.generation {
-                // Missed more than one rotation: anything between the two
-                // markers is unrecoverable, so restart from the head. May
-                // re-deliver retained lines; never loses new ones.
-                self.position = 0;
-                self.generation = marker.generation;
-                handled_rotation = true;
-            }
-        }
-
-        // Identity fallback for rotations the marker can't vouch for (legacy
-        // rotator, or a crash between the log replace and the marker write).
-        let mut rotated = handled_rotation;
-        if !handled_rotation && let Some(file) = &self.file {
-            {
-                use std::os::unix::fs::MetadataExt;
-                if let Ok(m1) = file.metadata()
-                    && let Ok(m2) = std::fs::metadata(&self.path)
-                    && (m1.dev() != m2.dev() || m1.ino() != m2.ino())
-                {
-                    rotated = true;
-                    self.position = 0;
-                }
-            }
-        }
-
-        if rotated {
-            match File::open(&self.path) {
-                Ok(file) => self.file = Some(file),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    self.file = None;
-                    self.position = 0;
-                    return Ok(Vec::new());
-                }
-                Err(e) => return Err(e.into()),
-            }
-        }
-
-        let file = self.file.as_mut().unwrap();
-        let file_len = file.metadata()?.len();
-
-        if file_len < self.position {
-            // File was truncated in place (no marker, same identity):
-            // start from the beginning.
-            self.position = 0;
-        }
-
-        if file_len <= self.position {
-            return Ok(Vec::new());
-        }
-
-        file.seek(SeekFrom::Start(self.position))?;
-        let mut buf = Vec::new();
-        file.read_to_end(&mut buf)?;
-
-        let mut records = Vec::new();
-        let mut consumed = 0usize;
-        for chunk in buf.split_inclusive(|&b| b == b'\n') {
-            if chunk.last() != Some(&b'\n') {
-                // Unterminated tail: a short write the writer never completed.
-                // Leave the cursor before it — consuming it here would lose
-                // the event permanently if the line is completed later (#528).
-                break;
-            }
-            consumed += chunk.len();
-            // trim() drops the terminating newline along with any other
-            // whitespace, so the chunk can be parsed as-is.
-            let line = String::from_utf8_lossy(chunk);
-            let line = line.trim();
-            if line.is_empty() {
-                continue;
-            }
-            match parse_event_line(line) {
-                Some(record) => records.push(record),
-                None => log::debug!("skipping invalid event line: {line}"),
-            }
-        }
-
-        self.position += consumed as u64;
-        Ok(records)
-    }
 }
 
 /// Where a rotated log's retained suffix starts, and the build session it
@@ -962,7 +800,7 @@ fn session_needle(session: &str) -> String {
 }
 
 /// The build session the log's last rotation cut into, if it did.
-pub fn session_cut_by_rotation(event_log_path: &Path) -> Option<String> {
+pub(crate) fn session_cut_by_rotation(event_log_path: &Path) -> Option<String> {
     read_rotation_marker(event_log_path)?.cut_session
 }
 
@@ -1076,7 +914,7 @@ fn rotate_log_impl(
 
 /// Rotate the event log if it exceeds the max size, keeping at least the
 /// last `keep_lines` lines and the build session in progress.
-pub fn rotate_if_needed(event_log_path: &Path, max_size: u64, keep_lines: usize) -> Result<()> {
+pub(crate) fn rotate_if_needed(event_log_path: &Path, max_size: u64, keep_lines: usize) -> Result<()> {
     rotate_log_impl(
         event_log_path,
         max_size,
@@ -1090,7 +928,7 @@ pub fn rotate_if_needed(event_log_path: &Path, max_size: u64, keep_lines: usize)
 /// [`rotate_if_needed`] for the build event log: the events a rotation drops
 /// are added to the savings ledger in `cache_dir`, so lifetime totals
 /// outlive the log.
-pub fn rotate_events_if_needed(
+pub(crate) fn rotate_events_if_needed(
     event_log_path: &Path,
     max_size: u64,
     keep_lines: usize,
@@ -1122,7 +960,7 @@ pub fn rotate_events_if_needed(
 use crate::daemon::TransferEvent;
 
 /// Read all transfer events from the transfer log.
-pub fn read_transfers(transfer_log_path: &Path) -> Result<Vec<TransferEvent>> {
+pub(crate) fn read_transfers(transfer_log_path: &Path) -> Result<Vec<TransferEvent>> {
     if !transfer_log_path.exists() {
         return Ok(Vec::new());
     }
@@ -1166,7 +1004,7 @@ fn sidecar_lock_path(log_path: &Path) -> PathBuf {
 }
 
 /// Read transfer events since a given unix timestamp (seconds).
-pub fn read_transfers_since(transfer_log_path: &Path, since_ts: u64) -> Result<Vec<TransferEvent>> {
+pub(crate) fn read_transfers_since(transfer_log_path: &Path, since_ts: u64) -> Result<Vec<TransferEvent>> {
     let all = read_transfers(transfer_log_path)?;
     Ok(all
         .into_iter()
@@ -1176,7 +1014,7 @@ pub fn read_transfers_since(transfer_log_path: &Path, since_ts: u64) -> Result<V
 
 /// Rotate the transfer log if it exceeds the max size.
 /// Keeps the last `keep_lines` lines.
-pub fn rotate_transfers_if_needed(
+pub(crate) fn rotate_transfers_if_needed(
     transfer_log_path: &Path,
     max_size: u64,
     keep_lines: usize,
@@ -1193,7 +1031,7 @@ pub fn rotate_transfers_if_needed(
 
 /// Clear the event log.
 #[cfg(test)]
-pub fn clear_events(event_log_path: &Path) -> Result<()> {
+pub(crate) fn clear_events(event_log_path: &Path) -> Result<()> {
     if !event_log_path.exists() {
         return Ok(());
     }
@@ -1212,7 +1050,7 @@ pub fn clear_events(event_log_path: &Path) -> Result<()> {
 
 /// Get event statistics.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct EventStats {
+pub(crate) struct EventStats {
     pub local_hits: usize,
     pub dups: usize,
     pub misses: usize,
@@ -1323,12 +1161,12 @@ fn finalize_publications(mut stats: EventStats) -> EventStats {
     stats
 }
 
-pub fn compute_stats(events: &[BuildEvent]) -> EventStats {
+pub(crate) fn compute_stats(events: &[BuildEvent]) -> EventStats {
     compute_stats_onto(EventStats::default(), events)
 }
 
 /// [`compute_stats`], adding `events` to `stats`.
-pub fn compute_stats_onto(stats: EventStats, events: &[BuildEvent]) -> EventStats {
+pub(crate) fn compute_stats_onto(stats: EventStats, events: &[BuildEvent]) -> EventStats {
     finalize_publications(accumulate_stats_onto(stats, events))
 }
 
@@ -3177,6 +3015,49 @@ mod tests {
             session_cut_by_rotation(&log_path).as_deref(),
             Some("current")
         );
+    }
+
+    #[test]
+    fn rotation_marker_file_records_the_documented_counters() {
+        let dir = tempfile::tempdir().unwrap();
+        let log_path = dir.path().join("events.jsonl");
+        let marker_path = dir.path().join("events.jsonl.rotation");
+        let event = BuildEvent::new_for_test("serde", EventResult::LocalHit);
+        for _ in 0..20 {
+            log_event(&log_path, &event).unwrap();
+        }
+        let before = std::fs::read(&log_path).unwrap();
+        assert!(!marker_path.exists(), "no rotation, no marker");
+
+        rotate_if_needed(&log_path, 1, 4).unwrap();
+        let after = std::fs::read(&log_path).unwrap();
+        let marker = deser_json::from_str::<deser_value::Value>(
+            &std::fs::read_to_string(&marker_path).unwrap(),
+        )
+        .unwrap();
+        let counter = |key: &str| marker[key].as_u64().unwrap_or_else(|| panic!("{key}: {marker:?}"));
+
+        assert_eq!(counter("generation"), 1);
+        assert_eq!(counter("prev_len"), before.len() as u64);
+        assert_eq!(counter("retained_len"), after.len() as u64);
+        assert!(
+            before.ends_with(&after),
+            "the retained log is a byte-exact suffix of the old one"
+        );
+        assert!(
+            marker.get("cut_session").is_none(),
+            "cut_session is omitted when no session was cut: {marker:?}"
+        );
+
+        for _ in 0..20 {
+            log_event(&log_path, &event).unwrap();
+        }
+        rotate_if_needed(&log_path, 1, 4).unwrap();
+        let second = deser_json::from_str::<deser_value::Value>(
+            &std::fs::read_to_string(&marker_path).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(second["generation"].as_u64(), Some(2));
     }
 
     #[test]

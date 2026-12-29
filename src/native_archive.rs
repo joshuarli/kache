@@ -119,14 +119,14 @@ const BSD_DOMAIN: &[u8] = b"kache.native-ar.bsd.member-identity.v2\0";
 /// member contents: rustc bundles the archive BYTES into its output, so the
 /// format difference IS an output difference — and the two arms frame
 /// different symbol-table semantics.
-pub fn portable_static_archive_identity(bytes: &[u8]) -> Option<ArchiveIdentity> {
+pub(crate) fn portable_static_archive_identity(bytes: &[u8]) -> Option<ArchiveIdentity> {
     gnu_archive_identity(bytes).or_else(|| bsd_archive_identity(bytes))
 }
 
 /// A structural archive digest, plus whether any member makes that digest
 /// unsafe to share when the caller links the archive itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ArchiveIdentity {
+pub(crate) struct ArchiveIdentity {
     /// Domain-tagged digest (`gnu-ar-v2:` / `bsd-ar-v2:`).
     pub digest: String,
     /// Some Mach-O member carries DWARF. ld64 names such a member
@@ -136,7 +136,7 @@ pub struct ArchiveIdentity {
 }
 
 #[cfg(test)]
-pub fn portable_static_archive_hash(bytes: &[u8]) -> Option<String> {
+pub(crate) fn portable_static_archive_hash(bytes: &[u8]) -> Option<String> {
     portable_static_archive_identity(bytes).map(|identity| identity.digest)
 }
 
@@ -525,7 +525,7 @@ fn bsd_archive_identity(bytes: &[u8]) -> Option<ArchiveIdentity> {
 
 /// One member of an `ar` archive, as [`members`] reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ArchiveMember {
+pub(crate) struct ArchiveMember {
     /// The member name (see [`member_names`]).
     pub name: String,
     /// The member is a COFF short import object, the stub an import library
@@ -543,7 +543,7 @@ const SHORT_IMPORT_SIGNATURE: [u8; 4] = [0x00, 0x00, 0xFF, 0xFF];
 /// from the start of its member. The symbol and long-name tables keep their
 /// reserved names (`/`, `//`, `__.SYMDEF`, ...). A thin archive, which names
 /// files outside itself, and any malformed header are errors.
-pub fn member_names(path: &std::path::Path) -> anyhow::Result<Vec<String>> {
+pub(crate) fn member_names(path: &std::path::Path) -> anyhow::Result<Vec<String>> {
     Ok(members(path)?
         .into_iter()
         .map(|member| member.name)
@@ -552,7 +552,7 @@ pub fn member_names(path: &std::path::Path) -> anyhow::Result<Vec<String>> {
 
 /// Whether the file at `path` starts like an `ar` archive, regular or thin.
 /// A linker script that carries an archive's name does not.
-pub fn has_archive_magic(path: &std::path::Path) -> anyhow::Result<bool> {
+pub(crate) fn has_archive_magic(path: &std::path::Path) -> anyhow::Result<bool> {
     use anyhow::Context;
     use std::io::Read;
 
@@ -568,7 +568,7 @@ pub fn has_archive_magic(path: &std::path::Path) -> anyhow::Result<bool> {
 
 /// The members of the `ar` archive at `path`, as [`member_names`] names them,
 /// each read from its header and the first four bytes of its data.
-pub fn members(path: &std::path::Path) -> anyhow::Result<Vec<ArchiveMember>> {
+pub(crate) fn members(path: &std::path::Path) -> anyhow::Result<Vec<ArchiveMember>> {
     use anyhow::Context;
     use std::io::{Read, Seek, SeekFrom};
 
@@ -638,7 +638,7 @@ pub fn members(path: &std::path::Path) -> anyhow::Result<Vec<ArchiveMember>> {
 /// the headers, the symbol tables and the GNU long-name table, or `None`
 /// when `bytes` is not one. Header fields such as a GNU `/0` name are not
 /// paths, so a scan for paths must skip them.
-pub fn member_data(bytes: &[u8]) -> Option<Vec<&[u8]>> {
+pub(crate) fn member_data(bytes: &[u8]) -> Option<Vec<&[u8]>> {
     let mut pos = AR_MAGIC.len();
     if bytes.get(..pos)? != AR_MAGIC {
         return None;

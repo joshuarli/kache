@@ -36,12 +36,12 @@
 /// builds that differ only in where their toolchain / SDK / sources
 /// live collapse to the same token list — and therefore share a cache
 /// entry, which is correct: the paths' *content* is keyed elsewhere.
-pub const PATH_SENTINEL: &str = "<path>";
+pub(super) const PATH_SENTINEL: &str = "<path>";
 
 /// Find the `-cc1` command line in `cc -###` output, or `None` if
 /// there isn't one (a failed or non-compile invocation). The caller
 /// then treats the compile as unresolvable — passthrough, not a guess.
-pub fn extract_cc1_line(stderr: &str) -> Option<&str> {
+pub(super) fn extract_cc1_line(stderr: &str) -> Option<&str> {
     stderr
         .lines()
         .map(str::trim)
@@ -131,7 +131,7 @@ pub(crate) fn is_prefix_map_flag(flag: &str) -> bool {
 /// `apple-m1`). The cache key hashes it in order, which is sound only
 /// because `-###` is deterministic — see the hashing site in
 /// `CcCompiler::cache_key` for the full rationale.
-pub fn semantic_tokens(
+pub(super) fn semantic_tokens(
     cc1_line: &str,
     per_tu_paths: &[String],
 ) -> Vec<String> {
@@ -202,12 +202,23 @@ fn per_tu_path_head<'a>(tok: &'a str, per_tu_paths: &[String]) -> Option<&'a str
 /// Returns `None` when there is no such line (a failed, preprocess-only,
 /// or link invocation) — the caller treats that as unresolvable, i.e.
 /// passthrough rather than a guess, exactly like the clang path.
-pub fn extract_gnu_cc1_line(stderr: &str) -> Option<&str> {
+pub(super) fn extract_gnu_cc1_line(stderr: &str) -> Option<&str> {
     stderr.lines().map(str::trim).find(|line| {
         let first = gnu_program_token(line);
         let base = first.rsplit('/').next().unwrap_or(first);
         base == "cc1" || base == "cc1plus"
     })
+}
+
+/// The assembler at the head of its own line in `gcc -###` output: `as` when
+/// the driver leaves the search to `PATH`, else the path it found.
+pub(super) fn gnu_assembler(stderr: &str) -> Option<String> {
+    extract_gnu_cc1_line(stderr)?;
+    stderr.lines().map(str::trim).map(gnu_program_token).find(|program| {
+        let base = program.rsplit(['/', '\\']).next().unwrap_or(program);
+        let base = base.strip_suffix(".exe").unwrap_or(base);
+        base == "as" || base.ends_with("-as")
+    }).map(str::to_string)
 }
 
 /// The program path at the head of a gcc `-###` subprocess line.
@@ -394,7 +405,7 @@ fn gnu_semantic_tokens(
 /// and reduce it to its semantic token list, or `None` if there is no
 /// resolvable compile line. Tries the clang `-cc1` shape first, then the
 /// gnu `cc1`/`cc1plus` shape, so a single entry point serves both drivers.
-pub fn resolved_semantic_tokens(
+pub(super) fn resolved_semantic_tokens(
     stderr: &str,
     per_tu_paths: &[String],
 ) -> Option<Vec<String>> {
@@ -848,6 +859,21 @@ mod tests {
     }
 
     // ── gnu (gcc/g++) cc1/cc1plus parsing ──
+
+    #[test]
+    fn gnu_assembler_is_the_program_on_its_own_line() {
+        let cc1 = " /usr/libexec/gcc/x86_64-linux-gnu/13/cc1 -quiet unit.c -o /tmp/ccA.s\n";
+        for (line, program) in [
+            (" as --64 -o unit.o /tmp/ccA.s\n", Some("as")),
+            (" /opt/tools/as --64 -o unit.o\n", Some("/opt/tools/as")),
+            (" \"/opt/my tools/arm-none-eabi-as\" -o unit.o\n", Some("/opt/my tools/arm-none-eabi-as")),
+            (" /mingw64/bin/as.exe -o unit.o\n", Some("/mingw64/bin/as.exe")),
+            ("COLLECT_GCC_OPTIONS='-S' '-as'\n", None),
+        ] {
+            assert_eq!(gnu_assembler(&format!("Target: x\n{cc1}{line}")).as_deref(), program, "{line}");
+        }
+        assert_eq!(gnu_assembler(" as --64 -o unit.o\n"), None, "no compile line");
+    }
 
     #[test]
     fn extract_gnu_cc1_line_finds_the_cc1plus_subprocess() {

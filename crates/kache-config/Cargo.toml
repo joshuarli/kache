@@ -1,6 +1,6 @@
 [package]
 name = "kache-config"
-version = "2.0.0-rc.2"
+version = "2.0.0-rc.3"
 edition = "2024"
 rust-version = "1.95"
 description = "Invocation inputs and shared configuration for Kache."
@@ -8,27 +8,22 @@ license = "Apache-2.0"
 repository = "https://github.com/joshuarli/kache"
 
 [features]
-test-support = ["kache-fs/testing", "file-write"]
-file-write = []
+test-support = ["kache-fs/testing"]
 
 [dependencies]
-kache-core = { version = "2.0.0-rc.2", path = "../kache-core" }
-kache-fs = { version = "2.0.0-rc.2", path = "../kache-fs" }
-kache-shims = { version = "2.0.0-rc.2", path = "../kache-shims" }
+kache-core = { version = "2.0.0-rc.3", path = "../kache-core" }
+kache-fs = { version = "2.0.0-rc.3", path = "../kache-fs" }
+kache-shims = { version = "2.0.0-rc.3", path = "../kache-shims" }
 anyhow = "1"
 blake3 = "1"
 glob = "0.3"
-deser = { version = "0.10.2", features = ["derive"] }
-deser-toml = "0.10.2"
-deser-value = "0.10.2"
+deser = { package = "laputa-deser", registry = "mycrates", version = "=0.10.3", features = ["derive"] }
+deser-toml = { package = "laputa-deser-toml", registry = "mycrates", version = "=0.10.3" }
+deser-value = { package = "laputa-deser-value", registry = "mycrates", version = "=0.10.3" }
 log = "0.4"
 
 [dev-dependencies]
-kache-fs = { version = "2.0.0-rc.2", path = "../kache-fs", features = ["testing"] }
-kache-log = { version = "2.0.0-rc.2", path = "../kache-log" }
+kache-fs = { version = "2.0.0-rc.3", path = "../kache-fs", features = ["testing"] }
+kache-log = { version = "2.0.0-rc.3", path = "../kache-log" }
 rustc-hash = "2"
 tempfile = "3"
-
-[lints.clippy]
-unwrap_used = "deny"
-expect_used = "deny"

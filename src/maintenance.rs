@@ -6,6 +6,7 @@
 //! index write lock while they work, so both wait for a moment with no build.
 
 use crate::config::Config;
+use kache_core::time::millis;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -47,7 +48,7 @@ impl RequestClock {
     }
 
     fn ms_at(&self, at: Instant) -> u64 {
-        at.saturating_duration_since(self.origin).as_millis() as u64
+        millis(at.saturating_duration_since(self.origin))
     }
 
     pub(crate) fn touch(&self, at: Instant) {

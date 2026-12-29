@@ -316,9 +316,6 @@ exclude_re = [
     "replace match guard removed \\+ inputs > 0 with (true|false) in verify",
     "replace \\+ with . in verify",
     "replace > with (<|==|>=) in verify",
-    # `cc_first_include_dir_providing_cached` joins a non-empty parent onto
-    # the include directory; an empty parent joined is the same directory.
-    "replace match guard !parent.as_os_str\\(\\).is_empty\\(\\) with true in cc_first_include_dir_providing_cached",
     # `FileHasher::prefetch` warms the daemon's hash cache and returns before
     # doing anything without a socket; the keys it later serves are the same
     # either way, only their latency differs.

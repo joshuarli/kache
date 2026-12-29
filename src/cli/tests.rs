@@ -1724,7 +1724,7 @@ fn test_format_relative_time_invalid_passes_through() {
 #[test]
 fn test_format_relative_time_buckets() {
     let now = kache_core::time::UtcTime::now();
-    let fmt = |dt: kache_core::time::UtcTime| format_relative_time(&dt.format_sqlite());
+    let fmt = |dt: kache_core::time::UtcTime| format_relative_time(&dt.parts().datetime());
     assert_eq!(fmt(now - std::time::Duration::from_secs(10)), "just now");
     assert_eq!(fmt(now - std::time::Duration::from_secs(5 * 60)), "5m ago");
     assert_eq!(fmt(now - std::time::Duration::from_secs(3 * 3600)), "3h ago");

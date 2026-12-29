@@ -2,22 +2,12 @@
 #![cfg(unix)]
 
 use std::path::Path;
-use std::process::Command;
 
 mod common;
 
 fn real_cc_regression(issue: &str) {
     for tool in ["clang", "make"] {
-        if !Command::new(tool)
-            .arg("--version")
-            .output()
-            .is_ok_and(|output| output.status.success())
-        {
-            assert!(
-                !cfg!(target_os = "linux") || std::env::var_os("CI").is_none(),
-                "Linux CI must provide {tool} for C/C++ release regressions"
-            );
-            eprintln!("skipping issue {issue}: {tool} unavailable");
+        if common::skip_unless(common::tool_runs(tool), tool) {
             return;
         }
     }

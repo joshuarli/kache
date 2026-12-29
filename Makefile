@@ -17,7 +17,7 @@ export PATH := $(shell ./scripts/path-without-cargo-shim.sh)
 export CARGO_BUILD_RUSTC_WRAPPER :=
 endif
 
-.PHONY: help build test test-shard check test-ci build-ci e2e-ci cc-oracle-ci test-release release verify-release lint \
+.PHONY: help build test test-shard check test-ci build-ci freight-ci e2e-ci cc-oracle-ci test-release release verify-release lint \
   client-crates-check test-resource-guard-check docs-check test-scripts volume-shards-run pr mutants-diff \
   release-bins e2e e2e-run e2e-negative-control e2e-negative-control-run cc-oracle-tools cc-oracle cc-oracle-full cc-oracle-negative-control cc-oracle-shard cc-oracle-shard-run cc-project-zlib cc-project-llvm cc-project-autotools cc-project-meson cc-project-cc-crate cc-gcov-roundtrip cc-bench \
   bench bench-retry bench-trace bench-sccache bench-mbx bench-pr \
@@ -32,7 +32,7 @@ test:
 	$(call cargo,test) test --quiet --no-fail-fast --workspace --lib --tests
 
 # The CI jobs run these goals in the kache-builder image on the mounted checkout.
-DOCKER_RUN = docker run --rm --init --platform "$(PLATFORM)" -e CI -v "$(CURDIR):/kache" -w /kache
+DOCKER_RUN = docker run --rm --init --platform "$(PLATFORM)" -e CI -e KACHE_TEST_DENY_SKIPS -v "$(CURDIR):/kache" -w /kache
 
 # One shard of the workspace tests; scripts/ci/test-shard.sh partitions them by measured duration.
 SHARDS ?= 3
@@ -48,6 +48,11 @@ test-ci:
 # them pass the *-run goals, which do not build.
 build-ci:
 	$(DOCKER_RUN) kache-builder:$(TARGET) make release-bins TARGET=$(TARGET)
+
+# The trial build by Freight beside build-ci: `build` without Cargo, or `plans` against Cargo's unit graphs.
+FREIGHT_STEP ?= build
+freight-ci:
+	$(DOCKER_RUN) kache-builder:$(TARGET) ./scripts/ci/freight.sh $(FREIGHT_STEP)
 
 E2E_GOALS ?= e2e e2e-negative-control
 e2e-ci:
@@ -82,7 +87,7 @@ verify-release:
 	done
 
 lint:
-	cargo clippy --workspace --all-targets -- -D warnings
+	CARGO_BUILD_WARNINGS=deny cargo check --workspace --all-targets
 
 help:
 	@echo "build                    build the dev binaries"
@@ -117,7 +122,7 @@ help:
 	@echo "bump VERSION=             bump the workspace version everywhere"
 	@echo "crates-status/-bootstrap/-bootstrap-plan  crates.io publish helpers"
 
-# What a PR must survive before opening: the clippy gate, the client-only
+# What a PR must survive before opening: the warnings gate, the client-only
 # dependency graph (feature unification must not hide a dependency), the
 # resource-guard self-check, the documentation checks, the script tests, and
 # the full workspace tests.
@@ -143,6 +148,9 @@ test-scripts: test-bench-short test-bench-edit-loop test-bench-contention
 	python3 scripts/test-version-consistency.py
 	./scripts/ci/test-musl-modes.sh
 	./scripts/ci/test-gates.sh
+	./scripts/ci/test-ci-jobs.sh
+	./scripts/ci/test-table.sh
+	./scripts/ci/test-image.sh
 	./scripts/check-mutants-config.sh
 	./scripts/test-path-without-cargo-shim.sh
 

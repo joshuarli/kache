@@ -74,18 +74,29 @@ fn successful(command: &mut Command) -> Output {
     output
 }
 
-fn is_running(pid: u32) -> bool {
-    let pid = libc::pid_t::try_from(pid).unwrap();
-    // SAFETY: signal 0 only probes for the process.
-    unsafe { libc::kill(pid, 0) == 0 }
-}
-
 fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(20);
     while !done() {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// Takes the runtime directory away from the running daemon, which is what
+/// losing its endpoint looks like to it.
+///
+/// The daemon keeps writing its coordinator record into the directory (once as
+/// it comes up and then on every heartbeat), so deleting the directory in
+/// place races those writes: a file created after the listing makes the final
+/// `rmdir` fail. A rename is atomic and leaves nothing at the daemon's paths
+/// at any instant, and the renamed copy is then deleted as a bystander,
+/// retrying while a write that began before the rename lands in it.
+fn lose_runtime_dir(fixture: &Fixture) {
+    let lost = fixture.root.path().join("rt-lost");
+    std::fs::rename(&fixture.runtime, &lost).unwrap();
+    wait_until("the lost runtime directory to be deleted", || {
+        std::fs::remove_dir_all(&lost).is_ok()
+    });
 }
 
 fn compile(fixture: &Fixture, rustc: &Path, source: &Path, out: &Path) -> String {
@@ -113,7 +124,7 @@ fn a_daemon_that_lost_its_endpoint_stops_publishing_over_its_successor() {
     successful(fixture.command().args(["daemon", "start"]));
     let lost = fixture.published_pid();
 
-    std::fs::remove_dir_all(&fixture.runtime).unwrap();
+    lose_runtime_dir(&fixture);
 
     let sysroot = successful(Command::new("rustc").args(["--print", "sysroot"]));
     let rustc = PathBuf::from(String::from_utf8(sysroot.stdout).unwrap().trim()).join("bin/rustc");
@@ -125,7 +136,7 @@ fn a_daemon_that_lost_its_endpoint_stops_publishing_over_its_successor() {
     assert_ne!(successor, lost, "a new daemon must take over the endpoint");
 
     wait_until("the daemon that lost its socket to retire", || {
-        !is_running(lost)
+        !common::process_is_running(lost)
     });
     assert_eq!(
         fixture.published_pid(),

@@ -177,7 +177,7 @@ fn operation_support_is_not_inferred_from_decodability() {
 }
 
 #[rustfmt::skip]
-#[allow(clippy::all, dead_code)]
+#[allow(dead_code)]
 mod future { include!("fixtures/future.rs"); }
 use future::FutureControl;
 

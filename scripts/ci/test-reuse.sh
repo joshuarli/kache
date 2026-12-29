@@ -64,14 +64,19 @@ run() { # id path event status conclusion head_sha repository head_repository
   serve "repos/$repo/actions/runs/$1" \
     "{\"path\":\"$2\",\"event\":\"$3\",\"status\":\"$4\",\"conclusion\":\"$5\",\"head_sha\":\"$6\",\"repository\":{\"full_name\":\"$7\"},\"head_repository\":{\"full_name\":\"$8\"}}"
 }
-jobs() { # id conclusion of the build, test and oracle jobs
+jobs() { # id, the conclusions of the build and two test jobs, and that of ci result (success when absent)
   serve "repos/$repo/actions/runs/$1/jobs?filter=latest&per_page=100" \
-    "{\"jobs\":[{\"name\":\"build (Linux x86_64 musl)\",\"conclusion\":\"$2\"},{\"name\":\"test (Linux x86_64 musl, 1/3)\",\"conclusion\":\"$3\"},{\"name\":\"test (Linux x86_64 musl, 2/3)\",\"conclusion\":\"$4\"},{\"name\":\"test (macOS)\",\"conclusion\":null}]}"
+    "{\"jobs\":[{\"name\":\"build (Linux x86_64 musl)\",\"conclusion\":\"$2\"},{\"name\":\"test (Linux x86_64 musl, 1/3)\",\"conclusion\":\"$3\"},{\"name\":\"test (Linux x86_64 musl, 2/3)\",\"conclusion\":\"$4\"},{\"name\":\"ci result\",\"conclusion\":${5:-\"success\"}},{\"name\":\"freight check (Linux x86_64 musl, e2e)\",\"conclusion\":null},{\"name\":\"test (macOS)\",\"conclusion\":null}]}"
+}
+
+unfinished() { # status
+  serve "repos/$repo/actions/runs/100" \
+    "{\"path\":\"$workflow\",\"event\":\"pull_request\",\"status\":\"$1\",\"conclusion\":null,\"head_sha\":\"$parent\",\"repository\":{\"full_name\":\"$repo\"},\"head_repository\":{\"full_name\":\"$repo\"}}"
 }
 
 failures=0
 expect() { # name expected_run
-  out=$("$reuse" find "$repo" "$sha" "$workflow" ci-tree 'build (Linux' 'test (Linux' 2>/dev/null)
+  out=$("$reuse" find "$repo" "$sha" "$workflow" ci-tree 'ci result' 'build (Linux' 'test (Linux' 2>/dev/null)
   if [ "$out" = "run=$2" ]; then
     echo "ok   $1"
   else
@@ -82,7 +87,12 @@ expect() { # name expected_run
 
 reset; expect "a passing pull request run of the tree is reused" 100
 reset; run 100 "$workflow" pull_request completed failure "$parent" "$repo" "$repo"; expect "a failed run is not reused" ""
-reset; run 100 "$workflow" pull_request in_progress "" "$parent" "$repo" "$repo"; expect "an unfinished run is not reused" ""
+reset; unfinished in_progress; expect "a run that only has jobs outside its verdict left is reused" 100
+reset; unfinished queued; expect "a run whose jobs outside its verdict wait for a runner is reused" 100
+reset; unfinished in_progress; jobs 100 success success success null; expect "an unfinished run without its verdict is not reused" ""
+reset; unfinished in_progress; jobs 100 success success success '"failure"'; expect "an unfinished run whose verdict failed is not reused" ""
+reset; unfinished in_progress; jobs 100 success success failure; expect "an unfinished run with a failed test shard is not reused" ""
+reset; jobs 100 success success success null; expect "a run without a verdict is not reused" ""
 reset; run 100 "$workflow" push completed success "$parent" "$repo" "$repo"; expect "a push run is not reused" ""
 reset; run 100 .github/workflows/lint.yml pull_request completed success "$parent" "$repo" "$repo"; expect "another workflow's run is not reused" ""
 reset; run 100 "$workflow" pull_request completed success "$parent" "$repo" other/fork; expect "a run from a fork is not reused" ""
@@ -92,8 +102,8 @@ reset; artifact 100 dddd 1 1 false; run 100 "$workflow" pull_request completed s
 reset; jobs 100 success success failure; expect "a run with a failed test shard is not reused" ""
 reset; jobs 100 skipped success success; expect "a run that skipped its build is not reused" ""
 reset; jobs 100 success success cancelled; expect "a run with a cancelled shard is not reused" ""
-reset; serve "repos/$repo/actions/runs/100/jobs?filter=latest&per_page=100" '{"jobs":[{"name":"test (Linux x86_64 musl, 1/3)","conclusion":"success"}]}'; expect "a run without a required job is not reused" ""
-reset; serve "repos/$repo/actions/runs/100/jobs?filter=latest&per_page=100" '{"jobs":[{"name":"build (Linux x86_64 musl)","conclusion":"success"},{"name":"test (Linux x86_64 musl, 1/3)","conclusion":"success"},{"name":"rerun test (Linux x86_64 musl, 1/3)","conclusion":"failure"}]}'; expect "a job name only contains a required prefix" 100
+reset; serve "repos/$repo/actions/runs/100/jobs?filter=latest&per_page=100" '{"jobs":[{"name":"test (Linux x86_64 musl, 1/3)","conclusion":"success"},{"name":"ci result","conclusion":"success"}]}'; expect "a run without a required job is not reused" ""
+reset; serve "repos/$repo/actions/runs/100/jobs?filter=latest&per_page=100" '{"jobs":[{"name":"build (Linux x86_64 musl)","conclusion":"success"},{"name":"test (Linux x86_64 musl, 1/3)","conclusion":"success"},{"name":"rerun test (Linux x86_64 musl, 1/3)","conclusion":"failure"},{"name":"ci result","conclusion":"success"}]}'; expect "a job name only contains a required prefix" 100
 reset; rm "$(response "repos/$repo/actions/runs/100")"; expect "a failed query runs in full" ""
 reset; artifact 90 "$parent" 1 1 false; serve "repos/$repo/actions/artifacts?name=ci-tree-$tree&per_page=100" '{"artifacts":[{"expired":false,"workflow_run":{"id":90,"head_sha":"pppp","repository_id":1,"head_repository_id":1}},{"expired":false,"workflow_run":{"id":100,"head_sha":"pppp","repository_id":1,"head_repository_id":1}}]}'
 run 90 "$workflow" pull_request completed failure "$parent" "$repo" "$repo"; expect "the newest passing run wins over an older failed one" 100

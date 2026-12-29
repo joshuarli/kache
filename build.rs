@@ -22,28 +22,11 @@ fn main() {
 
     let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
     let target = std::env::var("TARGET").expect("TARGET");
-    let mut link_options = Vec::new();
-    // Link the launcher the way Cargo links kache for this target.
-    if let Some(linker) = std::env::var_os("RUSTC_LINKER") {
-        let mut flag = std::ffi::OsString::from("linker=");
-        flag.push(linker);
-        link_options.push("-C".into());
-        link_options.push(flag);
-    }
-    let encoded = std::env::var("CARGO_ENCODED_RUSTFLAGS").unwrap_or_default();
-    link_options.extend(
-        link_flags(encoded.split('\x1f').filter(|flag| !flag.is_empty()))
-            .into_iter()
-            .map(std::ffi::OsString::from),
+    let link_options = launcher::link_options(
+        std::env::var_os("RUSTC_LINKER"),
+        &std::env::var("CARGO_ENCODED_RUSTFLAGS").unwrap_or_default(),
+        target_is_glibc(),
     );
-    // The launcher's own `link(name = "c")` puts libc before the standard
-    // rlibs on the link line. nixpkgs builds compiler_builtins' C code with a
-    // stack protector, and on aarch64 glibc exports `__stack_chk_guard` from
-    // ld.so, which the linker then cannot reach (NixOS/nixpkgs#561411). A
-    // std binary gets libc again after its rlibs; this one needs it asked for.
-    if target_is_glibc() {
-        link_options.extend(["-C".into(), "link-arg=-lc".into()]);
-    }
 
     let result = launcher::build(&rustc, &target, Path::new(SOURCE), &out, &link_options)
         .expect("running rustc for the build-script launcher");
@@ -59,34 +42,4 @@ fn main() {
 fn target_is_glibc() -> bool {
     let cfg = |name: &str| std::env::var(name).unwrap_or_default();
     cfg("CARGO_CFG_TARGET_OS") == "linux" && cfg("CARGO_CFG_TARGET_ENV") == "gnu"
-}
-
-/// The `-C` options from the target's rustflags that decide how a binary
-/// links. Everything else (coverage instrumentation, lints, cfgs) is kache's
-/// own business, not the launcher's.
-fn link_flags<'a>(mut flags: impl Iterator<Item = &'a str>) -> Vec<String> {
-    const LINK_OPTIONS: &[&str] = &[
-        "linker",
-        "linker-flavor",
-        "link-arg",
-        "link-args",
-        "link-self-contained",
-        "target-feature",
-    ];
-    let mut kept = Vec::new();
-    while let Some(flag) = flags.next() {
-        let option = match flag.strip_prefix("-C") {
-            Some("") => match flags.next() {
-                Some(option) => option,
-                None => break,
-            },
-            Some(option) => option,
-            None => continue,
-        };
-        let name = option.split_once('=').map_or(option, |(name, _)| name);
-        if LINK_OPTIONS.contains(&name) {
-            kept.push(format!("-C{option}"));
-        }
-    }
-    kept
 }

@@ -15,7 +15,7 @@ mod eviction_evidence;
 /// `gc_stats.json`: the last GC run, whichever driver ran it. Files written
 /// by earlier versions can carry a `totals` object, which is ignored.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct GcStatsPersisted {
+pub(crate) struct GcStatsPersisted {
     pub last_run: String,
     pub entries_evicted: usize,
     pub bytes_freed: u64,
@@ -86,13 +86,13 @@ pub(crate) fn read_gc_stats(cache_dir: &Path) -> Option<GcStatsPersisted> {
 }
 
 /// Schema of one line in `cache_dir/telemetry/gc-runs.jsonl`.
-pub const GC_RUN_RECORD_SCHEMA: u32 = 2;
+pub(crate) const GC_RUN_RECORD_SCHEMA: u32 = 2;
 
 /// One GC run in `telemetry/gc-runs.jsonl`, written only with session
 /// recording on. `gc_stats.json` keeps the latest run; this history is what
 /// a backend adds up across runs and drivers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct GcRunRecord {
+pub(crate) struct GcRunRecord {
     pub ts: String,
     pub schema: u32,
     /// `daemon`, `auto` or `manual`, as in `gc_stats.json`.
@@ -171,7 +171,7 @@ pub(crate) fn gc_runs_log_path(cache_dir: &Path) -> PathBuf {
 /// whether the user asked for the run; `source` alone cannot, since a
 /// requested `kache gc` the daemon runs is recorded as `daemon`. Callers hold
 /// `gc.lock`.
-pub fn record_gc_run(
+pub(crate) fn record_gc_run(
     config: &Config,
     source: &str,
     origin: crate::store::SweepOrigin,
@@ -229,13 +229,13 @@ pub(crate) fn write_last_gc_run(
 }
 
 /// Schema of one line in `cache_dir/telemetry/sessions.jsonl`.
-pub const SESSION_RECORD_SCHEMA: u32 = 1;
+pub(crate) const SESSION_RECORD_SCHEMA: u32 = 1;
 
 /// One build session's report, kept at machine level. `kache report` reads
 /// events from the runtime dir, which CI deletes with the job; this line is
 /// what survives, in the cache dir every job on the host shares.
 #[derive(Debug, Serialize, Deserialize)]
-pub struct SessionRecord {
+pub(crate) struct SessionRecord {
     pub ts: String,
     pub schema: u32,
     pub kache_version: String,
@@ -253,7 +253,7 @@ pub struct SessionRecord {
 /// The host when the session was recorded: the context that separates a slow
 /// cache from a busy machine.
 #[derive(Debug, Default, Serialize, Deserialize)]
-pub struct SessionMachine {
+pub(crate) struct SessionMachine {
     #[deser(default, skip_serializing_if = Option::is_none)]
     pub load_1m: Option<f64>,
     #[deser(default, skip_serializing_if = Option::is_none)]
@@ -264,7 +264,7 @@ pub struct SessionMachine {
 }
 
 impl SessionRecord {
-    pub fn from_report(report: &BuildReport, machine: SessionMachine) -> Self {
+    pub(crate) fn from_report(report: &BuildReport, machine: SessionMachine) -> Self {
         let meta = &report.meta;
         let window = meta.window_label();
         let root = meta.root_filter.clone();
@@ -286,7 +286,7 @@ impl SessionRecord {
 
 /// GC summary included in build reports when GC ran recently.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GcSummary {
+pub(crate) struct GcSummary {
     pub last_run: String,
     pub entries_evicted: usize,
     pub bytes_freed: u64,
@@ -302,10 +302,10 @@ pub struct GcSummary {
 /// non-breaking telemetry metrics) do not increment this version. Version 2
 /// drops the stale remote/prefetch accounting (`prefetch_hits`,
 /// `remote_hits`, `prefetch` block, `prefetch_hit`/`remote_hit` results).
-pub const REPORT_SCHEMA_VERSION: u32 = 3;
+pub(crate) const REPORT_SCHEMA_VERSION: u32 = 3;
 
 #[derive(Debug, Serialize, Deserialize)]
-pub struct BuildReport {
+pub(crate) struct BuildReport {
     #[deser(default, skip_serializing_if = Option::is_none)]
     pub eviction_evidence: Option<eviction_evidence::EvictionEvidenceReport>,
     pub schema_version: u32,
@@ -316,6 +316,8 @@ pub struct BuildReport {
     pub timing: TimingBreakdown,
     pub storage: StorageBreakdown,
     pub network: Option<NetworkAnalysis>,
+    #[deser(default)]
+    pub miss_reasons: Vec<crate::miss_reasons::MissReasonTotal>,
     pub top_misses: Vec<CrateDetail>,
     pub top_hits: Vec<CrateDetail>,
     pub all_events: Vec<CrateDetail>,
@@ -339,7 +341,7 @@ pub struct BuildReport {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-pub struct ReportMeta {
+pub(crate) struct ReportMeta {
     pub kache_version: String,
     pub generated_at: String,
     /// The window in whole hours, rounded down (0 for a sub-hour window).
@@ -359,7 +361,7 @@ pub struct ReportMeta {
 impl ReportMeta {
     /// The window for headings: `since` when present, else the whole-hour
     /// value an older report carried.
-    pub fn window_label(&self) -> String {
+    pub(crate) fn window_label(&self) -> String {
         if self.since.is_empty() {
             format!("{}h", self.since_hours)
         } else {
@@ -373,7 +375,7 @@ fn default_trace_display_time_unit() -> String {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ReportSummary {
+pub(crate) struct ReportSummary {
     pub hit_rate_pct: f64,
     pub weighted_hit_rate_pct: Option<f64>,
     pub time_saved_ms: u64,
@@ -408,13 +410,13 @@ pub struct ReportSummary {
 }
 
 impl ReportSummary {
-    pub fn total_hits(&self) -> usize {
+    pub(crate) fn total_hits(&self) -> usize {
         self.local_hits
     }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
-pub struct ReportTimeline {
+pub(crate) struct ReportTimeline {
     #[deser(default)]
     pub start_time: Option<String>,
     #[deser(default)]
@@ -438,7 +440,7 @@ pub struct ReportTimeline {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TimingBreakdown {
+pub(crate) struct TimingBreakdown {
     pub hit_time_ms: u64,
     pub miss_time_ms: u64,
     pub avg_hit_ms: f64,
@@ -527,7 +529,7 @@ fn pct_of(part: u64, total: u64) -> f64 {
 /// build's own output), then a hardlink for immutable kinds when CoW is
 /// unavailable (shared inode), then a full copy.
 #[derive(Debug, Serialize, Deserialize)]
-pub struct StorageBreakdown {
+pub(crate) struct StorageBreakdown {
     #[deser(default)]
     pub store_entries: usize,
     #[deser(default)]
@@ -614,7 +616,7 @@ fn storage_accounting_state(storage: &StorageBreakdown) -> StorageAccountingStat
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-pub struct NetworkAnalysis {
+pub(crate) struct NetworkAnalysis {
     pub bytes_up: u64,
     pub bytes_down: u64,
     pub uploads_ok: usize,
@@ -723,7 +725,7 @@ pub struct NetworkAnalysis {
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
-pub struct BypassAnalysis {
+pub(crate) struct BypassAnalysis {
     pub passthroughs: usize,
     /// Query / probe invocations, excluded from `passthroughs` (see
     /// [`ReportSummary::probes`]).
@@ -750,7 +752,7 @@ pub struct BypassAnalysis {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BypassReason {
+pub(crate) struct BypassReason {
     pub result: String,
     pub route: String,
     pub reason: String,
@@ -760,7 +762,7 @@ pub struct BypassReason {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BypassDetail {
+pub(crate) struct BypassDetail {
     pub crate_name: String,
     #[deser(default, skip_serializing_if = String::is_empty)]
     pub root: String,
@@ -786,7 +788,7 @@ pub struct BypassDetail {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TraceEvent {
+pub(crate) struct TraceEvent {
     pub name: String,
     pub cat: String,
     pub ph: String,
@@ -805,7 +807,7 @@ pub struct TraceEvent {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TraceArgs {
+pub(crate) struct TraceArgs {
     pub crate_name: String,
     pub root: String,
     pub result: String,
@@ -861,7 +863,7 @@ pub struct TraceArgs {
 /// `traceEvents` stay one slice per crate so a consumer summing `dur` does
 /// not double count.
 #[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct TracePhaseEvent {
+pub(crate) struct TracePhaseEvent {
     pub name: String,
     pub cat: String,
     pub ph: String,
@@ -875,7 +877,7 @@ pub struct TracePhaseEvent {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct TracePhaseArgs {
+pub(crate) struct TracePhaseArgs {
     pub crate_name: String,
     pub result: String,
     pub phase: String,
@@ -888,7 +890,7 @@ pub struct TracePhaseArgs {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CrateDetail {
+pub(crate) struct CrateDetail {
     pub crate_name: String,
     #[deser(default, skip_serializing_if = String::is_empty)]
     pub root: String,
@@ -950,7 +952,7 @@ pub struct CrateDetail {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TransferDetail {
+pub(crate) struct TransferDetail {
     pub crate_name: String,
     pub direction: String,
     #[deser(default)]
@@ -997,7 +999,7 @@ pub struct TransferDetail {
 
 /// One remote transfer placed on the chrome trace as an async `b`/`e` pair.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct TransferSpan {
+pub(crate) struct TransferSpan {
     pub direction: String,
     pub crate_name: String,
     #[deser(default, skip_serializing_if = String::is_empty)]
@@ -1009,7 +1011,7 @@ pub struct TransferSpan {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ErrorDetail {
+pub(crate) struct ErrorDetail {
     pub crate_name: String,
     pub cache_key: String,
     pub timestamp: String,
@@ -1018,15 +1020,15 @@ pub struct ErrorDetail {
 // ── Report Generation ───────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Default)]
-pub struct ReportFilter {
+pub(crate) struct ReportFilter {
     pub root: Option<PathBuf>,
 }
 
-pub fn generate_report(config: &Config, window: SinceWindow, top: usize) -> Result<BuildReport> {
+pub(crate) fn generate_report(config: &Config, window: SinceWindow, top: usize) -> Result<BuildReport> {
     generate_report_with_filter(config, window, top, &ReportFilter::default())
 }
 
-pub fn generate_report_with_filter(
+pub(crate) fn generate_report_with_filter(
     config: &Config,
     window: SinceWindow,
     top: usize,
@@ -1034,11 +1036,27 @@ pub fn generate_report_with_filter(
 ) -> Result<BuildReport> {
     let now = UtcTime::now();
     let since = window.cutoff(now);
-    let mut build_events = events::read_events_since(&config.event_log_path(), since)?;
+    let history = events::read_events_since(&config.event_log_path(), UtcTime::MIN)?;
     let root_filter = filter.root.as_deref().map(normalize_filter_root);
-    if let Some(root) = root_filter.as_deref() {
-        build_events.retain(|event| event_matches_root(event, root));
-    }
+    let report_indices: Vec<usize> = history
+        .iter()
+        .enumerate()
+        .filter(|(_, event)| {
+            event.ts >= since
+                && root_filter
+                    .as_deref()
+                    .is_none_or(|root| event_matches_root(event, root))
+        })
+        .map(|(index, _)| index)
+        .collect();
+    let build_events: Vec<BuildEvent> = report_indices
+        .iter()
+        .map(|&index| history[index].clone())
+        .collect();
+    let included_indices: rustc_hash::FxHashSet<usize> = report_indices.iter().copied().collect();
+    let classified_misses = crate::miss_reasons::classify_misses(&history);
+    let miss_reasons =
+        crate::miss_reasons::summarize_miss_reasons(&classified_misses, &included_indices);
     let since_ts = window.cutoff_unix_secs(now);
     let transfers = if root_filter.is_some() {
         Vec::new()
@@ -1288,6 +1306,7 @@ pub fn generate_report_with_filter(
         },
         storage,
         network,
+        miss_reasons,
         top_misses: misses.into_iter().take(top).collect(),
         top_hits: hits.into_iter().take(top).collect(),
         all_events,
@@ -2457,6 +2476,46 @@ fn markdown_cell(value: &str) -> String {
     value.replace('\n', " ").replace('|', "\\|")
 }
 
+fn miss_reasons_summary_line(report: &BuildReport) -> String {
+    let summary = &report.summary;
+    let hits = summary.total_hits();
+    let misses = summary.misses + summary.dups;
+    let by_time = summary
+        .weighted_hit_rate_pct
+        .map(|rate| format!("{rate:.1}%"))
+        .unwrap_or_else(|| "n/a".to_string());
+    let top = report
+        .miss_reasons
+        .first()
+        .map(|total| {
+            format!(
+                "{} ({} {})",
+                total.reason,
+                total.count,
+                if total.count == 1 { "miss" } else { "misses" }
+            )
+        })
+        .unwrap_or_else(|| "none".to_string());
+    format!(
+        "Miss reasons: {hits} hits, {misses} misses, hit rate {:.1}% by count / {by_time} by compile time, top reason: {top}",
+        summary.hit_rate_pct
+    )
+}
+
+fn push_miss_reason_table(lines: &mut Vec<String>, reasons: &[crate::miss_reasons::MissReasonTotal]) {
+    lines.push("| Reason | Count | Compile time | Share of miss compile time |".to_string());
+    lines.push("|---|---|---|---|".to_string());
+    for total in reasons {
+        lines.push(format!(
+            "| {} | {} | {} | {:.1}% |",
+            markdown_cell(&total.reason),
+            total.count,
+            crate::term::duration_ms(total.compile_time_ms),
+            total.share_pct
+        ));
+    }
+}
+
 fn format_exit_code(exit_code: Option<i32>) -> String {
     exit_code
         .map(|code| code.to_string())
@@ -2721,7 +2780,7 @@ fn redact_trace_args(args: &mut TraceArgs) {
 /// the build roots and store paths in `report`, plus `extra` (the cache
 /// directory, the home directory), each also in its canonical spelling.
 /// Longest first, so a path is replaced before a prefix of it.
-pub fn redaction_terms(report: &BuildReport, extra: &[&std::path::Path]) -> Vec<String> {
+pub(crate) fn redaction_terms(report: &BuildReport, extra: &[&std::path::Path]) -> Vec<String> {
     let mut paths: Vec<std::path::PathBuf> = extra.iter().map(|path| path.to_path_buf()).collect();
     let mut add = |value: &str| {
         if !value.is_empty() {
@@ -2765,14 +2824,14 @@ pub fn redaction_terms(report: &BuildReport, extra: &[&std::path::Path]) -> Vec<
 
 /// `text` with every term replaced by `redacted`: the safety net for paths
 /// inside messages and fields that [`redact_report`] does not name.
-pub fn scrub(text: &str, terms: &[String]) -> String {
+pub(crate) fn scrub(text: &str, terms: &[String]) -> String {
     terms.iter().fold(text.to_string(), |text, term| {
         text.replace(term.as_str(), "redacted")
     })
 }
 
 /// [`scrub`] over every string in a JSON document.
-pub fn scrub_json(value: &mut deser_value::Value, terms: &[String]) {
+pub(crate) fn scrub_json(value: &mut deser_value::Value, terms: &[String]) {
     match value.kind_mut() {
         deser_value::Kind::Str(text) => *text = scrub(text, terms),
         deser_value::Kind::Seq(items) => {
@@ -2787,7 +2846,7 @@ pub fn scrub_json(value: &mut deser_value::Value, terms: &[String]) {
     }
 }
 
-pub fn redact_report(report: &mut BuildReport) {
+pub(crate) fn redact_report(report: &mut BuildReport) {
     if let Some(root) = report.meta.root_filter.as_mut() {
         redact_owned(root);
     }
@@ -2825,11 +2884,11 @@ pub fn redact_report(report: &mut BuildReport) {
     }
 }
 
-pub fn format_json(report: &BuildReport) -> Result<String> {
+pub(crate) fn format_json(report: &BuildReport) -> Result<String> {
     Ok(deser_json::SerializerConfig::builder().pretty(deser_json::Indent::Spaces(2)).build().to_string(report)?)
 }
 
-pub fn format_trace_json(report: &BuildReport) -> Result<String> {
+pub(crate) fn format_trace_json(report: &BuildReport) -> Result<String> {
     #[derive(Serialize)]
     struct TraceOutput<'a> {
         #[deser(rename = "displayTimeUnit")]
@@ -2927,7 +2986,7 @@ fn push_phase_rows(lines: &mut Vec<String>, t: &TimingBreakdown, total_ms: u64) 
     row("Unattributed".to_string(), t.total_unattributed_ms);
 }
 
-pub fn format_markdown(report: &BuildReport) -> String {
+pub(crate) fn format_markdown(report: &BuildReport) -> String {
     let mut lines = Vec::new();
     let s = &report.summary;
     let t = &report.timing;
@@ -2943,6 +3002,8 @@ pub fn format_markdown(report: &BuildReport) -> String {
         s.total_crates,
         crate::term::duration_ms(s.time_saved_ms),
     ));
+    lines.push(String::new());
+    lines.push(miss_reasons_summary_line(report));
     lines.push(String::new());
 
     // Summary table
@@ -3189,6 +3250,12 @@ pub fn format_markdown(report: &BuildReport) -> String {
     }
 
     // Top compiled cache-key misses (dups + misses)
+    if !report.miss_reasons.is_empty() {
+        lines.push("#### Miss reasons".to_string());
+        push_miss_reason_table(&mut lines, &report.miss_reasons);
+        lines.push(String::new());
+    }
+
     if !report.top_misses.is_empty() {
         lines.push("#### Top Compiled Cache-Key Misses".to_string());
         lines.push("| Crate | Compile time | Size | Key |".to_string());
@@ -3265,7 +3332,7 @@ pub fn format_markdown(report: &BuildReport) -> String {
 
 /// GitHub-optimized markdown: compact key metrics always visible, details in collapsible sections.
 /// Designed to be posted directly as a PR comment by kache-action.
-pub fn format_github(report: &BuildReport) -> String {
+pub(crate) fn format_github(report: &BuildReport) -> String {
     let mut lines = Vec::new();
     let s = &report.summary;
     let t = &report.timing;
@@ -3283,6 +3350,8 @@ pub fn format_github(report: &BuildReport) -> String {
         s.total_crates,
         crate::term::duration_ms(s.time_saved_ms),
     ));
+    lines.push(String::new());
+    lines.push(miss_reasons_summary_line(report));
     lines.push(String::new());
 
     // ── Key metrics (always visible) ──
@@ -3350,6 +3419,21 @@ pub fn format_github(report: &BuildReport) -> String {
         for sg in &report.suggestions {
             lines.push(format!("> {sg}"));
         }
+    }
+
+    // ── Miss reasons (collapsed) ──
+    if !report.miss_reasons.is_empty() {
+        let total_misses: usize = report.miss_reasons.iter().map(|total| total.count).sum();
+        lines.push(String::new());
+        lines.push("<details>".to_string());
+        lines.push(format!(
+            "<summary><strong>Miss reasons</strong> — {} compiled misses</summary>",
+            total_misses
+        ));
+        lines.push(String::new());
+        push_miss_reason_table(&mut lines, &report.miss_reasons);
+        lines.push(String::new());
+        lines.push("</details>".to_string());
     }
 
     // ── Top cache-key misses (collapsed) ──
@@ -3760,7 +3844,7 @@ pub fn format_github(report: &BuildReport) -> String {
     lines.join("\n")
 }
 
-pub fn format_text(report: &BuildReport) -> String {
+pub(crate) fn format_text(report: &BuildReport) -> String {
     use crate::term::{self, Align::Left, Align::Right};
 
     let s = &report.summary;
@@ -4114,6 +4198,28 @@ pub fn format_text(report: &BuildReport) -> String {
         }
     }
 
+    if !report.miss_reasons.is_empty() {
+        let body: Vec<Vec<String>> = report
+            .miss_reasons
+            .iter()
+            .map(|total| {
+                vec![
+                    total.reason.clone(),
+                    term::count(total.count as u64),
+                    term::duration_ms(total.compile_time_ms),
+                    term::percent(total.share_pct),
+                ]
+            })
+            .collect();
+        lines.push(String::new());
+        lines.push(term::heading("Miss reasons"));
+        lines.extend(term::table(
+            &["REASON", "COUNT", "COMPILE", "SHARE"],
+            &[Left, Right, Right, Right],
+            &body,
+        ));
+    }
+
     if !report.top_misses.is_empty() {
         // A row that failed to store is not a cold miss that warms up on the
         // next build; say so where the user is already looking (#629).
@@ -4291,7 +4397,7 @@ fn local_time(rfc3339: &str) -> String {
 }
 
 /// Binary units, `1.5 MiB`: the form the text report prints.
-pub fn format_bytes(bytes: u64) -> String {
+pub(crate) fn format_bytes(bytes: u64) -> String {
     crate::term::bytes(bytes)
 }
 

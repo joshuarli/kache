@@ -1,6 +1,6 @@
 [package]
 name = "kache-e2e"
-version = "2.0.0-rc.2"
+version = "2.0.0-rc.3"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/joshuarli/kache"
@@ -27,21 +27,21 @@ path = "src/bin/e2e-fallback.rs"
 [dependencies]
 anyhow = "1"
 blake3 = "1"
-kache-core = { version = "2.0.0-rc.2", path = "../kache-core" }
+kache-core = { version = "2.0.0-rc.3", path = "../kache-core" }
 indexmap = "2"
 lexopt = "0.3"
 libc = "0.2"
-deser = { version = "0.10.2", features = ["derive", "indexmap"] }
-deser-json = "0.10.2"
-deser-value = "0.10.2"
+deser = { package = "laputa-deser", registry = "mycrates", version = "=0.10.3", features = ["derive", "indexmap"] }
+deser-json = { package = "laputa-deser-json", registry = "mycrates", version = "=0.10.3" }
+deser-value = { package = "laputa-deser-value", registry = "mycrates", version = "=0.10.3" }
 tempfile = "3"
-deser-toml = "0.10.2"
+deser-toml = { package = "laputa-deser-toml", registry = "mycrates", version = "=0.10.3" }
 rustc-hash = "2"
 
 [lints.rust]
 warnings = "deny"
 
 [dev-dependencies]
-kache-log = { version = "2.0.0-rc.2", path = "../kache-log" }
+kache-log = { version = "2.0.0-rc.3", path = "../kache-log" }
 log = "0.4"
-kache-fs = { version = "2.0.0-rc.2", path = "../kache-fs", features = ["testing"] }
+kache-fs = { version = "2.0.0-rc.3", path = "../kache-fs", features = ["testing"] }

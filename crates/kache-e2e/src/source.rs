@@ -30,38 +30,44 @@ pub fn prepare_relocated_dir(src: &Path) -> Result<RelocatedDir> {
     let dst = TempDir::new().context("creating relocated tempdir")?;
     copy_dir_recursive(src, dst.path())
         .with_context(|| format!("copying relocated fixture {}", src.display()))?;
-    copy_toolchain_pin(src, dst.path());
-    copy_cargo_config(src, dst.path());
+    copy_toolchain_pin(src, dst.path())?;
+    copy_cargo_config(src, dst.path())?;
     let root = dst.path().to_path_buf();
     Ok(RelocatedDir { _temp: dst, root })
 }
 
 /// Carry the active Rust toolchain pin into the relocated tree.
-pub fn copy_toolchain_pin(src: &Path, dst: &Path) {
+fn copy_toolchain_pin(src: &Path, dst: &Path) -> Result<()> {
     for dir in src.ancestors() {
         for name in ["rust-toolchain.toml", "rust-toolchain"] {
             let pin = dir.join(name);
             if pin.is_file() {
-                let _ = std::fs::copy(&pin, dst.join(name));
-                return;
+                std::fs::copy(&pin, dst.join(name))
+                    .with_context(|| format!("copying toolchain pin {}", pin.display()))?;
+                return Ok(());
             }
         }
     }
+    Ok(())
 }
 
 /// Carry the nearest Cargo configuration into the relocated tree, so the copy
 /// resolves crates from the same registry and the cache keys stay comparable.
-pub fn copy_cargo_config(src: &Path, dst: &Path) {
+fn copy_cargo_config(src: &Path, dst: &Path) -> Result<()> {
     for dir in src.ancestors() {
         let config = dir.join(".cargo").join("config.toml");
         if config.is_file() {
             let target = dst.join(".cargo");
-            if !target.join("config.toml").exists() && std::fs::create_dir_all(&target).is_ok() {
-                let _ = std::fs::copy(&config, target.join("config.toml"));
+            if !target.join("config.toml").exists() {
+                std::fs::create_dir_all(&target)
+                    .with_context(|| format!("creating {}", target.display()))?;
+                std::fs::copy(&config, target.join("config.toml"))
+                    .with_context(|| format!("copying cargo config {}", config.display()))?;
             }
-            return;
+            return Ok(());
         }
     }
+    Ok(())
 }
 
 /// Derive the persistent reference-clone path for a given work dir.
@@ -480,6 +486,35 @@ mod tests {
             std::fs::read(relocated.path().join(".cargo").join("config.toml")).unwrap(),
             b"[source.crates-io]\n"
         );
+    }
+
+    #[test]
+    fn a_failed_toolchain_pin_copy_is_an_error() {
+        let base = TempDir::new().unwrap();
+        let src = base.path().join("src");
+        let dst = base.path().join("dst");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("rust-toolchain.toml"), b"[toolchain]\n").unwrap();
+        std::fs::create_dir_all(dst.join("rust-toolchain.toml")).unwrap();
+
+        let error = copy_toolchain_pin(&src, &dst).unwrap_err();
+
+        assert!(format!("{error:#}").contains("copying toolchain pin"), "{error:#}");
+    }
+
+    #[test]
+    fn a_failed_cargo_config_copy_is_an_error() {
+        let base = TempDir::new().unwrap();
+        let src = base.path().join("src");
+        let dst = base.path().join("dst");
+        std::fs::create_dir_all(src.join(".cargo")).unwrap();
+        std::fs::write(src.join(".cargo").join("config.toml"), b"[net]\n").unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        std::fs::write(dst.join(".cargo"), b"not a directory").unwrap();
+
+        let error = copy_cargo_config(&src, &dst).unwrap_err();
+
+        assert!(format!("{error:#}").contains("creating"), "{error:#}");
     }
 
     #[test]

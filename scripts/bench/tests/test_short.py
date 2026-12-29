@@ -329,6 +329,10 @@ class BenchTests(unittest.TestCase):
             self.assertIn("--skip-clone", calls[12])
             payload = json.loads((args.output / "samples.json").read_text())
             self.assertEqual(len(payload["records"]), 24)
+            for record in payload["records"]:
+                self.assertEqual(set(record), set(short.SampleRecord.__annotations__))
+                self.assertNotIn("started_monotonic_s", record)
+                self.assertNotIn("ended_monotonic_s", record)
             for sample in range(6):
                 pair = [r for r in payload["records"] if r["sample"] == sample and r["arm"] in ("base", "head")]
                 self.assertEqual([r["arm"] for r in pair], payload["randomization"]["blocks"][sample // 3]["order"])
