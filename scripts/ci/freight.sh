@@ -104,6 +104,12 @@ cargo_pair() {
   mv target .work/pair/cargo-target
 }
 
+trace_calls() {
+  trace_file=$1
+  shift
+  strace -f -qq --seccomp-bpf -e trace=execve -e status=successful -e signal=none -s 256 -o "$trace_file" -- "$@"
+}
+
 units() {
   [ -f /.dockerenv ] || die 'unit comparison requires the disposable builder'
   pair=.work/pair
@@ -117,17 +123,19 @@ units() {
   mv target "$pair/timed"
   mv "$pair/cargo-restore" target
   for package in $packages; do
-    cargo build --release -p "$package" --message-format=json-render-diagnostics >"$pair/cargo-$package.jsonl"
+    trace_calls "$pair/cargo-$package.trace" \
+      cargo build --release -p "$package" --message-format=json-render-diagnostics >"$pair/cargo-$package.jsonl"
   done
   mv target "$pair/cargo-observed"
   mv "$pair/freight-restore" target
   prepare_freight
   for package in $packages; do
-    run_freight freight "$toolchain" . target --jobs "$(nproc)" --crates "$crates" --report-units -- --release -p "$package" >"$pair/freight-$package.log"
+    RUNNER_TEMP=$PWD/.work/freight-runtime trace_calls "$pair/freight-$package.trace" \
+      sh "$freight/bootstrap/buildlib-tasks" "$freight/src/freight.xsh" "$toolchain" . target --jobs "$(nproc)" --crates "$crates" --report-units -- --release -p "$package" >"$pair/freight-$package.log"
   done
   mv target "$pair/freight-observed"
   mv "$pair/timed" target
-  RUNNER_TEMP=$PWD/.work/freight-runtime sh "$freight/bootstrap/buildlib-tasks" scripts/ci/freight_report.xsh "$pair" >target/release/pair-units
+  RUNNER_TEMP=$PWD/.work/freight-runtime sh "$freight/bootstrap/buildlib-tasks" scripts/ci/freight_report.xsh "$pair" "$toolchain/bin/rustc" >target/release/pair-units
 }
 
 pair_cache() {
