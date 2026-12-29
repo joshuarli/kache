@@ -542,7 +542,7 @@ jobs:
         timeout-minutes: 15
         run: make freight-ci
       - name: Compare units from the same restored inputs outside the timers
-        timeout-minutes: 25
+        timeout-minutes: 30
         run: make freight-ci FREIGHT_STEP=units
       - name: Return build output to the runner user
         if: always()

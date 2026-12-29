@@ -1,5 +1,31 @@
 use freight_units as evidence
 
+test launcher_is_a_pair_inside_one_script {
+  let pair = ["kache_build_script_launcher", "kache_personality_probe"]
+  assert evidence.launcher_calls({crates: ["app", @pair], scripts: 1})? == 2
+  assert evidence.launcher_calls({crates: ["app"], scripts: 0})? == 0
+  assert evidence.launcher_calls({crates: pair, scripts: 0}) is Err(_)
+  assert evidence.launcher_calls({crates: [pair[0]], scripts: 1}) is Err(_)
+  assert evidence.launcher_calls({crates: [@pair, @pair], scripts: 2}) is Err(_)
+}
+
+test counts_executed_compilers_and_scripts_only {
+  let trace = r"""
+1 execve("/bin/cargo", ["cargo", "build"], 0x10 /* 10 vars */) = 0
+2 execve("/tool/bin/rustc", ["rustc", "-vV"], 0x10 /* 10 vars */) = 0
+3 execve("/tool/bin/rustc", ["rustc", "-", "--crate-name", "___", "--print=file-names"], 0x10 /* 10 vars */) = 0
+4 execve("/tool/bin/rustc", ["rustc", "--crate-name", "app"], 0x10 /* 10 vars */) = 0
+5 execve("/tool/bin/rustc", ["rustc", "--crate-name", "app"], 0x10 /* 10 vars */) = 0
+6 execve("/target/build/foo/key/out/build_script_build", ["build_script_build"], 0x10 /* 10 vars */) = 0
+7 execve("/usr/bin/clang", ["clang", "--crate-name", "other"], 0x10 /* 10 vars */) = 0
+"""
+  let counts = evidence.executed(trace, "/tool/bin/rustc")?
+  assert counts.crates == ["app", "app"] and counts.scripts == 1
+  for invalid in ["", trace.replace("/tool/bin/rustc", with: "/other/rustc"), trace.replace("/bin/cargo", with: "/bin/kache"), trace.replace(" = 0", with: " = -1 ENOENT")] {
+    assert evidence.executed(invalid, "/tool/bin/rustc") is Err(_)
+  }
+}
+
 test require_complete_unit_evidence {
   let built = "{\"reason\":\"compiler-artifact\",\"fresh\":false}\n"
   let done = "{\"reason\":\"build-finished\",\"success\":true}\n"
