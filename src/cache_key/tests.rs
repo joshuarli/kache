@@ -10219,6 +10219,8 @@ fn codegen_backend_dylib_is_keyed_by_content_not_path() {
     let a = key_of_flags(&flag_base(&source, &[&flag(&clone_a)]));
     let b = key_of_flags(&flag_base(&source, &[&flag(&clone_b)]));
     assert_eq!(a, b, "identical backends at different paths share a key");
+    let alias = format!("-Zcodegen_backend={}", clone_b.display());
+    assert_eq!(a, key_of_flags(&flag_base(&source, &[&alias])));
 
     std::fs::write(&clone_a, b"backend-v2").unwrap();
     let rebuilt = key_of_flags(&flag_base(&source, &[&flag(&clone_a)]));
