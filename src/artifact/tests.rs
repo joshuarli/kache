@@ -91,8 +91,13 @@ fn restore_preserves_existing_sibling_directories() {
     let marker = sibling.join("in-progress");
     fs::write(&marker, b"other restore").unwrap();
 
-    f.get(&receipt.key, &f.dest("restored")).unwrap();
+    let restored = f.dest("restored");
+    f.get(&receipt.key, &restored).unwrap();
     assert_eq!(fs::read(marker).unwrap(), b"other restore");
+    assert_eq!(
+        fs::metadata(restored).unwrap().permissions().mode(),
+        fs::metadata(sibling).unwrap().permissions().mode()
+    );
 }
 
 #[test]
