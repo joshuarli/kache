@@ -251,6 +251,32 @@ fn put_refuses_without_an_allowlist_and_without_receipt() {
 }
 
 #[test]
+fn publication_requires_the_receipt_that_was_checked() {
+    let f = Fixture::new();
+    let (dir, receipt) = f.unit("unit");
+    let paths = fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| {
+            let file = entry.unwrap();
+            (file.file_name().into_string().unwrap(), file.path())
+        })
+        .collect();
+    let hash = blake3::hash(&fs::read(dir.join(RECEIPT)).unwrap()).to_hex();
+    let mut changed = receipt.clone();
+    changed.outputs[0].exec = true;
+    f.write_receipt(&dir, &changed);
+    let result = publish(&f.config, &receipt, hash.as_str(), &paths, None);
+    assert!(refusal(result).contains("changed while storing"));
+    let dest = f.dest("restore");
+    assert!(matches!(f.get(&receipt.key, &dest), Err(Failure::Miss)));
+    assert!(!dest.exists());
+    f.write_receipt(&dir, &receipt);
+    assert_eq!(f.put(&dir).unwrap(), Stored::New);
+    f.get(&receipt.key, &dest).unwrap();
+    assert_eq!(fs::metadata(dest.join("lib.rlib")).unwrap().permissions().mode() & 0o111, 0);
+}
+
+#[test]
 fn concurrent_publishers_restore_isolated_backend_units() {
     let f = Fixture::new();
     let (dir, receipt) = f.unit("forge");
