@@ -284,13 +284,19 @@ fn put(config: &Config, trusted: &[String], dir: &Path, owner: Option<&signals::
     let Some(receipt_path) = on_disk.get(RECEIPT) else {
         return refuse("receipt.json missing");
     };
-    let receipt_len = fs::metadata(receipt_path).map_err(internal)?.len();
-    if receipt_len > MAX_RECEIPT_BYTES {
+    let mut bytes = Vec::new();
+    fs::File::open(receipt_path)
+        .map_err(internal)?
+        .take(MAX_RECEIPT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(internal)?;
+    if bytes.len() as u64 > MAX_RECEIPT_BYTES {
         return refuse("receipt.json too large");
     }
-    let receipt =
-        parse_receipt(&fs::read(receipt_path).map_err(internal)?).map_err(Failure::Refused)?;
+    let receipt = parse_receipt(&bytes).map_err(Failure::Refused)?;
     check_receipt(&receipt, trusted)?;
+    let receipt_hash = blake3::hash(&bytes).to_hex();
+    drop(bytes);
 
     for output in &receipt.outputs {
         if !on_disk.contains_key(&output.name) {
@@ -323,11 +329,21 @@ fn put(config: &Config, trusted: &[String], dir: &Path, owner: Option<&signals::
         }
     }
 
+    publish(config, &receipt, receipt_hash.as_str(), &on_disk, owner)
+}
+
+fn publish(
+    config: &Config,
+    receipt: &Receipt,
+    receipt_hash: &str,
+    on_disk: &BTreeMap<String, PathBuf>,
+    owner: Option<&signals::Signals>,
+) -> Result<Stored, Failure> {
     let key = cache_key(&receipt.backend, &receipt.key);
     let store = Store::open(config).map_err(internal)?;
     if let Some(meta) = store.stored_meta(&key)
         && store.contains(&key)
-        && meta_matches(&meta, &receipt, &digest(receipt_path, owner)?.0)
+        && meta_matches(&meta, receipt, receipt_hash)
     {
         return Ok(Stored::AlreadyPresent);
     }
@@ -336,7 +352,7 @@ fn put(config: &Config, trusted: &[String], dir: &Path, owner: Option<&signals::
         .iter()
         .map(|o| (on_disk[&o.name].clone(), o.name.clone()))
         .collect();
-    files.push((receipt_path.clone(), RECEIPT.to_owned()));
+    files.push((on_disk[RECEIPT].clone(), RECEIPT.to_owned()));
     check_signal(owner)?;
     store
         .put_with_compile_time_independent(
@@ -354,8 +370,7 @@ fn put(config: &Config, trusted: &[String], dir: &Path, owner: Option<&signals::
         .map_err(internal)?;
     // The store hashes its own snapshot; if a file changed after our check, undo.
     let stored = store.stored_meta(&key);
-    let receipt_hash = digest(receipt_path, None)?.0;
-    if !stored.is_some_and(|meta| meta_matches(&meta, &receipt, &receipt_hash)) {
+    if !stored.is_some_and(|meta| meta_matches(&meta, receipt, receipt_hash)) {
         let _ = store.remove_entry(&key);
         return refuse("unit files changed while storing");
     }
