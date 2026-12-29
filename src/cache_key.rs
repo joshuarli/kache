@@ -3718,8 +3718,7 @@ fn compute_key_into(
         // only reaches here for one when the user trusts it, and rebuilding
         // the backend in place must change the key while another checkout's
         // identical backend must not.
-        if let Some(path) = z
-            .strip_prefix("codegen-backend=")
+        if let Some(path) = crate::args::codegen_backend_value(z)
             .filter(|path| Some(*path) == backend_dylib)
         {
             let content = file_hasher
