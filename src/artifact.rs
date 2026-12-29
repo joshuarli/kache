@@ -90,7 +90,7 @@ impl Failure {
     fn exit(&self) -> u8 {
         match self {
             Failure::Usage => 2,
-            Failure::Interrupted(signal) => 128 + *signal as u8,
+            Failure::Interrupted(signal) => kache_client::raise_to_signal(*signal),
             Failure::Refused(_) => 3,
             Failure::Miss | Failure::Corrupt(_) => 4,
             Failure::Internal(_) => 1,
@@ -99,7 +99,7 @@ impl Failure {
     fn line(&self) -> String {
         match self {
             Failure::Usage => USAGE.to_owned(),
-            Failure::Interrupted(signal) => format!("interrupted by signal {signal}"),
+            Failure::Interrupted(_) => "interrupted; completed entries kept, rerun to resume".to_owned(),
             Failure::Refused(reason) => format!("refused: {reason}"),
             Failure::Miss => "miss".to_owned(),
             Failure::Corrupt(reason) => format!("corrupt: {reason}"),
@@ -123,6 +123,20 @@ pub(crate) enum Stored {
 
 const USAGE: &str = "usage: kache artifact put <unit-dir> | get <backend> <key> <dest-dir>";
 
+fn check_signal(owner: Option<&signals::Signals>) -> Result<(), Failure> {
+    match owner.and_then(|_| signals::received()) {
+        Some(signal) => Err(Failure::Interrupted(signal)),
+        None => Ok(()),
+    }
+}
+
+fn run_guarded<T>(operation: impl FnOnce(&signals::Signals) -> Result<T, Failure>) -> Result<T, Failure> {
+    let owner = signals::Signals::cancelling().map_err(internal)?;
+    let result = operation(&owner);
+    check_signal(Some(&owner))?;
+    result
+}
+
 pub(crate) fn run(args: &[std::ffi::OsString]) -> u8 {
     let result = (|| {
         let trusted = trusted_from(std::env::var(TRUSTED_ENV).ok().as_deref());
@@ -130,8 +144,7 @@ pub(crate) fn run(args: &[std::ffi::OsString]) -> u8 {
         match args.as_slice() {
             [flag] if *flag == "--help" || *flag == "-h" => Ok(USAGE),
             [cmd, dir] if *cmd == "put" => {
-                let config = load_config()?;
-                put(&config, &trusted, Path::new(dir)).map(|stored| match stored {
+                run_guarded(|owner| put(&load_config()?, &trusted, Path::new(dir), Some(owner))).map(|stored| match stored {
                     Stored::New => "stored",
                     Stored::AlreadyPresent => "present",
                 })
@@ -140,13 +153,15 @@ pub(crate) fn run(args: &[std::ffi::OsString]) -> u8 {
                 let (Some(backend), Some(key)) = (backend.to_str(), key.to_str()) else {
                     return refuse("backend and key must be UTF-8");
                 };
-                let config = load_config()?;
-                let _signals = signals::Signals::cancelling().map_err(internal)?;
-                get(&config, &trusted, backend, key, Path::new(dest)).map(|()| "restored")
+                run_guarded(|owner| get(&load_config()?, &trusted, backend, key, Path::new(dest), Some(owner))).map(|()| "restored")
             }
             _ => Err(Failure::Usage),
         }
     })();
+    finish(result)
+}
+
+fn finish(result: Result<&str, Failure>) -> u8 {
     match result {
         Ok(word) => {
             println!("{word}");
@@ -232,13 +247,14 @@ fn parse_receipt(bytes: &[u8]) -> Result<Receipt, String> {
 }
 
 /// blake3 and length of a file, streamed.
-fn digest(path: &Path) -> std::io::Result<(String, u64)> {
-    let mut file = fs::File::open(path)?;
+fn digest(path: &Path, owner: Option<&signals::Signals>) -> Result<(String, u64), Failure> {
+    let mut file = fs::File::open(path).map_err(internal)?;
     let mut hasher = blake3::Hasher::new();
     let mut buf = vec![0u8; 1 << 16];
     let mut len = 0u64;
     loop {
-        let n = file.read(&mut buf)?;
+        check_signal(owner)?;
+        let n = file.read(&mut buf).map_err(internal)?;
         if n == 0 {
             break;
         }
@@ -249,12 +265,14 @@ fn digest(path: &Path) -> std::io::Result<(String, u64)> {
 }
 
 /// `kache artifact put`: validate the unit directory against its receipt and store it.
-pub(crate) fn put(config: &Config, trusted: &[String], dir: &Path) -> Result<Stored, Failure> {
+fn put(config: &Config, trusted: &[String], dir: &Path, owner: Option<&signals::Signals>) -> Result<Stored, Failure> {
+    check_signal(owner)?;
     // Exactly the receipt plus the listed files, all regular (no symlinks, no subdirectories).
     let mut on_disk: BTreeMap<String, PathBuf> = BTreeMap::new();
     let entries =
         fs::read_dir(dir).map_err(|e| Failure::Refused(format!("unit dir unreadable: {e}")))?;
     for entry in entries {
+        check_signal(owner)?;
         let entry = entry.map_err(internal)?;
         let name = entry.file_name().to_string_lossy().into_owned();
         let kind = entry.file_type().map_err(internal)?;
@@ -293,7 +311,7 @@ pub(crate) fn put(config: &Config, trusted: &[String], dir: &Path) -> Result<Sto
         return refuse(format!("unlisted extra file {extra:?}"));
     }
     for output in &receipt.outputs {
-        let (hash, len) = digest(&on_disk[&output.name]).map_err(internal)?;
+        let (hash, len) = digest(&on_disk[&output.name], owner)?;
         if len != output.size {
             return refuse(format!(
                 "size mismatch for {:?}: {len} != {}",
@@ -309,7 +327,7 @@ pub(crate) fn put(config: &Config, trusted: &[String], dir: &Path) -> Result<Sto
     let store = Store::open(config).map_err(internal)?;
     if let Some(meta) = store.stored_meta(&key)
         && store.contains(&key)
-        && meta_matches(&meta, &receipt, &digest(receipt_path).map_err(internal)?.0)
+        && meta_matches(&meta, &receipt, &digest(receipt_path, owner)?.0)
     {
         return Ok(Stored::AlreadyPresent);
     }
@@ -319,6 +337,7 @@ pub(crate) fn put(config: &Config, trusted: &[String], dir: &Path) -> Result<Sto
         .map(|o| (on_disk[&o.name].clone(), o.name.clone()))
         .collect();
     files.push((receipt_path.clone(), RECEIPT.to_owned()));
+    check_signal(owner)?;
     store
         .put_with_compile_time_independent(
             &key,
@@ -335,7 +354,7 @@ pub(crate) fn put(config: &Config, trusted: &[String], dir: &Path) -> Result<Sto
         .map_err(internal)?;
     // The store hashes its own snapshot; if a file changed after our check, undo.
     let stored = store.stored_meta(&key);
-    let receipt_hash = digest(receipt_path).map_err(internal)?.0;
+    let receipt_hash = digest(receipt_path, None)?.0;
     if !stored.is_some_and(|meta| meta_matches(&meta, &receipt, &receipt_hash)) {
         let _ = store.remove_entry(&key);
         return refuse("unit files changed while storing");
@@ -360,12 +379,13 @@ fn meta_matches(meta: &kache_format::EntryMeta, receipt: &Receipt, receipt_hash:
 }
 
 /// `kache artifact get`: re-verify the entry and restore it atomically to `dest`.
-pub(crate) fn get(
+fn get(
     config: &Config,
     trusted: &[String],
     backend: &str,
     key: &str,
     dest: &Path,
+    owner: Option<&signals::Signals>,
 ) -> Result<(), Failure> {
     check_backend(trusted, backend)?;
     if !is_valid_cache_key(key) {
@@ -448,9 +468,7 @@ pub(crate) fn get(
         let mut buf = vec![0u8; 1 << 16];
         let mut len = 0u64;
         loop {
-            if let Some(signal) = signals::received() {
-                return Err(Failure::Interrupted(signal));
-            }
+            check_signal(owner)?;
             let n = src
                 .read(&mut buf)
                 .map_err(|e| corrupt(format!("{name}: {e}")))?;
@@ -473,9 +491,7 @@ pub(crate) fn get(
             dest.display()
         )));
     }
-    if let Some(signal) = signals::received() {
-        return Err(Failure::Interrupted(signal));
-    }
+    check_signal(owner)?;
     fs::rename(tmp, dest).map_err(internal)?;
     let _ = staging.keep();
     Ok(())

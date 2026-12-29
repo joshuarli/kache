@@ -16,26 +16,29 @@ fn interrupt_discards_staging_without_evicting_the_unit() {
     const CHILD: &str = "KACHE_TEST_ARTIFACT_INTERRUPT_CHILD";
     if std::env::var_os(CHILD).is_none() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "artifact::tests::interrupt_discards_staging_without_evicting_the_unit"])
+            .args(["--nocapture", "--exact", "artifact::tests::interrupt_discards_staging_without_evicting_the_unit"])
             .env(CHILD, "1")
             .output()
             .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(output.status.signal(), Some(libc::SIGINT), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("interrupted"));
         return;
     }
     let fixture = Fixture::new();
     let (dir, receipt) = fixture.unit("unit");
     fixture.put(&dir).unwrap();
     let dest = fixture.dest("restore/out");
-    let signals = signals::Signals::cancelling().unwrap();
-    // SAFETY: the isolated test process owns the installed SIGINT handler.
-    assert_eq!(unsafe { libc::raise(libc::SIGINT) }, 0);
-    assert_eq!(fixture.get(&receipt.key, &dest).unwrap_err().exit(), 130);
+    let result = run_guarded(|owner| {
+        // SAFETY: the isolated test process owns the installed SIGINT handler.
+        assert_eq!(unsafe { libc::raise(libc::SIGINT) }, 0);
+        assert!(matches!(put(&fixture.config, &fixture.trusted, &dir, Some(owner)), Err(Failure::Interrupted(_))));
+        get(&fixture.config, &fixture.trusted, BACKEND, &receipt.key, &dest, Some(owner))
+    });
     assert_eq!(fs::read_dir(dest.parent().unwrap()).unwrap().count(), 0);
-    drop(signals);
-    let _fresh = signals::Signals::cancelling().unwrap();
     fixture.get(&receipt.key, &dest).unwrap();
+    drop(fixture);
+    finish(result.map(|()| "restored"));
 }
 
 fn hex(seed: u8) -> String {
@@ -96,11 +99,11 @@ impl Fixture {
     }
 
     fn put(&self, dir: &Path) -> Result<Stored, Failure> {
-        put(&self.config, &self.trusted, dir)
+        put(&self.config, &self.trusted, dir, None)
     }
 
     fn get(&self, key: &str, dest: &Path) -> Result<(), Failure> {
-        get(&self.config, &self.trusted, BACKEND, key, dest)
+        get(&self.config, &self.trusted, BACKEND, key, dest, None)
     }
 
     fn dest(&self, name: &str) -> PathBuf {
@@ -237,7 +240,7 @@ fn put_refuses_what_the_contract_names() {
 fn put_refuses_without_an_allowlist_and_without_receipt() {
     let f = Fixture::new();
     let (dir, _) = f.unit("unit");
-    assert!(refusal(put(&f.config, &[], &dir)).contains("is not set"));
+    assert!(refusal(put(&f.config, &[], &dir, None)).contains("is not set"));
     fs::remove_file(dir.join(RECEIPT)).unwrap();
     assert!(refusal(f.put(&dir)).contains("receipt.json missing"));
     assert_eq!(trusted_from(Some(" a, ,b ,")), ["a", "b"]);
@@ -260,17 +263,18 @@ fn get_misses_and_refuses_untrusted_backends() {
             &f.trusted,
             "forge:blake3-bbbb",
             &receipt.key,
-            &dest
+            &dest,
+            None,
         ),
         Err(Failure::Refused(_))
     ));
     assert!(matches!(
-        get(&f.config, &[], BACKEND, &receipt.key, &dest),
+        get(&f.config, &[], BACKEND, &receipt.key, &dest, None),
         Err(Failure::Refused(_))
     ));
     // A different trusted backend with the same unit key is a different entry.
     assert!(matches!(
-        get(&f.config, &f.trusted, "other", &receipt.key, &dest),
+        get(&f.config, &f.trusted, "other", &receipt.key, &dest, None),
         Err(Failure::Miss)
     ));
     assert!(matches!(
