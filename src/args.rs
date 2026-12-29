@@ -338,7 +338,12 @@ fn parse_emit_value(
     }
 }
 
-/// The last `codegen-backend=` value among `-Z` flags, when it is a dylib path.
+pub(crate) fn codegen_backend_value(flag: &str) -> Option<&str> {
+    flag.strip_prefix("codegen-backend=")
+        .or_else(|| flag.strip_prefix("codegen_backend="))
+}
+
+/// The last backend selected by `-Zcodegen-backend` or `-Zcodegen_backend`, if a dylib path.
 ///
 /// rustc applies repeated `-Z` options last-wins and loads the value as a
 /// dylib when it contains a `.`; a bare name (`llvm`, `cranelift`, `gcc`)
@@ -347,26 +352,21 @@ pub(crate) fn codegen_backend_dylib(unstable_flags: &[String]) -> Option<&str> {
     unstable_flags
         .iter()
         .rev()
-        .find_map(|flag| flag.strip_prefix("codegen-backend="))
+        .find_map(|flag| codegen_backend_value(flag))
         .filter(|backend| backend.contains('.'))
 }
 
-/// The last `codegen-backend=` value among `-Z` flags, when it names a backend
+/// The last backend selected by either spelling, when it names a backend
 /// rustc loads from its sysroot: not a dylib path, and not `llvm` or `dummy`,
 /// which are built into rustc.
 pub(crate) fn codegen_backend_name(unstable_flags: &[String]) -> Option<&str> {
     unstable_flags
         .iter()
         .rev()
-        .find_map(|flag| flag.strip_prefix("codegen-backend="))
+        .find_map(|flag| codegen_backend_value(flag))
         .filter(|backend| !backend.contains('.') && !matches!(*backend, "" | "llvm" | "dummy"))
 }
 
-/// Whether kache can key a trusted backend dylib by the file it hashes.
-///
-/// A value without a path separator (`x.so`) is handed to the platform
-/// loader, which searches library paths rather than the working directory,
-/// so hashing `./x.so` could key a different file than rustc loads.
 impl RustcArgs {
     /// Is this `clippy-driver <rustc> <args>`, Cargo's composition of
     /// `RUSTC_WRAPPER` with Clippy as `RUSTC_WORKSPACE_WRAPPER`?
@@ -1386,6 +1386,15 @@ mod tests {
         let parsed =
             RustcArgs::parse(&flags(&["rustc", "lib.rs", "-Z", "codegen-backend=./x.so"])).unwrap();
         assert_eq!(parsed.codegen_backend_dylib(), Some("./x.so"));
+        let parsed = RustcArgs::parse(&flags(&[
+            "rustc", "lib.rs", "-Zcodegen-backend=llvm", "-Zcodegen_backend=./forge_plugin.so",
+        ])).unwrap();
+        assert_eq!(parsed.codegen_backend_dylib(), Some("./forge_plugin.so"));
+        let parsed = RustcArgs::parse(&flags(&[
+            "rustc", "lib.rs", "-Zcodegen-backend=x.so", "-Z", "codegen_backend=gcc",
+        ])).unwrap();
+        assert_eq!(parsed.codegen_backend_dylib(), None);
+        assert_eq!(parsed.codegen_backend_name(), Some("gcc"));
     }
 
     use super::*;
