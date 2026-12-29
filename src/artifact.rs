@@ -264,6 +264,14 @@ fn digest(path: &Path, owner: Option<&signals::Signals>) -> Result<(String, u64)
     Ok((hasher.finalize().to_hex().to_string(), len))
 }
 
+fn read_receipt(path: &Path) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(MAX_RECEIPT_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
 /// `kache artifact put`: validate the unit directory against its receipt and store it.
 fn put(config: &Config, trusted: &[String], dir: &Path, owner: Option<&signals::Signals>) -> Result<Stored, Failure> {
     check_signal(owner)?;
@@ -284,12 +292,7 @@ fn put(config: &Config, trusted: &[String], dir: &Path, owner: Option<&signals::
     let Some(receipt_path) = on_disk.get(RECEIPT) else {
         return refuse("receipt.json missing");
     };
-    let mut bytes = Vec::new();
-    fs::File::open(receipt_path)
-        .map_err(internal)?
-        .take(MAX_RECEIPT_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(internal)?;
+    let bytes = read_receipt(receipt_path).map_err(internal)?;
     if bytes.len() as u64 > MAX_RECEIPT_BYTES {
         return refuse("receipt.json too large");
     }
@@ -440,7 +443,10 @@ fn get(
         return Err(corrupt("receipt.json too large".to_owned()));
     }
     let receipt_blob = store.blob_path(&receipt_file.hash);
-    let bytes = fs::read(&receipt_blob).map_err(|e| corrupt(format!("receipt blob: {e}")))?;
+    let bytes = read_receipt(&receipt_blob).map_err(|e| corrupt(format!("receipt blob: {e}")))?;
+    if bytes.len() as u64 != receipt_file.size {
+        return Err(corrupt("receipt.json size mismatch".to_owned()));
+    }
     if blake3::hash(&bytes).to_hex().as_str() != receipt_file.hash {
         return Err(corrupt("receipt.json blake3 mismatch".to_owned()));
     }
@@ -465,22 +471,13 @@ fn get(
         .tempdir_in(parent)
         .map_err(internal)?;
     let tmp = staging.path();
-    let items = receipt
-        .outputs
-        .iter()
-        .map(|o| (o.name.as_str(), o.blake3.as_str(), o.size, o.exec))
-        .chain(std::iter::once((
-            RECEIPT,
-            receipt_file.hash.as_str(),
-            receipt_file.size,
-            false,
-        )));
-    for (name, hash, size, exec) in items {
-        let mut src = fs::File::open(store.blob_path(hash))
+    let mut buf = vec![0u8; 1 << 16];
+    for output in &receipt.outputs {
+        let name = &output.name;
+        let mut src = fs::File::open(store.blob_path(&output.blake3))
             .map_err(|e| corrupt(format!("{name}: {e}")))?;
         let mut out = fs::File::create(tmp.join(name)).map_err(internal)?;
         let mut hasher = blake3::Hasher::new();
-        let mut buf = vec![0u8; 1 << 16];
         let mut len = 0u64;
         loop {
             check_signal(owner)?;
@@ -494,12 +491,21 @@ fn get(
             len += n as u64;
             out.write_all(&buf[..n]).map_err(internal)?;
         }
-        if len != size || hasher.finalize().to_hex().as_str() != hash {
+        if len != output.size || hasher.finalize().to_hex().as_str() != output.blake3 {
             return Err(corrupt(format!("{name}: blob does not match its digest")));
         }
         out.sync_all().map_err(internal)?;
-        set_mode(&tmp.join(name), exec).map_err(internal)?;
+        set_mode(&tmp.join(name), output.exec).map_err(internal)?;
     }
+    let receipt_path = tmp.join(RECEIPT);
+    let mut out = fs::File::create(&receipt_path).map_err(internal)?;
+    for chunk in bytes.chunks(buf.len()) {
+        check_signal(owner)?;
+        out.write_all(chunk).map_err(internal)?;
+    }
+    out.sync_all().map_err(internal)?;
+    drop(out);
+    set_mode(&receipt_path, false).map_err(internal)?;
     if dest.symlink_metadata().is_ok() {
         return Err(Failure::Internal(format!(
             "dest-dir {} appeared concurrently",
