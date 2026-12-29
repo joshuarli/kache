@@ -10,6 +10,32 @@ enum Reason: Str {
 type Event = {reason: Reason}
 type ArtifactEvent = {fresh: Bool}
 type FinishEvent = {success: Bool}
+type Executions = {crates: List[Str], scripts: Int}
+
+## Count successful execve calls from the direct, unwrapped builder replay.
+export pure executed(trace: Str, compiler: Str) -> Result[Executions, Error] {
+  var crates: List[Str] = []
+  var scripts = 0
+  fail "missing execution trace" when trace.trim() == ""
+  for line in trace.lines() {
+    let fields = line.split("\"")
+    fail "incomplete execution trace" unless fields.len() >= 3 and fields[0].ends_with("execve(") and line.ends_with("= 0")
+    let program = Path(fields[1])
+    let name = program.name()
+    fail "unexpected cache wrapper in direct build" when name in ["kache", "kache-engine", "sccache", "ccache"]
+    if name == "rustc" {
+      let parts = line.split("\"--crate-name\", \"")
+      if parts.len() > 1 {
+        let crate = parts[1].split("\"")[0]
+        fail "unexpected compiler or crate" unless fields[1] == compiler and parts.len() == 2 and crate != ""
+        crates += [crate] unless crate == "___"
+      }
+    } else if name.starts_with("build_script_") and program.parent().name() == "out" {
+      scripts += 1
+    }
+  }
+  {crates: crates |> sort |> collect(), scripts}
+}
 
 ## Count completed Cargo artifacts by their fresh flag.
 export pure cargo(source: Str) -> Result[Artifacts, Error] {
