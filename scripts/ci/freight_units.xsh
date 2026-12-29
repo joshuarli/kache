@@ -12,6 +12,27 @@ type ArtifactEvent = {fresh: Bool}
 type FinishEvent = {success: Bool}
 type Executions = {crates: List[Str], scripts: Int}
 
+## Static Linux release profiles, from GNU readelf -W -hld.
+export enum Profile: Str {
+  X86Pie = "x86_64 static PIE",
+  ArmPie = "aarch64 static PIE",
+  ArmExec = "aarch64 static EXEC",
+}
+
+## Reject incomplete reports and require the static protections of the corresponding Cargo target.
+export pure protections(headers: Str) -> Result[Profile, Error] {
+  fail "expected a static executable" when "INTERP" in headers or "(NEEDED)" in headers
+  fail "missing RELRO" unless rx"(?m)^ +GNU_RELRO +".matches(headers)
+  fail "executable or missing stack" unless rx"(?m)^ +GNU_STACK +(?:0x[0-9a-f]+ +){5}RW +".matches(headers)
+  fail "writable executable segment" when rx"(?m)^ +LOAD .* RWE ".matches(headers)
+  let arm = rx"(?m)^ +Machine: +AArch64$".matches(headers)
+  return Ok(.ArmExec) when arm and rx"(?m)^ +Type: +EXEC ".matches(headers)
+  fail "unexpected architecture" unless arm or rx"(?m)^ +Machine: +Advanced Micro Devices X86-64$".matches(headers)
+  fail "unexpected executable type" unless rx"(?m)^ +Type: +DYN ".matches(headers)
+  fail "missing immediate binding or PIE" unless rx"(?m)\(FLAGS_1\) +Flags: NOW PIE$".matches(headers)
+  if arm { Ok(.ArmPie) } else { Ok(.X86Pie) }
+}
+
 ## Compare the timed output with a second build from its pre-timing dependency snapshot.
 export proc reproduced(timed: Path, replay: Path) -> Result[Str, Error] {
   let digest = hash.digest_file(timed, "sha256")?
