@@ -171,6 +171,7 @@ fn put_then_get_restores_every_file_byte_for_byte() {
     let mode = |n: &str| fs::metadata(dest.join(n)).unwrap().permissions().mode() & 0o111;
     assert_ne!(mode("tool"), 0);
     assert_eq!(mode("lib.rlib"), 0);
+    assert_eq!(mode(RECEIPT), 0);
     // No temp sibling is left behind.
     assert_eq!(
         fs::read_dir(dest.parent().unwrap())
@@ -352,6 +353,31 @@ fn get_misses_and_refuses_untrusted_backends() {
         Err(Failure::Internal(_))
     ));
     assert!(!dest.exists());
+}
+
+#[test]
+fn restore_preserves_receipt_bytes_across_chunks_and_rejects_changed_whitespace() {
+    let f = Fixture::new();
+    let (dir, receipt) = f.unit("unit");
+    let path = dir.join(RECEIPT);
+    let mut bytes = fs::read(&path).unwrap();
+    bytes.extend(std::iter::repeat_n(b' ', 1 << 16));
+    fs::write(&path, &bytes).unwrap();
+    f.put(&dir).unwrap();
+    let dest = f.dest("first");
+    f.get(&receipt.key, &dest).unwrap();
+    assert_eq!(fs::read(dest.join(RECEIPT)).unwrap(), bytes);
+
+    let blob = Store::open(&f.config)
+        .unwrap()
+        .blob_path(blake3::hash(&bytes).to_hex().as_str());
+    fs::set_permissions(&blob, fs::Permissions::from_mode(0o644)).unwrap();
+    *bytes.last_mut().unwrap() = b'\n';
+    fs::write(blob, bytes).unwrap();
+    let dest = f.dest("second");
+    assert!(matches!(f.get(&receipt.key, &dest), Err(Failure::Corrupt(_))));
+    assert!(!dest.exists());
+    assert!(matches!(f.get(&receipt.key, &dest), Err(Failure::Miss)));
 }
 
 #[test]
