@@ -45,7 +45,7 @@ while [ "$progress" -eq 1 ]; do
   still=
   for f in $pending; do
     name=${f##*/}
-    if git grep -Fq -e "$name" -- . ':!TODO.md' ':!scripts' ||
+    if git grep -Fq -e "$name" -- . ':!work' ':!scripts' ||
       git grep -Fq -e "$name" -- scripts/bench ||
       named_by_live "$name"; then
       live="$live $f"

@@ -1,0 +1,20 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/kache",
+    "id": "KACH-128"
+  },
+  "title": "The include-search tests miss some faults",
+  "priority": "P3",
+  "state": "open",
+  "problem": "An expert review of KACH-112 and KACH-114 changed the code and no test failed when the C++ and Objective-C variables, the SDK directories or the source's own directory were dropped from the search, or when the memo schema and the __TIMESTAMP__ names stayed as before. It also found that a directory that can be entered but not listed (mode 0711) under -isystem stops caching, which is safe. Reported by the reviewer, not repeated here.",
+  "recommendation": "Add a case for each: C++ with CPLUS_INCLUDE_PATH, -isysroot, a file in a subdirectory beside the source, and the two schemas.",
+  "done_when": [
+    "Each change named here fails a test."
+  ],
+  "scope": [
+    "tests/integration_test.rs",
+    "src/compiler/cc/tests.rs"
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/kache",
+    "id": "KACH-138"
+  },
+  "title": "A newer GCC that Clang picks up for C++ headers leaves the old directory list in use",
+  "priority": "P3",
+  "state": "open",
+  "problem": "Clang takes the C++ headers of the newest GCC it finds. When one is installed beside the old one, the list that Kache keeps stays the old one. Reported by the reviewer of #358 with --sysroot, not repeated here.",
+  "recommendation": "Watch the directory that holds the versions beside the directories listed.",
+  "done_when": [
+    "Adding a newer version directory misses."
+  ],
+  "scope": [
+    "src/probe/include_dirs.rs"
+  ]
+}

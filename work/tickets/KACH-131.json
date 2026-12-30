@@ -1,0 +1,19 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/kache",
+    "id": "KACH-131"
+  },
+  "title": "Small C/C++ wrong hits that a review left",
+  "priority": "P4",
+  "state": "open",
+  "problem": "From a review, not repeated here: .file or .loc in a .S file without -g records the working directory; a clang.cfg with a comment that is not UTF-8 hides edits of its @inc.cfg; TZ=:/path edited, or TZDIR changed, with __TIMESTAMP__; -DP=<checkout>/x against -DP=/kache/cc-root/x.",
+  "recommendation": "Reproduce each first, then key what the compiler read.",
+  "done_when": [
+    "Each case misses, or is shown not to happen."
+  ],
+  "scope": [
+    "src/compiler/cc.rs"
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/kache",
+    "id": "KACH-126"
+  },
+  "title": "No test varies compiler flags and files together against the compiler",
+  "priority": "P1",
+  "state": "open",
+  "problem": "Four classes of wrong hit were found by hand in two days: directories that share a mapped name, hidden headers, paths blanked from flags, and variables nothing named. The oracle's cases are fixed scenarios, so none of them failed.",
+  "recommendation": "Add a seeded fuzz that builds small trees with every include route, order swaps, -D paths, two checkouts and an older store, and compares each object with the compiler's. Give each file its own time.",
+  "done_when": [
+    "A fixed seed set runs in CI, unchanged recompiles hit, and a build with a known fault fails it. No new dependency."
+  ],
+  "scope": [
+    "campaigns/cpp/oracle"
+  ]
+}

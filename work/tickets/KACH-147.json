@@ -1,0 +1,19 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/kache",
+    "id": "KACH-147"
+  },
+  "title": "With a colon in TMPDIR every cached C compile runs the preprocessor",
+  "priority": "P4",
+  "state": "open",
+  "problem": "The search order probe names its marking directories in CPATH and the language variables, which a colon in the path splits. The marks are missing in the answer, the order counts as unknown, and each hit runs the preprocessor again. The object is right. Found by the reviewer of #360, which added the marks. Where: src/probe/include_dirs.rs (IncludeOrder::ask).",
+  "recommendation": "Run the probe in the temporary directory's own place with relative names for the variables, or make the marks elsewhere.",
+  "done_when": [
+    "A warm hit runs no preprocessor with a colon in TMPDIR."
+  ],
+  "scope": [
+    "src/probe/include_dirs.rs"
+  ]
+}
