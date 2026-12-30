@@ -30,12 +30,6 @@ fn kache_engine_bin() -> &'static Path {
     ENGINE.get_or_init(common::kache_engine_binary).as_path()
 }
 
-/// Idle timeout for every daemon these tests start. A backstop, not the
-/// cleanup: `Env`'s `Drop` stops the daemon, so it stays warm for the whole
-/// test. This only bounds a daemon whose stop never ran (a hard abort), since
-/// the idle timeout is off by default (#662).
-const DAEMON_IDLE_BACKSTOP_SECS: &str = "60";
-
 #[test]
 fn diagnostics_require_a_crate_and_do_not_select_recorded_sessions() {
     let e = env();
@@ -75,8 +69,7 @@ fn kache_process_as(program: &Path, home: &Path, cache_dir: &Path) -> std::proce
         .env("SHELL", "/bin/bash")
         .env_remove("ZDOTDIR")
         .env("XDG_CONFIG_HOME", home.join(".config"))
-        .env("XDG_DATA_HOME", home.join(".local/share"))
-        .env("KACHE_DAEMON_IDLE_TIMEOUT", DAEMON_IDLE_BACKSTOP_SECS);
+        .env("XDG_DATA_HOME", home.join(".local/share"));
     cmd
 }
 
@@ -127,7 +120,6 @@ impl Env {
         .env("RUSTC_WRAPPER", kache_bin())
         .env("KACHE_LOG", "off")
         .env("HOME", &self.home)
-        .env("KACHE_DAEMON_IDLE_TIMEOUT", DAEMON_IDLE_BACKSTOP_SECS)
         .env("CARGO_TARGET_DIR", target_dir)
         .env("CARGO_INCREMENTAL", "0")
         .output()
@@ -1603,7 +1595,6 @@ fn doctor_reports_reachable_daemon_version() {
         .env("RUSTC_WRAPPER", kache_bin())
         .env("KACHE_LOG", "off")
         .env("HOME", &e.home)
-        .env("KACHE_DAEMON_IDLE_TIMEOUT", DAEMON_IDLE_BACKSTOP_SECS)
         .env("CARGO_TARGET_DIR", &target_dir)
         .env("CARGO_INCREMENTAL", "0")
         .output()
@@ -3632,7 +3623,6 @@ fn workspace_wrapper_via_cargo_build_env_and_path() {
         .env_remove("RUSTC_WORKSPACE_WRAPPER")
         .env("KACHE_LOG", "off")
         .env("HOME", &e.home)
-        .env("KACHE_DAEMON_IDLE_TIMEOUT", DAEMON_IDLE_BACKSTOP_SECS)
         .env("CARGO_TARGET_DIR", &target_dir)
         .env("CARGO_INCREMENTAL", "0")
         .output()
@@ -3682,7 +3672,6 @@ fn workspace_wrapper_via_cargo_config_and_path() {
         .env_remove("CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER")
         .env("KACHE_LOG", "off")
         .env("HOME", &e.home)
-        .env("KACHE_DAEMON_IDLE_TIMEOUT", DAEMON_IDLE_BACKSTOP_SECS)
         .env("CARGO_TARGET_DIR", &target_dir)
         .env("CARGO_INCREMENTAL", "0")
         .output()

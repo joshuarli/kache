@@ -931,10 +931,29 @@ fn only_build_requests_count_as_activity() {
 }
 
 #[test]
-fn idle_timeout_truth_table() {
-    assert_eq!(daemon_idle_timeout(0), None);
-    assert_eq!(daemon_idle_timeout(1), Some(Duration::from_secs(1)));
-    assert_eq!(daemon_idle_timeout(60), Some(Duration::from_secs(60)));
+fn only_a_daemon_that_kache_started_exits_when_idle() {
+    assert_eq!(daemon_idle_timeout(false), None);
+    assert_eq!(daemon_idle_timeout(true), Some(Duration::from_secs(300)));
+}
+
+#[test]
+fn accept_loop_ends_after_the_idle_timeout() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = test_config(dir.path());
+    let socket_path = config.socket_path();
+    std::fs::create_dir_all(socket_path.parent().unwrap()).unwrap();
+    let listener = bind_listener(&socket_path);
+    let idle = Duration::from_millis(50);
+
+    let started = Instant::now();
+    accept_loop(
+        &listener,
+        &Arc::new(Daemon::new(config)),
+        &Arc::new(Lifecycle::default()),
+        Some(idle),
+        Duration::from_secs(1),
+    );
+    assert!(started.elapsed() > idle);
 }
 
 #[test]

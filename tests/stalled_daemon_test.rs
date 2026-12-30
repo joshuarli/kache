@@ -82,7 +82,6 @@ impl Fixture {
             .env("KACHE_RUNTIME_DIR", &self.runtime)
             .env_remove("KACHE_DISABLED")
             .env("KACHE_LOG", "off")
-            .env("KACHE_DAEMON_IDLE_TIMEOUT", "0")
             .env("KACHE_TEST_STALL_WINDOW_MS", self.window.as_millis().to_string())
             .env("HOME", self.root.path())
             .current_dir(self.root.path());
