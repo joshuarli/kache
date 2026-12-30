@@ -33,7 +33,8 @@ crates/kache-daemon/README.md    *
 
 # Prose and tickets that no job builds, tests or runs. scripts/check-docs.sh reads the guides and
 # README.md, and lint.yml runs it on every change.
-TODO.md                          -
+work/tickets/*.json              -
+work/decisions/*.json            -
 AGENTS.md                        -
 LICENSE                          -
 README.md                        -

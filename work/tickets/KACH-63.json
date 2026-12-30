@@ -1,0 +1,16 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/kache",
+    "id": "KACH-63"
+  },
+  "title": "Linux CRT driver probes carry 144 uncovered lines that macOS cannot exercise (was DSLP-121)",
+  "priority": "P3",
+  "state": "open",
+  "problem": "144 production lines of the Linux host CRT/libc identity probes are unreachable on the macOS host that measured coverage, and the record could not confirm that a Linux CI cell covers them rather than assuming it does. Where: src/cache_key.rs (record_crt_placement_memo, crt_placement_memo_for, probe_files_with_hash, print_file_name_for, probe_linux_crt_objects_memoized_for, place_linux_crt_objects, driver_search_dirs_for, driver_library_search_dirs_for).",
+  "recommendation": "Run the instrumented suite in a Linux cell and record the probe coverage; add a focused test for any probe still uncovered there.",
+  "scope": [
+    "src/cache_key.rs"
+  ]
+}

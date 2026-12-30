@@ -1,0 +1,19 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/kache",
+    "id": "KACH-132"
+  },
+  "title": "GCC's shortened name of a linked system header hides the link when a macro pastes the name",
+  "priority": "P4",
+  "state": "open",
+  "problem": "GCC prints the canonical path of a system header when that is shorter. The include search finds the link again by the name in the source. When the name is put together by a macro (#include STR(sys/v.h)) nothing says that a link was read, and pointing it elsewhere restores the old object.",
+  "recommendation": "Take the name of a computed include from the preprocessor's own output, or leave the unit out of the memo when GCC printed a canonical name and an include was computed.",
+  "done_when": [
+    "Repointing the link misses with GCC."
+  ],
+  "scope": [
+    "src/compiler/cc/includes.rs"
+  ]
+}

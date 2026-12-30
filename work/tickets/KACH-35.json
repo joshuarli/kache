@@ -1,0 +1,18 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/kache",
+    "id": "KACH-35"
+  },
+  "title": "No read-only store mode for shared or CI caches",
+  "priority": "P4",
+  "state": "open",
+  "problem": "Kache can be disabled (KACHE_DISABLED) but cannot use a store read-only: a CI job or a shared cache that should restore but never write has no supported mode, and the inventory row for read-only behaviour has nothing to exercise. Where: crates/kache-config/src/config.rs (no read-only setting); store writes in src/wrapper.rs (cc publish and daemon handoff), src/daemon_publish.rs, the rustc store path, preprocess memo and probe-record writes, and access-time updates on hits; inventory row cc-rel-readonly-disabled.",
+  "recommendation": "Add a read-only setting that restores hits, skips publication and leaves the store untouched, and cover it with an oracle case that asserts misses compile and nothing is stored.",
+  "scope": [
+    "crates/kache-config/src/config.rs",
+    "src/wrapper.rs",
+    "src/daemon_publish.rs"
+  ]
+}

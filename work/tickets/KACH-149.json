@@ -1,0 +1,19 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/kache",
+    "id": "KACH-149"
+  },
+  "title": "A dropped -I in a Clang configuration file is not the name that Clang prints",
+  "priority": "P3",
+  "state": "open",
+  "problem": "Clang leaves out an -I directory that a system directory repeats, and prints the name it keeps, not the one it drops. With -I p and -isystem q in a configuration file and p a link to q, pointing p elsewhere restores the old object. Reproduced by the reviewer of #361 with Clang 18; older than that change. Where: src/probe/include_dirs.rs (IncludeOrder::ask).",
+  "recommendation": "Watch the directories that configuration files name, read from the files themselves.",
+  "done_when": [
+    "Pointing p elsewhere misses."
+  ],
+  "scope": [
+    "src/probe/include_dirs.rs"
+  ]
+}

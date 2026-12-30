@@ -1,0 +1,21 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/kache",
+    "id": "KACH-151"
+  },
+  "title": "The first Rust edit after a cached build compiles the edited crate from scratch",
+  "priority": "P2",
+  "state": "open",
+  "problem": "A build that Kache served or compiled leaves no incremental state, so the first edit of a crate compiles it from nothing and creates the state. In this workspace that edit takes 28 s, against 6 s with plain Cargo (three rounds, 4 cores); in ripgrep 3.9 s against 0.9 s. Later edits are as fast as plain Cargo. The state of the largest crate here is 270 MB.",
+  "recommendation": "Create the state in the background after a build whose workspace crates were hits, at low priority and stopped by the next build. rustc accepted a state made with another output directory: the compile after an edit took 9 to 10 s instead of 17 to 25 s. Sharing the state between checkouts is MBX-04 (KACH-96).",
+  "done_when": [
+    "In this workspace the first edit a minute after a cached build takes at most 1.5 times as long as with plain Cargo, and a build that starts meanwhile is not slower."
+  ],
+  "scope": [
+    "src/incremental_policy.rs",
+    "src/wrapper.rs",
+    "src/daemon_execution.rs"
+  ]
+}

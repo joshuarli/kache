@@ -1,0 +1,25 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/kache",
+    "id": "KACH-105"
+  },
+  "title": "Owned Python remains in scripts/ and the documentation check",
+  "priority": "P3",
+  "state": "open",
+  "problem": "KACH-61 and KACH-64 kept every Python script that has a caller and wired its tests into `make test-scripts` (run by lint.yml), but did not port any to XSH. The callers are Makefile targets (crates-status, crates-bootstrap, pr, bench-*, perf-gate-local, trace-phases, cc-project-*, volume-shards-run) and scripts/check-docs.sh embeds a Python program. Python is deprecated for owned automation, so each remains a migration debt and every Python test suite keeps CI on a Python runtime. Where: scripts/crates-io.py, scripts/mutation-diff.py, scripts/test-crates-io.py, scripts/test-mutation-diff.py, scripts/test-version-consistency.py, scripts/test-bench-contention.py, scripts/bench/ (package and tests), scripts/bench-*.py, scripts/cc-project-{autotools,cc-crate,meson}.py, scripts/perf-gate-{local,report}.py, scripts/trace-phases.py, scripts/volume-shards-check.py, the heredoc in scripts/check-docs.sh.",
+  "recommendation": "Migrate one callable slice at a time to XSH (inventory callers, prove behavior on the pinned runtime, then promote), starting with scripts/check-docs.sh and the three suites in `make test-scripts`; remove each Python entry point, its dispatch and its tests when its replacement is accepted.",
+  "scope": [
+    "scripts/crates-io.py",
+    "scripts/mutation-diff.py",
+    "scripts/test-crates-io.py",
+    "scripts/test-mutation-diff.py",
+    "scripts/test-version-consistency.py",
+    "scripts/test-bench-contention.py",
+    "scripts/bench",
+    "scripts/trace-phases.py",
+    "scripts/volume-shards-check.py",
+    "scripts/check-docs.sh"
+  ]
+}

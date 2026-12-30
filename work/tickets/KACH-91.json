@@ -1,0 +1,16 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/kache",
+    "id": "KACH-91"
+  },
+  "title": "Share a remote store across fleet repositories through stuff",
+  "priority": "P3",
+  "state": "open",
+  "problem": "Each repository's CI can at best reuse its own earlier runs through a per-repository Actions cache, while the fleet compiles the same crates (smolith, rustls, graviola, h12tiny and their dependencies) in dozens of repositories. 62 Rust repositories have CI workflows; 38 persisted no compile cache on 2026-11-30, and only 3 mentioned kache. Where: docs/roadmap.md (\"Remote storage\" follow-on); laputa-systems/stuff `docs/roadmap.md` CI6 (fleet kache setup action).",
+  "recommendation": "After local C/C++ parity (KACH-26), decide the remote-storage design the roadmap defers (versioned artifacts, verified transfers, authentication, retention) with a stuff-hosted backend as the first target, so a crate compiled in one fleet repository hits in another. Requested by the owner on 2026-11-30 as the follow-on to the fleet kache setup action.",
+  "scope": [
+    "docs/roadmap.md"
+  ]
+}

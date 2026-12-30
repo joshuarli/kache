@@ -1,0 +1,20 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/kache",
+    "id": "KACH-130"
+  },
+  "title": "A toolchain part beyond the driver can change and restore an old object",
+  "priority": "P3",
+  "state": "open",
+  "problem": "From a review of KACH-114 and its fix, not repeated here: the key does not notice an assembler that appears later in a COMPILER_PATH directory, cc1 replaced in place, an as script that calls another program, objcopy with -gsplit-dwarf, or an edited specs file that GCC reads without being told.",
+  "recommendation": "Ask the driver which programs it runs (-###) and key each by its bytes, as is done for the assembler. Look up the implicit specs file with -print-file-name=specs.",
+  "done_when": [
+    "Each of the five changes misses with GCC, and an unchanged compile still hits without another process."
+  ],
+  "scope": [
+    "src/probe/cache.rs",
+    "src/compiler/cc.rs"
+  ]
+}
