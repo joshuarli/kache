@@ -137,7 +137,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: >-
           ./scripts/ci/reuse.sh find "$GITHUB_REPOSITORY" "$GITHUB_SHA" .github/workflows/ci.yml ci-tree 'ci result'
-          'build (Linux' 'test (Linux' 'e2e (Linux' 'cc-oracle (Linux x86_64 musl' >>"$GITHUB_OUTPUT"
+          'build (Linux' 'test (Linux' 'e2e (Linux' 'cc-oracle (Linux' >>"$GITHUB_OUTPUT"
       - name: Report the run that passed this tree
         if: steps.find.outputs.run != ''
         env:
@@ -932,7 +932,7 @@ jobs:
           retention-days: 7
 
   cc-oracle-linux-glibc:
-    name: cc-oracle (Linux ${{ matrix.arch }} glibc, ${{ matrix.shard }}/4)
+    name: cc-oracle glibc (Linux ${{ matrix.arch }}, ${{ matrix.shard }}/4)
     needs: [changes, build-linux-glibc]
     if: ${{ github.event_name == 'push' && needs.changes.outputs.code == 'true' }}
     runs-on: ${{ matrix.runner }}

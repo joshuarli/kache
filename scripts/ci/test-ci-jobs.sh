@@ -38,6 +38,8 @@ for later in freight-linux-musl freight-check-linux-musl; do
   block "$later" | grep '^    if:' | grep -Fq "github.event_name != 'pull_request'" || fail "$later must not run on pull requests"
 done
 block cc-oracle-linux-glibc | grep '^    if:' | grep -Fq "github.event_name == 'push'" || fail 'main must run the glibc oracle'
+# reuse.sh matches jobs by name prefix, and a job that pull requests skip would never match as passed.
+block cc-oracle-linux-glibc | grep '^    name:' | grep -Fq 'cc-oracle (Linux' && fail 'the glibc oracle must not share the reuse prefix of the musl oracle'
 for later in freight-linux-musl freight-check-linux-musl build-linux-glibc cc-oracle-linux-glibc cc-oracle-linux-musl; do
   ! block "$later" | grep '^    if:' | grep -Fq needs.reuse. || fail "a reused pull request run must not skip $later on main"
 done
