@@ -10219,6 +10219,8 @@ fn codegen_backend_dylib_is_keyed_by_content_not_path() {
     let a = key_of_flags(&flag_base(&source, &[&flag(&clone_a)]));
     let b = key_of_flags(&flag_base(&source, &[&flag(&clone_b)]));
     assert_eq!(a, b, "identical backends at different paths share a key");
+    let alias = format!("-Zcodegen_backend={}", clone_b.display());
+    assert_eq!(a, key_of_flags(&flag_base(&source, &[&alias])));
 
     std::fs::write(&clone_a, b"backend-v2").unwrap();
     let rebuilt = key_of_flags(&flag_base(&source, &[&flag(&clone_a)]));
@@ -12697,7 +12699,8 @@ fn header_scans_share_content_and_warm_memos_do_not_reread_small_headers() {
     first.cc_preprocess_memo_record_if_unchanged("memo", &"a".repeat(64), &inputs, &no_mapping);
     let warm = FileHasher::persistent(&db);
     let (_, satisfied) = warm
-        .cc_preprocess_memo_lookup("memo", no_remap, &no_mapping)
+        .cc_preprocess_memo_lookup("memo", no_remap, &no_mapping, any_search)
+        .unwrap()
         .unwrap();
     assert_eq!(warm.stats().bytes_hashed, 0);
     assert_eq!(
@@ -12806,7 +12809,8 @@ fn memo_hash_validation_accepts_resolution_proofs_and_rejects_malformed_ones() {
         hasher.cc_preprocess_memo_record_if_unchanged(&key, &hash, &inputs, &no_mapping);
         assert_eq!(
             hasher
-                .cc_preprocess_memo_lookup(&key, no_remap, &no_mapping)
+                .cc_preprocess_memo_lookup(&key, no_remap, &no_mapping, any_search)
+                .unwrap()
                 .is_some(),
             valid,
             "{hash}"
@@ -12914,7 +12918,8 @@ fn cc_preprocess_memo_requires_every_input_fingerprint_to_match() {
     hasher.cc_preprocess_memo_record_if_unchanged("memo-key", &pp_hash, &inputs, &no_mapping);
     assert_eq!(
         hasher
-            .cc_preprocess_memo_lookup("memo-key", no_remap, &no_mapping)
+            .cc_preprocess_memo_lookup("memo-key", no_remap, &no_mapping, any_search)
+            .unwrap()
             .map(|(hash, _)| hash)
             .as_deref(),
         Some(pp_hash.as_str())
@@ -12929,11 +12934,11 @@ fn cc_preprocess_memo_requires_every_input_fingerprint_to_match() {
         .put_cc_preprocess_memo("non-hex-hash", &"z".repeat(64), &inputs_json)
         .unwrap();
     assert_eq!(
-        hasher.cc_preprocess_memo_lookup("short-hash", no_remap, &no_mapping),
+        hasher.cc_preprocess_memo_lookup("short-hash", no_remap, &no_mapping, any_search).unwrap(),
         None
     );
     assert_eq!(
-        hasher.cc_preprocess_memo_lookup("non-hex-hash", no_remap, &no_mapping),
+        hasher.cc_preprocess_memo_lookup("non-hex-hash", no_remap, &no_mapping, any_search).unwrap(),
         None
     );
 
@@ -12945,7 +12950,8 @@ fn cc_preprocess_memo_requires_every_input_fingerprint_to_match() {
     fresh_hasher.arm_too_new_guard(i64::MAX, 0);
     assert_eq!(
         fresh_hasher
-            .cc_preprocess_memo_lookup("memo-key", no_remap, &no_mapping)
+            .cc_preprocess_memo_lookup("memo-key", no_remap, &no_mapping, any_search)
+            .unwrap()
             .map(|(hash, _)| hash)
             .as_deref(),
         Some(pp_hash.as_str()),
@@ -12965,7 +12971,7 @@ fn cc_preprocess_memo_requires_every_input_fingerprint_to_match() {
 
     std::fs::write(&header, "#define VALUE 12345\n").unwrap();
     assert_eq!(
-        hasher.cc_preprocess_memo_lookup("memo-key", no_remap, &no_mapping),
+        hasher.cc_preprocess_memo_lookup("memo-key", no_remap, &no_mapping, any_search).unwrap(),
         None,
         "a changed transitive header must force preprocessing"
     );
@@ -12995,6 +13001,11 @@ fn content_hashes(bytes: &[u8], mapped: &[u8]) -> CcContentHashes {
         raw: blake3::hash(bytes).to_hex().to_string(),
         mapped: blake3::hash(mapped).to_hex().to_string(),
     }
+}
+
+/// Tests without an include search take the first unchanged record.
+fn any_search(hash: &str, inputs: Vec<PathBuf>) -> Result<Option<(String, Vec<PathBuf>)>> {
+    Ok(Some((hash.to_owned(), inputs)))
 }
 
 /// A resolver for tests that record and read in one place: the recorded
@@ -13052,7 +13063,8 @@ fn cc_preprocess_memo_compares_contents_as_the_expansion_sees_them() {
     let resolve_in_b = |name: &str| vec![b.join(name.trim_start_matches("<root>/"))];
     assert_eq!(
         FileHasher::persistent(&db)
-            .cc_preprocess_memo_lookup("memo-key", resolve_in_b, &map_under(&b))
+            .cc_preprocess_memo_lookup("memo-key", resolve_in_b, &map_under(&b), any_search)
+            .unwrap()
             .map(|(hash, _)| hash)
             .as_deref(),
         Some(pp_hash.as_str()),
@@ -13069,8 +13081,9 @@ fn cc_preprocess_memo_compares_contents_as_the_expansion_sees_them() {
         FileHasher::persistent(&db).cc_preprocess_memo_lookup(
             "memo-key",
             resolve_in_b,
-            &map_under(&b)
-        ),
+            &map_under(&b),
+            any_search,
+        ).unwrap(),
         None,
         "a header that gained a definition must force a fresh preprocess"
     );
@@ -13114,8 +13127,9 @@ fn cc_preprocess_memo_ignores_the_recording_tree_when_reading_another() {
         FileHasher::persistent(&db).cc_preprocess_memo_lookup(
             "memo-key",
             resolve_in_relocated,
-            &no_mapping
-        ),
+            &no_mapping,
+            any_search,
+        ).unwrap(),
         None,
         "the edited copy must miss even though the original is unchanged"
     );
@@ -13125,7 +13139,8 @@ fn cc_preprocess_memo_ignores_the_recording_tree_when_reading_another() {
     std::fs::write(source_of(&relocated), "int v(void) { return 1; }\n").unwrap();
     assert_eq!(
         FileHasher::persistent(&db)
-            .cc_preprocess_memo_lookup("memo-key", resolve_in_relocated, &no_mapping)
+            .cc_preprocess_memo_lookup("memo-key", resolve_in_relocated, &no_mapping, any_search)
+            .unwrap()
             .map(|(hash, _)| hash)
             .as_deref(),
         Some(pp_hash.as_str()),
@@ -13183,7 +13198,8 @@ fn cc_preprocess_memo_survives_new_metadata_for_unchanged_bytes() {
     let reader = FileHasher::persistent(&db);
     assert_eq!(
         reader
-            .cc_preprocess_memo_lookup("memo-key", no_remap, &no_mapping)
+            .cc_preprocess_memo_lookup("memo-key", no_remap, &no_mapping, any_search)
+            .unwrap()
             .map(|(hash, _)| hash)
             .as_deref(),
         Some(pp_hash.as_str()),
@@ -13194,7 +13210,7 @@ fn cc_preprocess_memo_survives_new_metadata_for_unchanged_bytes() {
     std::fs::write(&header, "#define VALUE 2\n").unwrap();
     filetime::set_file_mtime(&header, filetime::FileTime::from_unix_time(2, 0)).unwrap();
     assert_eq!(
-        FileHasher::persistent(&db).cc_preprocess_memo_lookup("memo-key", no_remap, &no_mapping),
+        FileHasher::persistent(&db).cc_preprocess_memo_lookup("memo-key", no_remap, &no_mapping, any_search).unwrap(),
         None,
         "changed bytes must force a fresh preprocess"
     );
@@ -13234,7 +13250,8 @@ fn a_stamp_observed_before_it_settled_never_answers_a_lookup() {
     let reads_on_lookup = |file: &str| {
         let hasher = FileHasher::persistent(&db);
         let hit = hasher
-            .cc_preprocess_memo_lookup(file, no_remap, &no_mapping)
+            .cc_preprocess_memo_lookup(file, no_remap, &no_mapping, any_search)
+            .unwrap()
             .map(|(hash, _)| hash);
         assert_eq!(hit.as_deref(), Some(digest.as_str()), "{file}");
         hasher.stats().cache_misses
@@ -13284,7 +13301,8 @@ fn an_input_a_memo_hit_proved_by_stamp_is_rechecked() {
     hasher.arm_too_new_guard(past_the_write(&inputs[0].fingerprint), 0);
     assert!(
         hasher
-            .cc_preprocess_memo_lookup("memo-key", no_remap, &no_mapping)
+            .cc_preprocess_memo_lookup("memo-key", no_remap, &no_mapping, any_search)
+            .unwrap()
             .is_some()
     );
     assert_eq!(hasher.stats().cache_misses, 0, "proved by its stamp");
@@ -18515,7 +18533,8 @@ fn cc_preprocess_memo_finds_an_earlier_read_set_after_a_revert() {
     };
     let found = |hasher: &FileHasher<'_>| {
         hasher
-            .cc_preprocess_memo_lookup("unit", no_remap, &no_mapping)
+            .cc_preprocess_memo_lookup("unit", no_remap, &no_mapping, any_search)
+            .unwrap()
             .map(|(hash, _)| hash)
     };
     let (before, edited) = ("b".repeat(64), "e".repeat(64));
@@ -18741,8 +18760,9 @@ fn prefetch_skips_a_daemon_remembered_as_unresponsive() {
         let connections = Arc::clone(&connections);
         move || {
             for stream in listener.incoming() {
-                drop(stream);
+                // The client goes on as soon as the stream closes.
                 connections.fetch_add(1, Ordering::SeqCst);
+                drop(stream);
             }
         }
     });

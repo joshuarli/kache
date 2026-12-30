@@ -36,7 +36,8 @@ expect() {
   [ "$(printf '%s\n' "$got" | head -n 1)" = "code=$want" ] || fail "$label: want code=$want, got $got"
 }
 
-expect 'a ticket edit' false TODO.md
+expect 'a ticket edit' false work/tickets/ABC-1.json
+expect 'a decision edit' false work/decisions/abc-1-choice.json
 expect 'agent instructions and license' false AGENTS.md LICENSE
 expect 'the readme' false README.md
 expect 'the roadmap and charter' false docs/roadmap.md docs/charter.md
@@ -45,7 +46,7 @@ expect 'the docs navigation' false docs/meta.json docs/how-it-works/meta.json
 expect 'a crate readme' false crates/kache-store/README.md
 expect 'a scenario readme' false scenarios/README.md
 expect 'a campaign note' false campaigns/mbx/pins.md
-expect 'several prose files' false TODO.md docs/roadmap.md README.md
+expect 'several prose files' false work/tickets/ABC-1.json docs/roadmap.md README.md
 expect 'no paths' false
 expect 'a root source file' true src/main.rs
 expect 'a crate source file' true crates/kache-store/src/store.rs
@@ -69,7 +70,7 @@ expect 'the command reference a test includes' true docs/commands/reference.mdx
 expect 'a schema a test includes' true docs/commands/report.schema.json
 expect 'the readme a crate documents itself from' true crates/kache-daemon/README.md
 expect 'a path no rule names' true brand-new-file.xyz
-expect 'prose with one source file' true TODO.md src/main.rs
+expect 'prose with one source file' true work/tickets/ABC-1.json src/main.rs
 expect 'a path with a space' true 'campaigns/cpp/oracle/cc-depfile-escape/source/sp ace/h h.h'
 
 [ "$failures" -eq 0 ] || exit 1

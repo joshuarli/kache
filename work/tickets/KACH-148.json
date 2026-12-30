@@ -1,0 +1,19 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/kache",
+    "id": "KACH-148"
+  },
+  "title": "Two more ways in which GCC passes by a copy of a header",
+  "priority": "P4",
+  "state": "open",
+  "problem": "GCC passes by a header that equals one it knows, and nothing lists it as read. Kache misses an edit to it, and restores the old object, in two cases, both reproduced with GCC 13: the copies differ by a UTF-8 byte order mark alone; and __has_include(\"a/x.h\") finds a file that is never included, and #import \"b/x.h\" then names an equal one. Where: src/compiler/cc/includes.rs (CcUnitIncludes::twin, fold_copies).",
+  "recommendation": "Compare without the mark, and hold candidates against the files that a probe found too.",
+  "done_when": [
+    "An edit to the copy misses in both cases."
+  ],
+  "scope": [
+    "src/compiler/cc/includes.rs"
+  ]
+}

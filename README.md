@@ -29,7 +29,14 @@ kache init
 On machines managed by [joshuarli/usr](https://github.com/joshuarli/usr), `setup-kache` performs
 those steps and records the installed binaries' digests in `~/.cargo/bin/.kache-release`.
 
-To build from source instead, install both binaries from this repository (Rust 1.95 or newer):
+Starting with 2.0.0-rc.3, Rust callers that exchange configuration values,
+errors or serialization traits with Kache need the Laputa Deser 0.10.3 family
+from Mycrates. Use the registry settings in `.cargo/config.toml` and the
+workspace patches in `Cargo.toml` when integrating the crates. This source
+release requires the alternate registry and cannot be published to crates.io.
+Binary users can keep the installation procedure above.
+
+To build from source, install both binaries from the repository root (Rust 1.95 or newer):
 
 ```bash
 cargo install --path . --locked --bins

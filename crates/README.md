@@ -10,6 +10,7 @@ opening the cache, loading application configuration, or starting a runtime.
 | `kache-fs` | Filesystem operations, identities, and allocation measurements. |
 | `kache-store` | Local artifact storage and its database. |
 | `kache-shims` | Installed-binary selection and compiler-name links. |
+| `kache-build` | Identity of the sources a binary was built from. |
 | `kache-protocol` | Shared local-daemon request payloads and reporting records. |
 | `kache-ipc` | Local endpoint naming, transport, listener ownership, and peer checks. |
 

@@ -1,0 +1,16 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/kache",
+    "id": "KACH-97"
+  },
+  "title": "make check fails on macOS with Homebrew cargo 1.100.1: the Legacy-layout GC test",
+  "priority": "P3",
+  "state": "open",
+  "problem": "On origin/main 2a10d88 with Homebrew cargo 1.100.1 and rustc 1.100.1 on aarch64-apple-darwin, `cargo test --locked -p kache --test target_gc_kache_auto_test` fails at line 191 with `Cargo did not use the Legacy layout` (3 passed, 1 failed), so `make check` cannot pass on that toolchain. Where: tests/target_gc_kache_auto_test.rs (the_old_units_state_goes_and_the_current_units_stays_and_is_reused_legacy_layout).",
+  "recommendation": "Select the legacy layout in a way the running Cargo honors, or detect the layout Cargo produced and report the case as unsupported. Acceptance: the test binary passes with that toolchain and still covers the legacy layout where Cargo offers it.",
+  "scope": [
+    "tests/target_gc_kache_auto_test.rs"
+  ]
+}

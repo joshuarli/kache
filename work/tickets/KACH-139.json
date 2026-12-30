@@ -1,0 +1,19 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/kache",
+    "id": "KACH-139"
+  },
+  "title": "A file that two builds name differently is not stored while it is new",
+  "priority": "P4",
+  "state": "open",
+  "problem": "GCC names a header read/./part/v.h when the include says ./part/v.h, and read/part/v.h otherwise. When a compile takes the one after the record had the other, the two fingerprints of the file differ in their path alone. Within two seconds of a write the unit then counts as changed during the build and is not stored. The object is right. Where: src/cache_key.rs (inputs_changed_since_keyed).",
+  "recommendation": "Compare the stamps of the two fingerprints without the paths, which are equal as paths there.",
+  "done_when": [
+    "Such a unit is stored at once."
+  ],
+  "scope": [
+    "src/cache_key.rs"
+  ]
+}

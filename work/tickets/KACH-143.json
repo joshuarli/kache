@@ -1,0 +1,19 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/kache",
+    "id": "KACH-143"
+  },
+  "title": "Many #pragma once headers of one size and second make a hit slow",
+  "priority": "P4",
+  "state": "open",
+  "problem": "Each unread candidate is held against every read file of the same size and second. An expert measured a warm hit at 90 ms instead of 42 with 2,000 such headers, and 650 instead of 110 with 6,000. Generated headers in a fresh clone look like that. Where: src/compiler/cc/includes.rs (CcUnitIncludes::twin).",
+  "recommendation": "Look the file up by size, second and content.",
+  "done_when": [
+    "2,000 such headers cost no more than headers of different sizes."
+  ],
+  "scope": [
+    "src/compiler/cc/includes.rs"
+  ]
+}

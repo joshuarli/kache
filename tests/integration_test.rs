@@ -3968,6 +3968,1028 @@ fn test_cc_hit_follows_include_shadowing_search_order_and_same_length_edits() {
     assert_eq!(rebuild(&a_first), "8\n");
 }
 
+/// The build directory and the directories above it share one spelling in the
+/// object, so `value.h` in one of them and `value.h` in another are one name
+/// there. A build must still see which of the two changed, was read, or was
+/// asked for.
+#[test]
+fn test_cc_hit_tells_apart_directories_that_share_a_mapped_name() {
+    build_kache();
+    // The source and where it is, the two builds' directory and flags, and
+    // what the two headers define before each build. `{root}` is the tree.
+    type Case = (
+        &'static str,
+        &'static str,
+        [(&'static str, &'static [&'static str], [u8; 2]); 2],
+    );
+    let one = "#include <value.h>\nint f(void) { return VALUE; }\n";
+    let both = "#include \"inc/value.h\"\nint a = VALUE;\n#undef VALUE\n#include <value.h>\nint b = VALUE;\n";
+    let sub = "#include \"../value.h\"\nint a = VALUE;\n#undef VALUE\n#include \"value.h\"\nint b = VALUE;\n";
+    let tree: &[&str] = &["-I{root}/build/gen", "-I{root}/inc"];
+    let built: &[&str] = &["-I{root}/build/gen", "-I{root}/build/inc"];
+    let recursive: &[&str] = &["-I.", "-I.."];
+    let cases: [Case; 8] = [
+        ("the build directory's header changed", one, [("build", built, [1, 1]), ("build", built, [1, 2])]),
+        ("the tree's header changed", one, [("build", tree, [1, 1]), ("build", tree, [2, 1])]),
+        ("both read, the tree's changed", both, [("build", built, [1, 5]), ("build", built, [2, 5])]),
+        ("both read, the build directory's changed", both, [("build", built, [1, 5]), ("build", built, [1, 6])]),
+        ("both read, contents exchanged", both, [("build", built, [1, 5]), ("build", built, [5, 1])]),
+        ("the other directory asked for", one, [("build", tree, [1, 2]), ("build", built, [1, 2])]),
+        ("make in a subdirectory, its header changed", one, [("inc", recursive, [1, 1]), ("inc", recursive, [2, 1])]),
+        ("make in a subdirectory, both read", sub, [("inc", recursive, [1, 5]), ("inc", recursive, [1, 6])]),
+    ];
+    let mut stale = Vec::new();
+    for compiler in ["gcc", "clang"] {
+        if common::skip_unless(common::tool_runs(compiler), compiler) {
+            continue;
+        }
+        let project = TempDir::new().unwrap();
+        let cache_dir = TempDir::new().unwrap();
+        let _cache_dir_daemon = common::DaemonGuard::new(kache_binary(), cache_dir.path());
+        for (index, (name, source, builds)) in cases.iter().enumerate() {
+            let root = std::fs::canonicalize(project.path()).unwrap().join(index.to_string());
+            std::fs::create_dir_all(root.join("build/inc")).unwrap();
+            std::fs::create_dir(root.join("inc")).unwrap();
+            // A recursive make's second header is the one in the tree's root.
+            let recursive = builds[0].0 == "inc";
+            let second = if recursive { "value.h" } else { "build/inc/value.h" };
+            let unit = if recursive { "inc/unit.c" } else { "unit.c" };
+            std::fs::write(root.join(unit), format!("{source}int unit_{index};\n")).unwrap();
+            for (step, (directory, flags, values)) in builds.iter().enumerate() {
+                for (header, value) in ["inc/value.h", second].into_iter().zip(values) {
+                    std::fs::write(root.join(header), format!("#define VALUE {value}\n")).unwrap();
+                }
+                let root = root.to_str().unwrap();
+                let unit = format!("{root}/{unit}");
+                let flags: Vec<String> =
+                    flags.iter().map(|flag| flag.replace("{root}", root)).collect();
+                let mut args = vec![compiler, "-O0", "-g0"];
+                args.extend(flags.iter().map(String::as_str));
+                args.extend(["-c", &unit, "-o", "unit.o"]);
+                let directory = Path::new(root).join(directory);
+                let mut results = Vec::new();
+                for _ in 0..2 {
+                    run_kache_cc(&directory, cache_dir.path(), &args);
+                    let served = std::fs::read(directory.join("unit.o")).unwrap();
+                    let output = std::process::Command::new(compiler)
+                        .args(&args[1..])
+                        .current_dir(&directory)
+                        .output()
+                        .unwrap();
+                    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+                    if served != std::fs::read(directory.join("unit.o")).unwrap() {
+                        stale.push(format!("{compiler}: {name}, build {step}"));
+                    }
+                    let report = kache_report(cache_dir.path());
+                    let last = report["all_events"].as_seq().unwrap().last().unwrap();
+                    results.push((
+                        last["result"].as_str().unwrap().to_owned(),
+                        last["preprocessor_runs"].as_u64().unwrap_or(0),
+                    ));
+                }
+                assert_eq!(results[1], ("local_hit".into(), 0), "{compiler}: {name}, warm {step}");
+            }
+        }
+    }
+    assert!(stale.is_empty(), "stale objects: {stale:#?}");
+}
+
+/// Two builds of one source that differ in a path the compiler is given, or in
+/// a variable it reads, are two objects. They read the same files, so only the
+/// key can tell them apart, and it has to after an edit too, when neither
+/// build has a record.
+#[test]
+fn test_cc_hit_follows_every_flag_and_variable() {
+    build_kache();
+    // The source, and the flags and variables of the two builds. `{root}` is
+    // the tree and `{path}` the inherited `PATH`.
+    type Side = (&'static [&'static str], &'static [(&'static str, &'static str)]);
+    type Case = (&'static str, &'static str, [Side; 2]);
+    let text = "#define TEXT(x) #x\n#define SPELL(x) TEXT(x)\nconst char *f(void) { return SPELL(PICK); }\n";
+    let read = "#include <value.h>\nint f(void) { return VALUE; }\n";
+    let date = "const char *f(void) { return __DATE__; }\n";
+    let code = "int f(void) { return 0; }\n";
+    let mut cases: Vec<Case> = vec![
+        ("-D", text, [(&["-DPICK=/usr"], &[]), (&["-DPICK=/opt/x"], &[])]),
+        ("-D and its value", text, [(&["-D", "PICK=/usr"], &[]), (&["-D", "PICK=/opt/x"], &[])]),
+        ("-D of the tree and of a directory in it", text, [(&["-DPICK={root}/build"], &[]), (&["-DPICK={root}"], &[])]),
+        ("-Wp,-D", text, [(&["-Wp,-DPICK=/usr"], &[]), (&["-Wp,-DPICK=/opt/x"], &[])]),
+        ("-Xpreprocessor -D", text, [(&["-Xpreprocessor", "-DPICK=/usr"], &[]), (&["-Xpreprocessor", "-DPICK=/opt/x"], &[])]),
+        ("-include order", text, [(&["-include", "{root}/one/pick.h", "-include", "{root}/two/pick.h"], &[]), (&["-include", "{root}/two/pick.h", "-include", "{root}/one/pick.h"], &[])]),
+        ("--include= order", text, [(&["--include={root}/one/pick.h", "--include={root}/two/pick.h"], &[]), (&["--include={root}/two/pick.h", "--include={root}/one/pick.h"], &[])]),
+        ("-imacros order", text, [(&["-imacros", "{root}/one/pick.h", "-imacros", "{root}/two/pick.h"], &[]), (&["-imacros", "{root}/two/pick.h", "-imacros", "{root}/one/pick.h"], &[])]),
+        ("-I order", read, [(&["-I{root}/one", "-I{root}/two"], &[]), (&["-I{root}/two", "-I{root}/one"], &[])]),
+        ("-isystem order", read, [(&["-isystem", "{root}/one", "-isystem", "{root}/two"], &[]), (&["-isystem", "{root}/two", "-isystem", "{root}/one"], &[])]),
+        ("CPATH order", read, [(&[], &[("CPATH", "{root}/one:{root}/two")]), (&[], &[("CPATH", "{root}/two:{root}/one")])]),
+        ("C_INCLUDE_PATH order", read, [(&[], &[("C_INCLUDE_PATH", "{root}/one:{root}/two")]), (&[], &[("C_INCLUDE_PATH", "{root}/two:{root}/one")])]),
+        ("SOURCE_DATE_EPOCH", date, [(&[], &[("SOURCE_DATE_EPOCH", "1000000000")]), (&[], &[("SOURCE_DATE_EPOCH", "1500000000")])]),
+    ];
+    if cfg!(target_os = "linux") {
+        cases.push(("the assembler in PATH", code, [(&[], &[("PATH", "{root}/one:{path}")]), (&[], &[("PATH", "{root}/two:{path}")])]));
+        cases.push(("the assembler in COMPILER_PATH", code, [(&[], &[("COMPILER_PATH", "{root}/one")]), (&[], &[("COMPILER_PATH", "{root}/two")])]));
+    }
+    let inherited = std::env::var("PATH").unwrap();
+    let mut stale = Vec::new();
+    for compiler in ["gcc", "clang"] {
+        if common::skip_unless(common::tool_runs(compiler), compiler) {
+            continue;
+        }
+        let project = TempDir::new().unwrap();
+        let cache_dir = TempDir::new().unwrap();
+        let _cache_dir_daemon = common::DaemonGuard::new(kache_binary(), cache_dir.path());
+        for (index, (name, source, sides)) in cases.iter().enumerate() {
+            let root = std::fs::canonicalize(project.path()).unwrap().join(index.to_string());
+            let build = root.join("build");
+            std::fs::create_dir_all(&build).unwrap();
+            for (value, directory) in ["one", "two"].into_iter().enumerate() {
+                let directory = root.join(directory);
+                std::fs::create_dir(&directory).unwrap();
+                std::fs::write(directory.join("pick.h"), format!("#undef PICK\n#define PICK {value}\n")).unwrap();
+                // Whichever order they are searched in, both are read.
+                std::fs::write(
+                    directory.join("value.h"),
+                    format!("#ifndef VALUE\n#define VALUE {value}\n#endif\n#if __has_include_next(<value.h>)\n#include_next <value.h>\n#endif\n"),
+                )
+                .unwrap();
+                #[cfg(unix)]
+                kache_fs::testutil::write_executable(
+                    &directory.join("as"),
+                    &format!("#!/bin/sh\nPATH='{inherited}' exec as --defsym made_by={value} \"$@\"\n"),
+                );
+            }
+            let root = root.to_str().unwrap();
+            std::fs::write(format!("{root}/unit.c"), format!("#include \"edited.h\"\n{source}int unit_{index} = EDITED;\n")).unwrap();
+            let fill = |text: &str| text.replace("{root}", root).replace("{path}", &inherited);
+            for edit in 0..2 {
+                std::fs::write(format!("{root}/edited.h"), format!("#define EDITED {edit}\n")).unwrap();
+                for (side, (flags, variables)) in sides.iter().enumerate() {
+                    let flags: Vec<String> = flags.iter().map(|flag| fill(flag)).collect();
+                    let variables: Vec<(&str, String)> =
+                        variables.iter().map(|(name, value)| (*name, fill(value))).collect();
+                    let variables: Vec<(&str, &Path)> =
+                        variables.iter().map(|(name, value)| (*name, Path::new(value))).collect();
+                    let unit = format!("{root}/unit.c");
+                    let mut args = vec![compiler, "-O0", "-g0"];
+                    args.extend(flags.iter().map(String::as_str));
+                    args.extend(["-c", &unit, "-o", "unit.o"]);
+                    let mut last = (String::new(), 0);
+                    for _ in 0..2 {
+                        run_kache_cc_with_env(&build, cache_dir.path(), &args, &variables);
+                        let served = std::fs::read(build.join("unit.o")).unwrap();
+                        let output = std::process::Command::new(compiler)
+                            .args(&args[1..])
+                            .current_dir(&build)
+                            .envs(variables.iter().copied())
+                            .output()
+                            .unwrap();
+                        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+                        if served != std::fs::read(build.join("unit.o")).unwrap() {
+                            stale.push(format!("{compiler}: {name}, edit {edit}, build {side}"));
+                        }
+                        let report = kache_report(cache_dir.path());
+                        let event = report["all_events"].as_seq().unwrap().last().unwrap();
+                        last = (
+                            event["result"].as_str().unwrap().to_owned(),
+                            event["preprocessor_runs"].as_u64().unwrap_or(0),
+                        );
+                    }
+                    assert_eq!(last, ("local_hit".into(), 0), "{compiler}: {name}, edit {edit}, build {side}");
+                }
+            }
+        }
+    }
+    assert!(stale.is_empty(), "stale objects: {stale:#?}");
+}
+
+/// A header that appears while a unit compiles for the first time was not
+/// read. The object is stored without it, so the next build must compile.
+#[cfg(unix)]
+#[test]
+fn test_cc_header_that_appears_during_the_first_compile_is_read_by_the_next() {
+    build_kache();
+    // What the unit includes, the flags, and what happens when the compile has
+    // read what it needs. `later` holds the header that hides the one read.
+    let cases: [(&str, &str, &[&str], &str); 11] = [
+        ("a header", "<v.h>", &["-Ifirst", "-Iread"], "mkdir -p first; mv later/v.h first/"),
+        ("a directory in the name", "<deep/v.h>", &["-Ifirst", "-Iread"], "mv later/deep first/"),
+        ("a link in the name", "<deep/v.h>", &["-Ilinked", "-Iread"], "ln -sfn ../later/deep linked/deep"),
+        ("a copy with its times", "<v.h>", &["-Ifirst", "-Iread"], "cp -p later/v.h first/"),
+        ("a hard link", "<v.h>", &["-Ifirst", "-Iread"], "ln later/v.h first/v.h"),
+        ("the directory searched", "<v.h>", &["-Iabsent", "-Iread"], "mv later absent"),
+        ("the one above it", "<v.h>", &["-Iabsent/first", "-Iread"], "mkdir up; mv later up/first; mv up absent"),
+        ("a linked directory", "<v.h>", &["-Ilink", "-Iread"], "ln -sfn later link"),
+        ("a link above it", "<v.h>", &["-Ilink/deep", "-Iread"], "ln -sfn later link"),
+        ("a header beside the source", "\"v.h\"", &["-Iread"], "mv later/v.h ."),
+        ("a header for -isystem", "<v.h>", &["-isystem", "first", "-isystem", "read"], "mv later/v.h first/"),
+    ];
+    let mut wrong = Vec::new();
+    for compiler in ["gcc", "clang"] {
+        if common::skip_unless(common::tool_runs(compiler), compiler) {
+            continue;
+        }
+        let project = TempDir::new().unwrap();
+        let cache_dir = TempDir::new().unwrap();
+        let _cache_dir_daemon = common::DaemonGuard::new(kache_binary(), cache_dir.path());
+        // The headers are older than the build, so only the change is new.
+        for (index, (name, include, flags, change)) in cases.iter().enumerate() {
+            let root = std::fs::canonicalize(project.path()).unwrap().join(index.to_string());
+            for (directory, value) in [("later", 2), ("later/deep", 2), ("read", 1), ("read/deep", 1)] {
+                std::fs::create_dir_all(root.join(directory)).unwrap();
+                std::fs::write(root.join(directory).join("v.h"), format!("#define VALUE {value}\n")).unwrap();
+            }
+            for directory in ["first", "linked", "empty/deep"] {
+                std::fs::create_dir_all(root.join(directory)).unwrap();
+            }
+            std::os::unix::fs::symlink("../empty", root.join("linked/deep")).unwrap();
+            std::os::unix::fs::symlink("empty", root.join("link")).unwrap();
+            std::fs::write(root.join("unit.c"), format!("#include {include}\nint unit_{index} = VALUE;\n")).unwrap();
+            let driver = root.join(compiler);
+            kache_fs::testutil::write_executable(
+                &driver,
+                &format!(
+                    "#!/bin/sh\n{compiler} \"$@\" || exit\ncase \" $* \" in\n  *\" -E \"*|*-###*) ;;\n  *\" unit.c \"*) [ -e done ] || {{ : > done; {change}; }} ;;\nesac\n"
+                ),
+            );
+            let args = [&[driver.to_str().unwrap(), "-O0", "-g0"], *flags, &["-c", "unit.c", "-o", "unit.o"]].concat();
+            run_kache_cc(&root, cache_dir.path(), &args);
+            let before = std::fs::read(root.join("unit.o")).unwrap();
+            assert!(root.join("done").exists(), "{compiler}: {name}");
+            for build in 0..2 {
+                run_kache_cc(&root, cache_dir.path(), &args);
+                let served = std::fs::read(root.join("unit.o")).unwrap();
+                let output = std::process::Command::new(compiler).args(&args[1..]).current_dir(&root).output().unwrap();
+                assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+                let compiled = std::fs::read(root.join("unit.o")).unwrap();
+                assert!(compiled != before, "{compiler}: {name}: the change does not reach the compiler");
+                if served != compiled {
+                    wrong.push(format!("{compiler}: {name}, build {build}: stale"));
+                }
+            }
+            let report = kache_report(cache_dir.path());
+            let last = report["all_events"].as_seq().unwrap().last().unwrap();
+            if last["result"].as_str() != Some("local_hit") {
+                wrong.push(format!("{compiler}: {name}: {:?}", last["result"].as_str()));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// What a flag needs beyond its text holds wherever the flag comes from.
+#[cfg(unix)]
+#[test]
+fn test_cc_flags_from_files_and_profiles_keep_their_outputs_apart() {
+    build_kache();
+    let project = TempDir::new().unwrap();
+    let cache_dir = TempDir::new().unwrap();
+    let _cache_dir_daemon = common::DaemonGuard::new(kache_binary(), cache_dir.path());
+    let root = std::fs::canonicalize(project.path()).unwrap();
+    let write = |file: &str, text: &str| {
+        std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+        std::fs::write(root.join(file), text).unwrap();
+    };
+    write(
+        "unit.c",
+        "extern void cold(int);\nint unit(int n) {\n  int s = 0;\n  for (int i = 0; i < n; i++) { if (i % 7 == 3) cold(i); else s += i * n; }\n  return s;\n}\n",
+    );
+    write("text.c", "#define TEXT(x) #x\n#define SPELL(x) TEXT(x)\nconst char *f(void) { return SPELL(P); }\n");
+    // Every file the compile leaves, as kache serves them and as the compiler
+    // writes them.
+    let check = |cwd: &Path, args: &[&str], env: &[(&str, &Path)], outputs: &[&str]| {
+        let read = || outputs.iter().map(|file| std::fs::read(cwd.join(file)).ok()).collect::<Vec<_>>();
+        let clear = || outputs.iter().for_each(|file| drop(std::fs::remove_file(cwd.join(file))));
+        for build in 0..2 {
+            clear();
+            run_kache_cc_with_env(cwd, cache_dir.path(), args, env);
+            let served = read();
+            clear();
+            let mut plain = std::process::Command::new(args[0]);
+            let output = plain.args(&args[1..]).envs(env.iter().copied()).current_dir(cwd).output().unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            let same = served.iter().zip(read()).map(|(served, plain)| *served == plain).collect::<Vec<_>>();
+            assert!(same.iter().all(|same| *same), "{args:?}, build {build}: {outputs:?} {same:?}");
+        }
+    };
+    if !common::skip_unless(common::tool_runs("clang"), "clang") {
+        write("c.cfg", "--coverage\n");
+        let config = format!("--config={}", root.join("c.cfg").display());
+        check(&root, &["clang", &config, "-c", "unit.c", "-o", "x.o"], &[], &["x.o", "x.gcno"]);
+        check(&root, &["clang", &config, "-c", "unit.c", "-o", "y.o"], &[], &["y.o", "y.gcno"]);
+        let coverage = [("CCC_OVERRIDE_OPTIONS", Path::new("# +--coverage"))];
+        check(&root, &["clang", "-c", "unit.c", "-o", "x.o"], &coverage, &["x.o", "x.gcno"]);
+        check(&root, &["clang", "-c", "unit.c", "-o", "y.o"], &coverage, &["y.o", "y.gcno"]);
+        for directory in ["one", "two"] {
+            write(&format!("{directory}/c.cfg"), "-DP=<CFGDIR>/share\n");
+            let config = format!("--config={}", root.join(directory).join("c.cfg").display());
+            check(&root, &["clang", &config, "-c", "text.c", "-o", "text.o"], &[], &["text.o"]);
+        }
+    }
+    if cfg!(target_os = "linux") && !common::skip_unless(common::tool_runs("gcc"), "gcc") {
+        write("main.c", "extern int unit(int);\nvoid cold(int i) { (void)i; }\nint main(void) { return unit(100000) == 1; }\n");
+        let profile = format!("-fprofile-generate={}", root.join("profile").display());
+        for args in [&["-O2", &profile, "-c", "unit.c", "-o", "x.o"][..], &["-O2", &profile, "main.c", "x.o", "-o", "trained"]] {
+            let status = std::process::Command::new("gcc").args(args).current_dir(&root).status().unwrap();
+            assert!(status.success(), "gcc {args:?}");
+        }
+        assert!(std::process::Command::new(root.join("trained")).status().unwrap().success());
+        let profile = format!("-fprofile-use={}", root.join("profile").display());
+        let args = |object| ["gcc", "-O2", &profile, "-Wno-missing-profile", "-c", "unit.c", "-o", object];
+        check(&root, &args("x.o"), &[], &["x.o"]);
+        let trained = std::fs::read(root.join("x.o")).unwrap();
+        check(&root, &args("y.o"), &[], &["y.o"]);
+        assert!(trained != std::fs::read(root.join("y.o")).unwrap(), "GCC found one profile for both");
+
+        std::os::unix::fs::symlink(".", root.join("link")).unwrap();
+        for spelled in [root.clone(), root.join("link/..").join(root.file_name().unwrap())] {
+            // GCC stamps such an object with the time, so no two are the same.
+            let args = ["gcc", "-fprofile-arcs", "-c", "unit.c", "-o", "arcs.o"];
+            for _ in 0..2 {
+                run_kache_cc_with_env(&root, cache_dir.path(), &args, &[("PWD", &spelled)]);
+            }
+            let object = std::fs::read(root.join("arcs.o")).unwrap();
+            let data = spelled.join("arcs.gcda");
+            assert!(memchr::memmem::find(&object, data.as_os_str().as_encoded_bytes()).is_some(), "{data:?}");
+        }
+    }
+}
+
+/// A read header names a file by the way an include finds it. A stored object
+/// is served only while that way leads to the same file.
+#[cfg(unix)]
+#[test]
+fn test_cc_hit_follows_every_way_an_include_finds_its_header() {
+    use std::os::unix::fs::symlink;
+    build_kache();
+    struct Case {
+        name: &'static str,
+        /// Each `=2` is the header that must be read after the change.
+        files: &'static [(&'static str, &'static str)],
+        links: &'static [(&'static str, &'static str)],
+        flags: &'static [&'static str],
+        /// Where the compiler runs, and the source from there.
+        cwd: &'static str,
+        source: &'static str,
+        env: &'static [(&'static str, &'static str)],
+        change: Change,
+        compilers: &'static [&'static str],
+        /// It needs a file or a flag that macOS does not have: there the SDK
+        /// wins over `--sysroot`, and `/usr/include` is not there.
+        linux: bool,
+        /// What a warm build costs. Not zero where the search is not known.
+        runs: u64,
+    }
+    enum Change {
+        Header(&'static str),
+        /// The same once the files before it have settled: a file that two
+        /// names spell differently is not stored before (KACH-139).
+        LateHeader(&'static str),
+        Link(&'static str, &'static str),
+        /// A precompiled `VALUE 2` in place of the header.
+        Precompiled(&'static str),
+        /// All files are of one second at first. Then this one gets another
+        /// text, or only another time.
+        Twin(&'static str, Option<&'static str>),
+        /// This file is a minute newer than the others at first, and then not.
+        SameTime(&'static str),
+    }
+    const BASE: Case = Case {
+        name: "",
+        files: &[],
+        links: &[],
+        flags: &[],
+        cwd: ".",
+        source: "unit.c",
+        env: &[],
+        change: Change::Header("first/v.h"),
+        compilers: &["gcc", "clang"],
+        linux: false,
+        runs: 0,
+    };
+    const ONE: &str = "#define VALUE 1\n";
+    const PLAIN: (&str, &str) = ("unit.c", "#include <v.h>\n");
+    const TWINS: (&str, &str) =
+        ("unit.c", "#include \"a/x.h\"\n#include \"b/x.h\"\n#ifndef VALUE\n#define VALUE 1\n#endif\n");
+    /// `VALUE 2` when it is read a second time.
+    const COUNTS: &str =
+        "#pragma once\n#ifdef VALUE\n#undef VALUE\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\n";
+    let cases = [
+        Case {
+            name: "beside the header that includes it",
+            files: &[("unit.c", "#include <sub/x.h>\n"), ("a/sub/x.h", "#include \"v.h\"\n"), ("a/v.h", ONE)],
+            flags: &["-Ia"],
+            change: Change::Header("a/sub/v.h"),
+            ..BASE
+        },
+        Case {
+            name: "a system directory spelled through ..",
+            files: &[PLAIN, ("read/v.h", ONE), ("build/x", ""), ("first/x", "")],
+            flags: &["-isystem", "@/build/../first", "-isystem", "@/build/../read"],
+            ..BASE
+        },
+        Case {
+            name: "a linked system directory",
+            files: &[PLAIN, ("r/v.h", ONE), ("first/x", "")],
+            links: &[("r", "a-long-name")],
+            flags: &["-isystem", "@/first", "-isystem", "@/a-long-name"],
+            ..BASE
+        },
+        Case {
+            name: "a system header that is a link",
+            files: &[PLAIN, ("r1.h", ONE), ("r2.h", "#define VALUE 2\n"), ("sys/x", "")],
+            links: &[("../r1.h", "sys/v.h")],
+            flags: &["-isystem", "@/sys"],
+            change: Change::Link("../r2.h", "sys/v.h"),
+            ..BASE
+        },
+        Case {
+            name: "-include from the working directory",
+            files: &[("src/unit.c", ""), ("read/v.h", ONE)],
+            flags: &["-Iread", "-include", "v.h"],
+            source: "src/unit.c",
+            change: Change::Header("v.h"),
+            ..BASE
+        },
+        Case {
+            name: "--include= from the working directory",
+            files: &[("src/unit.c", ""), ("read/v.h", ONE)],
+            flags: &["-Iread", "--include=v.h"],
+            source: "src/unit.c",
+            change: Change::Header("v.h"),
+            ..BASE
+        },
+        Case {
+            name: "-imacros from the working directory",
+            files: &[("src/unit.c", ""), ("read/v.h", ONE)],
+            flags: &["-Iread", "-imacros", "v.h"],
+            source: "src/unit.c",
+            change: Change::Header("v.h"),
+            ..BASE
+        },
+        Case {
+            name: "-I= below the sysroot",
+            files: &[PLAIN, ("sysroot/read/v.h", ONE), ("sysroot/first/x", "")],
+            flags: &["--sysroot=@/sysroot", "-I=/first", "-I=/read"],
+            change: Change::Header("sysroot/first/v.h"),
+            linux: true,
+            runs: 1,
+            ..BASE
+        },
+        Case {
+            name: "a link that led nowhere",
+            files: &[PLAIN, ("read/v.h", ONE), ("first/x", "")],
+            links: &[("target.h", "first/v.h")],
+            flags: &["-Ifirst", "-Iread"],
+            change: Change::Header("first/target.h"),
+            ..BASE
+        },
+        Case {
+            name: "a directory that becomes a header",
+            files: &[PLAIN, ("read/v.h", ONE), ("first/v.h/", "")],
+            flags: &["-Ifirst", "-Iread"],
+            ..BASE
+        },
+        Case {
+            name: "a precompiled header in CPATH",
+            files: &[PLAIN, ("env/v.h", ONE)],
+            env: &[("CPATH", "env")],
+            change: Change::Precompiled("env/v.h.gch"),
+            compilers: &["gcc"],
+            ..BASE
+        },
+        Case {
+            name: "a precompiled header in -idirafter",
+            files: &[PLAIN, ("env/v.h", ONE)],
+            flags: &["-idirafter", "env"],
+            change: Change::Precompiled("env/v.h.gch"),
+            compilers: &["gcc"],
+            ..BASE
+        },
+        Case {
+            name: "a name that starts with the source's directory",
+            files: &[("src/unit.c", "#include <src/v.h>\n"), ("src/v.h", ONE), ("first/x", "")],
+            flags: &["-I@/first", "-I@"],
+            cwd: "src",
+            change: Change::Header("first/src/v.h"),
+            ..BASE
+        },
+        Case {
+            name: "#include_next past the header that has it",
+            files: &[
+                PLAIN,
+                ("outer/v.h", "#include_next <v.h>\n"),
+                ("read/v.h", ONE),
+                ("first/x", ""),
+            ],
+            flags: &["-Iouter", "-Ifirst", "-Iread"],
+            ..BASE
+        },
+        Case {
+            name: "a name that a macro gives",
+            files: &[("unit.c", "#define HEADER <v.h>\n#include HEADER\n"), ("read/v.h", ONE), ("first/x", "")],
+            flags: &["-Ifirst", "-Iread"],
+            ..BASE
+        },
+        Case {
+            name: "a name that a flag gives, through a link",
+            files: &[("unit.c", "#include HEADER\n"), ("r1.h", ONE), ("r2.h", "#define VALUE 2\n"), ("sys/x", "")],
+            links: &[("../r1.h", "sys/v.h")],
+            flags: &["-isystem", "@/sys", "-DHEADER=<v.h>"],
+            change: Change::Link("../r2.h", "sys/v.h"),
+            ..BASE
+        },
+        Case {
+            name: "a name that macros put together",
+            files: &[
+                ("unit.c", "#define STRING(x) #x\n#define HEADER(x) STRING(x.h)\n#include HEADER(sub/v)\n"),
+                ("read/sub/v.h", ONE),
+                ("first/sub/x", ""),
+            ],
+            flags: &["-Ifirst", "-Iread"],
+            change: Change::Header("first/sub/v.h"),
+            ..BASE
+        },
+        Case {
+            name: "-I of a directory that is a system directory too",
+            files: &[PLAIN, ("read/v.h", ONE), ("first/x", "")],
+            flags: &["-Iread", "-Ifirst", "-isystem", "read"],
+            ..BASE
+        },
+        Case {
+            name: "-I of a link to a system directory",
+            files: &[PLAIN, ("read/v.h", ONE), ("first/x", "")],
+            links: &[("read", "link")],
+            flags: &["-Ilink", "-Ifirst", "-idirafter", "read"],
+            ..BASE
+        },
+        Case {
+            name: "-I of a directory built into the compiler",
+            files: &[("unit.c", "#include <features.h>\n#ifndef VALUE\n#define VALUE 1\n#endif\n"), ("first/x", "")],
+            flags: &["-I/usr/include", "-Ifirst"],
+            change: Change::Header("first/features.h"),
+            linux: true,
+            ..BASE
+        },
+        Case {
+            name: "a second copy of a header with #pragma once",
+            files: &[TWINS, ("a/x.h", "#pragma once\n"), ("b/x.h", "#pragma once\n")],
+            change: Change::Twin("b/x.h", Some("#pragma once\n#define VALUE 2\n")),
+            compilers: &["gcc"],
+            ..BASE
+        },
+        Case {
+            name: "a second copy of a header with _Pragma, in a system directory",
+            files: &[
+                ("unit.c", "#include \"a/x.h\"\n#include <y.h>\n#ifndef VALUE\n#define VALUE 1\n#endif\n"),
+                ("a/x.h", "_Pragma(\"once\")\n"),
+                ("b/y.h", "_Pragma(\"once\")\n"),
+            ],
+            flags: &["-isystem", "b"],
+            change: Change::Twin("b/y.h", Some("_Pragma(\"once\")\n#define VALUE 2\n")),
+            compilers: &["gcc"],
+            ..BASE
+        },
+        Case {
+            name: "a second copy that gets another time",
+            files: &[TWINS, ("a/x.h", COUNTS), ("b/x.h", COUNTS)],
+            change: Change::Twin("a/x.h", None),
+            compilers: &["gcc"],
+            ..BASE
+        },
+        Case {
+            name: "-I of a link to an -isystem directory",
+            files: &[PLAIN, ("read/v.h", ONE), ("other/v.h", "#define VALUE 2\n")],
+            links: &[("read", "link")],
+            flags: &["-Ilink", "-isystem", "read"],
+            change: Change::Link("other", "link"),
+            ..BASE
+        },
+        Case {
+            name: "a copy where _Pragma(\"once\") comes from -D",
+            files: &[
+                TWINS,
+                ("a/x.h", "ONCE\n#ifdef VALUE\n#undef VALUE\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\n"),
+                ("b/x.h", "ONCE\n#ifdef VALUE\n#undef VALUE\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\n"),
+            ],
+            flags: &["-DONCE=_Pragma(\"once\")"],
+            change: Change::Twin("b/x.h", None),
+            compilers: &["gcc"],
+            ..BASE
+        },
+        Case {
+            name: "two copies that become one file",
+            files: &[TWINS, ("a/x.h", COUNTS), ("b/x.h", COUNTS)],
+            change: Change::Link("../a/x.h", "b/x.h"),
+            compilers: &["clang"],
+            ..BASE
+        },
+        Case {
+            name: "a macro stands for _Pragma(\"once\")",
+            files: &[
+                ("unit.c", "#include \"p.h\"\n#include \"a/x.h\"\n#include \"b/x.h\"\n"),
+                ("p.h", "#define ONCE _Pragma(\"once\")\n"),
+                ("a/x.h", "ONCE\n#ifdef VALUE\n#undef VALUE\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\n"),
+                ("b/x.h", "ONCE\n#ifdef VALUE\n#undef VALUE\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\n"),
+            ],
+            change: Change::Twin("b/x.h", None),
+            compilers: &["gcc"],
+            ..BASE
+        },
+        Case {
+            name: "a macro makes a _Pragma of its argument",
+            files: &[
+                ("unit.c", "#include \"p.h\"\n#include \"a/x.h\"\n#include \"b/x.h\"\n"),
+                ("p.h", "#define DO(x) _Pragma(#x)\n"),
+                ("a/x.h", "DO(once)\n#ifdef VALUE\n#undef VALUE\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\n"),
+                ("b/x.h", "DO(once)\n#ifdef VALUE\n#undef VALUE\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\n"),
+            ],
+            change: Change::Twin("b/x.h", None),
+            compilers: &["gcc"],
+            ..BASE
+        },
+        Case {
+            name: "two copies that get the same time",
+            files: &[TWINS, ("a/x.h", COUNTS), ("b/x.h", COUNTS)],
+            change: Change::SameTime("b/x.h"),
+            compilers: &["gcc"],
+            ..BASE
+        },
+        Case {
+            name: "a copy of a #pragma once header where only C looks",
+            files: &[
+                ("unit.cc", "#include <sub/x.h>\n#include <sub/y.h>\n"),
+                ("c/sub/x.h", "#pragma once\n#define VALUE 1\n"),
+                ("read/sub/x.h", "#pragma once\n#define VALUE 1\n"),
+                ("read/sub/y.h", "#ifndef VALUE\n#include \"x.h\"\n#endif\n"),
+                ("first/x", ""),
+            ],
+            env: &[("C_INCLUDE_PATH", "c"), ("CPLUS_INCLUDE_PATH", "first:read")],
+            source: "unit.cc",
+            change: Change::Twin("first/sub/x.h", Some("#define VALUE 2\n")),
+            ..BASE
+        },
+        Case {
+            name: "a name that starts with ./, and the same header without it",
+            files: &[
+                ("unit.c", "#include <sub/x.h>\n#include \"part/v.h\"\n"),
+                ("a/sub/x.h", "#include \"./part/v.h\"\n"),
+                ("read/part/v.h", "#ifndef VALUE\n#define VALUE 1\n#endif\n"),
+            ],
+            flags: &["-Ia", "-Iread"],
+            change: Change::LateHeader("a/sub/part/v.h"),
+            ..BASE
+        },
+        Case {
+            name: "#include_next <name> from one -iquote directory to the next",
+            files: &[
+                ("unit.c", "#include \"v.h\"\n"),
+                ("one/v.h", "#include_next <v.h>\n"),
+                ("read/v.h", ONE),
+                ("first/x", ""),
+            ],
+            flags: &["-iquote", "one", "-iquote", "first", "-Iread"],
+            ..BASE
+        },
+        Case {
+            name: "__has_include_next(<name>) from one -iquote directory to the next",
+            files: &[
+                ("unit.c", "#include \"v.h\"\n"),
+                ("one/v.h", "#if __has_include_next(<v.h>)\n#define VALUE 2\n#else\n#define VALUE 1\n#endif\n"),
+                ("first/x", ""),
+            ],
+            flags: &["-iquote", "one", "-iquote", "first", "-Iread"],
+            ..BASE
+        },
+        Case {
+            name: "a directory that the variable of another language names first",
+            files: &[("unit.cc", "#include <v.h>\n"), ("read/v.h", ONE), ("first/x", "")],
+            env: &[("C_INCLUDE_PATH", "read"), ("CPLUS_INCLUDE_PATH", "first:read")],
+            source: "unit.cc",
+            ..BASE
+        },
+        Case {
+            name: "-I in a configuration file",
+            files: &[PLAIN, ("read/v.h", ONE), ("first/x", ""), ("a.cfg", "-Ifirst\n")],
+            flags: &["--config=@/a.cfg", "-Iread"],
+            compilers: &["clang"],
+            ..BASE
+        },
+        Case {
+            name: "-isystem in a configuration file",
+            files: &[PLAIN, ("read/v.h", ONE), ("first/x", ""), ("a.cfg", "-isystem first\n")],
+            flags: &["--config=@/a.cfg", "-isystem", "read"],
+            compilers: &["clang"],
+            ..BASE
+        },
+        Case {
+            name: "the second of two links to one directory in a configuration file",
+            files: &[
+                PLAIN,
+                ("read/v.h", ONE),
+                ("other/v.h", "#define VALUE 2\n"),
+                ("empty/x", ""),
+                ("one/x", ""),
+                ("two/x", ""),
+                ("a.cfg", "-I one/l\n-I two/l\n"),
+            ],
+            links: &[("../empty", "one/l"), ("../empty", "two/l")],
+            flags: &["--config=@/a.cfg", "-Iread"],
+            change: Change::Link("../other", "two/l"),
+            compilers: &["clang"],
+            ..BASE
+        },
+        Case {
+            name: "the first of two links to one directory in a configuration file",
+            files: &[
+                PLAIN,
+                ("read/v.h", ONE),
+                ("other/v.h", "#define VALUE 2\n"),
+                ("empty/x", ""),
+                ("one/x", ""),
+                ("two/x", ""),
+                ("a.cfg", "-I one/l\n-I two/l\n"),
+            ],
+            links: &[("../empty", "one/l"), ("../empty", "two/l")],
+            flags: &["--config=@/a.cfg", "-Iread"],
+            change: Change::Link("../other", "one/l"),
+            compilers: &["clang"],
+            ..BASE
+        },
+        Case {
+            name: "-iquote in a configuration file",
+            files: &[("unit.c", "#include \"v.h\"\n"), ("read/v.h", ONE), ("first/x", ""), ("a.cfg", "-iquote first\n")],
+            flags: &["--config=@/a.cfg", "-iquote", "read"],
+            compilers: &["clang"],
+            ..BASE
+        },
+        Case {
+            name: "-isystem that CCC_OVERRIDE_OPTIONS puts first",
+            files: &[PLAIN, ("read/v.h", ONE), ("first/x", "")],
+            flags: &["-isystem", "read"],
+            env: &[("CCC_OVERRIDE_OPTIONS", "^-isystemfirst")],
+            compilers: &["clang"],
+            ..BASE
+        },
+        Case {
+            name: "-I that CCC_OVERRIDE_OPTIONS puts last",
+            files: &[PLAIN, ("read/v.h", ONE), ("first/x", "")],
+            env: &[("CCC_OVERRIDE_OPTIONS", "+-Ifirst"), ("CPATH", "read")],
+            compilers: &["clang"],
+            ..BASE
+        },
+        Case {
+            name: "the include directory of COMPILER_PATH",
+            files: &[PLAIN, ("read/v.h", ONE), ("tool/include/x", "")],
+            flags: &["-isystem", "read"],
+            env: &[("COMPILER_PATH", "tool")],
+            change: Change::Header("tool/include/v.h"),
+            compilers: &["gcc"],
+            ..BASE
+        },
+        Case {
+            name: "the include directory of COMPILER_PATH, which appears",
+            files: &[PLAIN, ("read/v.h", ONE), ("tool/x", "")],
+            flags: &["-isystem", "read"],
+            env: &[("COMPILER_PATH", "tool")],
+            change: Change::Header("tool/include/v.h"),
+            compilers: &["gcc"],
+            ..BASE
+        },
+    ];
+    let mut wrong = Vec::new();
+    for compiler in ["gcc", "clang"] {
+        if common::skip_unless(common::tool_runs(compiler), compiler) {
+            continue;
+        }
+        let project = TempDir::new().unwrap();
+        let cache_dir = TempDir::new().unwrap();
+        let _cache_dir_daemon = common::DaemonGuard::new(kache_binary(), cache_dir.path());
+        // What GCC alone does is not asked of the Clang that macOS calls gcc.
+        let names_clang = compiler == "gcc" && is_clang(compiler);
+        for (index, case) in cases.iter().enumerate() {
+            let gcc_only = !case.compilers.contains(&"clang");
+            if !case.compilers.contains(&compiler) || (gcc_only && names_clang) || (case.linux && MACOS) {
+                continue;
+            }
+            let root = std::fs::canonicalize(project.path()).unwrap().join(index.to_string());
+            let write = |file: &str, text: &str| {
+                std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+                std::fs::write(root.join(file), text).unwrap();
+            };
+            for (file, text) in case.files {
+                if file.ends_with('/') {
+                    std::fs::create_dir_all(root.join(file)).unwrap();
+                } else if file.ends_with("unit.c") || file.ends_with("unit.cc") {
+                    write(file, &format!("{text}int unit_{index} = VALUE;\n"));
+                } else {
+                    write(file, text);
+                }
+            }
+            for (target, link) in case.links {
+                symlink(target, root.join(link)).unwrap();
+            }
+            let date = |file: &str, age: u64| {
+                let time = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + age);
+                std::fs::File::options().append(true).open(root.join(file)).unwrap().set_modified(time).unwrap();
+            };
+            if matches!(case.change, Change::Twin(..) | Change::SameTime(_)) {
+                case.files.iter().for_each(|(file, _)| date(file, 0));
+            }
+            if let Change::SameTime(file) = case.change {
+                date(file, 60);
+            }
+            let flags = case.flags.iter().map(|flag| flag.replace('@', root.to_str().unwrap())).collect::<Vec<_>>();
+            let mut args = vec![compiler, "-O0", "-g0"];
+            args.extend(flags.iter().map(String::as_str));
+            args.extend(["-c", case.source, "-o", "unit.o"]);
+            let cwd = root.join(case.cwd);
+            let env = case.env.iter().map(|&(name, value)| (name, Path::new(value))).collect::<Vec<_>>();
+            let env = env.as_slice();
+            // The compiler's own object, or `None` when it makes none.
+            let mut build = |step: &str, result: &str, runs: Option<u64>| {
+                let _ = std::fs::remove_file(cwd.join("unit.o"));
+                let mut plain = std::process::Command::new(compiler);
+                let output = plain.args(&args[1..]).envs(env.iter().copied()).current_dir(&cwd).output().unwrap();
+                if !output.status.success() {
+                    let error = String::from_utf8_lossy(&output.stderr).into_owned();
+                    wrong.push(format!("{compiler}: {}, {step}: does not compile: {error}", case.name));
+                    return None;
+                }
+                let compiled = std::fs::read(cwd.join("unit.o")).unwrap();
+                std::fs::remove_file(cwd.join("unit.o")).unwrap();
+                run_kache_cc_with_env(&cwd, cache_dir.path(), &args, env);
+                let served = std::fs::read(cwd.join("unit.o")).unwrap();
+                let report = kache_report(cache_dir.path());
+                let last = report["all_events"].as_seq().unwrap().last().unwrap();
+                let ran = last["preprocessor_runs"].as_u64().unwrap_or(0);
+                if served != compiled || last["result"].as_str() != Some(result) || runs.is_some_and(|runs| runs != ran) {
+                    let stale = if served == compiled { "" } else { "stale, " };
+                    wrong.push(format!("{compiler}: {}, {step}: {stale}{:?}, {ran} runs", case.name, last["result"].as_str()));
+                }
+                Some(compiled)
+            };
+            if build("cold", "miss", None).is_none() {
+                continue;
+            }
+            let before = build("warm", "local_hit", Some(case.runs));
+            match case.change {
+                Change::Header(header) | Change::LateHeader(header) => {
+                    if matches!(case.change, Change::LateHeader(_)) {
+                        std::thread::sleep(std::time::Duration::from_millis(2100));
+                    }
+                    let _ = std::fs::remove_dir(root.join(header));
+                    write(header, "#define VALUE 2\n");
+                }
+                Change::Link(target, link) => {
+                    std::fs::remove_file(root.join(link)).unwrap();
+                    symlink(target, root.join(link)).unwrap();
+                }
+                Change::Twin(file, Some(text)) => write(file, text),
+                Change::Twin(file, None) => date(file, 60),
+                Change::SameTime(file) => date(file, 0),
+                Change::Precompiled(file) => {
+                    write("other.h", "#define VALUE 2\n");
+                    let mut command = std::process::Command::new(compiler);
+                    let made = command
+                        .args(["-O0", "-g0", "-x", "c-header", "other.h", "-o", file])
+                        .current_dir(&root)
+                        .status()
+                        .unwrap();
+                    assert!(made.success());
+                }
+            }
+            let after = build("changed", "miss", None);
+            build("warm after the change", "local_hit", None);
+            if before == after {
+                wrong.push(format!("{compiler}: {}: the change does not reach the compiler", case.name));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Two checkouts give equal headers other times, or make them one file. That
+/// counts only for headers that are read once, and a system header that
+/// mentions `_Pragma` makes none. Where it counts, both checkouts keep their
+/// own record, and each has to find it.
+#[test]
+fn test_cc_equal_headers_hit_in_two_checkouts_with_other_times() {
+    build_kache();
+    let texts = [
+        ("", false),
+        ("#ifndef G\n#define G\nint g;\n#endif\n", false),
+        ("#pragma once\nint g;\n", false),
+        ("#pragma once\nint g;\n", true),
+    ];
+    let mut wrong = Vec::new();
+    for compiler in ["gcc", "clang"] {
+        if common::skip_unless(common::tool_runs(compiler), compiler) {
+            continue;
+        }
+        for (index, (text, link)) in texts.into_iter().enumerate() {
+            let project = TempDir::new().unwrap();
+            let cache_dir = TempDir::new().unwrap();
+            let _cache_dir_daemon = common::DaemonGuard::new(kache_binary(), cache_dir.path());
+            for (checkout, age) in [("a", 0), ("b", 60)] {
+                let root = project.path().join(checkout);
+                for (file, text) in [
+                    ("unit.c", "#include \"warn.h\"\n#include \"one/config.h\"\n#include \"two/config.h\"\nint x;\n"),
+                    ("warn.h", "#define WARN(text) _Pragma(#text)\n#define NOTE _Pragma(\"GCC warning \\\"old\\\"\")\n"),
+                    ("one/config.h", text),
+                    ("two/config.h", text),
+                ] {
+                    std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+                    if link && age != 0 && file.starts_with("two") {
+                        std::fs::hard_link(root.join("one/config.h"), root.join(file)).unwrap();
+                        continue;
+                    }
+                    std::fs::write(root.join(file), text).unwrap();
+                    let age = if file.starts_with("two") { age } else { 0 };
+                    let time = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + age);
+                    std::fs::File::options().append(true).open(root.join(file)).unwrap().set_modified(time).unwrap();
+                }
+            }
+            for round in 0..3 {
+                for checkout in ["a", "b"] {
+                    let args = [compiler, "-O0", "-g0", "-c", "unit.c", "-o", "unit.o"];
+                    run_kache_cc(&project.path().join(checkout), cache_dir.path(), &args);
+                    let report = kache_report(cache_dir.path());
+                    let last = report["all_events"].as_seq().unwrap().last().unwrap();
+                    let found = (last["result"].as_str().unwrap(), last["preprocessor_runs"].as_u64().unwrap_or(0));
+                    let first = round == 0 && (checkout == "a" || text.contains("once"));
+                    if !first && found != ("local_hit", 0) {
+                        wrong.push(format!("{compiler}: text {index}, round {round}, {checkout}: {found:?}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A new header that no include finds changes nothing, whatever its name is
+/// like.
+#[test]
+fn test_cc_new_header_that_no_include_finds_keeps_the_stored_object() {
+    build_kache();
+    for compiler in ["gcc", "clang"] {
+        if common::skip_unless(common::tool_runs(compiler), compiler) {
+            continue;
+        }
+        let project = TempDir::new().unwrap();
+        let cache_dir = TempDir::new().unwrap();
+        let _cache_dir_daemon = common::DaemonGuard::new(kache_binary(), cache_dir.path());
+        std::fs::create_dir_all(project.path().join("read/part")).unwrap();
+        std::fs::create_dir(project.path().join("first")).unwrap();
+        std::fs::write(project.path().join("read/part/value.h"), "#define VALUE 1\n").unwrap();
+        std::fs::write(project.path().join("unit.c"), "#include <part/value.h>\nint f(void) { return VALUE; }\n").unwrap();
+        let args = [compiler, "-O0", "-g0", "-Ifirst", "-Iread", "-c", "unit.c", "-o", "unit.o"];
+        run_kache_cc(project.path(), cache_dir.path(), &args);
+        std::fs::write(project.path().join("first/value.h"), "#define VALUE 2\n").unwrap();
+        run_kache_cc(project.path(), cache_dir.path(), &args);
+        let report = kache_report(cache_dir.path());
+        let last = report["all_events"].as_seq().unwrap().last().unwrap();
+        assert_eq!(
+            (last["result"].as_str(), last["preprocessor_runs"].as_u64().unwrap_or(0)),
+            (Some("local_hit"), 0),
+            "{compiler}"
+        );
+    }
+}
+
+/// A generated header can name a directory of the tree, and the tree and its
+/// build directory share a mapped name in the object.
+#[test]
+fn test_cc_hit_follows_a_directory_that_a_header_names() {
+    build_kache();
+    for compiler in ["gcc", "clang"] {
+        if common::skip_unless(common::tool_runs(compiler), compiler) {
+            continue;
+        }
+        let project = TempDir::new().unwrap();
+        let cache_dir = TempDir::new().unwrap();
+        let _cache_dir_daemon = common::DaemonGuard::new(kache_binary(), cache_dir.path());
+        let root = std::fs::canonicalize(project.path()).unwrap();
+        let build = root.join("build");
+        std::fs::create_dir(&build).unwrap();
+        // An include directory in the build directory gives it the tree's name.
+        let generated = format!("-I{}/gen", build.display());
+        std::fs::write(root.join("unit.c"), "#include <config.h>\nconst char *f(void) { return DIRECTORY; }\n").unwrap();
+        let unit = root.join("unit.c").to_str().unwrap().to_owned();
+        let include = format!("-I{}", root.display());
+        for directory in [&build, &root] {
+            std::fs::write(root.join("config.h"), format!("#define DIRECTORY \"{}\"\n", directory.display())).unwrap();
+            run_kache_cc(&build, cache_dir.path(), &[compiler, "-O0", "-g0", &generated, &include, "-c", &unit, "-o", "unit.o"]);
+            let object = std::fs::read(build.join("unit.o")).unwrap();
+            let name = format!("{}\0", directory.display());
+            assert!(
+                object.windows(name.len()).any(|bytes| bytes == name.as_bytes()),
+                "{compiler}: the object does not name {}",
+                directory.display()
+            );
+        }
+    }
+}
+
 /// A compile-first read set with system-header pastes needs a timestamp
 /// check before publishing its memo. The checked memo makes warm builds
 /// hits, and a changed header needs another check.
@@ -4696,4 +5718,328 @@ fn miss_reasons_name_an_edited_source_recompile_in_stats_json() {
             .any(|entry| entry["reason"].as_str() == Some("first compile")),
         "{report:?}"
     );
+}
+
+/// Every way to name an include directory: a header that appears in one
+/// searched before the header that was read hides it, so the next compile must
+/// not restore the old object. One that appears in a directory searched later
+/// changes nothing and still hits.
+#[test]
+fn test_cc_hit_follows_shadowing_in_every_named_include_directory() {
+    build_kache();
+    // What the source includes, the flags, the variable that names
+    // directories, and where the header is read from, hidden and out of reach.
+    type Case = (
+        &'static str,
+        &'static str,
+        &'static [&'static str],
+        Option<(&'static str, &'static str)>,
+        [&'static str; 3],
+    );
+    let plain = ["read/v.h", "first/v.h", "last/v.h"];
+    let nested = ["read/sys/v.h", "first/sys/v.h", "last/sys/v.h"];
+    let cases: [Case; 10] = [
+        ("-I", "<v.h>", &["-Ifirst", "-Iread", "-Ilast"], None, plain),
+        (
+            "a name below the wider of two directories",
+            "<sys/v.h>",
+            &["-Ifirst", "-Iread", "-Iread/sys", "-Ilast"],
+            None,
+            nested,
+        ),
+        ("-I of the source's directory", "<v.h>", &["-Ifirst", "-I.", "-Ilast"], None, ["v.h", "first/v.h", "last/v.h"]),
+        ("-isystem", "<v.h>", &["-isystem", "first", "-isystem", "read", "-isystem", "last"], None, plain),
+        ("nested -isystem", "<sys/v.h>", &["-isystem", "first", "-isystem", "read", "-isystem", "last"], None, nested),
+        ("-I before -isystem", "<sys/v.h>", &["-isystem", "read", "-isystem", "last", "-Ifirst"], None, nested),
+        ("-idirafter", "<v.h>", &["-idirafter", "first", "-idirafter", "read", "-idirafter", "last"], None, plain),
+        ("CPATH before -isystem", "<v.h>", &["-isystem", "read", "-isystem", "last"], Some(("CPATH", "first")), plain),
+        ("CPATH", "<v.h>", &[], Some(("CPATH", "first:read:last")), plain),
+        ("C_INCLUDE_PATH", "<v.h>", &[], Some(("C_INCLUDE_PATH", "first:read:last")), plain),
+    ];
+    for compiler in ["gcc", "clang"] {
+        if common::skip_unless(common::tool_runs(compiler), compiler) {
+            continue;
+        }
+        let project = TempDir::new().unwrap();
+        let cache_dir = TempDir::new().unwrap();
+        let _cache_dir_daemon = common::DaemonGuard::new(kache_binary(), cache_dir.path());
+        for (index, (name, include, flags, variable, [read, first, last])) in cases.iter().enumerate() {
+            let root = project.path().join(index.to_string());
+            for directory in ["first/sys", "read/sys", "last/sys"] {
+                std::fs::create_dir_all(root.join(directory)).unwrap();
+            }
+            std::fs::write(root.join(read), "#define VALUE 1\n").unwrap();
+            std::fs::write(
+                root.join("foo.c"),
+                format!("#include {include}\nint value_{index}(void) {{ return VALUE; }}\n"),
+            )
+            .unwrap();
+            let args = [&[compiler, "-O0", "-g0"], *flags, &["-c", "foo.c", "-o", "foo.o"]].concat();
+            let env = variable.map(|(variable, value)| (variable, Path::new(value)));
+            let env = env.as_slice();
+            // How kache served the compile, after comparing its object with
+            // the compiler's own.
+            let build = |step: &str| {
+                let _ = std::fs::remove_file(root.join("foo.o"));
+                run_kache_cc_with_env(&root, cache_dir.path(), &args, env);
+                let served = std::fs::read(root.join("foo.o")).unwrap();
+                let output = std::process::Command::new(compiler)
+                    .args(&args[1..])
+                    .envs(env.iter().copied())
+                    .current_dir(&root)
+                    .output()
+                    .unwrap();
+                assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+                assert!(
+                    served == std::fs::read(root.join("foo.o")).unwrap(),
+                    "{compiler}, {name}, {step}: the restored object is stale"
+                );
+                let report = kache_report(cache_dir.path());
+                let last = report["all_events"].as_seq().unwrap().last().unwrap();
+                last["result"].as_str().unwrap().to_owned()
+            };
+            assert_eq!(build("cold"), "miss", "{compiler}, {name}");
+            assert_eq!(build("warm"), "local_hit", "{compiler}, {name}");
+            std::fs::write(root.join(last), "#define VALUE 3\n").unwrap();
+            assert_eq!(build("later header"), "local_hit", "{compiler}, {name}");
+            std::fs::write(root.join(first), "#define VALUE 2\n").unwrap();
+            assert_eq!(build("shadowing header"), "miss", "{compiler}, {name}");
+            std::fs::remove_file(root.join(first)).unwrap();
+            assert_eq!(build("shadow removed"), "local_hit", "{compiler}, {name}");
+        }
+    }
+}
+
+/// What served a compile, after comparing its object with the compiler's own:
+/// the event's result and how often it ran the preprocessor.
+fn serve_cc(root: &Path, cache_dir: &Path, args: &[&str], what: &str) -> (String, u64) {
+    try_serve_cc(root, cache_dir, args).unwrap_or_else(|error| panic!("{what}: {error}"))
+}
+
+/// The same, with an error for a stale object or a compiler that makes none.
+fn try_serve_cc(root: &Path, cache_dir: &Path, args: &[&str]) -> Result<(String, u64), String> {
+    let object = root.join("unit.o");
+    let _ = std::fs::remove_file(&object);
+    let output = std::process::Command::new(args[0]).args(&args[1..]).current_dir(root).output().unwrap();
+    if !output.status.success() {
+        return Err(format!("does not compile: {}", String::from_utf8_lossy(&output.stderr)));
+    }
+    let compiled = std::fs::read(&object).unwrap();
+    std::fs::remove_file(&object).unwrap();
+    run_kache_cc(root, cache_dir, args);
+    if compiled != std::fs::read(&object).unwrap() {
+        return Err("the served object is stale".to_owned());
+    }
+    let report = kache_report(cache_dir);
+    let last = report["all_events"].as_seq().unwrap().last().unwrap();
+    Ok((
+        last["result"].as_str().unwrap().to_owned(),
+        last["preprocessor_runs"].as_u64().unwrap_or(0),
+    ))
+}
+
+const MACOS: bool = cfg!(target_os = "macos");
+
+/// Whether `compiler` is a Clang, whatever its name.
+fn is_clang(compiler: &str) -> bool {
+    let macros = std::process::Command::new(compiler)
+        .args(["-dM", "-E", "-x", "c", "/dev/null"])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&macros.stdout).contains("#define __clang__ ")
+}
+
+/// The directories built into the compiler are searched too, and nothing on
+/// the command line names them. A header that appears in one, a directory that
+/// appears, a header `__has_include` asks for, and a link that points
+/// elsewhere must all be seen. A daemon that kept its listings, one that has
+/// just started and a wrapper without one give the same answers.
+///
+/// On macOS the SDK wins over `--sysroot`, so `-isystem` names the two
+/// directories there, and those built into the compiler are not covered.
+#[cfg(unix)]
+#[test]
+fn test_cc_hit_follows_every_directory_the_compiler_searches() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    build_kache();
+    let value = "#include <value.h>\nint unit(void) { return VALUE; }\n";
+    let probe = "#if __has_include(<optional.h>)\nint unit(void) { return 2; }\n#else\nint unit(void) { return 1; }\n#endif\n";
+    // The source, the flags, and what appears.
+    let cases: [(&str, &str, &[&str], fn(&Path)); 6] = [
+        ("header in a built-in directory", value, &[], |root| {
+            std::fs::write(root.join("sys/usr/local/include/value.h"), "#define VALUE 2\n").unwrap();
+        }),
+        ("built-in directory", value, &[], |root| {
+            std::fs::rename(root.join("other"), root.join("sys/usr/local/include")).unwrap();
+        }),
+        ("header asked for in a built-in directory", probe, &[], |root| {
+            std::fs::write(root.join("sys/usr/local/include/optional.h"), "").unwrap();
+        }),
+        ("linked -isystem directory", value, &["-isystem", "link"], |root| {
+            std::fs::remove_file(root.join("link")).unwrap();
+            symlink("other", root.join("link")).unwrap();
+        }),
+        ("linked built-in directory", value, &[], |root| {
+            std::fs::remove_file(root.join("sys/usr/local/include")).unwrap();
+            symlink("../../../other", root.join("sys/usr/local/include")).unwrap();
+        }),
+        ("target of a dangling link", value, &["-isystem", "dangling"], |root| {
+            std::fs::write(root.join("target.h"), "#define VALUE 2\n").unwrap();
+        }),
+    ];
+    let compilers = ["gcc", "clang"]
+        .into_iter()
+        .filter(|compiler| !common::skip_unless(common::tool_runs(compiler), compiler))
+        .collect::<Vec<_>>();
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Daemon {
+        Kept,
+        Restarted,
+        Absent,
+    }
+    let project = TempDir::new().unwrap();
+    let base = std::fs::canonicalize(project.path()).unwrap();
+    let mut builds = Vec::new();
+    for daemon in [Daemon::Kept, Daemon::Restarted, Daemon::Absent] {
+        for compiler in &compilers {
+            for (index, case) in cases.iter().enumerate() {
+                let root = base.join(format!("{daemon:?}-{compiler}-{index}"));
+                for directory in ["sys/usr/include", "sys/usr/local", "other", "empty", "dangling"] {
+                    std::fs::create_dir_all(root.join(directory)).unwrap();
+                }
+                std::fs::write(root.join("sys/usr/include/value.h"), "#define VALUE 1\n").unwrap();
+                std::fs::write(root.join("other/value.h"), "#define VALUE 2\n").unwrap();
+                symlink("empty", root.join("link")).unwrap();
+                symlink("../target.h", root.join("dangling/value.h")).unwrap();
+                match case.0 {
+                    "built-in directory" => {}
+                    "linked built-in directory" => {
+                        symlink("../../../empty", root.join("sys/usr/local/include")).unwrap();
+                    }
+                    _ => std::fs::create_dir(root.join("sys/usr/local/include")).unwrap(),
+                }
+                // An object of its own, so no other case's entry serves it. Two
+                // compiler names can stand for one compiler.
+                std::fs::write(root.join("unit.c"), format!("{}int {compiler}_{index};\n", case.1)).unwrap();
+                builds.push((daemon, *compiler, case, root));
+            }
+        }
+    }
+    // Past this the directories can vouch for their listings, so the daemon
+    // answers from the ones it kept.
+    std::thread::sleep(std::time::Duration::from_millis(2_100));
+    let caches = [Daemon::Kept, Daemon::Restarted, Daemon::Absent].map(|daemon| (daemon, TempDir::new().unwrap()));
+    let _daemons = caches.iter().map(|(_, cache)| common::DaemonGuard::new(kache_binary(), cache.path())).collect::<Vec<_>>();
+    let mut wrong = Vec::new();
+    for (daemon, compiler, (name, _, flags, appear), root) in &builds {
+        let cache = caches.iter().find(|(mode, _)| mode == daemon).unwrap().1.path();
+        let sysroot = format!("--sysroot={}", root.join("sys").display());
+        let system: &[&str] = if MACOS {
+            &["-isystem", "sys/usr/local/include", "-isystem", "sys/usr/include"]
+        } else {
+            &[&sysroot]
+        };
+        let args = [&[*compiler, "-O0", "-g0"], *flags, system, &["-c", "unit.c", "-o", "unit.o"]].concat();
+        let what = format!("{compiler}, {daemon:?} daemon, {name}");
+        let mut build = |step: &str, result: &str, runs: Option<u64>| {
+            match daemon {
+                Daemon::Restarted if step == "again" || step == "changed" => drop(common::DaemonGuard::new(kache_binary(), cache)),
+                Daemon::Absent => {
+                    // What a wrapper leaves for its peers when the daemon does
+                    // not answer: they compile without it.
+                    let marker = cache.join("daemon.stalled");
+                    std::fs::write(&marker, "").unwrap();
+                    std::fs::set_permissions(&marker, PermissionsExt::from_mode(0o600)).unwrap();
+                }
+                Daemon::Kept | Daemon::Restarted => {}
+            }
+            let served = try_serve_cc(root, cache, &args);
+            let right = served.as_ref().is_ok_and(|(served, ran)| served == result && runs.is_none_or(|runs| runs == *ran));
+            if !right {
+                wrong.push(format!("{what}, {step}: {served:?}"));
+            }
+            served.is_ok()
+        };
+        if !build("cold", "miss", None) {
+            continue;
+        }
+        build("warm", "local_hit", Some(0));
+        build("again", "local_hit", Some(0));
+        appear(root);
+        build("changed", "miss", None);
+        build("warm after the change", "local_hit", Some(0));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A compiler that does not say where it searches is asked to preprocess every
+/// time: no memo answers for it.
+#[cfg(unix)]
+#[test]
+fn test_cc_without_a_search_list_always_preprocesses() {
+    use std::os::unix::fs::PermissionsExt;
+    build_kache();
+    if common::skip_unless(common::tool_runs("gcc"), "gcc") {
+        return;
+    }
+    let project = TempDir::new().unwrap();
+    let cache_dir = TempDir::new().unwrap();
+    let _cache_dir_daemon = common::DaemonGuard::new(kache_binary(), cache_dir.path());
+    let root = std::fs::canonicalize(project.path()).unwrap();
+    std::fs::create_dir_all(root.join("include")).unwrap();
+    std::fs::write(root.join("include/value.h"), "#define VALUE 1\n").unwrap();
+    for (name, refusal, runs) in [("silent", "2>/dev/null", 1), ("failing", "; exit 1", 1), ("plain", "", 0)] {
+        std::fs::write(
+            root.join("unit.c"),
+            format!("#include <value.h>\nint {name}(void) {{ return VALUE; }}\n"),
+        )
+        .unwrap();
+        let compiler = root.join(format!("{name}/gcc"));
+        std::fs::create_dir(compiler.parent().unwrap()).unwrap();
+        std::fs::write(
+            &compiler,
+            format!("#!/bin/sh\nfor arg; do case \"$arg\" in -v) gcc \"$@\" {refusal}\nexit;; esac; done\nexec gcc \"$@\"\n"),
+        )
+        .unwrap();
+        std::fs::set_permissions(&compiler, PermissionsExt::from_mode(0o755)).unwrap();
+        let args = [compiler.to_str().unwrap(), "-O0", "-g0", "-Iinclude", "-c", "unit.c", "-o", "unit.o"];
+        assert_eq!(serve_cc(&root, cache_dir.path(), &args, name).0, "miss", "{name}");
+        assert_eq!(serve_cc(&root, cache_dir.path(), &args, name), ("local_hit".into(), runs), "{name}");
+    }
+}
+
+/// GCC names a system header by its real path when that is shorter. The name
+/// then says nothing of the build directory, so another one must not take it
+/// for its own header.
+#[test]
+fn test_cc_shortened_system_header_names_stay_with_their_build_directory() {
+    build_kache();
+    for compiler in ["gcc", "clang"] {
+        if common::skip_unless(common::tool_runs(compiler), compiler) {
+            continue;
+        }
+        let project = TempDir::new().unwrap();
+        let cache_dir = TempDir::new().unwrap();
+        let _cache_dir_daemon = common::DaemonGuard::new(kache_binary(), cache_dir.path());
+        let root = std::fs::canonicalize(project.path()).unwrap();
+        for directory in ["out/first", "out/second", "obj/first", "out/sys", "obj/sys"] {
+            std::fs::create_dir_all(root.join(directory)).unwrap();
+        }
+        for sys in ["out/sys", "obj/sys"] {
+            std::fs::write(root.join(sys).join("value.h"), "#define VALUE 1\n").unwrap();
+        }
+        let unit = root.join("unit.c");
+        std::fs::write(&unit, "#include <value.h>\nint unit(void) { return VALUE; }\n").unwrap();
+        let build = |directory: &str| {
+            let cwd = root.join(directory);
+            let generated = format!("-I{}/gen", cwd.display());
+            let sys = format!("{}/../sys", cwd.display());
+            let args = [compiler, "-O0", "-g0", &generated, "-isystem", &sys, "-c", unit.to_str().unwrap(), "-o", "unit.o"];
+            serve_cc(&cwd, cache_dir.path(), &args, &format!("{compiler}, {directory}")).0
+        };
+        assert_eq!(build("out/first"), "miss");
+        assert_eq!(build("out/second"), "local_hit", "{compiler}: beside the first");
+        std::fs::write(root.join("obj/sys/value.h"), "#define VALUE 2\n").unwrap();
+        assert_eq!(build("obj/first"), "miss", "{compiler}");
+    }
 }

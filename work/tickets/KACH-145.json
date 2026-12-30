@@ -1,0 +1,19 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/kache",
+    "id": "KACH-145"
+  },
+  "title": "A target directory that appears below COMPILER_PATH is not noticed",
+  "priority": "P4",
+  "state": "open",
+  "problem": "GCC also searches T/TARGET/include and T/TARGET/VERSION/include for each T in COMPILER_PATH. The search order that Kache keeps includes them when they are there, and T/include when it appears, but not these two when they appear later. Where: src/probe/include_dirs.rs (conventional_names).",
+  "recommendation": "Take the names of the target and the version from what the compiler prints, and watch those directories too.",
+  "done_when": [
+    "A header in such a directory that appears misses."
+  ],
+  "scope": [
+    "src/probe/include_dirs.rs"
+  ]
+}

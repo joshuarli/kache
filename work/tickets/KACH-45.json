@@ -1,0 +1,16 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/kache",
+    "id": "KACH-45"
+  },
+  "title": "cache_key test module serializes on one lock (was DSLP-114)",
+  "priority": "P4",
+  "state": "open",
+  "problem": "126 tests take the process-wide key_test_lock to mutate environment variables, making the module effectively serial (47 to 56 s of test time). The tests that returned silently when rustc was missing or the cache directory was unwritable now assert instead. Where: src/cache_key/tests.rs (126 tests share key_test_lock).",
+  "recommendation": "Inject the environment through KeyEnv and InvocationEnv (already used by the newer tests) so the module can run in parallel.",
+  "scope": [
+    "src/cache_key/tests.rs"
+  ]
+}

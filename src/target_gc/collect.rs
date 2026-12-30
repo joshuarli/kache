@@ -154,6 +154,8 @@ pub(crate) fn collect_profile(profile: &Path, run: Option<&RunEvidence>, setting
                 }
                 CargoLock::Missing => None,
                 CargoLock::Interrupted => {
+                    plan.removals.clear();
+                    plan.superseded.clear();
                     preview.save(&gc_dir.state_file())?;
                     return Ok(report(profile, &preview, plan, Outcome::Interrupted, warnings));
                 }
@@ -844,6 +846,13 @@ mod tests {
         let interrupted = Settings { interrupted: || true, ..keep_one() };
         let preview = collect_uncontended(profile, Settings { mode: Mode::DryRun, ..interrupted });
         assert_eq!(preview.removals.len(), 1, "{preview:?}");
+        let cargo = fs::File::open(profile.join(".cargo-lock")).unwrap();
+        cargo.lock_shared().unwrap();
+        let waiting = collect_uncontended(profile, interrupted);
+        assert_eq!(waiting.outcome, Outcome::Interrupted, "{waiting:?}");
+        assert!(waiting.removals.is_empty() && waiting.superseded.is_empty(), "{waiting:?}");
+        assert!(old.is_dir() && new.is_dir());
+        drop(cargo);
         let report = collect_uncontended(profile, interrupted);
         assert_eq!(report.outcome, Outcome::Interrupted, "{report:?}");
         assert!(report.removals.is_empty() && old.is_dir() && new.is_dir());

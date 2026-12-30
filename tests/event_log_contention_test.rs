@@ -86,7 +86,9 @@ fn run_bounded(mut command: Command) -> (bool, Output) {
         if child.try_wait().unwrap().is_some() {
             break true;
         }
-        if started.elapsed() >= Duration::from_secs(5) {
+        // The holder keeps the lock until this returns, so a command that
+        // waits for it uses all of this. A slow machine must not.
+        if started.elapsed() >= Duration::from_secs(60) {
             child.kill().unwrap();
             break false;
         }

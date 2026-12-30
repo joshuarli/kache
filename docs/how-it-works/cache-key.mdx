@@ -7,6 +7,10 @@ Kache hashes the inputs that can change compiler output and normalizes machine-l
 
 ## Rust key inputs
 
+Kache passes a backend dylib path (`-Zcodegen-backend=./plugin.so` or
+`-Zcodegen_backend=./plugin.so`) directly to rustc without caching the compile.
+Plugins can write files that rustc leaves out of its output list.
+
 The exact set depends on the invocation. It can include:
 
 - rustc identity and target, including the contents of a custom target spec file
@@ -161,6 +165,16 @@ which yields the same key.
 ## Path normalization
 
 Kache maps known roots to stable sentinels before hashing and asks the compiler to emit matching remapped paths. This allows equivalent worktrees and runners to share entries.
+
+A C/C++ build directory and the directories above it can share one sentinel in the object. The key and the read set tell them apart: `config.h` in the source tree and `config.h` in the build directory are two inputs.
+
+A C/C++ key holds every compile flag as it was given, with mapped paths, along with the include-path variables, `SDKROOT`, `GCC_EXEC_PREFIX`, `COMPILER_PATH`, `CCC_OVERRIDE_OPTIONS` and a `SOURCE_DATE_EPOCH` other than 0. `-DPREFIX=/usr` and `-DPREFIX=/opt/x` are therefore two entries. A path outside every mapped root counts as it is, so checkouts that pass different outside paths do not share entries. These are left out, because the key covers their effect in another way:
+
+- the names of profile, sanitizer ignore-list, warning-suppression, `-specs=` and `--config=` files, which are keyed by content
+- `-fcrash-diagnostics-dir=`, output names and dependency-file flags, which do not change the object
+- the working directory of a compile without debug information
+
+The key also holds the contents of the assembler GCC runs and of the configuration files Clang loads.
 
 Common mappings include the workspace, Cargo home, Rustup home, temporary directory, target directory, and configured base directories. Add a missing root with `KACHE_BASE_DIR` or `paths.base_dirs`.
 

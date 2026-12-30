@@ -1,7 +1,9 @@
 name: ci
 
 on:
+  workflow_dispatch:
   pull_request:
+    paths-ignore: [work/**]
   push:
     branches: [main]
 
@@ -15,7 +17,7 @@ env:
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: 0
   # The commit of laputa-systems/freight that the Freight trial builds with.
-  FREIGHT_REF: 145e346dd799634b88be7f740a390cf24a9b5121
+  FREIGHT_REF: c4f39a4ae6f6768f136bb35a59426d0618bd2f44
 
 defaults:
   run:
@@ -35,7 +37,8 @@ jobs:
       contents: read
       actions: read
     outputs:
-      code: ${{ fromJSON(steps.paths.outputs.groups).code }}
+      code: ${{ github.event_name != 'workflow_dispatch' && fromJSON(steps.paths.outputs.groups).code }}
+      paired: ${{ github.event_name == 'workflow_dispatch' || fromJSON(steps.paths.outputs.groups).code }}
       key_x86_64: ${{ steps.image.outputs.key_x86_64 }}
       key_arm64: ${{ steps.image.outputs.key_arm64 }}
       image_matrix: ${{ steps.missing.outputs.matrix }}
@@ -53,6 +56,7 @@ jobs:
             rust-toolchain.toml
       - name: Map the changed paths to job groups
         id: paths
+        if: github.event_name != 'workflow_dispatch'
         uses: laputa-systems/buildlib/ci-filter@v0.16.1
         with:
           mode: changes
@@ -80,7 +84,7 @@ jobs:
       - name: List the builder images to build
         id: missing
         env:
-          CODE: ${{ fromJSON(steps.paths.outputs.groups).code }}
+          CODE: ${{ github.event_name == 'workflow_dispatch' || fromJSON(steps.paths.outputs.groups).code }}
           EVENT: ${{ github.event_name }}
           HIT_X86_64: ${{ steps.image-x86_64.outputs.cache-hit }}
           HIT_ARM64: ${{ steps.image-arm64.outputs.cache-hit }}
@@ -367,10 +371,12 @@ jobs:
 
   # The release kache, kache-engine and harness binaries that the e2e and oracle jobs run, built once per
   # target from this commit. Those jobs download them instead of each building its own copy.
+  # Only main can seed dependencies for subsequent PRs. Refresh both builders
+  # together even when a matching PR already tested the tree.
   build-linux-musl:
     name: build (Linux ${{ matrix.arch }} musl)
     needs: [changes, reuse, image]
-    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' && contains(fromJSON('["success","skipped"]'), needs.image.result) }}
+    if: ${{ !cancelled() && contains(fromJSON('["success","skipped"]'), needs.image.result) && ((needs.changes.outputs.paired == 'true' && needs.reuse.outputs.run == '') || (github.event_name == 'push' && needs.changes.outputs.freight_cached != 'true')) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -399,7 +405,7 @@ jobs:
       - uses: swatinem/rust-cache@v2.9.3
         with:
           key: musl-release-${{ matrix.arch }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       # An entry that cache eviction removed since the lookup is built here instead (image.sh load).
       - name: Restore the Linux image
         id: image
@@ -450,10 +456,10 @@ jobs:
   freight-linux-musl:
     name: freight (Linux ${{ matrix.arch }} musl)
     needs: [changes, reuse, image]
-    if: ${{ !cancelled() && contains(fromJSON('["success","skipped"]'), needs.image.result) && ((needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '') || (github.event_name == 'push' && needs.changes.outputs.freight_cached != 'true')) }}
+    if: ${{ !cancelled() && contains(fromJSON('["success","skipped"]'), needs.image.result) && ((needs.changes.outputs.paired == 'true' && needs.reuse.outputs.run == '') || (github.event_name == 'push' && needs.changes.outputs.freight_cached != 'true')) }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
-    continue-on-error: true
+    timeout-minutes: 60
+    continue-on-error: ${{ github.event_name != 'workflow_dispatch' }}
     permissions:
       contents: read
     strategy:
@@ -475,13 +481,8 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - name: Check out Freight
-        uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-          repository: laputa-systems/freight
-          ref: ${{ env.FREIGHT_REF }}
-          path: .work/freight
+      - name: Install Rust toolchain
+        run: rustup show active-toolchain
       # An entry that cache eviction removed since the lookup is built here instead (image.sh load).
       - name: Restore the Linux image
         id: image
@@ -507,7 +508,27 @@ jobs:
           load: true
           tags: kache-builder:${{ matrix.target }}
           cache-from: type=gha,scope=kache-${{ matrix.target }}
-      # As in the Cargo build, main's compiled dependencies, or those of an older lockfile.
+      - name: Restore the Cargo dependencies
+        id: cargo-dependencies
+        uses: swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: musl-release-${{ matrix.arch }}-build-linux-musl
+          save-if: false
+      - name: Prepare paired measurement workspace
+        run: mkdir -p .work
+      - name: Measure Cargo on this runner
+        timeout-minutes: 15
+        run: make freight-ci FREIGHT_STEP=cargo_pair
+      - name: Check out Freight
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          repository: laputa-systems/freight
+          ref: ${{ env.FREIGHT_REF }}
+          path: .work/freight
+      - name: Reject incomplete or duplicated unit evidence
+        working-directory: scripts/ci
+        run: sh ../../.work/freight/bootstrap/xsht test freight_units_test.xsh
       - name: Restore the dependencies that main built with Freight
         id: dependencies
         uses: actions/cache/restore@v6.1.0
@@ -520,15 +541,23 @@ jobs:
       # The image has no curl, and Freight's bootstrap takes a runtime only from the user that runs it: root there.
       - name: Fetch and verify Freight's runtime and Buildlib
         run: sudo ./scripts/ci/freight.sh runtime
-      - name: Build the release binaries with Freight
-        timeout-minutes: 15
-        run: make freight-ci
       - name: Compare the plans with Cargo's
         timeout-minutes: 5
         run: make freight-ci FREIGHT_STEP=plans
+      - name: Build the release binaries with Freight
+        timeout-minutes: 15
+        run: make freight-ci
+      - name: Compare units from the same restored inputs outside the timers
+        timeout-minutes: 30
+        run: make freight-ci FREIGHT_STEP=units
       - name: Return build output to the runner user
         if: always()
         run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
+      - name: Record paired cache matches
+        env:
+          CARGO_CACHE_HIT: ${{ steps.cargo-dependencies.outputs.cache-hit }}
+          FREIGHT_CACHE_HIT: ${{ steps.dependencies.outputs.cache-hit }}
+        run: ./scripts/ci/freight.sh pair_cache
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: freight-bins-musl-${{ matrix.arch }}
@@ -539,13 +568,24 @@ jobs:
             target/release/kache-cc-oracle
             target/release/e2e-fallback
             target/release/started-from
+            target/release/cargo-seconds
+            target/release/freight-seconds
+            target/release/pair-cache
+            target/release/pair-units
           if-no-files-found: error
           retention-days: 1
+      - name: Require equivalent restored work for dispatch
+        if: github.event_name == 'workflow_dispatch'
+        run: >-
+          grep -Fx 'Cargo exact cache hit: true; Freight exact cache hit: true' target/release/pair-cache
+      - name: Require matching compiler calls and script counts
+        if: github.event_name == 'workflow_dispatch'
+        run: grep -Fx 'Equivalent compiler and script work for both packages' target/release/pair-units
       - name: Leave only the dependencies
-        if: github.ref == 'refs/heads/main' && steps.dependencies.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.dependencies.outputs.cache-hit != 'true'
         run: ./scripts/ci/freight.sh dependencies
       - uses: actions/cache/save@v6.1.0
-        if: github.ref == 'refs/heads/main' && steps.dependencies.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.dependencies.outputs.cache-hit != 'true'
         with:
           path: |
             target
@@ -558,10 +598,10 @@ jobs:
   freight-check-linux-musl:
     name: freight check (Linux ${{ matrix.arch }} musl, ${{ matrix.check }})
     needs: [changes, reuse, image, build-linux-musl, freight-linux-musl, cc-oracle-linux-musl]
-    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' && contains(fromJSON('["success","skipped"]'), needs.image.result) && needs.build-linux-musl.result == 'success' && needs.freight-linux-musl.result == 'success' && needs.cc-oracle-linux-musl.result == 'success' }}
+    if: ${{ !cancelled() && needs.changes.outputs.paired == 'true' && needs.reuse.outputs.run == '' && contains(fromJSON('["success","skipped"]'), needs.image.result) && needs.build-linux-musl.result == 'success' && needs.freight-linux-musl.result == 'success' && needs.cc-oracle-linux-musl.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
-    continue-on-error: true
+    continue-on-error: ${{ github.event_name != 'workflow_dispatch' }}
     permissions:
       contents: read
       actions: read
@@ -675,7 +715,7 @@ jobs:
   e2e-linux-musl:
     name: e2e (Linux ${{ matrix.arch }} musl)
     needs: [changes, reuse, image, build-linux-musl]
-    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' && contains(fromJSON('["success","skipped"]'), needs.image.result) && needs.build-linux-musl.result == 'success' }}
+    if: ${{ !cancelled() && needs.changes.outputs.paired == 'true' && needs.reuse.outputs.run == '' && contains(fromJSON('["success","skipped"]'), needs.image.result) && needs.build-linux-musl.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -746,7 +786,7 @@ jobs:
   cc-oracle-linux-musl:
     name: cc-oracle (Linux ${{ matrix.arch }} musl, ${{ matrix.shard }}/4)
     needs: [changes, reuse, image, build-linux-musl]
-    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' && contains(fromJSON('["success","skipped"]'), needs.image.result) && needs.build-linux-musl.result == 'success' }}
+    if: ${{ !cancelled() && needs.changes.outputs.paired == 'true' && needs.reuse.outputs.run == '' && contains(fromJSON('["success","skipped"]'), needs.image.result) && needs.build-linux-musl.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:

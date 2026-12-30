@@ -210,6 +210,17 @@ pub(super) fn extract_gnu_cc1_line(stderr: &str) -> Option<&str> {
     })
 }
 
+/// The assembler at the head of its own line in `gcc -###` output: `as` when
+/// the driver leaves the search to `PATH`, else the path it found.
+pub(super) fn gnu_assembler(stderr: &str) -> Option<String> {
+    extract_gnu_cc1_line(stderr)?;
+    stderr.lines().map(str::trim).map(gnu_program_token).find(|program| {
+        let base = program.rsplit(['/', '\\']).next().unwrap_or(program);
+        let base = base.strip_suffix(".exe").unwrap_or(base);
+        base == "as" || base.ends_with("-as")
+    }).map(str::to_string)
+}
+
 /// The program path at the head of a gcc `-###` subprocess line.
 ///
 /// gcc quotes the path when it contains a space. Splitting on whitespace
@@ -848,6 +859,21 @@ mod tests {
     }
 
     // ── gnu (gcc/g++) cc1/cc1plus parsing ──
+
+    #[test]
+    fn gnu_assembler_is_the_program_on_its_own_line() {
+        let cc1 = " /usr/libexec/gcc/x86_64-linux-gnu/13/cc1 -quiet unit.c -o /tmp/ccA.s\n";
+        for (line, program) in [
+            (" as --64 -o unit.o /tmp/ccA.s\n", Some("as")),
+            (" /opt/tools/as --64 -o unit.o\n", Some("/opt/tools/as")),
+            (" \"/opt/my tools/arm-none-eabi-as\" -o unit.o\n", Some("/opt/my tools/arm-none-eabi-as")),
+            (" /mingw64/bin/as.exe -o unit.o\n", Some("/mingw64/bin/as.exe")),
+            ("COLLECT_GCC_OPTIONS='-S' '-as'\n", None),
+        ] {
+            assert_eq!(gnu_assembler(&format!("Target: x\n{cc1}{line}")).as_deref(), program, "{line}");
+        }
+        assert_eq!(gnu_assembler(" as --64 -o unit.o\n"), None, "no compile line");
+    }
 
     #[test]
     fn extract_gnu_cc1_line_finds_the_cc1plus_subprocess() {

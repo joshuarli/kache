@@ -1,6 +1,7 @@
 #![warn(unreachable_pub)]
 
 mod args;
+mod artifact;
 mod blob_heal;
 mod build_script;
 mod build_script_inputs;
@@ -86,7 +87,7 @@ use anyhow::{Context, Result};
 use std::path::PathBuf;
 
 mod version;
-pub(crate) use version::VERSION;
+pub(crate) use version::{VERSION, build};
 
 pub(crate) use cli_args::Cli;
 
@@ -477,6 +478,11 @@ fn run_main() -> Result<()> {
     {
         init_logging(LogMode::Cli);
         return cargo_proxy::run_shim(raw_args[1..].to_vec());
+    }
+    // Prototype FKC-01: `kache artifact put|get` (see artifact.rs).
+    if raw_args.get(1).is_some_and(|arg| arg == "artifact") {
+        init_logging(LogMode::Cli);
+        std::process::exit(i32::from(artifact::run(&raw_args[2..])));
     }
     // Cargo running a build script through the launcher the rustc wrapper
     // installed. Decided on the environment alone: argv is the script's own.
@@ -1144,8 +1150,8 @@ fn run_wrapper_mode(args: &[String]) -> Result<()> {
             // again; the compiler runs here as rustc or the C compiler would.
             Handoff::Unresponsive => warn_unresponsive_daemon(),
             Handoff::Remembered => {}
-            // A held run lock can belong to the release we just upgraded from.
-            // The coordinator checks its version and drains it before replacing it.
+            // A held run lock can belong to the build we just upgraded from.
+            // The coordinator checks that and drains it before replacing it.
             Handoff::Local => {
                 if !cfg!(test)
                     && !config.disabled
@@ -1175,6 +1181,11 @@ fn start_daemon_and_retry(
     retry: impl FnOnce() -> Result<kache_ipc::execution::Handoff>,
 ) -> Result<()> {
     match daemon::start(config) {
+        // It serves its own build. This one compiles without a daemon.
+        Ok(daemon::Ensured::OtherBuild(build)) => {
+            log::debug!("the daemon is another build ({build}); compiling locally");
+            daemon::keep_from_daemon();
+        }
         Ok(started) if started.is_ready() => match retry()? {
             kache_ipc::execution::Handoff::Executed(exit) => platform::exit_process(exit),
             kache_ipc::execution::Handoff::Unresponsive => warn_unresponsive_daemon(),
@@ -1481,6 +1492,9 @@ fn daemon_start_message(outcome: &daemon::Ensured) -> String {
             format!("daemon already running (version {version})")
         }
         daemon::Ensured::AlreadyRunning(None) => "daemon already running".to_string(),
+        daemon::Ensured::OtherBuild(version) => {
+            format!("the daemon of another kache build is running (version {version}); this one compiles without it until `kache daemon restart`")
+        }
         daemon::Ensured::Started => "daemon started".to_string(),
         daemon::Ensured::TimedOut => "daemon did not start within timeout".to_string(),
     }

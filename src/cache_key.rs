@@ -3718,8 +3718,7 @@ fn compute_key_into(
         // only reaches here for one when the user trusts it, and rebuilding
         // the backend in place must change the key while another checkout's
         // identical backend must not.
-        if let Some(path) = z
-            .strip_prefix("codegen-backend=")
+        if let Some(path) = crate::args::codegen_backend_value(z)
             .filter(|path| Some(*path) == backend_dylib)
         {
             let content = file_hasher
@@ -7700,6 +7699,15 @@ impl<'db> FileHasher<'db> {
         })
     }
 
+    /// The invocation may have read another state of the tree than the one the
+    /// key describes.
+    pub(crate) fn note_changed(&self) {
+        if self.too_new.invocation_start_ns > 0 {
+            self.too_new.saw_too_new.set(true);
+            self.too_new.saw_write_since_start.set(true);
+        }
+    }
+
     /// Include availability can change the read set even when the newly
     /// available header was not read. Its stamp uses the same write guard.
     pub(crate) fn note_too_new(&self, fingerprint: &FileFingerprint) {
@@ -7891,33 +7899,41 @@ impl<'db> FileHasher<'db> {
     /// write has moved it; an input observed sooner was recorded without a
     /// stamp and is compared by content every time. Any database, decoding,
     /// or metadata uncertainty is still a miss.
-    pub(crate) fn cc_preprocess_memo_lookup(
+    pub(crate) fn cc_preprocess_memo_lookup<T>(
         &self,
         memo_key: &str,
         resolve: impl Fn(&str) -> Vec<PathBuf>,
         mapped_content: &impl Fn(&Path) -> Option<CcContentHashes>,
-    ) -> Option<(String, Vec<PathBuf>)> {
-        let cache = self.cache.as_ref()?;
+        mut accept: impl FnMut(&str, Vec<PathBuf>) -> Result<Option<T>>,
+    ) -> Result<Option<T>> {
+        let Some(cache) = &self.cache else {
+            return Ok(None);
+        };
         let records = match cache.get_cc_preprocess_memos(memo_key) {
             Ok(records) => records,
             Err(error) => {
                 log::debug!("cc preprocess memo lookup failed: {error}");
-                return None;
+                return Ok(None);
             }
         };
         if records.is_empty() {
             log::debug!("cc preprocess memo: no read set recorded for {memo_key}");
         }
-        let (record, satisfied) = records.into_iter().find_map(|record| {
-            let satisfied = self.memo_record_is_unchanged(&record, &resolve, mapped_content)?;
-            Some((record, satisfied))
-        })?;
-        if record.needs_touch
-            && let Err(error) = cache.touch_cc_preprocess_memo(memo_key, &record.preprocessed_hash)
-        {
-            log::debug!("cc preprocess memo touch failed: {error}");
+        for record in records {
+            let Some(satisfied) = self.memo_record_is_unchanged(&record, &resolve, mapped_content) else {
+                continue;
+            };
+            let Some(accepted) = accept(&record.preprocessed_hash, satisfied)? else {
+                continue;
+            };
+            if record.needs_touch
+                && let Err(error) = cache.touch_cc_preprocess_memo(memo_key, &record.preprocessed_hash)
+            {
+                log::debug!("cc preprocess memo touch failed: {error}");
+            }
+            return Ok(Some(accepted));
         }
-        Some((record.preprocessed_hash, satisfied))
+        Ok(None)
     }
 
     /// The paths that hold every input of `record` unchanged, in order, or

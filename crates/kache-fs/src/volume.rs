@@ -142,6 +142,23 @@ pub fn probe(path: &Path) -> FsProbe {
     probe
 }
 
+/// Whether a directory's times on this filesystem move with every entry added,
+/// removed or renamed, by this machine's clock, the moment it happens.
+///
+/// An allow-list, so an unknown filesystem is not trusted. A network mount or
+/// FUSE answers from a cache and another clock. An overlay is local for the
+/// cache index, but reports the times of whichever layer holds the directory.
+pub fn directory_times_are_reliable(path: &Path) -> bool {
+    times_are_reliable(&probe(path))
+}
+
+fn times_are_reliable(probe: &FsProbe) -> bool {
+    probe.is_local == Some(true)
+        && probe.name.as_deref().is_some_and(|name| {
+            ["ext2/3/4", "btrfs", "xfs", "f2fs", "zfs", "tmpfs", "apfs", "hfs"].contains(&name)
+        })
+}
+
 /// Volume size from a `statfs` block size and block count.
 ///
 /// A zero block size is `None` (the kernel did not report a size), not a
@@ -356,6 +373,39 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let total = crate::volume_stats(dir.path()).unwrap().usage.total;
         assert!(total > 1);
+    }
+
+    #[test]
+    fn directory_times_are_trusted_only_on_named_local_filesystems() {
+        for magic in [magic::EXT, magic::BTRFS, magic::XFS, magic::F2FS, magic::ZFS, magic::TMPFS] {
+            assert!(times_are_reliable(&classify_linux_magic(magic)), "{magic:#x}");
+        }
+        for magic in [
+            magic::OVERLAYFS,
+            magic::NFS,
+            magic::SMB,
+            magic::CIFS,
+            magic::SMB2,
+            magic::V9FS,
+            magic::CEPH,
+            magic::GFS2,
+            magic::LUSTRE,
+            magic::AFS,
+            magic::FUSE,
+            0x1234_5678,
+        ] {
+            assert!(!times_are_reliable(&classify_linux_magic(magic)), "{magic:#x}");
+        }
+        let macos = |name: &str, is_local| FsProbe {
+            name: Some(name.to_string()),
+            is_local: Some(is_local),
+            total_bytes: None,
+        };
+        assert!(times_are_reliable(&macos("apfs", true)));
+        assert!(!times_are_reliable(&macos("apfs", false)));
+        assert!(!times_are_reliable(&macos("msdos", true)));
+        assert!(!times_are_reliable(&macos("smbfs", false)));
+        assert!(!times_are_reliable(&FsProbe::unknown()));
     }
 
     #[test]

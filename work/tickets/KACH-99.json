@@ -1,0 +1,16 @@
+{
+  "kind": "ticket",
+  "version": 2,
+  "ref": {
+    "repo": "joshuarli/kache",
+    "id": "KACH-99"
+  },
+  "title": "Every C/C++ hit in a new build directory runs the preprocessor",
+  "priority": "P3",
+  "state": "open",
+  "problem": "A warm build of Chromium's base and third_party/boringssl into a fresh output directory (2,032 units, ninja -j6, M1 Max, shared host) hit 2,032 times and ran the preprocessor 2,032 times: median key_ms 163 of median elapsed_ms 170, restore 1 ms. Wall time was 87 s against 36 s for ccache 4.14.3 direct mode on the same targets (one sample each, preliminary). The preprocessor memo recorded by the first directory is not reused by the second. assumed priority. Where: src/compiler/cc.rs (cc_preprocess_memo_key_for_driver, preprocess_hash).",
+  "recommendation": "Find which memo key field differs between two output directories whose command lines are identical, and prove a fresh-directory hit with preprocessor_runs=0.",
+  "scope": [
+    "src/compiler/cc.rs"
+  ]
+}

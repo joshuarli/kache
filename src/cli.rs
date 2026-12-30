@@ -4688,6 +4688,12 @@ pub(crate) fn doctor(
         });
         if healthy_daemon_reachable {
             checks.push(match crate::daemon::compiler_execution_status(cfg) {
+                Ok(_) if crate::daemon::other_build_runs(cfg) => Check {
+                    label: "Compiler execution",
+                    pass: true,
+                    detail: "the running daemon is another kache build, so this one compiles without a daemon; `kache daemon restart` replaces it".into(),
+                    fix: None,
+                },
                 Ok(status) => Check {
                     label: "Compiler execution",
                     pass: status.eligible,
