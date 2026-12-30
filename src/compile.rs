@@ -161,6 +161,7 @@ pub(crate) fn run_rustc(
     let spawned = std::time::Instant::now();
     let mut cmd = env.command(rustc)?;
     crate::toolchain_dylib::apply_for(&mut cmd, rustc, env);
+    cmd.envs(crate::rustc_malloc::preload_env_for(env));
     // Double-wrapper (RUSTC_WRAPPER + RUSTC_WORKSPACE_WRAPPER): the workspace
     // wrapper (e.g. clippy-driver) expects the actual rustc path as its first arg.
     if let Some(inner) = inner_rustc {
