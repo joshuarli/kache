@@ -23,13 +23,26 @@ block changes | grep -Fq "paired: \${{ github.event_name == 'workflow_dispatch' 
 for trial in freight-linux-musl freight-check-linux-musl; do
   block "$trial" | grep -Fq "continue-on-error: \${{ github.event_name != 'workflow_dispatch' }}" || fail "dispatch must require $trial"
 done
-cargo_gate=$(block build-linux-musl | grep '^    if:')
-freight_gate=$(block freight-linux-musl | grep '^    if:')
-[ "$cargo_gate" = "$freight_gate" ] || fail 'main must seed Cargo whenever it seeds Freight'
-case "$cargo_gate" in
-  *"github.event_name == 'push' && needs.changes.outputs.freight_cached != 'true'"*) ;;
-  *) fail 'reused PR results must not suppress dependency refresh on main' ;;
-esac
+for seeder in build-linux-musl freight-linux-musl; do
+  gate=$(block "$seeder" | grep '^    if:')
+  case "$gate" in
+    *"(needs.changes.outputs.paired == 'true' || (github.event_name == 'push' && needs.changes.outputs.freight_cached != 'true'))"*) ;;
+    *) fail "$seeder must refresh its dependencies on main" ;;
+  esac
+  case "$gate" in
+    *needs.reuse.*) fail "a reused pull request run must not skip $seeder on main" ;;
+  esac
+done
+# What a pull request leaves out must run on main, also when main reuses that pull request's run.
+for later in freight-linux-musl freight-check-linux-musl; do
+  block "$later" | grep '^    if:' | grep -Fq "github.event_name != 'pull_request'" || fail "$later must not run on pull requests"
+done
+block cc-oracle-linux-glibc | grep '^    if:' | grep -Fq "github.event_name == 'push'" || fail 'main must run the glibc oracle'
+for later in freight-linux-musl freight-check-linux-musl build-linux-glibc cc-oracle-linux-glibc cc-oracle-linux-musl; do
+  ! block "$later" | grep '^    if:' | grep -Fq needs.reuse. || fail "a reused pull request run must not skip $later on main"
+done
+arches=$(printf "        arch: %s{{ fromJSON(github.event_name == 'pull_request' && '[\"x86_64\"]' || needs.reuse.outputs.run != '' && '[\"ARM64\"]' || '[\"x86_64\",\"ARM64\"]') }}" '$')
+block cc-oracle-linux-musl | grep -Fxq "$arches" || fail 'the musl oracle must cover both architectures between a pull request and main'
 freight_setup=$(awk '/- name: Install Rust toolchain/ { install = NR } /run: rustup show active-toolchain/ && NR == install + 1 { setup = NR } /- name: Build the release binaries with Freight/ { build = NR } END { if (setup && build && setup < build) print "yes" }' <<EOF
 $freight_job
 EOF
