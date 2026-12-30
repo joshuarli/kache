@@ -17,6 +17,12 @@ jobs=$(awk '/^jobs:/ { in_jobs = 1; next } in_jobs && /^  [A-Za-z0-9_-]+:[[:spac
 others=$(printf '%s\n' "$jobs" | awk '$1 != "result"')
 block() { awk -v job="$1" '$0 == "  " job ":" { on = 1; next } on && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { exit } on { print }' "$ci_yml"; }
 freight_job=$(block freight-linux-musl)
+grep -qx '  workflow_dispatch:' "$ci_yml" || fail 'missing explicit paired trial'
+block reuse | grep -Fxq "    if: github.event_name == 'push'" || fail 'dispatch must bypass reuse'
+block changes | grep -Fq "paired: \${{ github.event_name == 'workflow_dispatch' || fromJSON(steps.paths.outputs.groups).code }}" || fail 'dispatch must force the pair'
+for trial in freight-linux-musl freight-check-linux-musl; do
+  block "$trial" | grep -Fq "continue-on-error: \${{ github.event_name != 'workflow_dispatch' }}" || fail "dispatch must require $trial"
+done
 cargo_gate=$(block build-linux-musl | grep '^    if:')
 freight_gate=$(block freight-linux-musl | grep '^    if:')
 [ "$cargo_gate" = "$freight_gate" ] || fail 'main must seed Cargo whenever it seeds Freight'
@@ -68,7 +74,11 @@ for job in $others; do
       ! block "$job" | grep -Eq '^    continue-on-error:' || fail "$job can fail without failing ci result"
       ;;
   esac
-  block "$job" | grep -Fq "needs.changes.outputs.code == 'true'" || fail "$job does not gate on the filter"
+  case $job in
+    build-linux-musl | freight-linux-musl | freight-check-linux-musl | e2e-linux-musl | cc-oracle-linux-musl) group=paired ;;
+    *) group=code ;;
+  esac
+  block "$job" | grep -Fq "needs.changes.outputs.$group == 'true'" || fail "$job does not gate on $group"
   # A job that loads the builder image waits for the job that may build it, and runs unless that failed.
   if block "$job" | grep -Fq 'Restore the Linux image'; then
     block "$job" | grep -Fq 'image.sh load' || fail "$job restores the image but has no fallback to build it"

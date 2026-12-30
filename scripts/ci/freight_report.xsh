@@ -15,6 +15,7 @@ cli main(dir: Path, compiler: Str) {
     let digest = evidence.reproduced(p"target/release" / name, dir / "freight-observed/release" / name)?
     print f"Freight timed and replayed {name} SHA-256 {digest}"
   }
+  var equivalent = true
   for package in ["kache", "kache-e2e"] {
     let artifacts = evidence.cargo((dir / f"cargo-{package}.jsonl").read_text()?)?
     let tasks = evidence.freight((dir / f"freight-{package}.log").read_text()?)?
@@ -33,10 +34,14 @@ cli main(dir: Path, compiler: Str) {
     fail f"{package}: observed {freight.crates.len()} compiler calls and {freight.scripts} scripts for {tasks.compiled.len()} compile tasks and {tasks.scripts.len()} script tasks" unless freight.crates.len() == tasks.compiled.len() + freight_nested and freight.scripts == tasks.scripts.len()
     print f"{package} untimed replay — Cargo rustc {cargo.crates.len()}, scripts {cargo.scripts}. Freight rustc {freight.crates.len()}, scripts {freight.scripts}. Direct builds, zero cache-wrapper calls."
     print f"Included in rustc totals from Kache's launcher build — Cargo {cargo_nested}, Freight {freight_nested}."
-    if cargo.crates != freight.crates {
+    if ! evidence.equivalent(cargo, freight) {
+      equivalent = false
       print f"Cargo compiled {cargo.crates.join(", ")}"
       print f"Freight compiled {freight.crates.join(", ")}"
     }
     print f"{package} — Cargo artifacts built {artifacts.compiled}, fresh {artifacts.fresh}. Freight compile tasks {tasks.compiled.len()}, scripts run {tasks.scripts.len()}, tasks reused {tasks.reused.len()}."
+  }
+  if equivalent {
+    print "Equivalent compiler and script work for both packages"
   }
 }

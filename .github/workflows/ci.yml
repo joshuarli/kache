@@ -1,6 +1,7 @@
 name: ci
 
 on:
+  workflow_dispatch:
   pull_request:
   push:
     branches: [main]
@@ -35,7 +36,8 @@ jobs:
       contents: read
       actions: read
     outputs:
-      code: ${{ fromJSON(steps.paths.outputs.groups).code }}
+      code: ${{ github.event_name != 'workflow_dispatch' && fromJSON(steps.paths.outputs.groups).code }}
+      paired: ${{ github.event_name == 'workflow_dispatch' || fromJSON(steps.paths.outputs.groups).code }}
       key_x86_64: ${{ steps.image.outputs.key_x86_64 }}
       key_arm64: ${{ steps.image.outputs.key_arm64 }}
       image_matrix: ${{ steps.missing.outputs.matrix }}
@@ -53,6 +55,7 @@ jobs:
             rust-toolchain.toml
       - name: Map the changed paths to job groups
         id: paths
+        if: github.event_name != 'workflow_dispatch'
         uses: laputa-systems/buildlib/ci-filter@v0.16.1
         with:
           mode: changes
@@ -80,7 +83,7 @@ jobs:
       - name: List the builder images to build
         id: missing
         env:
-          CODE: ${{ fromJSON(steps.paths.outputs.groups).code }}
+          CODE: ${{ github.event_name == 'workflow_dispatch' || fromJSON(steps.paths.outputs.groups).code }}
           EVENT: ${{ github.event_name }}
           HIT_X86_64: ${{ steps.image-x86_64.outputs.cache-hit }}
           HIT_ARM64: ${{ steps.image-arm64.outputs.cache-hit }}
@@ -372,7 +375,7 @@ jobs:
   build-linux-musl:
     name: build (Linux ${{ matrix.arch }} musl)
     needs: [changes, reuse, image]
-    if: ${{ !cancelled() && contains(fromJSON('["success","skipped"]'), needs.image.result) && ((needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '') || (github.event_name == 'push' && needs.changes.outputs.freight_cached != 'true')) }}
+    if: ${{ !cancelled() && contains(fromJSON('["success","skipped"]'), needs.image.result) && ((needs.changes.outputs.paired == 'true' && needs.reuse.outputs.run == '') || (github.event_name == 'push' && needs.changes.outputs.freight_cached != 'true')) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -401,7 +404,7 @@ jobs:
       - uses: swatinem/rust-cache@v2.9.3
         with:
           key: musl-release-${{ matrix.arch }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       # An entry that cache eviction removed since the lookup is built here instead (image.sh load).
       - name: Restore the Linux image
         id: image
@@ -452,10 +455,10 @@ jobs:
   freight-linux-musl:
     name: freight (Linux ${{ matrix.arch }} musl)
     needs: [changes, reuse, image]
-    if: ${{ !cancelled() && contains(fromJSON('["success","skipped"]'), needs.image.result) && ((needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '') || (github.event_name == 'push' && needs.changes.outputs.freight_cached != 'true')) }}
+    if: ${{ !cancelled() && contains(fromJSON('["success","skipped"]'), needs.image.result) && ((needs.changes.outputs.paired == 'true' && needs.reuse.outputs.run == '') || (github.event_name == 'push' && needs.changes.outputs.freight_cached != 'true')) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
-    continue-on-error: true
+    continue-on-error: ${{ github.event_name != 'workflow_dispatch' }}
     permissions:
       contents: read
     strategy:
@@ -570,11 +573,18 @@ jobs:
             target/release/pair-units
           if-no-files-found: error
           retention-days: 1
+      - name: Require equivalent restored work for dispatch
+        if: github.event_name == 'workflow_dispatch'
+        run: >-
+          grep -Fx 'Cargo exact cache hit: true; Freight exact cache hit: true' target/release/pair-cache
+      - name: Require matching compiler calls and script counts
+        if: github.event_name == 'workflow_dispatch'
+        run: grep -Fx 'Equivalent compiler and script work for both packages' target/release/pair-units
       - name: Leave only the dependencies
-        if: github.ref == 'refs/heads/main' && steps.dependencies.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.dependencies.outputs.cache-hit != 'true'
         run: ./scripts/ci/freight.sh dependencies
       - uses: actions/cache/save@v6.1.0
-        if: github.ref == 'refs/heads/main' && steps.dependencies.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.dependencies.outputs.cache-hit != 'true'
         with:
           path: |
             target
@@ -587,10 +597,10 @@ jobs:
   freight-check-linux-musl:
     name: freight check (Linux ${{ matrix.arch }} musl, ${{ matrix.check }})
     needs: [changes, reuse, image, build-linux-musl, freight-linux-musl, cc-oracle-linux-musl]
-    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' && contains(fromJSON('["success","skipped"]'), needs.image.result) && needs.build-linux-musl.result == 'success' && needs.freight-linux-musl.result == 'success' && needs.cc-oracle-linux-musl.result == 'success' }}
+    if: ${{ !cancelled() && needs.changes.outputs.paired == 'true' && needs.reuse.outputs.run == '' && contains(fromJSON('["success","skipped"]'), needs.image.result) && needs.build-linux-musl.result == 'success' && needs.freight-linux-musl.result == 'success' && needs.cc-oracle-linux-musl.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
-    continue-on-error: true
+    continue-on-error: ${{ github.event_name != 'workflow_dispatch' }}
     permissions:
       contents: read
       actions: read
@@ -704,7 +714,7 @@ jobs:
   e2e-linux-musl:
     name: e2e (Linux ${{ matrix.arch }} musl)
     needs: [changes, reuse, image, build-linux-musl]
-    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' && contains(fromJSON('["success","skipped"]'), needs.image.result) && needs.build-linux-musl.result == 'success' }}
+    if: ${{ !cancelled() && needs.changes.outputs.paired == 'true' && needs.reuse.outputs.run == '' && contains(fromJSON('["success","skipped"]'), needs.image.result) && needs.build-linux-musl.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -775,7 +785,7 @@ jobs:
   cc-oracle-linux-musl:
     name: cc-oracle (Linux ${{ matrix.arch }} musl, ${{ matrix.shard }}/4)
     needs: [changes, reuse, image, build-linux-musl]
-    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' && contains(fromJSON('["success","skipped"]'), needs.image.result) && needs.build-linux-musl.result == 'success' }}
+    if: ${{ !cancelled() && needs.changes.outputs.paired == 'true' && needs.reuse.outputs.run == '' && contains(fromJSON('["success","skipped"]'), needs.image.result) && needs.build-linux-musl.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:

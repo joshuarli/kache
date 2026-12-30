@@ -15,6 +15,11 @@ type Counts = {crates: List[Str], scripts: Int}
 type Timing = {name: Str, elapsed_us: Int}
 type Executions = {crates: List[Str], scripts: Int, timings: List[Timing]}
 
+## Traces retain sorted crate names with multiplicity, including nested compiler calls.
+export pure equivalent(cargo: Counts, freight: Counts) -> Bool {
+  cargo.scripts == freight.scripts and cargo.crates == freight.crates
+}
+
 ## Static Linux release profiles, from GNU readelf -W -hld.
 export enum Profile: Str {
   X86Pie = "x86_64 static PIE",
