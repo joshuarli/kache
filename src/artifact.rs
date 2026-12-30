@@ -391,8 +391,8 @@ fn meta_matches(meta: &kache_format::EntryMeta, receipt: &Receipt, receipt_hash:
     want.insert(RECEIPT, (receipt_hash, None));
     meta.files.len() == want.len()
         && meta.files.iter().all(|f: &CachedFile| {
-            want.get(f.name.as_str())
-                .is_some_and(|(hash, size)| *hash == f.hash && size.is_none_or(|s| s == f.size))
+            want.remove(f.name.as_str())
+                .is_some_and(|(hash, size)| hash == f.hash && size.is_none_or(|s| s == f.size))
         })
 }
 
@@ -434,9 +434,7 @@ fn get(
         }
         Err(error) => return Err(corrupt(format!("{error:#}"))),
     };
-    let by_name: BTreeMap<&str, &CachedFile> =
-        meta.files.iter().map(|f| (f.name.as_str(), f)).collect();
-    let Some(receipt_file) = by_name.get(RECEIPT) else {
+    let Some(receipt_file) = meta.files.iter().find(|file| file.name == RECEIPT) else {
         return Err(corrupt("receipt.json not stored".to_owned()));
     };
     if receipt_file.size > MAX_RECEIPT_BYTES {

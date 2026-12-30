@@ -430,6 +430,24 @@ fn a_missing_blob_is_corrupt_not_a_hit() {
 }
 
 #[test]
+fn stored_files_match_each_receipt_member_exactly_once() {
+    let f = Fixture::new();
+    let (dir, receipt) = f.unit("unit");
+    f.put(&dir).unwrap();
+    let store = Store::open(&f.config).unwrap();
+    let mut meta = store.stored_meta(&cache_key(BACKEND, &receipt.key)).unwrap();
+    let hash = blake3::hash(&fs::read(dir.join(RECEIPT)).unwrap()).to_hex();
+    meta.files.reverse();
+    assert!(meta_matches(&meta, &receipt, hash.as_str()));
+    let tool = meta.files.iter().find(|file| file.name == "tool").unwrap().clone();
+    for missing in ["lib.rlib", RECEIPT] {
+        let mut duplicate = meta.clone();
+        *duplicate.files.iter_mut().find(|file| file.name == missing).unwrap() = tool.clone();
+        assert!(!meta_matches(&duplicate, &receipt, hash.as_str()), "{missing}");
+    }
+}
+
+#[test]
 fn store_eviction_reclaims_a_receipt_entry() {
     let f = Fixture::new();
     let (dir, receipt) = f.unit("unit");
