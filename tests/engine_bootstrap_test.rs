@@ -65,7 +65,6 @@ impl Fixture {
             .env("KACHE_CACHE_DIR", self.root.path().join("cache"))
             .env("KACHE_RUNTIME_DIR", &self.runtime)
             .env("KACHE_LOG", "off")
-            .env("KACHE_DAEMON_IDLE_TIMEOUT", "30")
             .env("PARENT_RECORD", self.root.path().join("parents"))
             .current_dir(self.root.path());
         command

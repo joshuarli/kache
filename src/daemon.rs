@@ -1507,9 +1507,17 @@ pub(crate) fn run_server(
 /// One upload worker job, start to finish: retried while its outcome is
 /// retryable, then its durable intent retired.
 ///
-fn daemon_idle_timeout(seconds: u64) -> Option<Duration> {
-    std::num::NonZeroU64::new(seconds).map(|seconds| Duration::from_secs(seconds.get()))
+/// How long a daemon waits without a connection before it exits.
+///
+/// A daemon that Kache started stays in the cgroup of the build that needed
+/// it, and holds that job's memory reservation until it exits. The next build
+/// starts another one. A daemon run by a service manager or by hand has an
+/// owner that decides when it stops.
+fn daemon_idle_timeout(started_by_kache: bool) -> Option<Duration> {
+    started_by_kache.then_some(DETACHED_DAEMON_IDLE_TIMEOUT)
 }
+
+const DETACHED_DAEMON_IDLE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 /// The shutdown warning for `unpublished` hand-offs the publish worker never
 /// stored, or `None` when it stored them all.
@@ -1550,6 +1558,8 @@ fn server_main(
     readiness: Option<kache_daemon::readiness::channel::Notifier>,
     capacity: DaemonCapacity,
 ) -> Result<()> {
+    // Kache gives a readiness channel to every daemon it starts itself.
+    let started_by_kache = readiness.is_some();
     let socket_path = config.socket_path();
     std::fs::create_dir_all(socket_path.parent().unwrap())?;
 
@@ -1764,10 +1774,6 @@ fn server_main(
         }
     });
 
-    // Idle watchdog: exit if no connections received for this duration.
-    // Prevents zombie daemons from accumulating when the user isn't building.
-    // The daemon will be auto-started again on the next build.
-    // Configurable via KACHE_DAEMON_IDLE_TIMEOUT or config.toml; 0 = disabled.
     let shutdown_lifecycle = Arc::clone(&lifecycle);
     let _ = std::thread::Builder::new()
         .name("kache-shutdown".to_string())
@@ -1777,7 +1783,7 @@ fn server_main(
             shutdown_lifecycle.start_drain();
         });
 
-    let idle_timeout = daemon_idle_timeout(0);
+    let idle_timeout = daemon_idle_timeout(started_by_kache);
 
     accept_loop(
         &listener,

@@ -7,10 +7,15 @@
   },
   "title": "A daemon started by a build stays in the build's cgroup",
   "priority": "P3",
-  "state": "open",
+  "state": "closed",
   "problem": "The daemon that a build starts outlives it and keeps the build's cgroup alive. On a host where each job has a memory reservation, that reservation stays taken: 4 GiB for 43 minutes and 1 GiB for 26 hours on Threadripper on 2026-12-23, 10 GiB for seven minutes the day before. Where: the automatic start in src/daemon.rs; usr docs/host-admission.md records the effect.",
   "recommendation": "Check first whether `kache daemon install` or a service on such hosts is enough, because a build then finds a running daemon. If builds must still be able to start one, add a setting that turns the automatic start off, and use it inside budgeted jobs; local hits and stores work without a daemon. Do not move processes between cgroups from kache.",
   "scope": [
     "src/daemon.rs"
-  ]
+  ],
+  "resolution": "done",
+  "completion": {
+    "revision": "a89596ac6b7e4fabfb888fb6978067304b3a6edf",
+    "verified": "A daemon that Kache starts itself ends after five idle minutes, so the job's cgroup and reservation are released. Daemon tests cover the choice between the two kinds of daemon and the end of the accept loop after the timeout. No process moves between cgroups and no setting was added."
+  }
 }

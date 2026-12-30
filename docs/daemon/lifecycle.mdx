@@ -92,14 +92,9 @@ uses `kache-daemon` decides how to export its lifecycle observations.
 
 ## Idle shutdown
 
-Idle shutdown is off by default. Set a timeout in seconds to turn it on:
+A daemon that Kache started itself exits after five minutes without a connection. That covers a daemon started by a build, by `kache stats` or by `kache daemon start`. It stays in the cgroup of the process that started it, so a job's memory reservation is free again once the daemon exits. A compilation in progress and every connection count as activity, including `kache stats` polling. The next build starts the daemon again.
 
-```toml
-[cache]
-daemon_idle_timeout_secs = 600
-```
-
-The equivalent environment variable is `KACHE_DAEMON_IDLE_TIMEOUT`. Every connection counts as activity, including `kache stats` polling. After an idle exit, the next build starts the daemon again, as do `kache stats` and `kache daemon start`.
+A daemon run by an installed service, or in the foreground with `kache daemon run`, does not exit when idle. Install the service with `kache daemon install` to keep one daemon running.
 
 ## Offline behavior
 

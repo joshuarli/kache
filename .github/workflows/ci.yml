@@ -114,8 +114,8 @@ jobs:
           lookup-only: true
 
   # A push to main whose tree a pull request run of this workflow already passed (the merge it tested is
-  # this commit's tree and its head is this commit or a parent) skips the Linux jobs below. A pull request
-  # run skips this job without a runner. A failed lookup runs everything.
+  # this commit's tree and its head is this commit or a parent) skips the Linux tests, the e2e jobs and the
+  # x86_64 musl oracle. A pull request run skips this job without a runner. A failed lookup runs everything.
   reuse:
     name: reuse
     if: github.event_name == 'push'
@@ -376,7 +376,7 @@ jobs:
   build-linux-musl:
     name: build (Linux ${{ matrix.arch }} musl)
     needs: [changes, reuse, image]
-    if: ${{ !cancelled() && contains(fromJSON('["success","skipped"]'), needs.image.result) && ((needs.changes.outputs.paired == 'true' && needs.reuse.outputs.run == '') || (github.event_name == 'push' && needs.changes.outputs.freight_cached != 'true')) }}
+    if: ${{ !cancelled() && contains(fromJSON('["success","skipped"]'), needs.image.result) && (needs.changes.outputs.paired == 'true' || (github.event_name == 'push' && needs.changes.outputs.freight_cached != 'true')) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -452,11 +452,11 @@ jobs:
   # Cargo binaries stay the ones CI tests. Both jobs have continue-on-error, so a failure turns them red
   # while the run still passes, and `ci result` waits for neither; the step timeouts keep a hang a failure, since a
   # cancelled job would fail the run.
-  # A push to main also runs this job to fill a missing cache entry, even when it reuses a pull request run.
+  # It runs on main and on dispatch, not on pull requests: it costs about 95 runner minutes and gates nothing.
   freight-linux-musl:
     name: freight (Linux ${{ matrix.arch }} musl)
     needs: [changes, reuse, image]
-    if: ${{ !cancelled() && contains(fromJSON('["success","skipped"]'), needs.image.result) && ((needs.changes.outputs.paired == 'true' && needs.reuse.outputs.run == '') || (github.event_name == 'push' && needs.changes.outputs.freight_cached != 'true')) }}
+    if: ${{ !cancelled() && contains(fromJSON('["success","skipped"]'), needs.image.result) && github.event_name != 'pull_request' && (needs.changes.outputs.paired == 'true' || (github.event_name == 'push' && needs.changes.outputs.freight_cached != 'true')) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     continue-on-error: ${{ github.event_name != 'workflow_dispatch' }}
@@ -598,7 +598,7 @@ jobs:
   freight-check-linux-musl:
     name: freight check (Linux ${{ matrix.arch }} musl, ${{ matrix.check }})
     needs: [changes, reuse, image, build-linux-musl, freight-linux-musl, cc-oracle-linux-musl]
-    if: ${{ !cancelled() && needs.changes.outputs.paired == 'true' && needs.reuse.outputs.run == '' && contains(fromJSON('["success","skipped"]'), needs.image.result) && needs.build-linux-musl.result == 'success' && needs.freight-linux-musl.result == 'success' && needs.cc-oracle-linux-musl.result == 'success' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.changes.outputs.paired == 'true' && contains(fromJSON('["success","skipped"]'), needs.image.result) && needs.build-linux-musl.result == 'success' && needs.freight-linux-musl.result == 'success' && needs.cc-oracle-linux-musl.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     continue-on-error: ${{ github.event_name != 'workflow_dispatch' }}
@@ -786,79 +786,37 @@ jobs:
   cc-oracle-linux-musl:
     name: cc-oracle (Linux ${{ matrix.arch }} musl, ${{ matrix.shard }}/4)
     needs: [changes, reuse, image, build-linux-musl]
-    if: ${{ !cancelled() && needs.changes.outputs.paired == 'true' && needs.reuse.outputs.run == '' && contains(fromJSON('["success","skipped"]'), needs.image.result) && needs.build-linux-musl.result == 'success' }}
-    runs-on: ${{ matrix.runner }}
+    if: ${{ !cancelled() && needs.changes.outputs.paired == 'true' && contains(fromJSON('["success","skipped"]'), needs.image.result) && needs.build-linux-musl.result == 'success' }}
+    runs-on: ${{ matrix.arch == 'x86_64' && 'ubuntu-26.04' || 'ubuntu-26.04-arm' }}
     timeout-minutes: 60
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
+        # A pull request run checks x86_64. A push to main that reuses it adds ARM64.
+        arch: ${{ fromJSON(github.event_name == 'pull_request' && '["x86_64"]' || needs.reuse.outputs.run != '' && '["ARM64"]' || '["x86_64","ARM64"]') }}
+        shard: [1, 2, 3, 4]
         include:
-          - arch: x86_64
-            runner: ubuntu-26.04
-            target: x86_64-unknown-linux-musl
-            platform: linux/amd64
-            shard: 1
+          - shard: 1
             toolchains: gcc
             base: 1
             controls: "omit-sidecar reference-failure cache-disabled"
-          - arch: x86_64
-            runner: ubuntu-26.04
-            target: x86_64-unknown-linux-musl
-            platform: linux/amd64
-            shard: 2
+          - shard: 2
             toolchains: gcc
             base: 0
             controls: "stale-output disabled-invalidation wrong-effective-args"
-          - arch: x86_64
-            runner: ubuntu-26.04
-            target: x86_64-unknown-linux-musl
-            platform: linux/amd64
-            shard: 3
+          - shard: 3
             toolchains: clang
             base: 1
             controls: "omit-sidecar reference-failure"
-          - arch: x86_64
-            runner: ubuntu-26.04
-            target: x86_64-unknown-linux-musl
-            platform: linux/amd64
-            shard: 4
+          - shard: 4
             toolchains: clang
             base: 0
             controls: "stale-output disabled-invalidation wrong-effective-args cache-disabled"
-          - arch: ARM64
-            runner: ubuntu-26.04-arm
-            target: aarch64-unknown-linux-musl
-            platform: linux/arm64
-            shard: 1
-            toolchains: gcc
-            base: 1
-            controls: "omit-sidecar reference-failure cache-disabled"
-          - arch: ARM64
-            runner: ubuntu-26.04-arm
-            target: aarch64-unknown-linux-musl
-            platform: linux/arm64
-            shard: 2
-            toolchains: gcc
-            base: 0
-            controls: "stale-output disabled-invalidation wrong-effective-args"
-          - arch: ARM64
-            runner: ubuntu-26.04-arm
-            target: aarch64-unknown-linux-musl
-            platform: linux/arm64
-            shard: 3
-            toolchains: clang
-            base: 1
-            controls: "omit-sidecar reference-failure"
-          - arch: ARM64
-            runner: ubuntu-26.04-arm
-            target: aarch64-unknown-linux-musl
-            platform: linux/arm64
-            shard: 4
-            toolchains: clang
-            base: 0
-            controls: "stale-output disabled-invalidation wrong-effective-args cache-disabled"
+    env:
+      TARGET: ${{ matrix.arch == 'x86_64' && 'x86_64-unknown-linux-musl' || 'aarch64-unknown-linux-musl' }}
+      PLATFORM: ${{ matrix.arch == 'x86_64' && 'linux/amd64' || 'linux/arm64' }}
     defaults:
       run:
         shell: bash -euo pipefail {0}
@@ -887,10 +845,10 @@ jobs:
         with:
           context: .
           file: Dockerfile
-          platforms: ${{ matrix.platform }}
+          platforms: ${{ env.PLATFORM }}
           load: true
-          tags: kache-builder:${{ matrix.target }}
-          cache-from: type=gha,scope=kache-${{ matrix.target }}
+          tags: kache-builder:${{ env.TARGET }}
+          cache-from: type=gha,scope=kache-${{ env.TARGET }}
       - uses: actions/download-artifact@v8.0.2
         with:
           name: release-bins-musl-${{ matrix.arch }}
@@ -898,7 +856,7 @@ jobs:
       - name: Make the downloaded binaries executable
         run: chmod +x target/release/*
       - name: Oracle shard in image
-        run: make cc-oracle-ci TARGET="${{ matrix.target }}" PLATFORM="${{ matrix.platform }}" CC_ORACLE_SHARD_GOAL=cc-oracle-shard-run
+        run: make cc-oracle-ci TARGET="${{ env.TARGET }}" PLATFORM="${{ env.PLATFORM }}" CC_ORACLE_SHARD_GOAL=cc-oracle-shard-run
         env:
           TOOLCHAINS: ${{ matrix.toolchains }}
           CC_ORACLE_SHARD_BASE: ${{ matrix.base }}
@@ -919,8 +877,8 @@ jobs:
   # names the tree it tests, so that the push of the same tree can reuse this run (scripts/ci/reuse.sh).
   build-linux-glibc:
     name: build (Linux ${{ matrix.arch }} glibc)
-    needs: [changes, reuse]
-    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' }}
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'true' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -974,9 +932,9 @@ jobs:
           retention-days: 7
 
   cc-oracle-linux-glibc:
-    name: cc-oracle (Linux ${{ matrix.arch }} glibc, ${{ matrix.shard }}/4)
-    needs: [changes, reuse, build-linux-glibc]
-    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.reuse.outputs.run == '' && needs.build-linux-glibc.result == 'success' }}
+    name: cc-oracle glibc (Linux ${{ matrix.arch }}, ${{ matrix.shard }}/4)
+    needs: [changes, build-linux-glibc]
+    if: ${{ github.event_name == 'push' && needs.changes.outputs.code == 'true' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:

@@ -38,7 +38,6 @@ impl Fixture {
             .env_remove("KACHE_RUNTIME_DIR")
             .env_remove("KACHE_DISABLED")
             .env("KACHE_LOG", "off")
-            .env("KACHE_DAEMON_IDLE_TIMEOUT", "30")
             .env("HOME", self.root.path())
             .current_dir(self.root.path());
         command
