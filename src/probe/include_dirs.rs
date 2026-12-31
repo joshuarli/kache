@@ -12,6 +12,7 @@
 //! flag or variable names, and shows where they are searched.
 
 use crate::invocation::{CompilerCommand, InvocationEnv};
+use super::config_files::{ConfigInputs, config_file_flags};
 use deser::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -67,11 +68,13 @@ impl Default for IncludeOrder {
 impl IncludeOrder {
     /// `None` when the compiler cannot be run this way or does not print the
     /// list; the caller must then not rely on one.
-    pub(super) fn ask(compiler: &str, probe: &IncludeProbe, env: &InvocationEnv) -> Option<Self> {
+    pub(super) fn ask(compiler: &str, probe: &IncludeProbe, env: &InvocationEnv, config: Option<&ConfigInputs>) -> Option<Self> {
         let dir = tempfile::tempdir_in(env.temp_dir()).ok()?;
         let source = dir.path().join("probe").with_extension(&probe.extension);
         std::fs::write(&source, "").ok()?;
         let conventional = places(conventional_names(&probe.args, None, env), env);
+        if config.is_some_and(|inputs| !inputs.is_current()) { return None; }
+        let config_places = places(config_names(config)?, env);
         let mut command = CompilerCommand::new(env, compiler).ok()?;
         for name in NAMED_BY_THE_BUILD {
             let mark = dir.path().join(name);
@@ -94,6 +97,12 @@ impl IncludeOrder {
             return None;
         }
         let stderr = String::from_utf8_lossy(&output.stderr);
+        if ConfigInputs::from_driver_output(&stderr).as_ref() != config
+            || config.is_some_and(|inputs| !inputs.is_current())
+            || places(config_names(config)?, env) != config_places
+        {
+            return None;
+        }
         let Some(Printed { searched, angled, absent, repeated }) = parse(&stderr, dir.path()) else {
             log::debug!("{compiler} -E -v printed no include search list");
             return None;
@@ -104,6 +113,7 @@ impl IncludeOrder {
         }
         // What the compiler called missing was missing, whatever is there now.
         let mut places = places(conventional_names(&probe.args, multiarch(&stderr).as_deref(), env), env);
+        places.extend(config_places);
         places.extend(absent.into_iter().map(|name| (name, None)));
         // A link to a directory that is listed is searched once either of the
         // two leads elsewhere.
@@ -128,6 +138,33 @@ impl IncludeOrder {
     pub(super) fn is_current(&self, env: &InvocationEnv) -> bool {
         self.places.iter().all(|(name, then)| place(name, env) == *then)
     }
+}
+
+fn config_names(config: Option<&ConfigInputs>) -> Option<Vec<String>> {
+    let mut names = Vec::new();
+    for file in config.into_iter().flat_map(ConfigInputs::files) {
+        let flags = config_file_flags(Path::new(file)).ok()?;
+        let mut args = flags.iter();
+        while let Some(arg) = args.next() {
+            if ["-iframeworkwithsysroot", "-iwithsysroot", "-iwithprefix", "-iprefix", "-Wp,"]
+                .iter().any(|flag| arg.starts_with(flag)) { return None; }
+            let flags = ["-stdlib++-isystem", "-cxx-isystem", "-iframework", "-idirafter", "-isystem-after", "-isystem", "-iquote", "-I", "-F"];
+            if matches!(arg.as_str(), "-Xclang" | "-Xpreprocessor") {
+                let forwarded = args.next()?;
+                if flags.iter().any(|flag| forwarded.starts_with(flag)) { return None; }
+                continue;
+            }
+            let Some(flag) = flags.into_iter().find(|flag| arg.starts_with(flag)) else { continue };
+            let suffix = &arg[flag.len()..];
+            let value = if suffix.is_empty() { args.next()?.as_str() } else { suffix };
+            if value.starts_with('@') { return None; }
+            let base = Path::new(file).parent()?.to_str()?;
+            let value = value.replace("<CFGDIR>", base);
+            if value.starts_with('=') || value.starts_with("$SYSROOT") { return None; }
+            names.push(value);
+        }
+    }
+    Some(names)
 }
 
 fn places(names: Vec<String>, env: &InvocationEnv) -> Vec<(String, Option<String>)> {
@@ -338,6 +375,85 @@ End of search list.
         assert_eq!(multiarch(APPLE), None);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn clang_config_symlink_changes_invalidate_the_search() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let first = root.join("first");
+        let second = root.join("second");
+        let link = root.join("link");
+        std::fs::create_dir(&first).unwrap();
+        std::fs::create_dir(&second).unwrap();
+        std::fs::write(first.join("value.h"), "first\n").unwrap();
+        std::fs::write(second.join("value.h"), "second\n").unwrap();
+        std::os::unix::fs::symlink(&first, &link).unwrap();
+        let config = root.join("flags.cfg");
+        std::fs::write(&config, format!("-I {}\n-isystem {}\n", link.display(), first.display())).unwrap();
+        let env = InvocationEnv::capture();
+        if env.resolve_program(Path::new("clang")).is_none() {
+            eprintln!("skipping: clang unavailable");
+            return;
+        }
+        let arg = format!("--config={}", config.display());
+        let probe = IncludeProbe { args: vec!["-E".into(), arg.clone()], extension: "c".into() };
+        let source = root.join("unit.c");
+        std::fs::write(&source, "#include <value.h>\n").unwrap();
+        let output = || std::process::Command::new("clang").arg(&arg).arg("-E").arg(&source).output().unwrap();
+        let first_output = output();
+        assert!(first_output.status.success());
+        assert!(String::from_utf8_lossy(&first_output.stdout).contains("first"));
+        let dry = std::process::Command::new("clang").arg("-###").arg(&arg).arg("-c").arg(&source).output().unwrap();
+        let inputs = ConfigInputs::from_driver_output(&String::from_utf8_lossy(&dry.stderr));
+        let order = IncludeOrder::ask("clang", &probe, &env, inputs.as_ref()).unwrap();
+        assert!(order.is_current(&env));
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&second, &link).unwrap();
+        let second_output = output();
+        assert!(second_output.status.success());
+        assert!(String::from_utf8_lossy(&second_output.stdout).contains("second"));
+        assert!(!order.is_current(&env));
+        std::fs::write(&config, "-DCHANGED\n").unwrap();
+        assert!(IncludeOrder::ask("clang", &probe, &env, inputs.as_ref()).is_none());
+    }
+
+    #[test]
+    fn config_include_names_and_unsupported_flags() {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("flags.cfg");
+        std::fs::write(&config, "-I first\n-isystemsecond\n-iquote <CFGDIR>/quoted\n").unwrap();
+        let output = format!("Configuration file: {}\n", config.display());
+        let inputs = ConfigInputs::from_driver_output(&output).unwrap();
+        assert_eq!(config_names(Some(&inputs)).unwrap(), ["first", "second", &format!("{}/quoted", root.path().display())]);
+        for flag in ["-Xclang -Ihidden", "-Wp,-Ihidden", "-I=hidden", "-iwithsysroot hidden", "-I @includes"] {
+            std::fs::write(&config, flag).unwrap();
+            let inputs = ConfigInputs::from_driver_output(&output).unwrap();
+            assert!(config_names(Some(&inputs)).is_none(), "{flag}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn config_changed_during_include_probe_is_rejected() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("flags.cfg");
+        std::fs::write(&config, "-I first\n").unwrap();
+        let output = format!("Configuration file: {}\n", config.display());
+        let inputs = ConfigInputs::from_driver_output(&output).unwrap();
+        let driver = root.path().join("driver");
+        std::fs::write(&driver, "#!/bin/sh\nif [ \"$MUTATE\" = yes ]; then printf '%s\\n' '-I second' > \"$CONFIG\"; fi\nprintf 'Configuration file: %s\\n#include <...> search starts here:\\n' \"$CONFIG\" >&2\nfor arg do if [ -d \"$arg\" ]; then printf ' %s\\n' \"$arg\" >&2; fi; done\nprintf ' %s\\nEnd of search list.\\n' \"$CPATH\" >&2\n").unwrap();
+        std::fs::set_permissions(&driver, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let env = |mutation| InvocationEnv::from_parts(
+            [("CONFIG", config.as_os_str()), ("MUTATE", std::ffi::OsStr::new(mutation))],
+            Some(root.path().into()), None, root.path().into(),
+        );
+        let probe = IncludeProbe { args: vec!["-E".into()], extension: "c".into() };
+        assert!(IncludeOrder::ask(driver.to_str().unwrap(), &probe, &env("no"), Some(&inputs)).is_some());
+        assert!(IncludeOrder::ask(driver.to_str().unwrap(), &probe, &env("yes"), Some(&inputs)).is_none());
+        assert!(!inputs.is_current());
+    }
+
     /// Ask the installed compilers under a sysroot of the test's own.
     #[cfg(unix)]
     #[test]
@@ -353,7 +469,9 @@ End of search list.
                 let mut args = vec!["-E".to_string(), format!("--sysroot={}", root.display())];
                 args.extend(flags.iter().map(ToString::to_string));
                 let probe = IncludeProbe { args, extension: extension.to_string() };
-                IncludeOrder::ask(compiler, &probe, &env)
+                let dry = std::process::Command::new(compiler).arg("-###").args(&probe.args).arg("-x").arg(extension).arg("/dev/null").output().ok()?;
+                let inputs = ConfigInputs::from_driver_output(&String::from_utf8_lossy(&dry.stderr));
+                IncludeOrder::ask(compiler, &probe, &env, inputs.as_ref())
             };
             let under_root = |dirs: &IncludeOrder| {
                 dirs.searched
