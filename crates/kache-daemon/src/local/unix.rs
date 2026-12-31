@@ -1156,24 +1156,18 @@ mod tests {
 
     #[test]
     fn setup_write_deadline_bounds_a_peer_that_never_reads() {
-        let path = temp_socket("write-deadline");
-        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
-        let (release, wait) = std::sync::mpsc::channel();
-        let server = std::thread::spawn(move || {
-            let (_peer, _) = listener.accept().unwrap();
-            let _ = wait.recv_timeout(Duration::from_secs(2));
-        });
-        let transport = UnixDuplex::connect(&path).unwrap();
+        let (stream, _peer) = UnixStream::pair().expect("create connected test sockets");
+        let transport = UnixDuplex {
+            stream,
+            read_deadline: Cell::new(None),
+        };
         assert!(transport.credentials().unwrap().same_user);
         transport
             .set_read_deadline(Some(Duration::from_millis(100)))
             .unwrap();
         let (_read, mut write) = transport.split().unwrap();
         let error = write.write_all(&vec![0; 16 << 20]).unwrap_err();
-        release.send(()).ok();
-        server.join().unwrap();
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
-        let _ = std::fs::remove_file(path);
     }
 
     #[test]
