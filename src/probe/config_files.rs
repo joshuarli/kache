@@ -77,9 +77,11 @@ fn direct_includes(file: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The flags of one configuration file, without those of the files it includes.
 pub(crate) fn config_file_flags(file: &Path) -> std::io::Result<Vec<String>> {
-    Ok(words(file)?.into_iter().filter(|word| !word.starts_with('@')).collect())
+    let bytes = std::fs::read(file)?;
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
+    Ok(text.lines().flat_map(tokens).collect())
 }
 
 fn words(file: &Path) -> std::io::Result<Vec<String>> {

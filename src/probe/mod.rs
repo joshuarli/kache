@@ -63,7 +63,7 @@ use std::process::Command;
 /// struct's shape or the probe logic changes in a way that would make
 /// an old on-disk record wrong: a mismatch turns the record into a
 /// cache miss (re-probe), never a wrong hit.
-pub(crate) const PROBE_SCHEMA_VERSION: u32 = 13;
+pub(crate) const PROBE_SCHEMA_VERSION: u32 = 14;
 
 /// The memoized result of probing a compiler.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -208,6 +208,8 @@ impl Prober for CcProber {
                 &version_line, compiler_path.as_deref(),
                 executable.as_deref(),
             );
+        let include_dirs = req.include_probe
+            .and_then(|probe| IncludeOrder::ask(req.compiler, probe, env, config_inputs.as_ref()));
         Ok(ResolvedConfig {
             native_driver,
             schema_version: PROBE_SCHEMA_VERSION,
@@ -218,9 +220,7 @@ impl Prober for CcProber {
             host_version_line: None,
             config_inputs,
             assembler,
-            include_dirs: req
-                .include_probe
-                .and_then(|probe| IncludeOrder::ask(req.compiler, probe, env)),
+            include_dirs,
         })
     }
 }
@@ -845,6 +845,46 @@ mod tests {
         let after = cached();
         assert_eq!(after.resolved_tokens, CcProber.probe_for(&request, &env).unwrap().resolved_tokens);
         assert_ne!(after.resolved_tokens, first.resolved_tokens);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn real_clang_cached_probe_rechecks_a_config_include_symlink() {
+        let root = TempDir::new().unwrap();
+        let env = InvocationEnv::from_parts(
+            std::env::vars_os(),
+            Some(root.path().into()), None, root.path().into(),
+        );
+        let Some(compiler) = env.resolve_program(Path::new("clang")) else {
+            eprintln!("skipping: clang unavailable");
+            return;
+        };
+        let first = root.path().join("first");
+        let second = root.path().join("second");
+        let link = root.path().join("link");
+        std::fs::create_dir(&first).unwrap();
+        std::fs::create_dir(&second).unwrap();
+        std::os::unix::fs::symlink(&first, &link).unwrap();
+        let flags = root.path().join("flags.cfg");
+        std::fs::write(&flags, format!("-I {}\n-isystem {}\n", link.display(), first.display())).unwrap();
+        std::fs::write(root.path().join("unit.c"), "int x;\n").unwrap();
+        let args = [format!("--config={}", flags.display()), "-c".into(), "unit.c".into()];
+        let include = IncludeProbe { args: vec!["-E".into(), args[0].clone()], extension: "c".into() };
+        let mut request = req(compiler.to_str().unwrap());
+        request.args = &args;
+        request.key_args = &args;
+        request.include_probe = Some(&include);
+        let cache_dir = root.path().join("cache");
+        let cached = || probe_for(&cache_dir, &CcProber, &request, &env).unwrap();
+        let old = cached().include_dirs.unwrap();
+        assert!(old.is_current(&env));
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&second, &link).unwrap();
+        assert!(!old.is_current(&env));
+        let refreshed = cached().include_dirs.unwrap();
+        assert!(refreshed.is_current(&env));
+        assert_ne!(refreshed, old);
+        assert_eq!(refreshed, CcProber.probe_for(&request, &env).unwrap().include_dirs.unwrap());
     }
 
     #[test]
