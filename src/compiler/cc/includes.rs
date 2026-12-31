@@ -578,6 +578,7 @@ impl CcUnitIncludes {
                 _ => None,
             };
             let last = last.or_else(|| read.next_back());
+            let last = last.or_else(|| (self.gnu && !self.once.is_empty()).then_some(usize::MAX));
             let last = match (name.places, last) {
                 (CcPlaces::ToFirstRead | CcPlaces::ToLastRead, Some(last)) => last,
                 (CcPlaces::All, Some(_)) | (CcPlaces::Always, _) => usize::MAX,
@@ -605,10 +606,18 @@ impl CcUnitIncludes {
                         let how: &[u8] = if *how == CcRead::Twin { b"twin" } else { b"linked" };
                         fold_cc_memo_field(hasher, how, self.read[*file].1.as_bytes());
                     }
-                    Some(CcCandidate { read: None, dropped, .. }) => {
+                    Some(CcCandidate { path, read: None, dropped, .. }) => {
                         hasher.update(b"!");
                         if let Some(file) = dropped {
                             fold_cc_memo_field(hasher, b"dropped", self.read[*file].1.as_bytes());
+                        }
+                        if self.gnu && !self.once.is_empty() {
+                            let state = cc_file_state(path).context("cannot stat GCC include candidate")?;
+                            anyhow::ensure!(fs::metadata(path)?.is_file(), "GCC include candidate is not a file");
+                            let content = fs::read(path)?;
+                            anyhow::ensure!(cc_file_state(path).as_ref() == Some(&state), "GCC include candidate changed while reading");
+                            fold_cc_memo_field(hasher, b"unread", blake3::hash(&content).as_bytes());
+                            listings.same.push((PathBuf::from(path), state));
                         }
                     }
                 }
@@ -1176,5 +1185,52 @@ impl CcUnitListings {
             .filter(|dir| !dir.implied && !dir.for_names)
             .map(|dir| Some((PathBuf::from(&dir.path), dir.found.stamp.clone()?)))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod gcc_copy_tests {
+    use super::*;
+
+    fn omitted_header_edit_changes_digest(probe: bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("a")).unwrap();
+        fs::create_dir(root.join("b")).unwrap();
+        let first = root.join("a/x.h");
+        let second = root.join("b/x.h");
+        let source = root.join("unit.c");
+        fs::write(&first, b"#pragma once\n#define VALUE 7\n").unwrap();
+        let second_text: &[u8] = if probe { b"#pragma once\n#define VALUE 7\n" } else { b"\xef\xbb\xbf#pragma once\n#define VALUE 7\n" };
+        fs::write(&second, second_text).unwrap();
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        for path in [&first, &second] {
+            fs::File::open(path).unwrap().set_times(fs::FileTimes::new().set_modified(old)).unwrap();
+        }
+        let text = if probe {
+            "#if __has_include(\"a/x.h\")\n#endif\n#import \"b/x.h\"\n#ifndef VALUE\n#define VALUE 0\n#endif\nint value = VALUE;\n"
+        } else {
+            "#include \"a/x.h\"\n#include \"b/x.h\"\nint value = VALUE;\n"
+        };
+        fs::write(&source, text).unwrap();
+        let args = vec!["gcc".to_string(), "-c".to_string(), source.to_string_lossy().into_owned()];
+        let parsed = CcArgs::parse(&args).unwrap();
+        let inputs = if probe { vec![source.clone()] } else { vec![source.clone(), first.clone()] };
+        let before = digest_cc_include_shadowing(&parsed, &inputs).unwrap();
+        assert_eq!(before, digest_cc_include_shadowing(&parsed, &inputs).unwrap());
+        fs::write(root.join("unrelated.h"), b"#define OTHER 1\n").unwrap();
+        assert_eq!(before, digest_cc_include_shadowing(&parsed, &inputs).unwrap());
+        fs::write(&second, b"#define VALUE 13\n").unwrap();
+        assert_ne!(before, digest_cc_include_shadowing(&parsed, &inputs).unwrap(), "probe={probe}");
+    }
+
+    #[test]
+    fn bom_copy_edit_changes_the_digest() {
+        omitted_header_edit_changes_digest(false);
+    }
+
+    #[test]
+    fn probed_copy_edit_changes_the_digest() {
+        omitted_header_edit_changes_digest(true);
     }
 }
