@@ -24,7 +24,7 @@ pub(crate) struct ConfigInputs {
 impl ConfigInputs {
     /// Read the loaded configuration files and search directories from the
     /// driver's `-###` stderr, or `None` for a driver that names neither.
-    pub(crate) fn from_driver_output(stderr: &str) -> Option<Self> {
+    pub(crate) fn from_driver_output(stderr: &str) -> std::io::Result<Option<Self>> {
         let mut files: Vec<PathBuf> = Vec::new();
         let mut dirs: Vec<PathBuf> = Vec::new();
         for line in stderr.lines() {
@@ -37,23 +37,23 @@ impl ConfigInputs {
             }
         }
         if files.is_empty() && dirs.is_empty() {
-            return None;
+            return Ok(None);
         }
         let mut seen: BTreeSet<PathBuf> = files.iter().cloned().collect();
         let mut pending = files;
         while let Some(file) = pending.pop() {
-            for include in direct_includes(&file) {
+            for include in direct_includes(&file)? {
                 if seen.len() < MAX_FILES && seen.insert(include.clone()) {
                     pending.push(include);
                 }
             }
         }
-        let files: Vec<String> = seen.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+        let files: Vec<String> = seen.iter().map(path_text).collect::<std::io::Result<_>>()?;
         dirs.sort();
         dirs.dedup();
-        let dirs: Vec<String> = dirs.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+        let dirs: Vec<String> = dirs.iter().map(path_text).collect::<std::io::Result<_>>()?;
         let digest = fingerprint(&files, &dirs);
-        Some(Self { files, dirs, digest })
+        Ok(Some(Self { files, dirs, digest }))
     }
 
     /// The files loaded, each with the files it includes.
@@ -66,15 +66,24 @@ impl ConfigInputs {
     }
 }
 
+fn path_text(path: &PathBuf) -> std::io::Result<String> {
+    path.to_str().map(str::to_owned)
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "configuration path is not UTF-8"))
+}
+
 /// The `@name` includes of one configuration file; a relative name is
 /// taken from the including file's directory.
-fn direct_includes(file: &Path) -> Vec<PathBuf> {
+fn direct_includes(file: &Path) -> std::io::Result<Vec<PathBuf>> {
     let base = file.parent().unwrap_or(Path::new(""));
-    words(file)
-        .unwrap_or_default()
+    let words = match words(file) {
+        Ok(words) => words,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(err),
+    };
+    Ok(words
         .iter()
         .filter_map(|token| token.strip_prefix('@').map(|name| base.join(name)))
-        .collect()
+        .collect())
 }
 
 pub(crate) fn config_file_flags(file: &Path) -> std::io::Result<Vec<String>> {
@@ -85,9 +94,22 @@ pub(crate) fn config_file_flags(file: &Path) -> std::io::Result<Vec<String>> {
 }
 
 fn words(file: &Path) -> std::io::Result<Vec<String>> {
-    // A comment can be in any encoding.
     let text = std::fs::read(file)?;
-    Ok(String::from_utf8_lossy(&text).lines().flat_map(tokens).collect())
+    let mut words = Vec::new();
+    for line in text.split(|byte| *byte == b'\n') {
+        match std::str::from_utf8(line) {
+            Ok(line) => words.extend(tokens(line)),
+            Err(err) => {
+                let decoded = String::from_utf8_lossy(line);
+                let line_words = tokens(&decoded);
+                if line_words.iter().any(|word| word.contains('\u{fffd}')) {
+                    return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, err));
+                }
+                words.extend(line_words);
+            }
+        }
+    }
+    Ok(words)
 }
 
 /// Whitespace-separated words of one configuration line, honouring quotes
@@ -184,7 +206,25 @@ mod tests {
 
     #[test]
     fn a_driver_that_names_no_config_has_no_inputs() {
-        assert_eq!(ConfigInputs::from_driver_output("gcc version 15\n \"cc1\"\n"), None);
+        assert_eq!(ConfigInputs::from_driver_output("gcc version 15\n \"cc1\"\n").unwrap(), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_include_names_do_not_alias_replacement_character_paths() {
+        use std::os::unix::ffi::OsStrExt;
+        let root = tempfile::tempdir().unwrap();
+        let flags = root.path().join("flags.cfg");
+        let included = root.path().join(std::ffi::OsStr::from_bytes(b"include\xff.txt"));
+        std::fs::write(&flags, b"@include\xff.txt\n").unwrap();
+        std::fs::write(&included, "-DFIRST\n").unwrap();
+        std::fs::write(root.path().join("include\u{fffd}.txt"), "-DDECOY\n").unwrap();
+        for content in ["-DFIRST\n", "-DSECOND\n"] {
+            std::fs::write(&included, content).unwrap();
+            assert!(ConfigInputs::from_driver_output(&output(root.path(), "flags.cfg")).is_err());
+        }
+        std::fs::write(&flags, b"-DOK # comment \xff\n").unwrap();
+        assert!(ConfigInputs::from_driver_output(&output(root.path(), "flags.cfg")).unwrap().is_some());
     }
 
     #[test]
@@ -193,7 +233,7 @@ mod tests {
         std::fs::write(dir.path().join("flags.cfg"), "# note\n-O2 @inc/more.txt \"@quoted dir/x.txt\"\n").unwrap();
         std::fs::create_dir(dir.path().join("inc")).unwrap();
         std::fs::write(dir.path().join("inc/more.txt"), "-DONE\n").unwrap();
-        let inputs = ConfigInputs::from_driver_output(&output(dir.path(), "flags.cfg")).unwrap();
+        let inputs = ConfigInputs::from_driver_output(&output(dir.path(), "flags.cfg")).unwrap().unwrap();
         assert!(inputs.is_current());
         assert!(inputs.files.iter().any(|f| f.ends_with("inc/more.txt")));
         assert!(inputs.files.iter().any(|f| f.ends_with("quoted dir/x.txt")));

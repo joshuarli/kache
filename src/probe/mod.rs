@@ -63,7 +63,7 @@ use std::process::Command;
 /// struct's shape or the probe logic changes in a way that would make
 /// an old on-disk record wrong: a mismatch turns the record into a
 /// cache miss (re-probe), never a wrong hit.
-pub(crate) const PROBE_SCHEMA_VERSION: u32 = 14;
+pub(crate) const PROBE_SCHEMA_VERSION: u32 = 15;
 
 /// The memoized result of probing a compiler.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -200,7 +200,7 @@ impl Prober for CcProber {
             req.args,
             req.per_tu_paths,
             env,
-        );
+        )?;
         let compiler_path = env.resolve_program(Path::new(req.compiler))
             .and_then(|path| path.canonicalize().ok());
         let native_driver = cache::native_probe_key_for(self.id(), req, env).is_some()
@@ -471,18 +471,18 @@ fn resolve_invocation_for(
     args: &[String],
     per_tu_paths: &[String],
     env: &InvocationEnv,
-) -> Resolution {
+) -> Result<Resolution> {
     let Some(output) = CompilerCommand::new(env, compiler)
         .ok()
         .and_then(|mut command| command.env("LC_ALL", "C").arg("-###").args(args).output().ok())
     else {
-        return Resolution::default();
+        return Ok(Resolution::default());
     };
     if !output.status.success() {
-        return Resolution::default();
+        return Ok(Resolution::default());
     }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let config_inputs = ConfigInputs::from_driver_output(&stderr);
+    let stderr = std::str::from_utf8(&output.stderr).context("cc driver output is not UTF-8")?;
+    let config_inputs = ConfigInputs::from_driver_output(stderr)?;
     let resolved = resolve::resolved_semantic_tokens(&stderr, per_tu_paths);
     if resolved.is_none() {
         // Every unresolvable probe looks identical from the outside: the
@@ -506,12 +506,12 @@ fn resolve_invocation_for(
         .and_then(|_| resolve::cc1_executable(&stderr))
         .and_then(|path| env.resolve(Path::new(&path)))
         .and_then(|path| path.canonicalize().ok());
-    Resolution {
+    Ok(Resolution {
         tokens: resolved,
         executable,
         config_inputs,
         assembler: resolve::gnu_assembler(&stderr),
-    }
+    })
 }
 
 /// What `cc -###` showed: the resolved tokens, the `-cc1` executable and the
@@ -845,6 +845,50 @@ mod tests {
         let after = cached();
         assert_eq!(after.resolved_tokens, CcProber.probe_for(&request, &env).unwrap().resolved_tokens);
         assert_ne!(after.resolved_tokens, first.resolved_tokens);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn non_utf8_driver_output_never_produces_a_cached_probe() {
+        use std::os::unix::ffi::OsStrExt;
+        let root = TempDir::new().unwrap();
+        let driver = root.path().join("clang");
+        kache_fs::testutil::write_executable(&driver, "#!/bin/sh\nif [ \"$1\" = --version ]; then echo clang; else printf 'Configuration file: %s/flags\\377.cfg\\n \"clang\" \"-cc1\" \"-triple\" \"x\"\\n' \"$(dirname \"$0\")\" >&2; fi\n");
+        let flags = root.path().join(std::ffi::OsStr::from_bytes(b"flags\xff.cfg"));
+        std::fs::write(root.path().join("flags\u{fffd}.cfg"), "-DDECOY\n").unwrap();
+        let env = InvocationEnv::from_parts(
+            std::env::vars_os(), Some(root.path().into()), None, root.path().into(),
+        );
+        let request = req(driver.to_str().unwrap());
+        let cache_dir = root.path().join("cache");
+        for value in ["-DFIRST\n", "-DSECOND\n"] {
+            std::fs::write(&flags, value).unwrap();
+            assert!(probe_for(&cache_dir, &CcProber, &request, &env).is_err());
+        }
+        assert!(!cache_dir.join("probes").exists());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn non_utf8_config_include_never_produces_a_cached_probe() {
+        use std::os::unix::ffi::OsStrExt;
+        let root = TempDir::new().unwrap();
+        let driver = root.path().join("clang");
+        kache_fs::testutil::write_executable(&driver, "#!/bin/sh\nif [ \"$1\" = --version ]; then echo clang; else printf 'Configuration file: %s/flags.cfg\\n \"clang\" \"-cc1\" \"-triple\" \"x\"\\n' \"$(dirname \"$0\")\" >&2; fi\n");
+        let flags = root.path().join("flags.cfg");
+        let include = root.path().join(std::ffi::OsStr::from_bytes(b"include\xff.txt"));
+        std::fs::write(&flags, b"@include\xff.txt\n").unwrap();
+        std::fs::write(root.path().join("include\u{fffd}.txt"), "-DDECOY\n").unwrap();
+        let env = InvocationEnv::from_parts(
+            std::env::vars_os(), Some(root.path().into()), None, root.path().into(),
+        );
+        let request = req(driver.to_str().unwrap());
+        let cache_dir = root.path().join("cache");
+        for value in ["-DFIRST\n", "-DSECOND\n"] {
+            std::fs::write(&include, value).unwrap();
+            assert!(probe_for(&cache_dir, &CcProber, &request, &env).is_err());
+        }
+        assert!(!cache_dir.join("probes").exists());
     }
 
     #[test]

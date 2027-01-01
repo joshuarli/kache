@@ -9374,7 +9374,7 @@ fn hidden_flags_are_refused_when_the_command_line_would_need_a_check() {
     let from_file = |text: &str, args: &[&str]| {
         fs::write(&config, text).unwrap();
         let output = format!("Configuration file: {}\n", config.display());
-        check(args, &[], crate::probe::ConfigInputs::from_driver_output(&output), &[])
+        check(args, &[], crate::probe::ConfigInputs::from_driver_output(&output).unwrap(), &[])
     };
     let clang = ["clang", "-c", "unit.c"];
     fs::write(dir.path().join("other.cfg"), "-DB=2").unwrap();
@@ -11052,7 +11052,7 @@ fn a_loaded_clang_configuration_is_keyed_by_name_and_contents() {
         path.to_str().unwrap().to_owned()
     };
     let identity = |file: &str, args: &[&str]| {
-        let inputs = crate::probe::ConfigInputs::from_driver_output(&format!("Configuration file: {file}\n"));
+        let inputs = crate::probe::ConfigInputs::from_driver_output(&format!("Configuration file: {file}\n")).unwrap();
         invocation_identity(args, &[], dir.path(), &[], inputs)
     };
     let plain: &[&str] = &["clang", "-c", "unit.c"];

@@ -72,9 +72,9 @@ impl IncludeOrder {
         let dir = tempfile::tempdir_in(env.temp_dir()).ok()?;
         let source = dir.path().join("probe").with_extension(&probe.extension);
         std::fs::write(&source, "").ok()?;
-        let conventional = places(conventional_names(&probe.args, None, env), env);
+        let conventional = places(conventional_names(&probe.args, None, env)?, env)?;
         if config.is_some_and(|inputs| !inputs.is_current()) { return None; }
-        let config_places = places(config_names(config)?, env);
+        let config_places = places(config_names(config)?, env)?;
         let mut command = CompilerCommand::new(env, compiler).ok()?;
         for name in NAMED_BY_THE_BUILD {
             let mark = dir.path().join(name);
@@ -96,10 +96,10 @@ impl IncludeOrder {
             log::debug!("{compiler} -E -v exited {}; no include search list", output.status);
             return None;
         }
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        if ConfigInputs::from_driver_output(&stderr).as_ref() != config
+        let stderr = std::str::from_utf8(&output.stderr).ok()?;
+        if ConfigInputs::from_driver_output(&stderr).ok()?.as_ref() != config
             || config.is_some_and(|inputs| !inputs.is_current())
-            || places(config_names(config)?, env) != config_places
+            || places(config_names(config)?, env)? != config_places
         {
             return None;
         }
@@ -108,22 +108,26 @@ impl IncludeOrder {
             return None;
         };
         // Changed while the compiler looked: which one it saw is unknown.
-        if places(conventional_names(&probe.args, None, env), env) != conventional {
+        if places(conventional_names(&probe.args, None, env)?, env)? != conventional {
             return None;
         }
         // What the compiler called missing was missing, whatever is there now.
-        let mut places = places(conventional_names(&probe.args, multiarch(&stderr).as_deref(), env), env);
+        let mut places = places(conventional_names(&probe.args, multiarch(&stderr).as_deref(), env)?, env)?;
         places.extend(config_places);
         places.extend(absent.into_iter().map(|name| (name, None)));
         // A link to a directory that is listed is searched once either of the
         // two leads elsewhere.
         for name in repeated {
-            let repeated = place(&name, env);
-            let listed = searched.iter().filter_map(|dir| match dir {
-                Searched::Dir(listed) | Searched::Framework(listed) => Some((listed.clone(), place(listed, env))),
-                Searched::Named(_) => None,
-            });
-            let same = listed.filter(|(_, place)| *place == repeated).collect::<Vec<_>>();
+            let repeated = place(&name, env)?;
+            let mut same = Vec::new();
+            for dir in &searched {
+                if let Searched::Dir(listed) | Searched::Framework(listed) = dir {
+                    let target = place(listed, env)?;
+                    if target == repeated {
+                        same.push((listed.clone(), target));
+                    }
+                }
+            }
             if repeated.is_none() || same.is_empty() {
                 return None;
             }
@@ -136,7 +140,7 @@ impl IncludeOrder {
     /// Whether the compiler would still print the same list. A relative name
     /// is under the invocation's directory, which the record is keyed by.
     pub(super) fn is_current(&self, env: &InvocationEnv) -> bool {
-        self.places.iter().all(|(name, then)| place(name, env) == *then)
+        self.places.iter().all(|(name, then)| place(name, env).as_ref() == Some(then))
     }
 }
 
@@ -167,25 +171,27 @@ fn config_names(config: Option<&ConfigInputs>) -> Option<Vec<String>> {
     Some(names)
 }
 
-fn places(names: Vec<String>, env: &InvocationEnv) -> Vec<(String, Option<String>)> {
+fn places(names: Vec<String>, env: &InvocationEnv) -> Option<Vec<(String, Option<String>)>> {
     names
         .into_iter()
         .map(|name| {
-            let place = place(&name, env);
-            (name, place)
+            let place = place(&name, env)?;
+            Some((name, place))
         })
         .collect()
 }
 
-fn place(name: &str, env: &InvocationEnv) -> Option<String> {
-    let path = env.resolve(Path::new(name))?.canonicalize().ok()?;
-    Some(path.to_string_lossy().into_owned())
+fn place(name: &str, env: &InvocationEnv) -> Option<Option<String>> {
+    let Some(path) = env.resolve(Path::new(name)).and_then(|path| path.canonicalize().ok()) else {
+        return Some(None);
+    };
+    Some(Some(path.to_str()?.to_owned()))
 }
 
 /// The names GCC and Clang build their list from on a system that follows the
 /// usual layout, below the sysroot the arguments give, and the ones GCC looks
 /// for beside the programs in `COMPILER_PATH`.
-fn conventional_names(args: &[String], multiarch: Option<&str>, env: &InvocationEnv) -> Vec<String> {
+fn conventional_names(args: &[String], multiarch: Option<&str>, env: &InvocationEnv) -> Option<Vec<String>> {
     let mut sysroot = "";
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
@@ -202,9 +208,11 @@ fn conventional_names(args: &[String], multiarch: Option<&str>, env: &Invocation
         names.extend(multiarch.map(|triple| format!("{sysroot}{dir}/{triple}")));
     }
     for beside in env.var_os("COMPILER_PATH").iter().flat_map(std::env::split_paths) {
-        names.extend(["include", "include-fixed"].map(|dir| beside.join(dir).to_string_lossy().into_owned()));
+        for dir in ["include", "include-fixed"] {
+            names.push(beside.join(dir).to_str()?.to_owned());
+        }
     }
-    names
+    Some(names)
 }
 
 /// The Debian-style directory name of the target. GCC prints it. Clang leaves
@@ -275,6 +283,20 @@ fn parse(stderr: &str, marks: &Path) -> Option<Printed> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_symlink_targets_cannot_be_mistaken_for_missing_directories() {
+        use std::os::unix::ffi::OsStrExt;
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join(std::ffi::OsStr::from_bytes(b"target\xff"));
+        std::fs::create_dir(&target).unwrap();
+        let link = root.path().join("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let env = InvocationEnv::capture();
+        assert_eq!(place(link.to_str().unwrap(), &env), None);
+        assert_eq!(place(root.path().join("missing").to_str().unwrap(), &env), Some(None));
+    }
 
     const GCC: &str = "\
  /usr/libexec/gcc/x86_64-linux-gnu/13/cc1 -E -quiet -v -imultiarch x86_64-linux-gnu /dev/null
@@ -404,7 +426,7 @@ End of search list.
         assert!(first_output.status.success());
         assert!(String::from_utf8_lossy(&first_output.stdout).contains("first"));
         let dry = std::process::Command::new("clang").arg("-###").arg(&arg).arg("-c").arg(&source).output().unwrap();
-        let inputs = ConfigInputs::from_driver_output(&String::from_utf8_lossy(&dry.stderr));
+        let inputs = ConfigInputs::from_driver_output(&String::from_utf8_lossy(&dry.stderr)).unwrap();
         let order = IncludeOrder::ask("clang", &probe, &env, inputs.as_ref()).unwrap();
         assert!(order.is_current(&env));
         std::fs::remove_file(&link).unwrap();
@@ -423,11 +445,11 @@ End of search list.
         let config = root.path().join("flags.cfg");
         std::fs::write(&config, "-I first\n-isystemsecond\n-iquote <CFGDIR>/quoted\n").unwrap();
         let output = format!("Configuration file: {}\n", config.display());
-        let inputs = ConfigInputs::from_driver_output(&output).unwrap();
+        let inputs = ConfigInputs::from_driver_output(&output).unwrap().unwrap();
         assert_eq!(config_names(Some(&inputs)).unwrap(), ["first", "second", &format!("{}/quoted", root.path().display())]);
         for flag in ["-Xclang -Ihidden", "-Wp,-Ihidden", "-I=hidden", "-iwithsysroot hidden", "-I @includes"] {
             std::fs::write(&config, flag).unwrap();
-            let inputs = ConfigInputs::from_driver_output(&output).unwrap();
+            let inputs = ConfigInputs::from_driver_output(&output).unwrap().unwrap();
             assert!(config_names(Some(&inputs)).is_none(), "{flag}");
         }
     }
@@ -440,7 +462,7 @@ End of search list.
         let config = root.path().join("flags.cfg");
         std::fs::write(&config, "-I first\n").unwrap();
         let output = format!("Configuration file: {}\n", config.display());
-        let inputs = ConfigInputs::from_driver_output(&output).unwrap();
+        let inputs = ConfigInputs::from_driver_output(&output).unwrap().unwrap();
         let driver = root.path().join("driver");
         std::fs::write(&driver, "#!/bin/sh\nif [ \"$MUTATE\" = yes ]; then printf '%s\\n' '-I second' > \"$CONFIG\"; fi\nprintf 'Configuration file: %s\\n#include <...> search starts here:\\n' \"$CONFIG\" >&2\nfor arg do if [ -d \"$arg\" ]; then printf ' %s\\n' \"$arg\" >&2; fi; done\nprintf ' %s\\nEnd of search list.\\n' \"$CPATH\" >&2\n").unwrap();
         std::fs::set_permissions(&driver, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -470,7 +492,7 @@ End of search list.
                 args.extend(flags.iter().map(ToString::to_string));
                 let probe = IncludeProbe { args, extension: extension.to_string() };
                 let dry = std::process::Command::new(compiler).arg("-###").args(&probe.args).arg("-x").arg(extension).arg("/dev/null").output().ok()?;
-                let inputs = ConfigInputs::from_driver_output(&String::from_utf8_lossy(&dry.stderr));
+                let inputs = ConfigInputs::from_driver_output(&String::from_utf8_lossy(&dry.stderr)).ok()?;
                 IncludeOrder::ask(compiler, &probe, &env, inputs.as_ref())
             };
             let under_root = |dirs: &IncludeOrder| {
