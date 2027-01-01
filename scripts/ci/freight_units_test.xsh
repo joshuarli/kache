@@ -52,6 +52,16 @@ test counts_executed_compilers_and_scripts_only {
   }
 }
 
+test invalid_trace_identifies_file_and_line [fs, error] { |ctx|
+  let file = ctx.temp_root / "freight-kache.trace"
+  file.write("1 1798575741.000001 execve(broken) = 0\n")
+  if let Err(error) = evidence.executed_file(file, "/tool/bin/rustc") {
+    assert error.message == f"{file}: trace line 1: incomplete execution trace: 1 1798575741.000001 execve(broken) = 0"
+  } else {
+    fail "malformed execution was accepted"
+  }
+}
+
 test require_complete_unit_evidence {
   let built = "{\"reason\":\"compiler-artifact\",\"fresh\":false}\n"
   let done = "{\"reason\":\"build-finished\",\"success\":true}\n"

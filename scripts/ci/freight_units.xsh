@@ -71,29 +71,31 @@ export pure executed(trace: Str, compiler: Str) -> Result[Executions, Error] {
   fail "missing execution trace" when trace.trim() == ""
   var timings: List[Timing] = []
   var active: Map[Compilation] = {}
+  var line_number = 0
   for line in trace.lines() {
+    line_number += 1
     let words = line.words()
-    fail "missing process or timestamp" unless words.len() >= 3 and rx"^[0-9]+$".matches(words[0]) and rx"^[0-9]{10}\.[0-9]{6}$".matches(words[1])
+    fail f"trace line {line_number}: missing process or timestamp: {line}" unless words.len() >= 3 and rx"^[0-9]+$".matches(words[0]) and rx"^[0-9]{10}\.[0-9]{6}$".matches(words[1])
     let pid = words[0]
     let now = words[1].replace(".", with: "") as Int
     if pid in active {
       let call = active[pid]
-      fail f"incomplete compiler run for {call.name}" unless line.ends_with(" +++ exited with 0 +++") and now >= call.start
+      fail f"trace line {line_number}: incomplete compiler run for {call.name}: {line}" unless line.ends_with(" +++ exited with 0 +++") and now >= call.start
       timings += [{name: call.name, elapsed_us: now - call.start}]
       active = active.remove(pid)
       continue
     }
     continue when words[2] == "+++"
     let fields = line.split("\"")
-    fail "incomplete execution trace" unless fields.len() >= 3 and fields[0].ends_with("execve(") and line.ends_with("= 0")
+    fail f"trace line {line_number}: incomplete execution trace: {line}" unless fields.len() >= 3 and fields[0].ends_with("execve(") and line.ends_with("= 0")
     let program = Path(fields[1])
     let name = program.name()
-    fail "unexpected cache wrapper in direct build" when name in ["kache", "kache-engine", "sccache", "ccache"]
+    fail f"trace line {line_number}: unexpected cache wrapper in direct build: {line}" when name in ["kache", "kache-engine", "sccache", "ccache"]
     if name == "rustc" {
       let parts = line.split("\"--crate-name\", \"")
       if parts.len() > 1 {
         let crate = parts[1].split("\"")[0]
-        fail "unexpected compiler or crate" unless fields[1] == compiler and parts.len() == 2 and crate != ""
+        fail f"trace line {line_number}: unexpected compiler or crate: {line}" unless fields[1] == compiler and parts.len() == 2 and crate != ""
         active[pid] = {name: crate, start: now} unless crate == "___"
       }
     } else if name.starts_with("build_script_") and program.parent().name() == "out" {
@@ -102,6 +104,14 @@ export pure executed(trace: Str, compiler: Str) -> Result[Executions, Error] {
   }
   fail "missing compiler exits" unless active.is_empty()
   {crates: [call.name for call in timings] |> sort |> collect(), scripts, timings}
+}
+
+## Read and identify a trace when its execution evidence is invalid.
+export proc executed_file(file: Path, compiler: Str) -> Result[Executions, Error] {
+  match executed(file.read_text()?, compiler) {
+    Ok(calls) => Ok(calls)
+    Err(error) => fail f"{file}: {error.message}"
+  }
 }
 
 ## Count completed Cargo artifacts by their fresh flag.

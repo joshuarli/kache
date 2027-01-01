@@ -19,8 +19,8 @@ cli main(dir: Path, compiler: Str) {
   for package in ["kache", "kache-e2e"] {
     let artifacts = evidence.cargo((dir / f"cargo-{package}.jsonl").read_text()?)?
     let tasks = evidence.freight((dir / f"freight-{package}.log").read_text()?)?
-    let cargo = evidence.executed((dir / f"cargo-{package}.trace").read_text()?, compiler)?
-    let freight = evidence.executed((dir / f"freight-{package}.trace").read_text()?, compiler)?
+    let cargo = evidence.executed_file(dir / f"cargo-{package}.trace", compiler)?
+    let freight = evidence.executed_file(dir / f"freight-{package}.trace", compiler)?
     fail "missing Cargo compiler calls" when artifacts.compiled > 0 and cargo.crates.is_empty()
     let cargo_nested = evidence.launcher_calls(cargo)?
     let freight_nested = evidence.launcher_calls(freight)?
