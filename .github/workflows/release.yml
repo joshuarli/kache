@@ -128,18 +128,22 @@ jobs:
           ref: ${{ env.FREIGHT_REF }}
           path: .work/freight
       - name: Fetch and verify Freight runtime
-        run: sudo ./scripts/ci/freight.sh runtime
-      - name: Test release product checks
-        working-directory: scripts/ci
+        run: sudo RUNNER_TEMP="$GITHUB_WORKSPACE/.work/freight-runtime" .work/freight/bootstrap/xsht --version
+      - name: Test release product checks in the builder
         env:
-          RUNNER_TEMP: ${{ github.workspace }}/.work/freight-runtime
-        run: sudo --preserve-env=RUNNER_TEMP sh ../../.work/freight/bootstrap/xsht test freight_dist_test.xsh
+          TARGET: ${{ matrix.target }}
+          DOCKER_PLATFORM: ${{ matrix.docker_platform }}
+        run: >-
+          docker run --rm --init --platform "$DOCKER_PLATFORM"
+          -e RUNNER_TEMP=/kache/.work/freight-runtime
+          -v "$GITHUB_WORKSPACE:/kache" -w /kache/scripts/ci
+          "kache-builder:$TARGET" ../../.work/freight/bootstrap/xsht test freight_dist_test.xsh
       - name: Build, verify and bundle Linux releases
         env:
           RUNNER_TEMP: ${{ runner.temp }}/freight-runtime
           TARGET: ${{ matrix.target }}
           DOCKER_PLATFORM: ${{ matrix.docker_platform }}
-        run: sh .work/freight/bootstrap/buildlib-tasks scripts/ci/freight_dist.xsh "$TARGET" "$DOCKER_PLATFORM"
+        run: .work/freight/bootstrap/buildlib-tasks scripts/ci/freight_dist.xsh "$TARGET" "$DOCKER_PLATFORM"
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: kache-${{ matrix.target }}

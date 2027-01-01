@@ -443,7 +443,7 @@ jobs:
           tags: kache-builder:${{ matrix.target }}
           cache-from: type=gha,scope=kache-${{ matrix.target }}
       - name: Fetch and verify Freight runtime
-        run: sudo ./scripts/ci/freight.sh runtime
+        run: sudo RUNNER_TEMP="$GITHUB_WORKSPACE/.work/freight-runtime" .work/freight/bootstrap/buildlib-tasks .work/freight/src/freight.xsh --help
       - name: Build the release binaries with Freight
         run: make freight-ci
       - name: Return build output to the runner user
@@ -554,7 +554,7 @@ jobs:
         run: sh ../../.work/freight/bootstrap/xsht test freight_units_test.xsh
       # The image has no curl, and Freight's bootstrap takes a runtime only from the user that runs it: root there.
       - name: Fetch and verify Freight's runtime and Buildlib
-        run: sudo ./scripts/ci/freight.sh runtime
+        run: sudo RUNNER_TEMP="$GITHUB_WORKSPACE/.work/freight-runtime" .work/freight/bootstrap/buildlib-tasks .work/freight/src/freight.xsh --help
       - name: Compare the plans with Cargo's
         timeout-minutes: 5
         run: make freight-ci FREIGHT_STEP=plans
@@ -679,9 +679,21 @@ jobs:
         with:
           name: cargo-bins-musl-${{ matrix.arch }}
           path: .work/cargo-bins
+      - name: Check out Freight for the comparison
+        if: matrix.check == 'e2e'
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          repository: laputa-systems/freight
+          ref: ${{ env.FREIGHT_REF }}
+          path: .work/freight
+      - name: Check the binary comparison against ELF fixtures
+        if: matrix.check == 'e2e'
+        working-directory: scripts/ci
+        run: ../../.work/freight/bootstrap/xsht test freight_comparison_test.xsh
       - name: Compare the binaries and the build times with Cargo's
         if: matrix.check == 'e2e'
-        run: ./scripts/ci/freight.sh report .work/cargo-bins >>"$GITHUB_STEP_SUMMARY"
+        run: .work/freight/bootstrap/buildlib-tasks scripts/ci/freight_comparison.xsh .work/cargo-bins >>"$GITHUB_STEP_SUMMARY"
       - name: e2e and e2e negative control on Freight's binaries
         if: matrix.check == 'e2e'
         timeout-minutes: 20
