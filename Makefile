@@ -44,12 +44,11 @@ TEST_GOAL ?= test
 test-ci:
 	$(DOCKER_RUN) kache-builder:$(TARGET) make $(TEST_GOAL) TARGET=$(TARGET) SHARD=$(SHARD) SHARDS=$(SHARDS)
 
-# CI builds the release binaries once per target (release-bins, run by build-ci), and the jobs that run
-# them pass the *-run goals, which do not build.
+# The glibc job uses Cargo. Consumers run the binaries without rebuilding.
 build-ci:
 	$(DOCKER_RUN) kache-builder:$(TARGET) make release-bins TARGET=$(TARGET)
 
-# The trial build by Freight beside build-ci: `build` without Cargo, or `plans` against Cargo's unit graphs.
+# The musl job uses Freight. Dispatch also compares plans with Cargo.
 FREIGHT_STEP ?= build
 freight-ci:
 	$(DOCKER_RUN) kache-builder:$(TARGET) ./scripts/ci/freight.sh $(FREIGHT_STEP)

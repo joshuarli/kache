@@ -17,7 +17,6 @@ set -eu
 
 freight=.work/freight
 crates=.work/freight-crates
-started_from=target/release/started-from
 # What `make release-bins` passes to `cargo build --release -p`.
 packages='kache kache-e2e'
 
@@ -70,9 +69,8 @@ prepare_freight() {
 build() {
   prepare_freight
   jobs=$(nproc)
-  from=nothing
-  [ ! -d target/release/build ] || from="main's cached dependencies"
   if [ -d .work/pair/cargo-restore ]; then
+    [ ! -e target ] || die 'paired Freight build requires a cold target'
     snapshot .work/pair/freight-restore
   fi
   start=$(date -u +%s)
@@ -88,7 +86,6 @@ build() {
     printf '%s\n' "$((end - start))" >target/release/freight-seconds
     cp .work/pair/cargo-seconds target/release/cargo-seconds
   fi
-  echo "$from" >"$started_from"
 }
 
 dist() {
@@ -117,6 +114,7 @@ dist() {
 cargo_pair() {
   [ -f /.dockerenv ] || die 'the paired build runs only in the builder image'
   [ -d .work ] && [ ! -L .work ] || die 'invalid trial workspace'
+  [ ! -e target ] || die 'paired Cargo build requires a cold target'
   mkdir .work/pair
   cargo fetch --locked
   snapshot .work/pair/cargo-restore

@@ -19,6 +19,7 @@ env:
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: 0
   RELEASE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+  FREIGHT_REF: 47d71d7ee9f18e3703cba4b302e6971b166d558a
   RELEASE_TAG: release-${{ github.event.workflow_run.head_sha || github.sha }}
 
 defaults:
@@ -124,7 +125,7 @@ jobs:
         with:
           persist-credentials: false
           repository: laputa-systems/freight
-          ref: 47d71d7ee9f18e3703cba4b302e6971b166d558a
+          ref: ${{ env.FREIGHT_REF }}
           path: .work/freight
       - name: Fetch and verify Freight runtime
         run: sudo ./scripts/ci/freight.sh runtime

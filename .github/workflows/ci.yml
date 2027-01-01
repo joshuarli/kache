@@ -581,14 +581,13 @@ jobs:
             target/release/kache-scenario
             target/release/kache-cc-oracle
             target/release/e2e-fallback
-            target/release/started-from
             target/release/cargo-seconds
             target/release/freight-seconds
             target/release/pair-cache
             target/release/pair-units
           if-no-files-found: error
           retention-days: 1
-      - name: Require equivalent restored work for dispatch
+      - name: Require cold builds for dispatch
         if: github.event_name == 'workflow_dispatch'
         run: >-
           grep -Fx 'Cargo exact cache hit: false; Freight exact cache hit: false' target/release/pair-cache
