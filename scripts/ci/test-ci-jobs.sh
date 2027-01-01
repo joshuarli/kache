@@ -40,8 +40,11 @@ grep -qx '  workflow_dispatch:' "$ci_yml" || fail 'missing explicit paired trial
 block reuse | grep -Fxq "    if: github.event_name == 'push'" || fail 'dispatch must bypass reuse'
 block changes | grep -Fq "paired: \${{ github.event_name == 'workflow_dispatch' || fromJSON(steps.paths.outputs.groups).code }}" || fail 'dispatch must force the pair'
 for trial in freight-linux-musl freight-check-linux-musl; do
-  block "$trial" | grep '^    if:' | grep -Fq "github.event_name == 'workflow_dispatch'" || fail "$trial must run only on dispatch"
-  ! block "$trial" | grep -Eq '^    continue-on-error:' || fail "$trial must fail dispatch on errors"
+  trial_job=$(block "$trial")
+  printf '%s\n' "$trial_job" | grep '^    if:' | grep -Fq "github.event_name == 'workflow_dispatch'" || fail "$trial must run only on dispatch"
+  case "$trial_job" in
+    *'    continue-on-error:'*) fail "$trial must fail dispatch on errors" ;;
+  esac
 done
 gate=$(block build-linux-musl | grep '^    if:')
 case "$gate" in

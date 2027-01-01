@@ -137,7 +137,9 @@ jobs:
       - name: Build, verify and bundle Linux releases
         env:
           RUNNER_TEMP: ${{ runner.temp }}/freight-runtime
-        run: sh .work/freight/bootstrap/buildlib-tasks scripts/ci/freight_dist.xsh ${{ matrix.target }} ${{ matrix.docker_platform }}
+          TARGET: ${{ matrix.target }}
+          DOCKER_PLATFORM: ${{ matrix.docker_platform }}
+        run: sh .work/freight/bootstrap/buildlib-tasks scripts/ci/freight_dist.xsh "$TARGET" "$DOCKER_PLATFORM"
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: kache-${{ matrix.target }}
