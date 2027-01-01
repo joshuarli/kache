@@ -1,16 +1,16 @@
 #!/bin/sh
-# The trial build of the release binaries by Freight, which plans and builds without Cargo.
+# Freight builds the Linux musl binaries. An explicit paired run compares them with Cargo.
 #
 #   freight.sh runtime   fetch and verify the XSH runtime and Buildlib that Freight pins; as the user of the next two
 #   freight.sh build     build into target/ in the kache-builder image, with no cargo left in the container
+#   freight.sh dist TARGET   build the two shipping binaries and std in a clean native builder
 #   freight.sh cargo_pair | units
 #       time Cargo before build, then replay both states and interrupt a separate Freight build
 #   freight.sh plans     compare Freight's plans with Cargo's unit graphs, in the same image
 #   freight.sh dependencies
 #       drop from target/ what a checkout builds again, so that main caches only the dependencies
 #   freight.sh key       name the state that main's cached dependencies fit, as a key= line for $GITHUB_OUTPUT
-#   freight.sh report DIR REPOSITORY RUN ARCH
-#       compare target/release with the binaries in DIR, which RUN built with Cargo, as Markdown; needs gh
+#   freight.sh report DIR   compare target/release with the paired Cargo binaries in DIR
 #
 # The checkout of Freight is .work/freight, and its verified runtime is in .work/freight-runtime.
 set -eu
@@ -46,7 +46,7 @@ runtime() {
   run_freight freight --help >/dev/null
 }
 
-# The image names its linker in variables. Freight takes Cargo's settings only from configuration files.
+# The paired reference and Freight read the same linker configuration.
 configure() {
   host=$(rustc --print host-tuple)
   case $host in
@@ -79,6 +79,9 @@ build() {
   for package in $packages; do
     run_freight freight "$toolchain" . target --jobs "$jobs" --crates "$crates" -- --release -p "$package"
   done
+  for name in kache kache-engine kache-scenario kache-cc-oracle e2e-fallback; do
+    [ -x "target/release/$name" ] || die "missing release binary: $name"
+  done
   end=$(date -u +%s)
   [ "$end" -ge "$start" ] || die 'clock moved backwards during the Freight build'
   if [ -f .work/pair/cargo-seconds ]; then
@@ -86,6 +89,29 @@ build() {
     cp .work/pair/cargo-seconds target/release/cargo-seconds
   fi
   echo "$from" >"$started_from"
+}
+
+dist() {
+  [ "$#" -eq 1 ] || die 'usage: dist TARGET'
+  [ -f /.dockerenv ] || die 'run dist in the native builder image'
+  [ ! -e target ] && [ ! -L target ] || die 'dist requires an empty build workspace'
+  host=$(rustc --print host-tuple)
+  [ "$1" = "$host" ] || die "the native builder targets $host, not $1"
+  case $host in
+    x86_64-unknown-linux-musl | aarch64-unknown-linux-musl) ;;
+    *) die "unsupported distribution target: $host" ;;
+  esac
+  # Match musl-cargo's release-static mode. Host build scripts do not use the target flags.
+  arch=$(printf '%s' "${host%%-*}" | tr '[:lower:]' '[:upper:]')
+  unset CARGO_ENCODED_RUSTFLAGS RUSTFLAGS
+  export "CARGO_TARGET_${arch}_UNKNOWN_LINUX_MUSL_LINKER=clang"
+  export "CARGO_TARGET_${arch}_UNKNOWN_LINUX_MUSL_RUSTFLAGS=-L native=/usr/lib -Clink-arg=-B/usr/lib/e-crt/$host -Cpanic=abort -Ctarget-feature=+crt-static"
+  toolchain=$(rustc --print sysroot)
+  run_freight freight "$toolchain" . target --jobs "${FREIGHT_JOBS:-$(nproc)}" --crates "$crates" -- \
+    --profile dist -p kache --bin kache --bin kache-engine -Z build-std=std -Z build-std-features= --target "$host"
+  for name in kache kache-engine; do
+    [ -x "target/$host/dist/$name" ] || die "missing distribution binary: $name"
+  done
 }
 
 cargo_pair() {
@@ -172,23 +198,13 @@ dependencies() {
   find target/release -maxdepth 1 -type f -delete
 }
 
-# How long STEP of JOB took in a CI run.
-step_seconds() {
-  JOB=$3 STEP=$4 gh api "repos/$1/actions/runs/$2/jobs?per_page=100" --paginate --jq '.jobs[]
-    | select(.name == env.JOB) | .steps[] | select(.name == env.STEP)
-    | (.completed_at | fromdate) - (.started_at | fromdate)'
-}
-
 report() {
-  [ "$#" -eq 4 ] || die 'usage: report DIR REPOSITORY RUN ARCH'
-  cargo=$(step_seconds "$2" "$3" "build (Linux $4 musl)" 'Build the release binaries in image')
-  from=$(cat "$started_from")
-  own=$(step_seconds "$2" "$3" "freight (Linux $4 musl)" 'Build the release binaries with Freight')
-  [ -n "$cargo" ] && [ -n "$own" ] || die "run $3 did not build these binaries with both"
+  [ "$#" -eq 1 ] || die 'usage: report DIR'
   echo '| Binary | Cargo bytes | Freight bytes | Freight / Cargo | Same bytes |'
   echo '| --- | ---: | ---: | ---: | --- |'
-  for reference in "$1"/*; do
-    name=${reference##*/}
+  for name in kache kache-engine kache-scenario kache-cc-oracle e2e-fallback; do
+    reference=$1/$name
+    [ -s "$reference" ] || die "missing paired Cargo binary: $name"
     built=target/release/$name
     [ -x "$built" ] || die "Freight did not build $name"
     headers=$(readelf -lW "$built")
@@ -203,7 +219,6 @@ report() {
       'BEGIN { printf "| %s | %d | %d | %.4f | %s |\n", name, before, after, after / before, same }'
   done
   echo
-  echo "Every Freight binary is static. Freight's build step took $own s, starting from $from. Cargo's took $cargo s, starting from main's cached dependencies, and it also downloads the locked crates. These separate runner step times are not a paired comparison."
   for receipt in cargo-seconds freight-seconds pair-cache pair-units; do
     [ -s "target/release/$receipt" ] || die "missing paired evidence: $receipt"
   done
@@ -212,13 +227,13 @@ report() {
   pair_cache_status=$(cat target/release/pair-cache)
   echo "Same runner and image. Cargo ${cargo_pair_seconds}s, Freight ${freight_pair_seconds}s. $pair_cache_status."
   cat target/release/pair-units
-  echo 'Diagnostic evidence only. The production gate requires five comparable hosted changes and independent cancellation and reproducibility checks.'
+  echo 'These measurements cover the release profile. The shipping profile also rebuilds the standard library.'
 }
 
 mode=${1:-}
 [ "$#" -eq 0 ] || shift
 case $mode in
   runtime | build | plans | dependencies | key | cargo_pair | pair_cache | units) "$mode" ;;
-  report) report "$@" ;;
-  *) die 'usage: freight.sh runtime | build | plans | dependencies | key | cargo_pair | pair_cache | units | report DIR REPOSITORY RUN ARCH' ;;
+  dist | report) "$mode" "$@" ;;
+  *) die 'usage: freight.sh runtime | build | dist TARGET | plans | dependencies | key | cargo_pair | pair_cache | units | report DIR' ;;
 esac
