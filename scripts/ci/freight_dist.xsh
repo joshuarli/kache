@@ -6,7 +6,8 @@ pure linux_target(value: Str) -> Result[LinuxTarget, Error] {
 }
 
 proc build_dist(target: LinuxTarget) {
-  fail "run dist in the native builder image" unless p"/.dockerenv".kind(follow_symlinks: true)? == "file"
+  let marker = p"/.dockerenv".resolve()
+  fail "run dist in the native builder image" unless marker is Ok(_) and marker?.is_file()?
   fail "dist requires an empty build workspace" when p"target".exists(follow_symlinks: false)
   let host = linux_target((run.text rustc --print host-tuple).trim())?
   fail f"the native builder targets {host}, not {target}" unless target == host
