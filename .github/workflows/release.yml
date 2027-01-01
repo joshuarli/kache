@@ -119,28 +119,24 @@ jobs:
           repository: laputa-systems/stuff
           ref: 78732b9712c8c44d01e688b9e81a826f124b8c62
           path: .work/release-notices
+      - name: Check out Freight
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          repository: laputa-systems/freight
+          ref: 47d71d7ee9f18e3703cba4b302e6971b166d558a
+          path: .work/freight
+      - name: Fetch and verify Freight runtime
+        run: sudo ./scripts/ci/freight.sh runtime
+      - name: Test release product checks
+        working-directory: scripts/ci
+        env:
+          RUNNER_TEMP: ${{ github.workspace }}/.work/freight-runtime
+        run: sudo --preserve-env=RUNNER_TEMP sh ../../.work/freight/bootstrap/xsht test freight_dist_test.xsh
       - name: Build, verify and bundle Linux releases
-        run: |
-          sh .work/release-notices/scripts/release-bundle --fetch
-          RELEASE_EPOCH=$(git log -1 --format=%ct)
-          export RELEASE_EPOCH
-          docker run --rm --init \
-            --platform "${{ matrix.docker_platform }}" \
-            -e CI -e RELEASE_SHA -e RELEASE_EPOCH \
-            -v "$GITHUB_WORKSPACE:/kache" \
-            -w /kache \
-            kache-builder:${{ matrix.target }} \
-            sh -ec '
-              make release TARGET=${{ matrix.target }}
-              make verify-release TARGET=${{ matrix.target }}
-              make test-release TARGET=${{ matrix.target }}
-              sh .work/release-notices/scripts/release-bundle --repository joshuarli/kache \
-                --revision "$RELEASE_SHA" --epoch "$RELEASE_EPOCH" \
-                --package kache --target ${{ matrix.target }} --std-features "" \
-                --libc "$(clang -print-file-name=libc.a)" --output dist \
-                kache-${{ matrix.target }}-static=target/${{ matrix.target }}/dist/kache \
-                kache-engine-${{ matrix.target }}-static=target/${{ matrix.target }}/dist/kache-engine
-            '
+        env:
+          RUNNER_TEMP: ${{ runner.temp }}/freight-runtime
+        run: sh .work/freight/bootstrap/buildlib-tasks scripts/ci/freight_dist.xsh ${{ matrix.target }} ${{ matrix.docker_platform }}
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: kache-${{ matrix.target }}

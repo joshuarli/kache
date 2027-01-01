@@ -17,7 +17,7 @@ export PATH := $(shell ./scripts/path-without-cargo-shim.sh)
 export CARGO_BUILD_RUSTC_WRAPPER :=
 endif
 
-.PHONY: help build test test-shard check test-ci build-ci freight-ci e2e-ci cc-oracle-ci test-release release verify-release lint \
+.PHONY: help build test test-shard check test-ci build-ci freight-ci freight-release e2e-ci cc-oracle-ci test-release release verify-release lint \
   client-crates-check test-resource-guard-check docs-check test-scripts volume-shards-run pr mutants-diff \
   release-bins e2e e2e-run e2e-negative-control e2e-negative-control-run cc-oracle-tools cc-oracle cc-oracle-full cc-oracle-negative-control cc-oracle-shard cc-oracle-shard-run cc-project-zlib cc-project-llvm cc-project-autotools cc-project-meson cc-project-cc-crate cc-gcov-roundtrip cc-bench \
   bench bench-retry bench-trace bench-sccache bench-mbx bench-pr \
@@ -53,6 +53,9 @@ build-ci:
 FREIGHT_STEP ?= build
 freight-ci:
 	$(DOCKER_RUN) kache-builder:$(TARGET) ./scripts/ci/freight.sh $(FREIGHT_STEP)
+
+freight-release:
+	./scripts/ci/freight.sh dist "$(TARGET)"
 
 E2E_GOALS ?= e2e e2e-negative-control
 e2e-ci:
