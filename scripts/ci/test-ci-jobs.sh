@@ -21,22 +21,18 @@ grep -qx '  workflow_dispatch:' "$ci_yml" || fail 'missing explicit paired trial
 block reuse | grep -Fxq "    if: github.event_name == 'push'" || fail 'dispatch must bypass reuse'
 block changes | grep -Fq "paired: \${{ github.event_name == 'workflow_dispatch' || fromJSON(steps.paths.outputs.groups).code }}" || fail 'dispatch must force the pair'
 for trial in freight-linux-musl freight-check-linux-musl; do
-  block "$trial" | grep -Fq "continue-on-error: \${{ github.event_name != 'workflow_dispatch' }}" || fail "dispatch must require $trial"
+  block "$trial" | grep '^    if:' | grep -Fq "github.event_name == 'workflow_dispatch'" || fail "$trial must run only on dispatch"
+  ! block "$trial" | grep -Eq '^    continue-on-error:' || fail "$trial must fail dispatch on errors"
 done
-for seeder in build-linux-musl freight-linux-musl; do
-  gate=$(block "$seeder" | grep '^    if:')
-  case "$gate" in
-    *"(needs.changes.outputs.paired == 'true' || (github.event_name == 'push' && needs.changes.outputs.freight_cached != 'true'))"*) ;;
-    *) fail "$seeder must refresh its dependencies on main" ;;
-  esac
-  case "$gate" in
-    *needs.reuse.*) fail "a reused pull request run must not skip $seeder on main" ;;
-  esac
-done
+gate=$(block build-linux-musl | grep '^    if:')
+case "$gate" in
+  *"(needs.changes.outputs.code == 'true' || (github.event_name == 'push' && needs.changes.outputs.freight_cached != 'true'))"*) ;;
+  *) fail 'build-linux-musl must refresh its dependencies on main' ;;
+esac
+case "$gate" in
+  *needs.reuse.*) fail 'a reused pull request run must not skip build-linux-musl on main' ;;
+esac
 # What a pull request leaves out must run on main, also when main reuses that pull request's run.
-for later in freight-linux-musl freight-check-linux-musl; do
-  block "$later" | grep '^    if:' | grep -Fq "github.event_name != 'pull_request'" || fail "$later must not run on pull requests"
-done
 block cc-oracle-linux-glibc | grep '^    if:' | grep -Fq "github.event_name == 'push'" || fail 'main must run the glibc oracle'
 # reuse.sh matches jobs by name prefix, and a job that pull requests skip would never match as passed.
 block cc-oracle-linux-glibc | grep '^    name:' | grep -Fq 'cc-oracle (Linux' && fail 'the glibc oracle must not share the reuse prefix of the musl oracle'
@@ -51,21 +47,30 @@ EOF
 )
 [ "$freight_setup" = yes ] || fail 'Freight must install the host toolchain before the timed build'
 pair_setup=$(awk '
-  /- name: Restore the Cargo dependencies/ { cargo_cache = NR }
-  /shared-key: musl-release-.*-build-linux-musl/ { key = NR }
   /- name: Measure Cargo on this runner/ { cargo = NR }
   /- name: Check out Freight/ { checkout = NR }
-  /- name: Restore the dependencies that main built with Freight/ { freight_cache = NR }
   /- name: Compare the plans with Cargo/ { plans = NR }
   /- name: Build the release binaries with Freight/ { freight = NR }
   /run: make freight-ci FREIGHT_STEP=units/ { units = NR }
   /target\/release\/pair-units/ { evidence = NR }
-  END { if (cargo_cache && cargo_cache < key && key < cargo && cargo < checkout && checkout < freight_cache && freight_cache < plans && plans < freight && freight < units && units < evidence) print "yes" }
+  END { if (cargo && cargo < checkout && checkout < plans && plans < freight && freight < units && units < evidence) print "yes" }
 ' <<EOF
 $freight_job
 EOF
 )
-[ "$pair_setup" = yes ] || fail 'paired builds must restore each cache and prefetch before its build'
+[ "$pair_setup" = yes ] || fail 'paired builds must compare Cargo and Freight on the same runner'
+! printf '%s\n' "$freight_job" | grep -Fq 'path: target' || fail 'paired builds must start cold'
+! printf '%s\n' "$freight_job" | grep -Fq 'swatinem/rust-cache' || fail 'paired Cargo build must start cold'
+printf '%s\n' "$freight_job" | grep -Fq "Cargo exact cache hit: false; Freight exact cache hit: false" || fail 'paired builds must require cold inputs'
+build=$(block build-linux-musl)
+printf '%s\n' "$build" | grep -Fq 'run: make freight-ci' || fail 'musl release binaries must use Freight'
+! printf '%s\n' "$build" | grep -Eq 'make (build-ci|release-bins)' || fail 'musl release binaries must not use Cargo'
+printf '%s\n' "$build" | grep -Fq "name: release-bins-musl-\${{ matrix.arch }}" || fail 'musl release artifact missing'
+for consumer in e2e-linux-musl cc-oracle-linux-musl; do
+  block "$consumer" | grep -Fq "name: release-bins-musl-\${{ matrix.arch }}" || fail "$consumer must consume the production binaries"
+  block "$consumer" | grep -Fq "needs.build-linux-musl.result == 'success'" || fail "$consumer must require the production build"
+done
+block freight-check-linux-musl | grep -Fq "name: cargo-bins-musl-\${{ matrix.arch }}" || fail 'dispatch must compare its own Cargo binaries'
 [ -n "$(block result)" ] || fail 'ci.yml has no result job'
 needs=$(block result | sed -n 's/^    needs: *\[\(.*\)\].*$/\1/p' | tr -d ' ' | tr ',' '\n' | sort)
 want=$(printf '%s\n' "$others" | grep -v '^freight-' | sort)
@@ -90,7 +95,7 @@ for job in $others; do
       ;;
   esac
   case $job in
-    build-linux-musl | freight-linux-musl | freight-check-linux-musl | e2e-linux-musl | cc-oracle-linux-musl) group=paired ;;
+    freight-linux-musl | freight-check-linux-musl) group=paired ;;
     *) group=code ;;
   esac
   block "$job" | grep -Fq "needs.changes.outputs.$group == 'true'" || fail "$job does not gate on $group"
