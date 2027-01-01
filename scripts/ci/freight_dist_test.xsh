@@ -12,12 +12,12 @@ esac
   cd (root) {
     let values = {PATH: f"{root}:/usr/bin:/bin", FREIGHT_REF: "other", RELEASE_SHA: "other"}
     env (values) {
-      let result = run.capture --text sh $bootstrap $program example linux/amd64
+      let result = run.capture --text sh $bootstrap $program x86_64-unknown-linux-musl linux/amd64
       assert !result.status.ok
       assert "the Freight checkout differs" in result.stderr
     }
     env ({...values, FREIGHT_REF: "builder"}) {
-      let result = run.capture --text sh $bootstrap $program example linux/amd64
+      let result = run.capture --text sh $bootstrap $program x86_64-unknown-linux-musl linux/amd64
       assert !result.status.ok
       assert "the source checkout differs" in result.stderr
     }
@@ -99,6 +99,8 @@ if [ "$CHANGE_BUNDLE" = yes ]; then printf changed > dist/kache-x86_64-unknown-l
     }
     (root / "target").remove()
     env (values) {
+      let mismatched = run.capture --text sh $bootstrap $program $target linux/arm64 --in-image
+      assert !mismatched.status.ok and "does not match the Docker platform" in mismatched.stderr
       let wrong = run.capture --text sh $bootstrap $program aarch64-unknown-linux-musl linux/arm64 --in-image
       assert !wrong.status.ok and "the native builder targets" in wrong.stderr
     }
