@@ -1,7 +1,29 @@
+proc build_dist(target: Str) {
+  fail "run dist in the native builder image" unless p"/.dockerenv".kind(follow_symlinks: true)? == "file"
+  fail "dist requires an empty build workspace" when p"target".exists(follow_symlinks: false)
+  let host = (run.text rustc --print host-tuple).trim()
+  fail f"the native builder targets {host}, not {target}" unless target == host
+  let arch = match host {
+    "x86_64-unknown-linux-musl" => "X86_64"
+    "aarch64-unknown-linux-musl" => "AARCH64"
+    else => { fail f"unsupported distribution target: {host}" }
+  }
+  let toolchain = (run.text rustc --print sysroot).trim()
+  let requested = e"FREIGHT_JOBS" ?? ""
+  let jobs = if requested == "" { (run.text nproc).trim() } else { requested }
+  let runtime = path.absolute(p".work/freight-runtime")?
+  let flags = f"-L native=/usr/lib -Clink-arg=-B/usr/lib/e-crt/{host} -Cpanic=abort -Ctarget-feature=+crt-static"
+  run env -u CARGO_ENCODED_RUSTFLAGS -u RUSTFLAGS f"CARGO_TARGET_{arch}_UNKNOWN_LINUX_MUSL_LINKER=clang" f"CARGO_TARGET_{arch}_UNKNOWN_LINUX_MUSL_RUSTFLAGS={flags}" f"RUNNER_TEMP={runtime}" sh .work/freight/bootstrap/buildlib-tasks .work/freight/src/freight.xsh $toolchain . target --jobs $jobs --crates .work/freight-crates -- --profile dist -p kache --bin kache --bin kache-engine -Z build-std=std -Z build-std-features= --target $host
+  for name in ["kache", "kache-engine"] {
+    let binary = fp"target/{host}/dist/{name}"
+    fail f"missing distribution binary: {name}" unless fs.access(binary, execute: true)
+  }
+}
+
 proc bundle(target: Str) {
   let binary = fp"target/{target}/dist/kache"
   let engine = fp"target/{target}/dist/kache-engine"
-  run make freight-release f"TARGET={target}"
+  build_dist(target)
   run make verify-release f"TARGET={target}"
   let before = run.text sha256sum $binary $engine
   run make test-release f"TARGET={target}"
