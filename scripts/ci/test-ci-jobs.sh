@@ -13,6 +13,25 @@ fail() {
 oneline() { printf '%s\n' "$1" | tr '\n' ' '; }
 
 ci_yml="$root/.github/workflows/ci.yml"
+release_yml="$root/.github/workflows/release.yml"
+freight_pin() {
+  awk '$1 == "FREIGHT_REF:" { print $2 }' "$1"
+}
+builder=$(freight_pin "$ci_yml")
+case "$builder" in
+  *[!0-9a-f]*) fail 'Freight must use one lowercase commit ID' ;;
+esac
+[ "${#builder}" -eq 40 ] || fail 'Freight must use a full commit ID'
+[ "$builder" = "$(freight_pin "$release_yml")" ] || fail 'CI and release must use the same Freight commit'
+for workflow in "$ci_yml" "$release_yml"; do
+  awk '
+    $1 == "repository:" && $2 == "laputa-systems/freight" {
+      found = 1
+      if (getline <= 0 || $0 !~ /ref: \$\{\{ env\.FREIGHT_REF \}\}$/) bad = 1
+    }
+    END { exit (!found || bad) }
+  ' "$workflow" || fail "every Freight checkout in $workflow must use FREIGHT_REF"
+done
 jobs=$(awk '/^jobs:/ { in_jobs = 1; next } in_jobs && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { sub(/^  /, ""); sub(/:.*/, ""); print }' "$ci_yml")
 others=$(printf '%s\n' "$jobs" | awk '$1 != "result"')
 block() { awk -v job="$1" '$0 == "  " job ":" { on = 1; next } on && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { exit } on { print }' "$ci_yml"; }

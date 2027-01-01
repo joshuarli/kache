@@ -1,3 +1,29 @@
+test release_checks_both_revisions_before_building [fs, process, env, error] { |ctx|
+  let root = ctx.temp_root
+  let bootstrap = path.absolute(p"../../.work/freight/bootstrap/buildlib-tasks")?
+  let program = path.absolute(p"freight_dist.xsh")?
+  (root / "git").write("""#!/bin/sh
+case "$*" in
+  "-C .work/freight rev-parse HEAD") echo builder ;;
+  "rev-parse HEAD") echo source ;;
+  *) exit 2 ;;
+esac
+""", mode: 0o755)
+  cd (root) {
+    let values = {PATH: f"{root}:/usr/bin:/bin", FREIGHT_REF: "other", RELEASE_SHA: "other"}
+    env (values) {
+      let result = run.capture --text sh $bootstrap $program example linux/amd64
+      assert !result.status.ok
+      assert "the Freight checkout differs" in result.stderr
+    }
+    env ({...values, FREIGHT_REF: "builder"}) {
+      let result = run.capture --text sh $bootstrap $program example linux/amd64
+      assert !result.status.ok
+      assert "the source checkout differs" in result.stderr
+    }
+  }
+}
+
 test release_requires_the_tested_products_in_the_bundle [fs, process, env, error] { |ctx|
   let root = ctx.temp_root
   let bootstrap = path.absolute(p"../../.work/freight/bootstrap/buildlib-tasks")?
