@@ -151,8 +151,10 @@ cli main(forge: Path = p"", kache: Path = p"", work: Path = p"") [fs, process, e
   (work / "tmp").mkdir()
   generate(source)
   let platform = host()?
-  # Forge loads only a plugin that root or its own user owns, and a container mount keeps the owner.
-  let installed = work / "forge"
+  # Forge loads only a plugin that root or its own user owns, in directories they own. A container mount has the host's owner.
+  let scratch = fs.tempdir()?
+  defer scratch.close()
+  let installed = scratch.host_path()? / "forge"
   run cp "-R" $forge $installed
   let backend = installed / "lib" / platform.backend
   let setup: Setup = {
