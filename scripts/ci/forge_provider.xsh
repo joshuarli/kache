@@ -7,13 +7,30 @@ const TOOLCHAIN = "nightly-2026-11-09"
 
 type Setup = {work: Path, source: Path, forge: Path, backend: Path, kache: Path, target: Str, trusted: Str}
 type Platform = {target: Str, backend: Str}
-type Options = {package: Str, flags: Str}
+type Options = {package: Str, flags: Str, timed: Bool}
 type Running = {child: ProcessHandle, target: Path, app: Path, log: Path}
-type Built = {code: Int, digest: Str, diagnostics: List[Str], warnings: List[Str], restored: Int, compiled: Int, added: Int}
+type Built = {code: Int, digest: Str, diagnostics: List[Str], warnings: List[Str], restored: Int, compiled: Int, added: Int, whole_restored: Bool}
+type Event = {crate_name: Str, result: Str}
 enum Damage: Str { Flipped = "flipped", Truncated = "truncated", Missing = "missing" }
 
 const SUMMARY = rx"^forge: ([0-9]+) units? from the store.*, ([0-9]+) compiled \(([0-9]+) added to the store\)$"
-const APP: Options = {package: "app", flags: ""}
+const APP: Options = {package: "app", flags: "", timed: false}
+const NATIVE: Options = {package: "native", flags: "", timed: false}
+const BUILD_SCRIPT = """
+use std::{env, path::Path, process::Command};
+
+fn run(command: &mut Command) {
+    assert!(command.status().unwrap().success());
+}
+
+fn main() {
+    let out = env::var("OUT_DIR").unwrap();
+    let object = Path::new(&out).join("value.o");
+    run(Command::new("cc").args(["-O2", "-c", "value.c", "-o"]).arg(&object));
+    run(Command::new("ar").arg("crs").arg(Path::new(&out).join("libvalue.a")).arg(&object));
+    println!("cargo:rustc-link-search=native={out}\ncargo:rustc-link-lib=static=value");
+}
+"""
 
 pure unit_source(index: Int, factor: Int) -> Str {
   "pub fn value(input: &[u64]) -> u64 {\n    let unused = 1;\n    input.iter().map(|v| v.rotate_left("
@@ -27,8 +44,9 @@ pure manifest(name: Str) -> Str {
 
 proc generate(source: Path) [fs, error] {
   let units = [f"unit{index}" for index in range(UNITS)]
-  let members = [f"\"{name}\"" for name in units + ["app", "broken"]].join(", ")
-  for name in units + ["app", "broken"] { (source / name / "src").mkdir() }
+  let crates = units + ["app", "broken", "native"]
+  let members = [f"\"{name}\"" for name in crates].join(", ")
+  for name in crates { (source / name / "src").mkdir() }
   (source / "Cargo.toml").write(f"[workspace]\nresolver = \"3\"\nmembers = [{members}]\n[profile.release]\nlto = \"fat\"\ncodegen-units = 1\n")
   for index in range(UNITS) {
     (source / f"unit{index}" / "Cargo.toml").write(manifest(f"unit{index}"))
@@ -41,6 +59,11 @@ proc generate(source: Path) [fs, error] {
   (source / "app/src/main.rs").write("fn main() {\n    let data: Vec<u64> = (0..100).collect();\n    println!(\"{}\", " + sum + ");\n}\n")
   (source / "broken/Cargo.toml").write(manifest("broken"))
   (source / "broken/src/lib.rs").write("pub fn broken() -> u32 {\n    \"text\"\n}\n")
+  (source / "native/Cargo.toml").write(manifest("native"))
+  (source / "native/build.rs").write(BUILD_SCRIPT)
+  (source / "native/value.c").write("#include \"value.h\"\nint value(void) { return VALUE; }\n")
+  (source / "native/value.h").write("#define VALUE 1\n")
+  (source / "native/src/main.rs").write("unsafe extern \"C\" { fn value() -> i32; }\nfn main() {\n    println!(\"{}\", unsafe { value() });\n}\n")
 }
 
 ## The target Forge releases for this host, and the name of its rustc backend.
@@ -67,6 +90,7 @@ proc launch(setup: Setup, name: Str, cache: Path?, options: Options) [fs, proces
     FORGE_NO_LLVM_FALLBACK: "1",
     FORGE_STORE: f"{target}/forge-store",
     FORGE_STORE_INCREMENTAL: "0",
+    FORGE_TIME: if options.timed { "1" } else { "0" },
     RUSTC_WRAPPER: "",
     RUSTFLAGS: options.flags,
     RUSTUP_TOOLCHAIN: TOOLCHAIN,
@@ -77,7 +101,7 @@ proc launch(setup: Setup, name: Str, cache: Path?, options: Options) [fs, proces
   }
   let argv: NonEmpty[Str] = [f"{setup.forge}/bin/forge", "build", "--release", "--offline", "--target", setup.target, "-p", options.package]
   let child = spawn process.command_argv(argv[0], argv, cwd: setup.source, env: environment, stdout: log, stderr: log)?
-  Ok({child: child, target: target, app: target / setup.target / "release/app", log: log})
+  Ok({child: child, target: target, app: target / setup.target / "release" / options.package, log: log})
 }
 
 ## Paragraphs of compiler output in a stable order. Cargo prints units as they finish, and Forge's own lines differ with the cache.
@@ -101,6 +125,7 @@ proc finish(build: Running) [fs, process, error] -> Result[Built, Error] {
     restored: counts[0],
     compiled: counts[1],
     added: counts[2],
+    whole_restored: "whole program from the store" in text,
   })
 }
 
@@ -123,9 +148,17 @@ pure counts(label: Str, built: Built, restored: Int, compiled: Int) -> Result[Un
   Ok(())
 }
 
-proc copy_cache(from: Path, to: Path) [fs, process, error] {
-  to.remove(missing_ok: true)
-  run cp "-a" $from $to
+## What Kache did with each C compile of the store, oldest first.
+proc objects(cache: Path) [fs, error] -> Result[List[Str], Error] {
+  let events = [json.decode(line)?.require(Event)? for line in (cache / "events.jsonl").read_lines()?]
+  Ok([event.result for event in events if event.crate_name == "value.c"])
+}
+
+## Remove a cache that a build used. Its daemon would write to the directory while it goes away.
+proc discard(setup: Setup, cache: Path) [fs, process, env, error] {
+  return unless cache.exists()
+  env ({KACHE_CACHE_DIR: f"{cache}"}) { run $setup.kache daemon stop }?
+  cache.remove()
 }
 
 proc damage(file: Path, kind: Damage) [fs, error] {
@@ -181,7 +214,18 @@ cli main(forge: Path = p"", kache: Path = p"", work: Path = p"") [fs, process, e
   counts("warm", warm, total, 0)
   print f"restore: {total} of {total} units, same executable, same {reference.diagnostics.len()} warnings"
 
-  let broken: Options = {package: "broken", flags: ""}
+  let main = source / "app/src/main.rs"
+  let program = main.read_text()?
+  main.write(program + "// A comment changes the crate's key and no code.\n")
+  # Forge's times mix with the diagnostics, so this build compares only its executable.
+  let commented = build(setup, "comment", cache, {...APP, timed: true})?
+  main.write(program)
+  fail "comment: a different executable" unless commented.digest == reference.digest
+  counts("comment", commented, total - 1, 1)
+  fail "the whole program was optimized again" unless commented.whole_restored
+  print "whole program: a new comment compiled one crate and restored the optimized program"
+
+  let broken: Options = {...APP, package: "broken"}
   let error = build(setup, "broken-reference", null, broken)?
   fail "the broken crate compiled" when error.code == 0
   for attempt in range(2) {
@@ -191,7 +235,20 @@ cli main(forge: Path = p"", kache: Path = p"", work: Path = p"") [fs, process, e
   }
   print f"failed crate: exit {error.code} and the same errors twice, nothing stored"
 
-  let flagged: Options = {package: "app", flags: "-Cdebuginfo=1"}
+  let objects_cache = work / "objects"
+  let plain = build(setup, "native-reference", null, NATIVE)?
+  fail "the crate with a C object did not compile" when plain.digest == ""
+  # With GCC, Kache keys the environment, so a C object is reused only for the same target directory.
+  for _ in range(2) { agrees("C object", build(setup, "native", objects_cache, NATIVE)?, plain) }
+  (source / "native/value.h").write("#define VALUE 2\n")
+  let header = build(setup, "native", objects_cache, NATIVE)?
+  agrees("C header edit", header, build(setup, "native-edit-reference", null, NATIVE)?)
+  fail "the header edit did not change the executable" when header.digest == plain.digest
+  let found = objects(objects_cache)?
+  fail f"C object: {found.join(", ")}" unless found == ["miss", "local_hit", "miss"]
+  print "C object: compiled once, restored for the next build, compiled again after a header edit"
+
+  let flagged: Options = {...APP, flags: "-Cdebuginfo=1"}
   let flags = build(setup, "flags", cache, flagged)?
   agrees("flag change", flags, build(setup, "flags-reference", null, flagged)?)
   counts("flag change", flags, 0, total)
@@ -214,7 +271,8 @@ cli main(forge: Path = p"", kache: Path = p"", work: Path = p"") [fs, process, e
     for kind in [Flipped, Truncated, Missing] {
       let label = f"{kind} {file}"
       let hurt = work / "hurt"
-      copy_cache(pristine, hurt)
+      discard(setup, hurt)
+      run cp "-a" $pristine $hurt
       damage(hurt / file, kind)
       let first = build(setup, "hurt", hurt, APP)?
       agrees(label, first, reference)
@@ -243,7 +301,7 @@ cli main(forge: Path = p"", kache: Path = p"", work: Path = p"") [fs, process, e
   var killed = 0
   for step in range(40) {
     let cut = work / "cut"
-    cut.remove()
+    discard(setup, cut)
     let started = launch(setup, "cut", cut, APP)?
     if process.wait_timeout([started.child], step * 12ms)? == null {
       process.kill_group(started.child.pid, "KILL")
@@ -261,7 +319,8 @@ cli main(forge: Path = p"", kache: Path = p"", work: Path = p"") [fs, process, e
   var reused = 0
   for step in range(20) {
     let evicted = work / "evicted"
-    copy_cache(cache, evicted)
+    discard(setup, evicted)
+    run cp "-a" $cache $evicted
     let started = launch(setup, "evicted", evicted, APP)?
     time.sleep(step * 10ms)
     env ({KACHE_CACHE_DIR: f"{evicted}", KACHE_MAX_SIZE: "200KiB"}) { run.text $kache gc }?

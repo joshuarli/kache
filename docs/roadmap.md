@@ -126,23 +126,40 @@ Kache binary and a new work directory. CI runs it on x86_64 and ARM64 Linux in t
 that `.github/tools.lock.json` pins. It builds 24 small crates and one program with whole-program optimization, and
 compares every build through Kache with a build that uses no cache: same executable, exit status and diagnostics.
 
-| Case | Result with Forge `8a53f9c1` |
+| Case | Result with Forge `ff0c13fd` |
 |---|---|
 | Restore all units | 25 of 25 restored, the same 24 warnings |
 | A crate that fails to compile | exit 101 and the same errors twice, nothing stored |
+| A new comment in the program | one crate compiled, the optimized whole program restored |
+| One C file from a build script, built three times | compiled, restored, then compiled again after a header edit |
 | A new compiler flag, then an edited crate | nothing reused, then 2 of 25 compiled |
-| Each of the 149 stored files flipped, shortened or removed | 447 builds, every executable correct |
+| Each of the 159 stored files flipped, shortened or removed | 477 cases, every executable correct |
 | 3 rounds of 8 builds that fill one empty store | no failed store, then a full restore |
-| 29 builds killed at different times | every next build correct, every store complete after it |
-| `kache gc` during 20 builds | 466 of 500 units reused, every executable correct |
+| 33 builds killed at different times | every next build correct, every store complete after it |
+| `kache gc` during 20 builds | 460 of 500 units reused, every executable correct |
 
 Kache `ebc800d6` fails the row with 8 builds at a time: a writer that lost the race refused with "unit
 files changed while storing" and removed the winner's valid entry. The fix judges only the files a writer stored itself.
+An `index.db` cut to half its size gives correct builds that store nothing until the index is removed (KACH-156).
+
+**2027-01-02, fastermod on Linux x86_64 musl.** 245 units and 128 C objects, whole-program optimization, 12 jobs, three
+interleaved runs on a shared host. Forge without a provider uses its own store for units and ccache for C.
+
+| Median wall time | Forge's store and ccache | Kache |
+|---|---:|---:|
+| Build that fills an empty cache | 32.0 s | 33.1 s |
+| One comment edited in the program | 0.64 s | 0.98 s |
+| One function edited in the program | 3.10 s | 3.88 s |
+
+- Before this measurement Kache needed 40.1 s for the first row. It scanned each large tree-sitter parser for header probes
+  at about 20 MB/s, and four times when the source had a `$`.
+- The edited function costs more because Forge's own store also keeps snapshots of single functions, which the provider
+  does not.
 
 What this does not cover, by slice:
 
 - **FKC-00:** Play, and the plain Cargo and LLVM controls on a quiet host.
-- **FKC-02:** whole-program LTO objects and native C objects. Forge still keeps both in its own store.
+- **FKC-02:** with GCC, only a build in the same target directory reuses a C object: Kache keys GCC's whole environment.
 - **FKC-03:** macOS.
 - **FKC-04:** XSH's Lint and Test jobs are the first consumer. Forge's own store stays the default until the rows above
   pass.
