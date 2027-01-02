@@ -413,6 +413,32 @@ fn a_flipped_blob_byte_is_corrupt_writes_nothing_and_drops_the_entry() {
 }
 
 #[test]
+fn an_index_that_refuses_writes_neither_fails_a_stored_put_nor_drops_an_entry() {
+    let f = Fixture::new();
+    let (dir, receipt) = f.unit("unit");
+    let index = Store::open(&f.config).unwrap();
+    let db = rusqlite::Connection::open(f.config.index_db_path()).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER refuse_flush BEFORE UPDATE OF durable ON entries
+         BEGIN SELECT RAISE(ABORT, 'injected flush failure'); END;",
+    )
+    .unwrap();
+    assert_eq!(f.put(&dir).unwrap(), Stored::New);
+    assert_eq!(index.pending_durability().unwrap(), 1);
+
+    db.execute_batch(
+        "UPDATE entries SET last_accessed = '2000-01-01 00:00:00';
+         CREATE TRIGGER refuse_stamp BEFORE UPDATE OF last_accessed ON entries
+         BEGIN SELECT RAISE(ABORT, 'injected stamp failure'); END;",
+    )
+    .unwrap();
+    let error = f.get(&receipt.key, &f.dest("refused")).unwrap_err();
+    assert!(matches!(error, Failure::Internal(_)), "{error:?}");
+    db.execute_batch("DROP TRIGGER refuse_stamp").unwrap();
+    f.get(&receipt.key, &f.dest("restored")).unwrap();
+}
+
+#[test]
 fn a_missing_blob_is_corrupt_not_a_hit() {
     let f = Fixture::new();
     let (dir, receipt) = f.unit("unit");

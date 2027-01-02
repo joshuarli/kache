@@ -377,7 +377,7 @@ fn publish(
         let _ = store.remove_entry(&key);
         return refuse("unit files changed while storing");
     }
-    store.flush_entry_durability(&key).map_err(internal)?;
+    crate::wrapper::flush_or_hand_off_durability(config, &store, &key);
     Ok(Stored::New)
 }
 
@@ -397,6 +397,8 @@ fn meta_matches(meta: &kache_format::EntryMeta, receipt: &Receipt, receipt_hash:
 }
 
 /// `kache artifact get`: re-verify the entry and restore it atomically to `dest`.
+/// The restored files are not synced: the entry outlives them, so a caller that
+/// loses one to a crash restores it again.
 fn get(
     config: &Config,
     trusted: &[String],
@@ -431,6 +433,10 @@ fn get(
             return Err(Failure::Corrupt(
                 "entry failed the store's checks".to_owned(),
             ));
+        }
+        // A busy or failing index says nothing about the stored bytes.
+        Err(error) if error.chain().any(|cause| cause.is::<rusqlite::Error>()) => {
+            return Err(internal(error));
         }
         Err(error) => return Err(corrupt(format!("{error:#}"))),
     };
@@ -492,7 +498,6 @@ fn get(
         if len != output.size || hasher.finalize().to_hex().as_str() != output.blake3 {
             return Err(corrupt(format!("{name}: blob does not match its digest")));
         }
-        out.sync_all().map_err(internal)?;
         set_mode(&tmp.join(name), output.exec).map_err(internal)?;
     }
     let receipt_path = tmp.join(RECEIPT);
@@ -501,7 +506,6 @@ fn get(
         check_signal(owner)?;
         out.write_all(chunk).map_err(internal)?;
     }
-    out.sync_all().map_err(internal)?;
     drop(out);
     set_mode(&receipt_path, false).map_err(internal)?;
     if dest.symlink_metadata().is_ok() {

@@ -765,7 +765,11 @@ fn spawn_auto_gc_worker(config: &Config) {
 /// entry is flushed here and now. That costs what an inline fsync always
 /// cost, and it keeps a store that never sees a daemon from accumulating
 /// entries whose every hit re-reads them to verify.
-fn flush_or_hand_off_durability(config: &Config, store: &Store, cache_key: &str) {
+pub(crate) fn flush_or_hand_off_durability<P: kache_store::ArtifactPolicy>(
+    config: &Config,
+    store: &kache_store::ArtifactStore<P>,
+    cache_key: &str,
+) {
     let _trace = crate::phase_trace::phase("durability_flush");
     let socket = config.socket_path();
     // A daemon that stopped answering will not flush what it is handed.
