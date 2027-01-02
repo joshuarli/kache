@@ -6,6 +6,10 @@
 //! receipt is accepted only when its backend id is in the exact allowlist
 //! `KACHE_TRUSTED_BACKENDS` (comma separated), and every restored byte is
 //! re-hashed against the receipt. Synchronous; the daemon is not involved.
+//!
+//! `kache artifact build-script <path>` puts the build-script launcher in the
+//! place of a script that Forge compiled or restored, so its runs are cached as
+//! they are behind `RUSTC_WRAPPER`.
 
 use crate::config::Config;
 use crate::target_gc::signals;
@@ -121,7 +125,8 @@ pub(crate) enum Stored {
     AlreadyPresent,
 }
 
-const USAGE: &str = "usage: kache artifact put <unit-dir> | get <backend> <key> <dest-dir>";
+const USAGE: &str =
+    "usage: kache artifact put <unit-dir> | get <backend> <key> <dest-dir> | build-script <path>";
 
 fn check_signal(owner: Option<&signals::Signals>) -> Result<(), Failure> {
     match owner.and_then(|_| signals::received()) {
@@ -154,6 +159,13 @@ pub(crate) fn run(args: &[std::ffi::OsString]) -> u8 {
                     return refuse("backend and key must be UTF-8");
                 };
                 run_guarded(|owner| get(&load_config()?, &trusted, backend, key, Path::new(dest), Some(owner))).map(|()| "restored")
+            }
+            [cmd, script] if *cmd == "build-script" => {
+                match crate::build_script::install_at(Path::new(script)) {
+                    Ok(true) => Ok("installed"),
+                    Ok(false) => Ok("disabled"),
+                    Err(error) => refuse(format!("{error:#}").replace('\n', " ")),
+                }
             }
             _ => Err(Failure::Usage),
         }
