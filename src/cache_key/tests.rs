@@ -17386,6 +17386,38 @@ fn a_bare_linker_is_keyed_by_its_content() {
 }
 
 #[test]
+fn a_named_linker_is_found_in_every_sysroot_rustc_searches() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("lib.rs");
+    std::fs::write(&source, "#![feature(no_core)]\n#![no_core]\n").unwrap();
+    let args = [
+        "rustc",
+        "--crate-name",
+        "app",
+        "--crate-type",
+        "cdylib",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--sysroot",
+        dir.path().to_str().unwrap(),
+        "-Clinker=rust-lld",
+        source.to_str().unwrap(),
+    ];
+    let args = RustcArgs::parse(&args.map(str::to_string)).unwrap();
+    let key = || {
+        compute_cache_key(&args, &FileHasher::new(), &PathNormalizer::empty(), &KeyEnv::capture())
+            .unwrap()
+    };
+    let from_toolchain = key();
+    let version = get_rustc_version(Path::new("rustc")).unwrap();
+    let tools = dir.path().join("lib/rustlib").join(rustc_host_triple(&version).unwrap());
+    let tools = tools.join("bin/self-contained");
+    std::fs::create_dir_all(&tools).unwrap();
+    kache_fs::testutil::write_executable(&tools.join("rust-lld"), "#!/bin/sh\nexit 1\n");
+    assert_ne!(key(), from_toolchain);
+}
+
+#[test]
 fn a_key_that_read_an_undeclared_variable_is_refused() {
     let env = crate::key_env::KeyEnv::from_parts([("RUSTFLAGS", "-a")], None);
     assert_eq!(complete_key(&env, "k".into()).unwrap(), "k");

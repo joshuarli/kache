@@ -210,6 +210,20 @@ pub(crate) enum LinkerKind {
     Bare,
 }
 
+/// The program rustc runs for a `-Clinker-flavor` without `-Clinker`, or `None`
+/// for the flavors of a compiler driver.
+fn bare_flavor_program(flavor: &str) -> Option<&'static str> {
+    match flavor {
+        "gcc" | "gnu-cc" | "gnu-lld-cc" | "darwin-cc" | "darwin-lld-cc" | "unix-cc"
+        | "wasm-lld-cc" | "em" | "em-cc" => None,
+        "bpf" => Some("bpf-linker"),
+        "llbc" => Some("llvm-bitcode-linker"),
+        "msvc" => Some("link.exe"),
+        "gnu" | "darwin" | "unix" | "ld" => Some("ld"),
+        _ => Some("lld"),
+    }
+}
+
 /// Parsed rustc invocation arguments relevant to caching.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct RustcArgs {
@@ -1218,17 +1232,22 @@ impl RustcArgs {
 
     /// How rustc runs this link's linker, by the rules of its `linker_and_flavor`:
     /// the flavor decides, then the stem of the linker's file name without a
-    /// numeric version suffix. With neither, a Unix target uses the `cc` driver.
+    /// numeric version suffix, then the target.
     pub(crate) fn linker_kind(&self) -> LinkerKind {
+        // rustc runs the linker of these targets itself, whatever its name.
+        if self.target.as_deref().is_some_and(|target| {
+            target.starts_with("bpf") || target.starts_with("nvptx")
+        }) {
+            return LinkerKind::Bare;
+        }
         if let Some(flavor) = self.get_codegen_opt("linker-flavor") {
-            return match flavor {
-                "gcc" | "gnu-cc" | "gnu-lld-cc" | "darwin-cc" | "darwin-lld-cc" | "unix-cc"
-                | "wasm-lld-cc" | "em" => LinkerKind::Driver,
-                _ => LinkerKind::Bare,
+            return match bare_flavor_program(flavor) {
+                None => LinkerKind::Driver,
+                Some(_) => LinkerKind::Bare,
             };
         }
         let Some(linker) = self.get_codegen_opt("linker") else {
-            return LinkerKind::Driver;
+            return self.target_linker_kind();
         };
         let stem = Path::new(linker)
             .file_stem()
@@ -1243,9 +1262,54 @@ impl RustcArgs {
         match name {
             "ld" | "ld.lld" | "lld" | "rust-lld" | "lld-link" | "link" | "wasm-ld"
             | "llvm-bitcode-linker" => LinkerKind::Bare,
-            name if name.ends_with("-ld") => LinkerKind::Bare,
-            _ => LinkerKind::Driver,
+            name if name.ends_with("-ld") || name.ends_with("-wasm-ld") => LinkerKind::Bare,
+            "gcc" | "g++" | "clang" | "clang++" | "emcc" => LinkerKind::Driver,
+            name if ["-gcc", "-g++", "-clang", "-clang++"]
+                .iter()
+                .any(|driver| name.ends_with(driver)) =>
+            {
+                LinkerKind::Driver
+            }
+            _ => self.target_linker_kind(),
         }
+    }
+
+    /// What the target runs when no option names a linker kind. The targets
+    /// whose specification defaults to a `cc` driver are listed; a bare linker
+    /// is the answer that keys the linker by content.
+    fn target_linker_kind(&self) -> LinkerKind {
+        const DRIVER_SYSTEMS: [&str; 10] = [
+            "linux", "apple", "android", "androideabi", "freebsd", "netbsd", "openbsd",
+            "dragonfly", "solaris", "illumos",
+        ];
+        let Some(target) = self.target.as_deref() else {
+            return LinkerKind::Driver;
+        };
+        if !target.ends_with(".json")
+            && target != "x86_64-unknown-linux-none"
+            && target.split('-').any(|part| DRIVER_SYSTEMS.contains(&part))
+        {
+            LinkerKind::Driver
+        } else {
+            LinkerKind::Bare
+        }
+    }
+
+    /// The program the options name for a link that rustc runs without a
+    /// driver. `None` when they name none, and the target's own default runs.
+    pub(crate) fn named_bare_linker(&self) -> Result<Option<&str>> {
+        if let Some(linker) = self.get_codegen_opt("linker") {
+            return Ok(Some(linker));
+        }
+        let Some(flavor) = self.get_codegen_opt("linker-flavor") else {
+            return Ok(None);
+        };
+        // `+lld` and `-lld` change the program of some flavors on some targets.
+        anyhow::ensure!(
+            self.get_codegen_opt("linker-features").is_none(),
+            "cannot tell which linker -Clinker-features selects for -Clinker-flavor={flavor}"
+        );
+        Ok(bare_flavor_program(flavor))
     }
 
     /// Whether this invocation emits debug info.
@@ -2287,16 +2351,59 @@ mod tests {
         assert!(dep.path.is_some());
     }
 
+    fn link_args(extra: &[&str]) -> RustcArgs {
+        let argv = ["rustc", "--crate-name", "foo", "src/lib.rs"];
+        let argv = argv.iter().chain(extra).map(|arg| arg.to_string());
+        RustcArgs::parse(&argv.collect::<Vec<_>>()).unwrap()
+    }
+
+    /// Without a name rustc knows, the target decides, as the pinned rustc runs
+    /// `wild` for each of these.
+    #[test]
+    fn a_target_decides_for_an_unknown_linker_name() {
+        let kind = |target: &str, linker: &str| {
+            link_args(&["--target", target, &format!("-Clinker={linker}")]).linker_kind()
+        };
+        for target in [
+            "wasm32-unknown-unknown", "wasm32-wasip1", "thumbv7em-none-eabi",
+            "x86_64-unknown-linux-none", "x86_64-unknown-uefi", "specs/aarch64-linux-mine.json",
+        ] {
+            assert_eq!(kind(target, "wild"), LinkerKind::Bare, "{target}");
+            assert_eq!(kind(target, "arm-none-eabi-gcc"), LinkerKind::Driver, "{target}");
+        }
+        for target in [
+            "aarch64-apple-darwin", "aarch64-apple-ios", "x86_64-unknown-linux-musl",
+            "aarch64-linux-android", "x86_64-unknown-freebsd",
+        ] {
+            assert_eq!(kind(target, "wild"), LinkerKind::Driver, "{target}");
+            assert_eq!(kind(target, "rust-lld"), LinkerKind::Bare, "{target}");
+        }
+        assert_eq!(kind("bpfel-unknown-none", "clang"), LinkerKind::Bare);
+    }
+
+    #[test]
+    fn a_bare_flavor_names_the_program_rustc_defaults_to() {
+        for (flavor, program) in [
+            ("ld", "ld"), ("gnu", "ld"), ("darwin", "ld"), ("ld.lld", "lld"), ("ld64.lld", "lld"),
+            ("wasm-ld", "lld"), ("wasm-lld", "lld"), ("gnu-lld", "lld"), ("bpf", "bpf-linker"),
+            ("llbc", "llvm-bitcode-linker"),
+        ] {
+            let args = link_args(&[&format!("-Clinker-flavor={flavor}")]);
+            assert_eq!(args.linker_kind(), LinkerKind::Bare, "{flavor}");
+            assert_eq!(args.named_bare_linker().unwrap(), Some(program), "{flavor}");
+        }
+        let named = link_args(&["-Clinker-flavor=ld", "-Clinker=x", "-Clinker-features=+lld"]);
+        assert_eq!(named.named_bare_linker().unwrap(), Some("x"));
+        let unnamed = link_args(&["--target", "wasm32-unknown-unknown"]);
+        assert_eq!(unnamed.named_bare_linker().unwrap(), None);
+        let changed = link_args(&["-Clinker-flavor=ld", "-Clinker-features=+lld"]);
+        assert!(changed.named_bare_linker().is_err());
+    }
+
     /// Names and results as the pinned rustc runs them for aarch64-apple-darwin.
     #[test]
     fn linker_kind_follows_rustc() {
-        let kind = |extra: &[&str]| {
-            let argv = ["rustc", "--crate-name", "foo", "src/lib.rs"];
-            let argv = argv.iter().chain(extra).map(|arg| arg.to_string());
-            RustcArgs::parse(&argv.collect::<Vec<_>>())
-                .unwrap()
-                .linker_kind()
-        };
+        let kind = |extra: &[&str]| link_args(extra).linker_kind();
         assert_eq!(kind(&[]), LinkerKind::Driver);
         for name in [
             "ld", "ld-64", "ld.sh", "ld.mold", "ld.lld", "ld.lld-18", "lld", "lld-18", "rust-lld",
@@ -2314,6 +2421,7 @@ mod tests {
             ("ld", LinkerKind::Bare),
             ("gcc", LinkerKind::Driver),
             ("darwin-lld-cc", LinkerKind::Driver),
+            ("em-cc", LinkerKind::Driver),
         ] {
             assert_eq!(kind(&["-Clinker=x", &format!("-Clinker-flavor={flavor}")]), expected, "{flavor}");
         }
