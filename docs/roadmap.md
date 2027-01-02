@@ -103,6 +103,33 @@ Why now: Play reports 14.7 s second-worktree Forge build versus 351 s cold Cargo
 - **FKC-03 — qualification and hillclimb.** Use existing cache-key underkeying tests, store fault and concurrent-publication tests, e2e/oracle and `make check` gates. Add narrow executable negative controls: backend switch/rebuild, semantic options, target/ISA, dependency/IR and linker changes, corrupted or missing artifacts, relocation, concurrent identical requests, interrupted producers and daemon unavailability, eviction/GC with live links. Compare Forge uncached, cold and warm cached outputs byte-for-byte where deterministic (including whole-program artifacts); where nondeterminism is intrinsic, document and independently prove equivalent behavior rather than allowing cache-induced differences. Require matching diagnostics/exit semantics, no silent fallback, correct outputs, downstream link and execution, and actual reuse. Run strict Forge Play dev/dist and extracted release tests, representative media correctness checks, XSH release-shaped fat LTO and owned linker, then native-heavy Chromium workloads as available. Include native macOS arm64 and Linux x86-64 musl; native aarch64 musl for fleet rollout when provisioned. Pair on quiet hosts; compare Forge+kache to Forge native store with equally primed state and inputs. No material regression in cold/warm/edit/relocated/concurrent wall time, disk or correctness; optimize measured losses, including client/daemon overhead, clone restoration and shared-store locking. Use established performance methodology and report missing cells as unqualified. Do not confuse compiler runtime quality with cache performance.
 - **FKC-04 — cutover.** Once verified, ship pinned versions via the existing release/Buildlib mechanisms; update Forge and first consumer (Play) setup so kache is the normal fleet cache, then XSH and other qualified consumers. Disable redundant Forge unit/native/LTO storage in integrated mode only after equivalent capabilities are proven, and remove duplicate fleet-fork paths once no supported caller needs them. Keep explicit uncached operation and a git/pin rollback; no permanent second active cache for the same artifacts. Do not delete users' old stores or migrate raw bytes implicitly. Preserve standalone/upstream compatibility; if a specialized compiler cache cannot yet be safely replaced, isolate it, record why and keep the migration open. Close only on actual end-to-end evidence, not a new config flag.
 
+### Results
+
+**2027-01-02, XSH on Linux x86_64 musl.** Forge `8a53f9c1` runs Kache `ebc800d6` as its artifact provider: Forge asks
+`kache-engine` for a unit by its own key and compiles when there is none. Rustc is wrapped once. This is the
+alternative FKC-01 allows, so nothing stacks `RUSTC_WRAPPER`. The comparison with Forge's own store used the same
+compiler, inputs and flags for 270 units of XSH:
+
+| | Forge's store | Kache |
+|---|---:|---:|
+| Build that fills the store | 199.1 s | 182.7 s |
+| Three builds that restore everything | 1.57, 1.50, 1.64 s | 1.84, 1.79, 3.25 s |
+| Store size | 1,058 MB | 465 MB |
+
+- All eight builds exited 0 with the same executables, and each warm build restored 270 of 270 units.
+- With a backend Kache does not trust, the provider refused the request and Forge compiled the 47 units itself.
+- In XSH's own lint container the first build took 185 s and the next, in an empty target directory, 44 s. Both exited 0.
+- The host was shared, so read the times as "no large loss", not as a gain. A warm restore costs 0.2 to 0.3 s more.
+
+What this does not cover, by slice:
+
+- **FKC-00:** Play, and the plain Cargo and LLVM controls on a quiet host.
+- **FKC-01:** identical diagnostics for failed and warning units, and corrupt or missing sidecars.
+- **FKC-02:** whole-program LTO objects and native C objects. Forge still keeps both in its own store.
+- **FKC-03:** interrupted writers, eviction during a build, concurrent builds, ARM64 and macOS.
+- **FKC-04:** XSH's Lint and Test jobs are the first consumer. Forge's own store stays the default until the rows above
+  pass.
+
 Keep work small: initial baseline and minimal adapter first, then one artifact class at a time. Do not invent another caching service, universal compiler interface, new bookkeeping system or policy layer. Use existing kache releases, protocol, tests and metrics; changes in Forge should be narrow and upstreamable where appropriate. Follow both repositories' verification rules and the fleet's executable-contract standard. No cache speedup justifies an incorrect hit.
 
 ## Campaign: mr-boxington 2.0 shootout
