@@ -12,6 +12,28 @@ fn distinguish_help_and_invalid_requests() {
 }
 
 #[test]
+fn build_script_takes_only_a_script_in_a_cargo_build_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let unit = dir.path().join("debug/build/pkg-1");
+    fs::create_dir_all(&unit).unwrap();
+    let install = |path: &Path| run(&["build-script".into(), path.into()]);
+    let script = unit.join("build_script_build-1");
+    kache_fs::testutil::write_executable(&script, "#!/bin/sh\necho real\n");
+    assert_eq!(install(&script), 0);
+    assert_eq!(
+        fs::read_to_string(unit.join("build_script_build-1.kache-real")).unwrap(),
+        "#!/bin/sh\necho real\n"
+    );
+    assert!(unit.join(crate::build_script::LAUNCH_RECORD).is_file());
+
+    let program = dir.path().join("program");
+    kache_fs::testutil::write_executable(&program, "#!/bin/sh\necho program\n");
+    assert_eq!(install(&program), 3);
+    assert_eq!(install(&unit.join("absent")), 3);
+    assert_eq!(fs::read_to_string(&program).unwrap(), "#!/bin/sh\necho program\n");
+}
+
+#[test]
 fn interrupt_discards_staging_without_evicting_the_unit() {
     const CHILD: &str = "KACHE_TEST_ARTIFACT_INTERRUPT_CHILD";
     if std::env::var_os(CHILD).is_none() {

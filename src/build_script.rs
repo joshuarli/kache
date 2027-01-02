@@ -161,6 +161,16 @@ pub(crate) fn install_shim(args: &RustcArgs) {
     }
 }
 
+/// [`install_shim`] for a compiler front-end that knows which binary it
+/// produced. Whether the launcher is now in its place.
+pub(crate) fn install_at(executable: &Path) -> Result<bool> {
+    if !enabled() || !cfg!(unix) {
+        return Ok(false);
+    }
+    install(executable)?;
+    Ok(true)
+}
+
 #[cfg(unix)]
 pub(crate) fn install(executable: &Path) -> Result<()> {
     use std::os::unix::ffi::OsStrExt;

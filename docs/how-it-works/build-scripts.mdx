@@ -15,6 +15,10 @@ Kache therefore caches the run itself. After the rustc wrapper produces a
 the path Cargo expects and installs a launcher there. Cargo runs the launcher,
 which hands the invocation to Kache.
 
+Forge with Kache as its artifact provider gets the same launcher. Forge compiles
+or restores the script, then runs `kache artifact build-script <path>`, which
+installs the launcher in its place.
+
 The launcher is a small native program that ships inside Kache. It passes
 Cargo's environment on unchanged, including `DEP_*` variables whose names a
 shell would drop: Cargo spells a `links` dependency's metadata keys as the
