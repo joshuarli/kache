@@ -1,4 +1,4 @@
-use crate::args::RustcArgs;
+use crate::args::{LinkerKind, RustcArgs};
 use crate::invocation::InvocationEnv;
 use crate::invocation::process::CommandExt as _;
 use crate::path_normalizer::{PathNormalizer, check_for_path_leak};
@@ -3887,6 +3887,20 @@ fn compute_key_into(
         let mut header = [0; 2];
         if file.read(&mut header)? == 2 && &header == b"#!" {
             fold_field(&mut hasher, b"linker_script.v1:", file_hasher.hash(&driver)?.as_bytes());
+        }
+    }
+
+    // A linker rustc runs itself is keyed by content. Its path is left out of
+    // the key, and `lld --version` names nothing under its generic name.
+    // Windows links pin their linker with the MSVC identity.
+    let link_target = args.target.as_deref().or(rustc_host_triple(&rustc_version));
+    if args.invokes_linker()
+        && args.linker_kind() == LinkerKind::Bare
+        && !link_target.is_some_and(|target| target.contains("windows"))
+        && let Some(linker) = args.named_bare_linker()?
+    {
+        for file in bare_linker_files(args, linker, &rustc_version, invocation)? {
+            fold_field(&mut hasher, b"bare_linker.v1:", file_hasher.hash(&file)?.as_bytes());
         }
     }
 
@@ -9763,6 +9777,14 @@ pub(crate) fn get_rustc_sysroot_for(args: &RustcArgs, env: &InvocationEnv) -> Op
     default_rustc_sysroot_for(&args.rustc, env)
 }
 
+/// The sysroots rustc searches for its own tools and libraries, in its order.
+fn sysroots_for<'a>(args: &'a RustcArgs, env: &'a InvocationEnv) -> impl Iterator<Item = PathBuf> + 'a {
+    args.sysroot
+        .iter()
+        .filter_map(|root| env.resolve(root))
+        .chain(default_rustc_sysroot_for(&args.rustc, env))
+}
+
 /// `rustc --print sysroot` without `--sysroot`: the toolchain's own sysroot,
 /// file-cached like the version probe.
 fn default_rustc_sysroot_for(rustc: &Path, env: &InvocationEnv) -> Option<PathBuf> {
@@ -9801,12 +9823,7 @@ pub(crate) fn toolchain_codegen_backends_for(
     env: &InvocationEnv,
 ) -> Result<Vec<(String, String)>> {
     let host = rustc_host_triple(rustc_version).context("rustc -vV reports no host")?;
-    let sysroots = args
-        .sysroot
-        .iter()
-        .filter_map(|root| env.resolve(root))
-        .chain(default_rustc_sysroot_for(&args.rustc, env));
-    let found = codegen_backend_libraries(sysroots, host, name, file_hasher)?;
+    let found = codegen_backend_libraries(sysroots_for(args, env), host, name, file_hasher)?;
     anyhow::ensure!(
         !found.is_empty(),
         "codegen backend {name} is not installed in the toolchain"
@@ -11311,6 +11328,30 @@ where
         hasher.update(linker_id.as_bytes());
         hasher.update(b"\n");
     }
+}
+
+/// The files a linker that rustc runs without a driver can be. rustc looks a
+/// bare name up in the tools of each sysroot, then in the client's PATH, and
+/// whether it searches `self-contained` depends on the target, so every copy counts.
+fn bare_linker_files(
+    args: &RustcArgs,
+    linker: &str,
+    rustc_version: &str,
+    env: &InvocationEnv,
+) -> Result<Vec<PathBuf>> {
+    let linker = Path::new(linker);
+    let mut files = Vec::new();
+    if linker.file_name() == Some(linker.as_os_str()) {
+        let host = rustc_host_triple(rustc_version).context("rustc -vV reports no host")?;
+        for sysroot in sysroots_for(args, env) {
+            let tools = sysroot.join("lib/rustlib").join(host).join("bin");
+            files.extend([tools.join(linker), tools.join("self-contained").join(linker)]);
+        }
+    }
+    files.extend(env.resolve_program(linker));
+    files.retain(|file| file.is_file());
+    anyhow::ensure!(!files.is_empty(), "the linker {} could not be found", linker.display());
+    Ok(files)
 }
 
 pub(crate) fn resolve_link_driver_for(args: &RustcArgs, env: &InvocationEnv) -> Option<PathBuf> {

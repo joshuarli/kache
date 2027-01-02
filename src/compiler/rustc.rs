@@ -9,7 +9,7 @@ use anyhow::Result;
 use std::borrow::Cow;
 use std::path::PathBuf;
 
-use crate::args::RustcArgs;
+use crate::args::{LinkerKind, RustcArgs};
 use crate::cache_key::{KeyOutputs, compute_cache_key_with_outputs};
 use crate::compile;
 use crate::key_env::KeyEnv;
@@ -295,6 +295,7 @@ impl RustcCompiler {
         ]
         .into_iter()
         .flatten()
+        .flat_map(|option| option.rustc_args(parsed.linker_kind()))
         .chain(link_args.iter().cloned())
         .collect();
         let compiler_args = if injected.is_empty() {
@@ -530,6 +531,27 @@ enum LinkLane {
     Adaptive,
 }
 
+/// An ld64 option Kache adds to a link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Ld64Option {
+    name: &'static str,
+    value: String,
+}
+
+impl Ld64Option {
+    /// The rustc arguments that hand the option to this kind of linker.
+    fn rustc_args(&self, linker: LinkerKind) -> Vec<String> {
+        let Self { name, value } = self;
+        match linker {
+            LinkerKind::Driver => vec![format!("-Clink-arg=-Wl,{name},{value}")],
+            LinkerKind::Bare => vec![
+                format!("-Clink-arg={name}"),
+                format!("-Clink-arg={value}"),
+            ],
+        }
+    }
+}
+
 /// ld64 `-install_name` for a cached macOS proc-macro link.
 ///
 /// rustc gives a dylib's `LC_ID_DYLIB` its absolute output path, so the same
@@ -544,7 +566,7 @@ fn macos_install_name_flag(
     parsed: &RustcArgs,
     all_args: &[String],
     lane: LinkLane,
-) -> Option<String> {
+) -> Option<Ld64Option> {
     macos_install_name_flag_inner(parsed, all_args, lane)
 }
 
@@ -553,7 +575,7 @@ fn macos_install_name_flag(
     _parsed: &RustcArgs,
     _all_args: &[String],
     _lane: LinkLane,
-) -> Option<String> {
+) -> Option<Ld64Option> {
     None
 }
 
@@ -562,7 +584,7 @@ fn macos_install_name_flag_inner(
     parsed: &RustcArgs,
     all_args: &[String],
     lane: LinkLane,
-) -> Option<String> {
+) -> Option<Ld64Option> {
     if lane == LinkLane::Passthrough || !parsed.emits_link() {
         return None;
     }
@@ -580,9 +602,10 @@ fn macos_install_name_flag_inner(
         return None;
     }
     let crate_name = parsed.crate_name.as_deref()?;
-    Some(format!(
-        "-Clink-arg=-Wl,-install_name,@rpath/lib{crate_name}.dylib"
-    ))
+    Some(Ld64Option {
+        name: "-install_name",
+        value: format!("@rpath/lib{crate_name}.dylib"),
+    })
 }
 
 /// ld64 `-oso_prefix` for a cached macOS debug link.
@@ -598,7 +621,7 @@ fn macos_oso_prefix_flag(
     parsed: &RustcArgs,
     all_args: &[String],
     lane: LinkLane,
-) -> Option<String> {
+) -> Option<Ld64Option> {
     macos_oso_prefix_flag_inner(parsed, all_args, lane)
 }
 
@@ -607,7 +630,7 @@ fn macos_oso_prefix_flag(
     _parsed: &RustcArgs,
     _all_args: &[String],
     _lane: LinkLane,
-) -> Option<String> {
+) -> Option<Ld64Option> {
     None
 }
 
@@ -616,7 +639,7 @@ fn macos_oso_prefix_flag_inner(
     parsed: &RustcArgs,
     all_args: &[String],
     lane: LinkLane,
-) -> Option<String> {
+) -> Option<Ld64Option> {
     if lane == LinkLane::Passthrough {
         return None;
     }
@@ -629,7 +652,11 @@ fn macos_oso_prefix_flag_inner(
     if !parsed.is_executable_output() || !parsed.emits_link() {
         return None;
     }
-    if all_args.iter().any(|arg| arg.contains("-oso_prefix,")) {
+    let named = match parsed.linker_kind() {
+        LinkerKind::Driver => "-oso_prefix,",
+        LinkerKind::Bare => "-oso_prefix",
+    };
+    if all_args.iter().any(|arg| arg.contains(named)) {
         return None;
     }
     if parsed
@@ -647,7 +674,10 @@ fn macos_oso_prefix_flag_inner(
     if !prefix.ends_with(['/', '\\']) {
         prefix.push('/');
     }
-    Some(format!("-Clink-arg=-Wl,-oso_prefix,{prefix}"))
+    Some(Ld64Option {
+        name: "-oso_prefix",
+        value: prefix,
+    })
 }
 
 /// The directory every OSO path in this link sits under: Cargo's profile
@@ -700,6 +730,18 @@ mod tests {
     fn s(args: &[&str]) -> Vec<String> {
         args.iter().map(|a| a.to_string()).collect()
     }
+    fn oso_prefix(value: &str) -> Ld64Option {
+        Ld64Option {
+            name: "-oso_prefix",
+            value: value.to_string(),
+        }
+    }
+    fn install_name(value: &str) -> Ld64Option {
+        Ld64Option {
+            name: "-install_name",
+            value: value.to_string(),
+        }
+    }
     fn proc_macro_args(extra: &[&str]) -> RustcArgs {
         let mut argv = vec![
             "rustc",
@@ -719,8 +761,8 @@ mod tests {
     fn a_cached_proc_macro_gets_a_checkout_independent_install_name() {
         let parsed = proc_macro_args(&[]);
         assert_eq!(
-            macos_install_name_flag_inner(&parsed, &parsed.all_args, LinkLane::Cache).as_deref(),
-            Some("-Clink-arg=-Wl,-install_name,@rpath/libpm.dylib")
+            macos_install_name_flag_inner(&parsed, &parsed.all_args, LinkLane::Cache),
+            Some(install_name("@rpath/libpm.dylib"))
         );
         let darwin = proc_macro_args(&["--target", "aarch64-apple-darwin"]);
         assert!(
@@ -776,6 +818,35 @@ mod tests {
                 "{kind} keeps the name its consumers may record"
             );
         }
+    }
+
+    #[test]
+    fn a_bare_linker_gets_the_name_and_value_as_two_arguments() {
+        let option = oso_prefix("/checkout, two/target/debug/");
+        assert_eq!(
+            option.rustc_args(LinkerKind::Driver),
+            ["-Clink-arg=-Wl,-oso_prefix,/checkout, two/target/debug/"]
+        );
+        assert_eq!(
+            option.rustc_args(LinkerKind::Bare),
+            [
+                "-Clink-arg=-oso_prefix",
+                "-Clink-arg=/checkout, two/target/debug/"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_oso_prefix_the_caller_passed_to_a_bare_linker_is_kept() {
+        let parsed = proc_macro_args(&[
+            "-Clinker=rust-lld",
+            "-Clink-arg=-oso_prefix",
+            "-Clink-arg=/mine/",
+        ]);
+        assert_eq!(
+            macos_oso_prefix_flag_inner(&parsed, &parsed.all_args, LinkLane::Cache),
+            None
+        );
     }
 
     #[test]
@@ -1510,7 +1581,8 @@ mod tests {
 
             let (parsed, argv) = debug_bin_args(&out_dir, &[]);
             let flag = macos_oso_prefix_flag_inner(&parsed, &argv, LinkLane::Cache).unwrap();
-            let link_arg = flag.strip_prefix("-Clink-arg=").unwrap();
+            let args = flag.rustc_args(LinkerKind::Driver);
+            let link_arg = args[0].strip_prefix("-Clink-arg=").unwrap();
             let binary = out_dir.join("foo");
             cc(&[
                 main.as_os_str(),
@@ -1554,7 +1626,7 @@ mod tests {
         let out_dir = profile.join("deps");
         std::fs::create_dir_all(&out_dir).unwrap();
 
-        let expected = |root: &Path| format!("-Clink-arg=-Wl,-oso_prefix,{}/", root.display());
+        let expected = |root: &Path| oso_prefix(&format!("{}/", root.display()));
         let (parsed, argv) = debug_bin_args(&out_dir, &[]);
         let flag = macos_oso_prefix_flag_inner(&parsed, &argv, LinkLane::Cache).unwrap();
         assert_eq!(flag, expected(&profile));
@@ -1704,7 +1776,7 @@ mod tests {
         let profile = dir.path().join("target/debug");
         let out_dir = profile.join("deps");
         std::fs::create_dir_all(&out_dir).unwrap();
-        let prefixed = Some(format!("-Clink-arg=-Wl,-oso_prefix,{}/", profile.display()));
+        let prefixed = Some(oso_prefix(&format!("{}/", profile.display())));
         let link = |kind: &[&str]| {
             let mut argv = vec!["rustc", "--crate-name", "foo"];
             argv.extend_from_slice(kind);
@@ -1734,9 +1806,8 @@ mod tests {
 
         let proc_macro = link(&["--crate-type", "proc-macro"]);
         assert_eq!(
-            macos_install_name_flag_inner(&proc_macro, &proc_macro.all_args, LinkLane::Adaptive)
-                .as_deref(),
-            Some("-Clink-arg=-Wl,-install_name,@rpath/libfoo.dylib"),
+            macos_install_name_flag_inner(&proc_macro, &proc_macro.all_args, LinkLane::Adaptive),
+            Some(install_name("@rpath/libfoo.dylib")),
             "an adaptive proc macro keeps its checkout-independent install name"
         );
 
