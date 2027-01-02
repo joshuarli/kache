@@ -4952,7 +4952,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
             }
         }
 
-        // Keep the common case's bulk IO outside the writer lock. Large
+        // Keep the common case's IO outside the writer lock. Large
         // entries verify sequentially under it rather than retaining enough
         // handles to exhaust a normal process descriptor limit.
         let sequential = meta.files.len() > DURABILITY_MAX_VERIFIED_HANDLES;
@@ -4966,6 +4966,20 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
                 verified.push(blob);
             }
         }
+        // A replacement takes the writer lock and renames a new file into
+        // place, so the identity check under the lock below notices one that
+        // lands after this sync.
+        let mut metadata_file = match open_published_file(&meta_path) {
+            Ok(file) => file,
+            Err(_) => return Ok(false),
+        };
+        let mut current_meta = Vec::new();
+        std::io::Read::read_to_end(&mut metadata_file, &mut current_meta)?;
+        if current_meta != meta_bytes {
+            return Ok(false);
+        }
+        sync_file(&metadata_file).context("flushing entry metadata")?;
+        crate::atomic::fsync_dir(&entry_dir).context("flushing entry directory")?;
         before_promotion();
         let tx = self.db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let current_hashes: Option<(Option<String>, Option<String>)> = tx
@@ -4979,15 +4993,6 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
         if current_hashes.as_ref().map(|(m, _)| m.as_deref()) != metadata_hash.as_deref().map(Some)
             || current_hashes.as_ref().map(|(_, c)| c.as_deref()) != content_hash.as_deref().map(Some)
         {
-            return Ok(false);
-        }
-        let mut metadata_file = match open_published_file(&meta_path) {
-            Ok(file) => file,
-            Err(_) => return Ok(false),
-        };
-        let mut current_meta = Vec::new();
-        std::io::Read::read_to_end(&mut metadata_file, &mut current_meta)?;
-        if current_meta != meta_bytes {
             return Ok(false);
         }
         if sequential {
@@ -5008,8 +5013,6 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
                 }
             }
         }
-        sync_file(&metadata_file).context("flushing entry metadata")?;
-        crate::atomic::fsync_dir(&entry_dir).context("flushing entry directory")?;
         if kache_fs::file_identity(&meta_path).ok()
             != Some(kache_fs::handle_identity(&metadata_file)?)
         {
