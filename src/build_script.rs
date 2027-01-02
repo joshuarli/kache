@@ -2002,7 +2002,7 @@ impl Run {
             .map(|meta| meta.len())
             .sum();
         let store_start = std::time::Instant::now();
-        let put = self.store.put_with_compile_time_independent(
+        let (put, _) = self.store.put_with_compile_time_independent(
             &key,
             CRATE_NAME,
             &["build-script".to_string()],

@@ -346,7 +346,7 @@ fn publish(
     let store = Store::open(config).map_err(internal)?;
     if let Some(meta) = store.stored_meta(&key)
         && store.contains(&key)
-        && meta_matches(&meta, receipt, receipt_hash)
+        && files_match(&meta.files, receipt, receipt_hash)
     {
         return Ok(Stored::AlreadyPresent);
     }
@@ -357,7 +357,7 @@ fn publish(
         .collect();
     files.push((on_disk[RECEIPT].clone(), RECEIPT.to_owned()));
     check_signal(owner)?;
-    store
+    let (_, files) = store
         .put_with_compile_time_independent(
             &key,
             &receipt.crate_name,
@@ -371,26 +371,39 @@ fn publish(
             0,
         )
         .map_err(internal)?;
-    // The store hashes its own snapshot; if a file changed after our check, undo.
-    let stored = store.stored_meta(&key);
-    if !stored.is_some_and(|meta| meta_matches(&meta, receipt, receipt_hash)) {
-        let _ = store.remove_entry(&key);
-        return refuse("unit files changed while storing");
-    }
+    accept(&store, &key, &files, receipt, receipt_hash)?;
     crate::wrapper::flush_or_hand_off_durability(config, &store, &key);
     Ok(Stored::New)
 }
 
-/// Whether stored metadata lists exactly the receipt's outputs, by hash and size.
-fn meta_matches(meta: &kache_format::EntryMeta, receipt: &Receipt, receipt_hash: &str) -> bool {
+/// Refuse and undo a store of `files` that differ from the checked receipt: one changed after the check.
+/// Another build may have stored the key since, with a receipt of its own. That entry is neither judged nor removed.
+fn accept(
+    store: &Store,
+    key: &str,
+    files: &[CachedFile],
+    receipt: &Receipt,
+    receipt_hash: &str,
+) -> Result<(), Failure> {
+    if files_match(files, receipt, receipt_hash) {
+        return Ok(());
+    }
+    if store.stored_meta(key).is_some_and(|meta| meta.files == files) {
+        let _ = store.remove_entry(key);
+    }
+    refuse("unit files changed while storing")
+}
+
+/// Whether stored files are exactly the receipt's outputs, by hash and size.
+fn files_match(files: &[CachedFile], receipt: &Receipt, receipt_hash: &str) -> bool {
     let mut want: BTreeMap<&str, (&str, Option<u64>)> = receipt
         .outputs
         .iter()
         .map(|o| (o.name.as_str(), (o.blake3.as_str(), Some(o.size))))
         .collect();
     want.insert(RECEIPT, (receipt_hash, None));
-    meta.files.len() == want.len()
-        && meta.files.iter().all(|f: &CachedFile| {
+    files.len() == want.len()
+        && files.iter().all(|f: &CachedFile| {
             want.remove(f.name.as_str())
                 .is_some_and(|(hash, size)| hash == f.hash && size.is_none_or(|s| s == f.size))
         })
@@ -458,7 +471,7 @@ fn get(
     if check_receipt(&receipt, trusted).is_err()
         || receipt.backend != backend
         || receipt.key != key
-        || !meta_matches(&meta, &receipt, &receipt_file.hash)
+        || !files_match(&meta.files, &receipt, &receipt_file.hash)
     {
         return Err(corrupt(
             "receipt does not match the stored files".to_owned(),

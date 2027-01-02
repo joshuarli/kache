@@ -15090,7 +15090,7 @@ fn committed_generation_wins_over_commit_error() {
     let output = dir.path().join("output.o");
     fs::write(&output, b"committed").unwrap();
     set_put_fault(PutStage::CommitSucceeded, 1);
-    let result = store.put_with_compile_time_independent("key", "unit", &[], &[], "target", "dev", &[(output, "output.o".into())], "", "", 0).unwrap();
+    let (result, _) = store.put_with_compile_time_independent("key", "unit", &[], &[], "target", "dev", &[(output, "output.o".into())], "", "", 0).unwrap();
     assert_eq!(result.retries, 0);
     let meta = store.get("key").unwrap().unwrap();
     assert_eq!(fs::read(store.blob_path(&meta.files[0].hash)).unwrap(), b"committed");

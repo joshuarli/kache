@@ -1830,7 +1830,7 @@ fn run_cc_with_store(
                 // for lack of space asks for recovery. Neither blocks the compile.
                 after_store(config, store, put.as_ref().err());
                 match put {
-                    Ok(result) => {
+                    Ok((result, _)) => {
                         store_put = result;
                         publication_succeeded = true;
                         flush_or_hand_off_durability(config, store, &cache_key);

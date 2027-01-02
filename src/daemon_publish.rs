@@ -479,7 +479,7 @@ fn publish_one(daemon: &Arc<Daemon>, config: &Config, store: &Store, job: Publis
     // after one refused for lack of space.
     crate::wrapper::after_store(config, store, put.as_ref().err());
     match put {
-        Ok(put) => {
+        Ok((put, _)) => {
             event.publication_succeeded = true;
             event.result = if put.is_full_dup() {
                 EventResult::Dup

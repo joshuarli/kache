@@ -322,6 +322,35 @@ fn concurrent_publishers_restore_isolated_backend_units() {
 }
 
 #[test]
+fn an_entry_that_another_build_stored_meanwhile_is_kept() {
+    let f = Fixture::new();
+    // Each build writes its own receipt for the same key, for example with the time its compile took.
+    let (first, receipt) = f.unit("first");
+    let (second, mut other) = f.unit("second");
+    fs::write(second.join("lib.rlib"), b"another build").unwrap();
+    other.outputs[0].blake3 = blake3::hash(b"another build").to_hex().to_string();
+    other.outputs[0].size = 13;
+    f.write_receipt(&second, &other);
+    assert_eq!(receipt.key, other.key);
+
+    let key = cache_key(&receipt.backend, &receipt.key);
+    let store = Store::open(&f.config).unwrap();
+    f.put(&first).unwrap();
+    let files = store.stored_meta(&key).unwrap().files;
+    f.put(&second).unwrap();
+
+    let hash = |dir: &Path| blake3::hash(&fs::read(dir.join(RECEIPT)).unwrap()).to_hex().to_string();
+    accept(&store, &key, &files, &receipt, &hash(&first)).unwrap();
+    assert!(matches!(
+        accept(&store, &key, &files, &receipt, &hash(&second)),
+        Err(Failure::Refused(_))
+    ));
+    let dest = f.dest("restored");
+    f.get(&receipt.key, &dest).unwrap();
+    assert_eq!(fs::read(dest.join("lib.rlib")).unwrap(), b"another build");
+}
+
+#[test]
 fn get_misses_and_refuses_untrusted_backends() {
     let f = Fixture::new();
     let (dir, receipt) = f.unit("unit");
@@ -464,12 +493,12 @@ fn stored_files_match_each_receipt_member_exactly_once() {
     let mut meta = store.stored_meta(&cache_key(BACKEND, &receipt.key)).unwrap();
     let hash = blake3::hash(&fs::read(dir.join(RECEIPT)).unwrap()).to_hex();
     meta.files.reverse();
-    assert!(meta_matches(&meta, &receipt, hash.as_str()));
+    assert!(files_match(&meta.files, &receipt, hash.as_str()));
     let tool = meta.files.iter().find(|file| file.name == "tool").unwrap().clone();
     for missing in ["lib.rlib", RECEIPT] {
         let mut duplicate = meta.clone();
         *duplicate.files.iter_mut().find(|file| file.name == missing).unwrap() = tool.clone();
-        assert!(!meta_matches(&duplicate, &receipt, hash.as_str()), "{missing}");
+        assert!(!files_match(&duplicate.files, &receipt, hash.as_str()), "{missing}");
     }
 }
 
