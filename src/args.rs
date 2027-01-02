@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, bail};
 use std::borrow::Cow;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use crate::compiler::rustc::RustcCompiler;
@@ -198,6 +199,15 @@ fn expand_rustc_argfiles(
     }
 
     Ok(Some(expander.expanded))
+}
+
+/// What rustc runs to link.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LinkerKind {
+    /// A C compiler driver, which unpacks `-Wl,` and `-Xlinker` and picks the linker.
+    Driver,
+    /// The linker itself.
+    Bare,
 }
 
 /// Parsed rustc invocation arguments relevant to caching.
@@ -1206,6 +1216,38 @@ impl RustcArgs {
             .and_then(|(_, v)| v.as_deref())
     }
 
+    /// How rustc runs this link's linker, by the rules of its `linker_and_flavor`:
+    /// the flavor decides, then the stem of the linker's file name without a
+    /// numeric version suffix. With neither, a Unix target uses the `cc` driver.
+    pub(crate) fn linker_kind(&self) -> LinkerKind {
+        if let Some(flavor) = self.get_codegen_opt("linker-flavor") {
+            return match flavor {
+                "gcc" | "gnu-cc" | "gnu-lld-cc" | "darwin-cc" | "darwin-lld-cc" | "unix-cc"
+                | "wasm-lld-cc" | "em" => LinkerKind::Driver,
+                _ => LinkerKind::Bare,
+            };
+        }
+        let Some(linker) = self.get_codegen_opt("linker") else {
+            return LinkerKind::Driver;
+        };
+        let stem = Path::new(linker)
+            .file_stem()
+            .map(OsStr::to_string_lossy)
+            .unwrap_or_default();
+        let name = stem
+            .rsplit_once('-')
+            .and_then(|(name, version)| {
+                version.chars().all(char::is_numeric).then_some(name)
+            })
+            .unwrap_or(&stem);
+        match name {
+            "ld" | "ld.lld" | "lld" | "rust-lld" | "lld-link" | "link" | "wasm-ld"
+            | "llvm-bitcode-linker" => LinkerKind::Bare,
+            name if name.ends_with("-ld") => LinkerKind::Bare,
+            _ => LinkerKind::Driver,
+        }
+    }
+
     /// Whether this invocation emits debug info.
     ///
     /// rustc's default is no debug info, so an absent `-Cdebuginfo` counts as
@@ -1290,12 +1332,13 @@ fn parse_feature_cfg(s: &str) -> Option<String> {
     Some(s.to_string())
 }
 
+/// rustc reads `_` in an option's name as `-`.
 fn parse_codegen_opt(s: &str) -> (String, Option<String>) {
-    if let Some((key, value)) = s.split_once('=') {
-        (key.to_string(), Some(value.to_string()))
-    } else {
-        (s.to_string(), None)
-    }
+    let (key, value) = match s.split_once('=') {
+        Some((key, value)) => (key, Some(value.to_string())),
+        None => (s, None),
+    };
+    (key.replace('_', "-"), value)
 }
 
 fn record_codegen_opt(parsed: &mut RustcArgs, value: &str) {
@@ -2242,6 +2285,43 @@ mod tests {
         let dep = parse_extern("noprelude:std=/path/to/libstd.rlib");
         assert_eq!(dep.name, "std");
         assert!(dep.path.is_some());
+    }
+
+    /// Names and results as the pinned rustc runs them for aarch64-apple-darwin.
+    #[test]
+    fn linker_kind_follows_rustc() {
+        let kind = |extra: &[&str]| {
+            let argv = ["rustc", "--crate-name", "foo", "src/lib.rs"];
+            let argv = argv.iter().chain(extra).map(|arg| arg.to_string());
+            RustcArgs::parse(&argv.collect::<Vec<_>>())
+                .unwrap()
+                .linker_kind()
+        };
+        assert_eq!(kind(&[]), LinkerKind::Driver);
+        for name in [
+            "ld", "ld-64", "ld.sh", "ld.mold", "ld.lld", "ld.lld-18", "lld", "lld-18", "rust-lld",
+            "rust-lld-21", "/opt/bin/rust-lld", "lld-link", "link", "wasm-ld",
+            "arm64-apple-darwin-ld",
+        ] {
+            assert_eq!(kind(&[&format!("-Clinker={name}")]), LinkerKind::Bare, "{name}");
+        }
+        for name in ["cc", "gcc", "clang", "clang-21", "ld64", "ld64.lld", "ld-classic", "wrapper"] {
+            assert_eq!(kind(&["-C", &format!("linker={name}")]), LinkerKind::Driver, "{name}");
+        }
+        for (flavor, expected) in [
+            ("ld64.lld", LinkerKind::Bare),
+            ("darwin-lld", LinkerKind::Bare),
+            ("ld", LinkerKind::Bare),
+            ("gcc", LinkerKind::Driver),
+            ("darwin-lld-cc", LinkerKind::Driver),
+        ] {
+            assert_eq!(kind(&["-Clinker=x", &format!("-Clinker-flavor={flavor}")]), expected, "{flavor}");
+        }
+        assert_eq!(
+            kind(&["-Clinker=cc", "-Clinker_flavor=ld"]),
+            LinkerKind::Bare,
+            "rustc reads an underscore as a hyphen"
+        );
     }
 
     #[test]

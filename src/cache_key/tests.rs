@@ -17343,6 +17343,48 @@ fn linker_identity_is_the_first_version_line_of_the_configured_linker() {
     assert_eq!(missing, None, "a linker that cannot run has no identity");
 }
 
+/// The key leaves the linker's path out, so the file itself must be in it.
+#[cfg(unix)]
+#[test]
+fn a_bare_linker_is_keyed_by_its_content() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("main.rs");
+    // The host needs no standard library for the target.
+    std::fs::write(&source, "#![feature(no_core)]\n#![no_core]\n").unwrap();
+    let linker = |name: &str, text: &str| {
+        let directory = dir.path().join(name);
+        std::fs::create_dir(&directory).unwrap();
+        let path = directory.join("lld");
+        kache_fs::testutil::write_executable(&path, text);
+        path
+    };
+    // Generic lld prints no version on stdout, as here.
+    let first = linker("first", "#!/bin/sh\nexit 1\n");
+    let same = linker("same", "#!/bin/sh\nexit 1\n");
+    let other = linker("other", "#!/bin/sh\nexit 2\n");
+    let key = |crate_type: &str, linker: &Path| {
+        let args = [
+            "rustc",
+            "--crate-name",
+            "app",
+            "--crate-type",
+            crate_type,
+            "--target",
+            "aarch64-apple-darwin",
+            source.to_str().unwrap(),
+            &format!("-Clinker={}", linker.display()),
+        ];
+        let parsed = RustcArgs::parse(&args.map(str::to_string)).unwrap();
+        compute_cache_key(&parsed, &FileHasher::new(), &PathNormalizer::empty(), &KeyEnv::capture())
+    };
+    for kind in ["bin", "cdylib"] {
+        assert_eq!(key(kind, &first).unwrap(), key(kind, &same).unwrap(), "{kind}");
+        assert_ne!(key(kind, &first).unwrap(), key(kind, &other).unwrap(), "{kind}");
+        let missing = key(kind, &dir.path().join("lld")).unwrap_err();
+        assert!(format!("{missing:#}").contains("could not be found"), "{missing:#}");
+    }
+}
+
 #[test]
 fn a_key_that_read_an_undeclared_variable_is_refused() {
     let env = crate::key_env::KeyEnv::from_parts([("RUSTFLAGS", "-a")], None);

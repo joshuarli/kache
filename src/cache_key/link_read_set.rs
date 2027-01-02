@@ -8,7 +8,7 @@
 //! dependency file and keeps a digest of every file it read with the entry;
 //! a hit restores only while every one of those files still has its digest.
 
-use crate::args::RustcArgs;
+use crate::args::{LinkerKind, RustcArgs};
 use crate::invocation::InvocationEnv;
 use anyhow::{Context, Result, bail};
 use kache_store::link_read_set::LinkReadInput;
@@ -29,30 +29,7 @@ pub(crate) fn admits(args: &RustcArgs) -> bool {
                 .as_deref()
                 .is_some_and(|value| value.contains("dependency-file"))
     });
-    !names_dependency_file && links_through_driver(args)
-}
-
-/// rustc's linker flavor for a Linux target (`LinkerFlavor::infer_linker_hints`):
-/// a C compiler driver unless `-C linker-flavor` or the linker's file stem
-/// names a bare linker.
-fn links_through_driver(args: &RustcArgs) -> bool {
-    if let Some(flavor) = args.get_codegen_opt("linker-flavor") {
-        return matches!(flavor, "gcc" | "gnu-cc" | "gnu-lld-cc");
-    }
-    let linker = args.get_codegen_opt("linker").unwrap_or("cc");
-    let Some(stem) = Path::new(linker).file_stem().and_then(|stem| stem.to_str()) else {
-        return false;
-    };
-    let stem = stem
-        .split_once('-')
-        .and_then(|(name, version)| version.chars().all(char::is_numeric).then_some(name))
-        .unwrap_or(stem);
-    let bare_linker = matches!(
-        stem,
-        "wasm-ld" | "ld.lld" | "lld" | "rust-lld" | "lld-link" | "ld" | "link" | "llvm-bitcode-linker"
-    ) || stem.ends_with("-wasm-ld")
-        || stem.ends_with("-ld");
-    !bare_linker
+    !names_dependency_file && args.linker_kind() == LinkerKind::Driver
 }
 
 /// The rustc arguments that make the link write what it read to `path`.

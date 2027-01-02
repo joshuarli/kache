@@ -1,4 +1,4 @@
-use crate::args::RustcArgs;
+use crate::args::{LinkerKind, RustcArgs};
 use crate::invocation::InvocationEnv;
 use crate::invocation::process::CommandExt as _;
 use crate::path_normalizer::{PathNormalizer, check_for_path_leak};
@@ -3888,6 +3888,18 @@ fn compute_key_into(
         if file.read(&mut header)? == 2 && &header == b"#!" {
             fold_field(&mut hasher, b"linker_script.v1:", file_hasher.hash(&driver)?.as_bytes());
         }
+    }
+
+    // A linker rustc runs itself is keyed by content. Its path is left out of
+    // the key, and `lld --version` names nothing under its generic name.
+    // Windows links pin their linker with the MSVC identity.
+    let link_target = args.target.as_deref().or(rustc_host_triple(&rustc_version));
+    if args.invokes_linker()
+        && args.linker_kind() == LinkerKind::Bare
+        && !link_target.is_some_and(|target| target.contains("windows"))
+    {
+        let linker = bare_linker_for(args, &rustc_version, invocation)?;
+        fold_field(&mut hasher, b"bare_linker.v1:", file_hasher.hash(&linker)?.as_bytes());
     }
 
     // A native Linux linked artifact also depends on the host libc ABI. The
@@ -11311,6 +11323,26 @@ where
         hasher.update(linker_id.as_bytes());
         hasher.update(b"\n");
     }
+}
+
+/// The file of a linker that rustc runs without a driver. A bare name is looked
+/// up in the toolchain's own tools before the client's PATH, as rustc does.
+fn bare_linker_for(args: &RustcArgs, rustc_version: &str, env: &InvocationEnv) -> Result<PathBuf> {
+    let flavor = args.get_codegen_opt("linker-flavor").unwrap_or_default();
+    let default = if flavor.contains("lld") { "lld" } else { "ld" };
+    let linker = Path::new(args.get_codegen_opt("linker").unwrap_or(default));
+    let in_toolchain = || {
+        let name = linker.file_name().filter(|name| *name == linker.as_os_str())?;
+        let tools = get_rustc_sysroot_for(args, env)?
+            .join("lib/rustlib")
+            .join(rustc_host_triple(rustc_version)?)
+            .join("bin");
+        Some(tools.join(name))
+    };
+    in_toolchain()
+        .filter(|tool| tool.is_file())
+        .or_else(|| env.resolve_program(linker).filter(|tool| tool.is_file()))
+        .with_context(|| format!("the linker {} could not be found", linker.display()))
 }
 
 pub(crate) fn resolve_link_driver_for(args: &RustcArgs, env: &InvocationEnv) -> Option<PathBuf> {
