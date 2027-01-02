@@ -317,11 +317,14 @@ fn fingerprint_env_for(
 /// This excludes kache-internal variables (`KACHE_*`) which configure kache
 /// or tests, Windows' hidden cmd.exe bookkeeping variables whose names begin
 /// with `=` (`=C:`, `=ExitCode`, …), and the per-command shell and build
-/// driver variables of [`crate::invocation::PER_COMMAND_ENV`]. `PWD` stays
-/// keyed: clang can take its debug compilation directory from it.
+/// driver variables of [`crate::invocation::PER_COMMAND_ENV`]. Forge passes
+/// its own state to its wrapper in `__FORGE_*`, some of it new in each build,
+/// and no compiler reads it. `PWD` stays keyed: clang can take its debug
+/// compilation directory from it.
 pub(super) fn is_volatile_env_name(name: &str) -> bool {
     name.starts_with('=')
         || name.starts_with("KACHE_")
+        || name.starts_with("__FORGE_")
         || crate::invocation::PER_COMMAND_ENV.contains(&name)
 }
 
@@ -742,6 +745,8 @@ mod tests {
         assert!(is_volatile_env_name("KACHE_CONFIG"));
         assert!(is_volatile_env_name("MAKEFLAGS"));
         assert!(is_volatile_env_name("SHLVL"));
+        assert!(is_volatile_env_name("__FORGE_SESSION"));
+        assert!(!is_volatile_env_name("FORGE_HOME"));
         assert!(!is_volatile_env_name("PWD"));
         assert!(!is_volatile_env_name("PATH"));
         assert!(!is_volatile_env_name("SDKROOT"));
