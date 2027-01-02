@@ -3009,6 +3009,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
             true,
             None,
         )
+        .map(|(result, _)| result)
     }
 
     /// [`Self::put_with_compile_time`] for an entry a native link produced,
@@ -3043,6 +3044,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
             true,
             Some(link_reads),
         )
+        .map(|(result, _)| result)
     }
 
     /// The files the link behind `meta` read, as recorded with that very
@@ -3066,6 +3068,8 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
     /// Store outputs without ever sharing the compiler output inode with the
     /// read-only blob. Reflinks remain eligible because they provide CoW
     /// isolation; the fallback is a byte copy rather than a hardlink.
+    /// Also returns the files this call stored, hashed from its own snapshot.
+    /// By then the entry itself can be another writer's.
     pub fn put_with_compile_time_independent(
         &self,
         cache_key: &str,
@@ -3078,7 +3082,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
         stdout: &str,
         stderr: &str,
         compile_time_ms: u64,
-    ) -> Result<StorePutResult> {
+    ) -> Result<(StorePutResult, Vec<CachedFile>)> {
         self.put_with_compile_time_policy(
             cache_key,
             crate_name,
@@ -3112,7 +3116,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
         compile_time_ms: u64,
         allow_source_hardlinks: bool,
         link_reads: Option<&[crate::link_read_set::LinkReadInput]>,
-    ) -> Result<StorePutResult> {
+    ) -> Result<(StorePutResult, Vec<CachedFile>)> {
         let mut attempt = 1;
         loop {
             let result = self.put_once(
@@ -3125,9 +3129,9 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
                     std::thread::sleep(sqlite_open_retry_delay(attempt));
                     attempt += 1;
                 }
-                Ok(mut result) => {
+                Ok((mut result, files)) => {
                     result.retries = attempt - 1;
-                    return Ok(result);
+                    return Ok((result, files));
                 }
                 Err(error) => return Err(annotate_put_error(error, attempt - 1)),
             }
@@ -3148,7 +3152,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
         compile_time_ms: u64,
         allow_source_hardlinks: bool,
         link_reads: Option<&[crate::link_read_set::LinkReadInput]>,
-    ) -> Result<StorePutResult> {
+    ) -> Result<(StorePutResult, Vec<CachedFile>)> {
         self.refuse_write("store an entry")?;
         let entry_dir = self.entry_dir(cache_key);
 
@@ -3488,7 +3492,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
             }
         }
 
-        Ok(put_result)
+        Ok((put_result, meta.files))
     }
 
     /// Import a remotely downloaded entry into the database.
@@ -4952,7 +4956,7 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
             }
         }
 
-        // Keep the common case's bulk IO outside the writer lock. Large
+        // Keep the common case's IO outside the writer lock. Large
         // entries verify sequentially under it rather than retaining enough
         // handles to exhaust a normal process descriptor limit.
         let sequential = meta.files.len() > DURABILITY_MAX_VERIFIED_HANDLES;
@@ -4966,6 +4970,20 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
                 verified.push(blob);
             }
         }
+        // A replacement takes the writer lock and renames a new file into
+        // place, so the identity check under the lock below notices one that
+        // lands after this sync.
+        let mut metadata_file = match open_published_file(&meta_path) {
+            Ok(file) => file,
+            Err(_) => return Ok(false),
+        };
+        let mut current_meta = Vec::new();
+        std::io::Read::read_to_end(&mut metadata_file, &mut current_meta)?;
+        if current_meta != meta_bytes {
+            return Ok(false);
+        }
+        sync_file(&metadata_file).context("flushing entry metadata")?;
+        crate::atomic::fsync_dir(&entry_dir).context("flushing entry directory")?;
         before_promotion();
         let tx = self.db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let current_hashes: Option<(Option<String>, Option<String>)> = tx
@@ -4979,15 +4997,6 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
         if current_hashes.as_ref().map(|(m, _)| m.as_deref()) != metadata_hash.as_deref().map(Some)
             || current_hashes.as_ref().map(|(_, c)| c.as_deref()) != content_hash.as_deref().map(Some)
         {
-            return Ok(false);
-        }
-        let mut metadata_file = match open_published_file(&meta_path) {
-            Ok(file) => file,
-            Err(_) => return Ok(false),
-        };
-        let mut current_meta = Vec::new();
-        std::io::Read::read_to_end(&mut metadata_file, &mut current_meta)?;
-        if current_meta != meta_bytes {
             return Ok(false);
         }
         if sequential {
@@ -5008,8 +5017,6 @@ impl<P: ArtifactPolicy> ArtifactStore<P> {
                 }
             }
         }
-        sync_file(&metadata_file).context("flushing entry metadata")?;
-        crate::atomic::fsync_dir(&entry_dir).context("flushing entry directory")?;
         if kache_fs::file_identity(&meta_path).ok()
             != Some(kache_fs::handle_identity(&metadata_file)?)
         {

@@ -322,6 +322,35 @@ fn concurrent_publishers_restore_isolated_backend_units() {
 }
 
 #[test]
+fn an_entry_that_another_build_stored_meanwhile_is_kept() {
+    let f = Fixture::new();
+    // Each build writes its own receipt for the same key, for example with the time its compile took.
+    let (first, receipt) = f.unit("first");
+    let (second, mut other) = f.unit("second");
+    fs::write(second.join("lib.rlib"), b"another build").unwrap();
+    other.outputs[0].blake3 = blake3::hash(b"another build").to_hex().to_string();
+    other.outputs[0].size = 13;
+    f.write_receipt(&second, &other);
+    assert_eq!(receipt.key, other.key);
+
+    let key = cache_key(&receipt.backend, &receipt.key);
+    let store = Store::open(&f.config).unwrap();
+    f.put(&first).unwrap();
+    let files = store.stored_meta(&key).unwrap().files;
+    f.put(&second).unwrap();
+
+    let hash = |dir: &Path| blake3::hash(&fs::read(dir.join(RECEIPT)).unwrap()).to_hex().to_string();
+    accept(&store, &key, &files, &receipt, &hash(&first)).unwrap();
+    assert!(matches!(
+        accept(&store, &key, &files, &receipt, &hash(&second)),
+        Err(Failure::Refused(_))
+    ));
+    let dest = f.dest("restored");
+    f.get(&receipt.key, &dest).unwrap();
+    assert_eq!(fs::read(dest.join("lib.rlib")).unwrap(), b"another build");
+}
+
+#[test]
 fn get_misses_and_refuses_untrusted_backends() {
     let f = Fixture::new();
     let (dir, receipt) = f.unit("unit");
@@ -413,6 +442,32 @@ fn a_flipped_blob_byte_is_corrupt_writes_nothing_and_drops_the_entry() {
 }
 
 #[test]
+fn an_index_that_refuses_writes_neither_fails_a_stored_put_nor_drops_an_entry() {
+    let f = Fixture::new();
+    let (dir, receipt) = f.unit("unit");
+    let index = Store::open(&f.config).unwrap();
+    let db = rusqlite::Connection::open(f.config.index_db_path()).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER refuse_flush BEFORE UPDATE OF durable ON entries
+         BEGIN SELECT RAISE(ABORT, 'injected flush failure'); END;",
+    )
+    .unwrap();
+    assert_eq!(f.put(&dir).unwrap(), Stored::New);
+    assert_eq!(index.pending_durability().unwrap(), 1);
+
+    db.execute_batch(
+        "UPDATE entries SET last_accessed = '2000-01-01 00:00:00';
+         CREATE TRIGGER refuse_stamp BEFORE UPDATE OF last_accessed ON entries
+         BEGIN SELECT RAISE(ABORT, 'injected stamp failure'); END;",
+    )
+    .unwrap();
+    let error = f.get(&receipt.key, &f.dest("refused")).unwrap_err();
+    assert!(matches!(error, Failure::Internal(_)), "{error:?}");
+    db.execute_batch("DROP TRIGGER refuse_stamp").unwrap();
+    f.get(&receipt.key, &f.dest("restored")).unwrap();
+}
+
+#[test]
 fn a_missing_blob_is_corrupt_not_a_hit() {
     let f = Fixture::new();
     let (dir, receipt) = f.unit("unit");
@@ -438,12 +493,12 @@ fn stored_files_match_each_receipt_member_exactly_once() {
     let mut meta = store.stored_meta(&cache_key(BACKEND, &receipt.key)).unwrap();
     let hash = blake3::hash(&fs::read(dir.join(RECEIPT)).unwrap()).to_hex();
     meta.files.reverse();
-    assert!(meta_matches(&meta, &receipt, hash.as_str()));
+    assert!(files_match(&meta.files, &receipt, hash.as_str()));
     let tool = meta.files.iter().find(|file| file.name == "tool").unwrap().clone();
     for missing in ["lib.rlib", RECEIPT] {
         let mut duplicate = meta.clone();
         *duplicate.files.iter_mut().find(|file| file.name == missing).unwrap() = tool.clone();
-        assert!(!meta_matches(&duplicate, &receipt, hash.as_str()), "{missing}");
+        assert!(!files_match(&duplicate.files, &receipt, hash.as_str()), "{missing}");
     }
 }
 

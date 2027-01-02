@@ -121,12 +121,28 @@ compiler, inputs and flags for 270 units of XSH:
 - In XSH's own lint container the first build took 185 s and the next, in an empty target directory, 44 s. Both exited 0.
 - The host was shared, so read the times as "no large loss", not as a gain. A warm restore costs 0.2 to 0.3 s more.
 
+**2027-01-02, generated workspace on Linux x86_64 musl.** `scripts/ci/forge_provider.xsh` takes an installed Forge, a
+Kache binary and a new work directory. It builds 24 small crates and one program with whole-program optimization, and
+compares every build through Kache with a build that uses no cache: same executable, exit status and diagnostics.
+
+| Case | Result with Forge `8a53f9c1` |
+|---|---|
+| Restore all units | 25 of 25 restored, the same 24 warnings |
+| A crate that fails to compile | exit 101 and the same errors twice, nothing stored |
+| A new compiler flag, then an edited crate | nothing reused, then 2 of 25 compiled |
+| Each of the 149 stored files flipped, shortened or removed | 447 builds, every executable correct |
+| 3 rounds of 8 builds that fill one empty store | no failed store, then a full restore |
+| 29 builds killed at different times | every next build correct, every store complete after it |
+| `kache gc` during 20 builds | 52 entries removed, every executable correct |
+
+Kache `ebc800d6` fails the row with 8 builds at a time: a writer that lost the race refused with "unit
+files changed while storing" and removed the winner's valid entry. The fix judges only the files a writer stored itself.
+
 What this does not cover, by slice:
 
 - **FKC-00:** Play, and the plain Cargo and LLVM controls on a quiet host.
-- **FKC-01:** identical diagnostics for failed and warning units, and corrupt or missing sidecars.
 - **FKC-02:** whole-program LTO objects and native C objects. Forge still keeps both in its own store.
-- **FKC-03:** interrupted writers, eviction during a build, concurrent builds, ARM64 and macOS.
+- **FKC-03:** ARM64 and macOS.
 - **FKC-04:** XSH's Lint and Test jobs are the first consumer. Forge's own store stays the default until the rows above
   pass.
 

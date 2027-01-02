@@ -2629,9 +2629,9 @@ fn durability_verification_bounds_handles_at_the_64_record_boundary() {
                 .flush_entry_durability_with(
                     "many-artifacts",
                     |file| {
-                        let metadata_sync = calls == count;
+                        let metadata_sync = calls == if count == 65 { 0 } else { count };
                         calls += 1;
-                        let must_hold_writer = count == 65 || metadata_sync;
+                        let must_hold_writer = count == 65 && !metadata_sync;
                         let competing = rusqlite::Transaction::new_unchecked(
                             &peer.db,
                             rusqlite::TransactionBehavior::Immediate,
@@ -2649,7 +2649,7 @@ fn durability_verification_bounds_handles_at_the_64_record_boundary() {
                             {
                                 assert!(
                                     must_hold_writer,
-                                    "ordinary blob IO must run outside the writer lock"
+                                    "blob IO of ordinary entries and metadata IO must run outside the writer lock"
                                 );
                             }
                             Err(error) => panic!("unexpected writer probe: {error}"),
@@ -15090,7 +15090,7 @@ fn committed_generation_wins_over_commit_error() {
     let output = dir.path().join("output.o");
     fs::write(&output, b"committed").unwrap();
     set_put_fault(PutStage::CommitSucceeded, 1);
-    let result = store.put_with_compile_time_independent("key", "unit", &[], &[], "target", "dev", &[(output, "output.o".into())], "", "", 0).unwrap();
+    let (result, _) = store.put_with_compile_time_independent("key", "unit", &[], &[], "target", "dev", &[(output, "output.o".into())], "", "", 0).unwrap();
     assert_eq!(result.retries, 0);
     let meta = store.get("key").unwrap().unwrap();
     assert_eq!(fs::read(store.blob_path(&meta.files[0].hash)).unwrap(), b"committed");
