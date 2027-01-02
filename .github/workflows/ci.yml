@@ -16,7 +16,7 @@ concurrency:
 env:
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: 0
-  FREIGHT_REF: 47d71d7ee9f18e3703cba4b302e6971b166d558a
+  FREIGHT_REF: 4a1d183a3bbbe23cc9826f0d0b4bfb0d04611fff
 
 defaults:
   run:
