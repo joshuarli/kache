@@ -778,6 +778,22 @@ jobs:
         run: chmod +x target/release/*
       - name: e2e and e2e negative control in image
         run: make e2e-ci TARGET="${{ matrix.target }}" PLATFORM="${{ matrix.platform }}" E2E_GOALS="e2e-run e2e-negative-control-run"
+      - uses: laputa-systems/buildlib/setup@v0.17.0
+        with:
+          tools: forge
+          lock: .github/tools.lock.json
+      - name: Check out Freight
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          repository: laputa-systems/freight
+          ref: ${{ env.FREIGHT_REF }}
+          path: .work/freight
+      # The image has no curl, and Freight's bootstrap takes a runtime only from the user that runs it: root there.
+      - name: Fetch and verify Freight runtime
+        run: sudo RUNNER_TEMP="$GITHUB_WORKSPACE/.work/freight-runtime" .work/freight/bootstrap/buildlib-tasks .work/freight/src/freight.xsh --help
+      - name: Kache as Forge's artifact provider in image
+        run: make forge-provider-ci TARGET="${{ matrix.target }}" PLATFORM="${{ matrix.platform }}"
       - name: Return build output to the runner user
         if: always()
         run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"

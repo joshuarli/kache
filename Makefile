@@ -17,7 +17,7 @@ export PATH := $(shell ./scripts/path-without-cargo-shim.sh)
 export CARGO_BUILD_RUSTC_WRAPPER :=
 endif
 
-.PHONY: help build test test-shard check test-ci build-ci freight-ci e2e-ci cc-oracle-ci test-release release verify-release lint \
+.PHONY: help build test test-shard check test-ci build-ci freight-ci e2e-ci forge-provider-ci cc-oracle-ci test-release release verify-release lint \
   client-crates-check test-resource-guard-check docs-check test-scripts volume-shards-run pr mutants-diff \
   release-bins e2e e2e-run e2e-negative-control e2e-negative-control-run cc-oracle-tools cc-oracle cc-oracle-full cc-oracle-negative-control cc-oracle-shard cc-oracle-shard-run cc-project-zlib cc-project-llvm cc-project-autotools cc-project-meson cc-project-cc-crate cc-gcov-roundtrip cc-bench \
   bench bench-retry bench-trace bench-sccache bench-mbx bench-pr \
@@ -57,6 +57,11 @@ E2E_GOALS ?= e2e e2e-negative-control
 e2e-ci:
 	$(DOCKER_RUN) -e TMPDIR=/kache/tmp -e KACHE_E2E_SKIP_HARDLINK_CHECK=1 kache-builder:$(TARGET) \
 	  sh -ec 'mkdir -p /kache/tmp && make $(E2E_GOALS)'
+
+# Kache as the artifact provider of the installed Forge. Freight's bootstrap supplies XSH, as in freight-ci.
+FORGE_DIR ?= $(abspath $(dir $(shell command -v forge))..)
+forge-provider-ci:
+	$(DOCKER_RUN) -v "$(FORGE_DIR):/opt/forge:ro" -e RUNNER_TEMP=/kache/.work/freight-runtime kache-builder:$(TARGET) sh .work/freight/bootstrap/buildlib-tasks scripts/ci/forge_provider.xsh --forge /opt/forge --kache /kache/target/release/kache --work /kache/tmp/forge-provider
 
 test-release:
 	@test -x "target/$(TARGET)/dist/$(NAME)"

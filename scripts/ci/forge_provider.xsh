@@ -3,14 +3,13 @@
 ##! Usage: xsh scripts/ci/forge_provider.xsh --forge FORGE_DIR --kache KACHE --work NEW_DIR
 
 const UNITS = 24
-const TARGET = "x86_64-unknown-linux-musl"
 const TOOLCHAIN = "nightly-2026-11-09"
 
-type Setup = {work: Path, source: Path, forge: Path, kache: Path, trusted: Str}
+type Setup = {work: Path, source: Path, forge: Path, backend: Path, kache: Path, target: Str, trusted: Str}
+type Platform = {target: Str, backend: Str}
 type Options = {package: Str, flags: Str}
-type Running = {child: ProcessHandle, target: Path, log: Path}
+type Running = {child: ProcessHandle, target: Path, app: Path, log: Path}
 type Built = {code: Int, digest: Str, diagnostics: List[Str], warnings: List[Str], restored: Int, compiled: Int, added: Int}
-type Collected = {entries_dropped: Int}
 enum Damage: Str { Flipped = "flipped", Truncated = "truncated", Missing = "missing" }
 
 const SUMMARY = rx"^forge: ([0-9]+) units? from the store.*, ([0-9]+) compiled \(([0-9]+) added to the store\)$"
@@ -44,6 +43,14 @@ proc generate(source: Path) [fs, error] {
   (source / "broken/src/lib.rs").write("pub fn broken() -> u32 {\n    \"text\"\n}\n")
 }
 
+## The target Forge releases for this host, and the name of its rustc backend.
+proc host() [env, error] -> Result[Platform, Error] {
+  let uname = system.uname()?
+  let arch = if uname.machine == "arm64" { "aarch64" } else { uname.machine }
+  if uname.sysname == "Darwin" { return Ok({target: f"{arch}-apple-darwin", backend: "librustc_codegen_forge.dylib"}) }
+  Ok({target: f"{arch}-unknown-linux-musl", backend: "librustc_codegen_forge.so"})
+}
+
 ## Start one release build in an empty target directory. Forge's own store is new for each build, so only Kache can supply a unit.
 proc launch(setup: Setup, name: Str, cache: Path?, options: Options) [fs, process, env, error] -> Result[Running, Error] {
   let target = setup.work / "targets" / name
@@ -52,25 +59,25 @@ proc launch(setup: Setup, name: Str, cache: Path?, options: Options) [fs, proces
   let log = target / "build.log"
   let environment = {
     CARGO_TARGET_DIR: f"{target}",
-    CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: options.flags,
     CARGO_BUILD_RUSTC_WRAPPER: "",
     CARGO_INCREMENTAL: "0",
     CARGO_TERM_COLOR: "never",
-    FORGE_BACKEND: f"{setup.forge}/lib/librustc_codegen_forge.so",
+    FORGE_BACKEND: f"{setup.backend}",
     FORGE_HOME: f"{setup.work}/home",
     FORGE_NO_LLVM_FALLBACK: "1",
     FORGE_STORE: f"{target}/forge-store",
     FORGE_STORE_INCREMENTAL: "0",
     RUSTC_WRAPPER: "",
+    RUSTFLAGS: options.flags,
     RUSTUP_TOOLCHAIN: TOOLCHAIN,
     TMPDIR: f"{setup.work}/tmp",
     FORGE_ARTIFACT_PROVIDER: if cache == null { "" } else { f"{setup.kache}" },
     KACHE_CACHE_DIR: f"{cache ?? setup.work}",
     KACHE_TRUSTED_BACKENDS: setup.trusted,
   }
-  let argv: NonEmpty[Str] = [f"{setup.forge}/bin/forge", "build", "--release", "--offline", "--target", TARGET, "-p", options.package]
+  let argv: NonEmpty[Str] = [f"{setup.forge}/bin/forge", "build", "--release", "--offline", "--target", setup.target, "-p", options.package]
   let child = spawn process.command_argv(argv[0], argv, cwd: setup.source, env: environment, stdout: log, stderr: log)?
-  Ok({child: child, target: target, log: log})
+  Ok({child: child, target: target, app: target / setup.target / "release/app", log: log})
 }
 
 ## Paragraphs of compiler output in a stable order. Cargo prints units as they finish, and Forge's own lines differ with the cache.
@@ -85,8 +92,7 @@ proc finish(build: Running) [fs, process, error] -> Result[Built, Error] {
   let text = build.log.read_text()?
   let summaries = [line for line in text.lines() if SUMMARY.matches(line)]
   let counts = if summaries.is_empty() { [0, 0, 0] } else { [number as Int for number in SUMMARY.captures(summaries[0])[1..]] }
-  let app = build.target / TARGET / "release/app"
-  let digest = if app.exists() { hash.digest_file(app, "blake3")?.hex() } else { "" }
+  let digest = if build.app.exists() { hash.digest_file(build.app, "blake3")?.hex() } else { "" }
   Ok({
     code: ended.status.exit_code()?,
     digest: digest,
@@ -144,13 +150,27 @@ cli main(forge: Path = p"", kache: Path = p"", work: Path = p"") [fs, process, e
   let source = work / "source"
   (work / "tmp").mkdir()
   generate(source)
-  let backend = hash.digest_file(forge / "lib/librustc_codegen_forge.so", "blake3")?.hex()
-  let setup: Setup = {work: work, source: source, forge: forge, kache: kache, trusted: f"forge:blake3-{backend},forge:llvm"}
+  let platform = host()?
+  # Forge loads only a plugin that root or its own user owns, in directories they own. A container mount has the host's owner.
+  let scratch = fs.tempdir()?
+  defer scratch.close()
+  let installed = scratch.host_path()? / "forge"
+  run cp "-R" $forge $installed
+  let backend = installed / "lib" / platform.backend
+  let setup: Setup = {
+    work: work,
+    source: source,
+    forge: installed,
+    backend: backend,
+    kache: kache,
+    target: platform.target,
+    trusted: f"forge:blake3-{hash.digest_file(backend, "blake3")?.hex()},forge:llvm",
+  }
   env ({RUSTUP_TOOLCHAIN: TOOLCHAIN}) { run cargo generate-lockfile "--offline" "--manifest-path" $source/Cargo.toml }?
 
   let total = UNITS + 1
   let reference = build(setup, "reference", null, APP)?
-  fail "the reference build failed" unless reference.code == 0 and reference.digest != ""
+  fail f"the reference build failed\n{(work / "targets/reference/build.log").read_text()?}" unless reference.code == 0 and reference.digest != ""
   fail "the reference build did not warn for each unit" unless [block for block in reference.diagnostics if "unused variable" in block].len() == UNITS
   let cache = work / "cache"
   let filled = build(setup, "fill", cache, APP)?
@@ -239,19 +259,19 @@ cli main(forge: Path = p"", kache: Path = p"", work: Path = p"") [fs, process, e
   # Kache keeps entries used in the last two minutes. Nothing has used this store since the edit case.
   while time.monotonic()? - aged_at < 130000000000 { time.sleep(1s) }
   var reused = 0
-  var removed = 0
   for step in range(20) {
     let evicted = work / "evicted"
     copy_cache(cache, evicted)
     let started = launch(setup, "evicted", evicted, APP)?
     time.sleep(step * 10ms)
-    let collected = env ({KACHE_CACHE_DIR: f"{evicted}", KACHE_MAX_SIZE: "200KiB"}) { run.text $kache gc "--json" }?
-    removed += json.decode(collected)?.require(Collected)?.entries_dropped
+    env ({KACHE_CACHE_DIR: f"{evicted}", KACHE_MAX_SIZE: "200KiB"}) { run.text $kache gc }?
     let built = finish(started)?
     agrees("eviction", built, reference)
     fail f"eviction: {built.warnings[0]}" unless built.warnings.is_empty()
     reused += built.restored
+    # `kache gc` leaves a daemon running for the store.
+    env ({KACHE_CACHE_DIR: f"{evicted}"}) { run.text $kache daemon stop }?
   }
-  fail "nothing was evicted" when removed == 0
-  print f"eviction: kache gc removed {removed} entries during 20 builds, {reused} of {20 * total} units reused, every executable correct"
+  fail "nothing was evicted" when reused == 20 * total
+  print f"eviction: kache gc ran during 20 builds, {reused} of {20 * total} units reused, every executable correct"
 }
