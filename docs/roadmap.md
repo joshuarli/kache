@@ -147,7 +147,7 @@ interleaved runs on a shared host. Forge without a provider uses its own store f
 
 | Median wall time | Forge's store and ccache | Kache |
 |---|---:|---:|
-| Build that fills an empty cache | 32.0 s | 33.1 s |
+| Build that fills an empty cache | 32.0 s | 32.8 s |
 | One comment edited in the program | 0.64 s | 0.98 s |
 | One function edited in the program | 3.10 s | 3.88 s |
 
