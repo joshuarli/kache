@@ -7,7 +7,7 @@
 
 use anyhow::Result;
 use std::borrow::Cow;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::args::RustcArgs;
 use crate::cache_key::{KeyOutputs, compute_cache_key_with_outputs};
@@ -295,6 +295,7 @@ impl RustcCompiler {
         ]
         .into_iter()
         .flatten()
+        .flat_map(|flag| spelled_for_linker(parsed, flag))
         .chain(link_args.iter().cloned())
         .collect();
         let compiler_args = if injected.is_empty() {
@@ -530,6 +531,37 @@ enum LinkLane {
     Adaptive,
 }
 
+/// Whether rustc runs the linker itself rather than through a C compiler driver.
+///
+/// rustc takes this from `-Clinker-flavor`, where a flavor that names `cc` is a driver,
+/// and otherwise from the stem of `-Clinker`. Without either, a Darwin target uses `cc`.
+fn links_without_cc(parsed: &RustcArgs) -> bool {
+    if let Some(flavor) = parsed.get_codegen_opt("linker-flavor") {
+        return !flavor.contains("cc");
+    }
+    let stem = parsed
+        .get_codegen_opt("linker")
+        .and_then(|linker| Path::new(linker).file_name()?.to_str());
+    stem.is_some_and(|stem| {
+        matches!(stem, "ld" | "ld.lld" | "lld" | "rust-lld") || stem.ends_with("-ld")
+    })
+}
+
+/// An injected `-Clink-arg=-Wl,NAME,VALUE` as this link's linker reads it.
+/// Only a C compiler driver unpacks `-Wl,`, so a linker that rustc runs itself gets two arguments.
+fn spelled_for_linker(parsed: &RustcArgs, flag: String) -> Vec<String> {
+    let option = flag
+        .strip_prefix("-Clink-arg=-Wl,")
+        .and_then(|option| option.split_once(','));
+    match option {
+        Some((name, value)) if links_without_cc(parsed) => vec![
+            format!("-Clink-arg={name}"),
+            format!("-Clink-arg={value}"),
+        ],
+        _ => vec![flag],
+    }
+}
+
 /// ld64 `-install_name` for a cached macOS proc-macro link.
 ///
 /// rustc gives a dylib's `LC_ID_DYLIB` its absolute output path, so the same
@@ -629,7 +661,7 @@ fn macos_oso_prefix_flag_inner(
     if !parsed.is_executable_output() || !parsed.emits_link() {
         return None;
     }
-    if all_args.iter().any(|arg| arg.contains("-oso_prefix,")) {
+    if all_args.iter().any(|arg| arg.contains("-oso_prefix")) {
         return None;
     }
     if parsed
@@ -695,7 +727,6 @@ fn oso_prefix_root_for_key_inner(parsed: &RustcArgs) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     fn s(args: &[&str]) -> Vec<String> {
         args.iter().map(|a| a.to_string()).collect()
@@ -776,6 +807,46 @@ mod tests {
                 "{kind} keeps the name its consumers may record"
             );
         }
+    }
+
+    #[test]
+    fn a_linker_without_a_cc_driver_gets_each_option_as_its_own_argument() {
+        let flag = "-Clink-arg=-Wl,-oso_prefix,/checkout, two/target/debug/";
+        let split = s(&[
+            "-Clink-arg=-oso_prefix",
+            "-Clink-arg=/checkout, two/target/debug/",
+        ]);
+        let bare: [&[&str]; 6] = [
+            &["-Clinker=rust-lld"],
+            &["-C", "linker=/toolchain/bin/rust-lld"],
+            &["-Clinker=/usr/bin/ld"],
+            &["-Clinker=arm64-apple-darwin-ld"],
+            &["-Clinker-flavor=ld64.lld"],
+            &["-Clinker=clang", "-Clinker-flavor=darwin-lld"],
+        ];
+        for extra in bare {
+            let parsed = proc_macro_args(extra);
+            assert_eq!(spelled_for_linker(&parsed, flag.into()), split, "{extra:?}");
+        }
+        let driver: [&[&str]; 4] = [
+            &[],
+            &["-Clinker=/usr/bin/cc"],
+            &["-Clinker=clang-21"],
+            &["-Clinker=rust-lld", "-Clinker-flavor=darwin-lld-cc"],
+        ];
+        for extra in driver {
+            let parsed = proc_macro_args(extra);
+            assert_eq!(spelled_for_linker(&parsed, flag.into()), [flag], "{extra:?}");
+        }
+    }
+
+    #[test]
+    fn an_oso_prefix_the_caller_passed_to_a_bare_linker_is_kept() {
+        let parsed = proc_macro_args(&["-Clink-arg=-oso_prefix", "-Clink-arg=/mine/"]);
+        assert_eq!(
+            macos_oso_prefix_flag_inner(&parsed, &parsed.all_args, LinkLane::Cache),
+            None
+        );
     }
 
     #[test]
