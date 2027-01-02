@@ -151,11 +151,14 @@ cli main(forge: Path = p"", kache: Path = p"", work: Path = p"") [fs, process, e
   (work / "tmp").mkdir()
   generate(source)
   let platform = host()?
-  let backend = forge / "lib" / platform.backend
+  # Forge loads only a plugin that root or its own user owns, and a container mount keeps the owner.
+  let installed = work / "forge"
+  run cp "-R" $forge $installed
+  let backend = installed / "lib" / platform.backend
   let setup: Setup = {
     work: work,
     source: source,
-    forge: forge,
+    forge: installed,
     backend: backend,
     kache: kache,
     target: platform.target,

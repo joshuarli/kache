@@ -58,12 +58,10 @@ e2e-ci:
 	$(DOCKER_RUN) -e TMPDIR=/kache/tmp -e KACHE_E2E_SKIP_HARDLINK_CHECK=1 kache-builder:$(TARGET) \
 	  sh -ec 'mkdir -p /kache/tmp && make $(E2E_GOALS)'
 
-# Kache as the artifact provider of the installed Forge. Freight's bootstrap supplies XSH, as in freight-ci. Forge loads
-# only a plugin that root or its own user owns, so the container takes a copy.
+# Kache as the artifact provider of the installed Forge. Freight's bootstrap supplies XSH, as in freight-ci.
+FORGE_DIR ?= $(abspath $(dir $(shell command -v forge))..)
 forge-provider-ci:
-	$(DOCKER_RUN) -v "$$(dirname "$$(dirname "$$(command -v forge)")"):/mnt/forge:ro" -e RUNNER_TEMP=/kache/.work/freight-runtime \
-	  kache-builder:$(TARGET) sh -ec 'cp -R /mnt/forge /opt/forge; exec sh .work/freight/bootstrap/buildlib-tasks \
-	  scripts/ci/forge_provider.xsh --forge /opt/forge --kache /kache/target/release/kache --work /kache/tmp/forge-provider'
+	$(DOCKER_RUN) -v "$(FORGE_DIR):/opt/forge:ro" -e RUNNER_TEMP=/kache/.work/freight-runtime kache-builder:$(TARGET) sh .work/freight/bootstrap/buildlib-tasks scripts/ci/forge_provider.xsh --forge /opt/forge --kache /kache/target/release/kache --work /kache/tmp/forge-provider
 
 test-release:
 	@test -x "target/$(TARGET)/dist/$(NAME)"

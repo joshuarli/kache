@@ -122,8 +122,8 @@ compiler, inputs and flags for 270 units of XSH:
 - The host was shared, so read the times as "no large loss", not as a gain. A warm restore costs 0.2 to 0.3 s more.
 
 **2027-01-02, generated workspace on Linux x86_64 musl.** `scripts/ci/forge_provider.xsh` takes an installed Forge, a
-Kache binary and a new work directory. CI runs it on x86_64 and ARM64 Linux in the `forge provider` job, with the Forge
-release that `.github/tools.lock.json` pins. It builds 24 small crates and one program with whole-program optimization, and
+Kache binary and a new work directory. CI runs it on x86_64 and ARM64 Linux in the musl `e2e` job, with the Forge release
+that `.github/tools.lock.json` pins. It builds 24 small crates and one program with whole-program optimization, and
 compares every build through Kache with a build that uses no cache: same executable, exit status and diagnostics.
 
 | Case | Result with Forge `8a53f9c1` |
