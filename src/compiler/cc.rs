@@ -7254,7 +7254,7 @@ impl CcHeaderProbeVariants {
     }
 }
 
-#[derive(Default, deser::Serialize, deser::Deserialize)]
+#[derive(Clone, Default, deser::Serialize, deser::Deserialize)]
 struct CcHeaderProbeScan {
     aliases: Vec<(String, String)>,
     uses: Vec<(String, Option<CcHeaderProbe>)>,
@@ -7280,7 +7280,7 @@ struct CcHeaderProbeScan {
     names_once: bool,
 }
 
-#[derive(PartialEq, Eq, PartialOrd, Ord, deser::Serialize, deser::Deserialize)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, deser::Serialize, deser::Deserialize)]
 struct CcHeaderMacroUse {
     name: String,
     arguments: Option<Vec<Vec<String>>>,
@@ -7295,7 +7295,7 @@ struct CcHeaderPasteForwarder {
 
 /// A function-like macro whose whole body is one call with single-identifier
 /// arguments, such as `CAT(a, b) CAT_INDIRECT(a, b)`.
-#[derive(deser::Serialize, deser::Deserialize)]
+#[derive(Clone, deser::Serialize, deser::Deserialize)]
 struct CcHeaderCallForwarder {
     name: String,
     parameters: Vec<String>,
@@ -7678,15 +7678,40 @@ fn cc_header_probe_scan_detail(
     text: &[u8],
     aliases: Option<&FxHashSet<String>>,
 ) -> std::result::Result<CcHeaderProbeVariants, usize> {
-    let varies = text.contains(&b'$') || text.windows(3).any(|part| cc_trigraph(part).is_some());
-    let mut modes = Vec::new();
+    let trigraphs = memchr::memchr_iter(b'?', text).any(|at| text.get(at..at + 3).and_then(cc_trigraph).is_some());
+    let varies = trigraphs || memchr::memchr(b'$', text).is_some();
+    // A mode that cannot differ from an earlier one copies its result.
+    let spellings = if varies && (trigraphs || cc_blank_after_backslash(text)) { 2 } else { 1 };
+    let sources = (0..spellings).map(|spelling| cc_header_dialect_source(text, spelling == 1)).collect::<Vec<_>>();
+    let mut modes: Vec<CcHeaderProbeScan> = Vec::new();
+    let mut dollars_matter = [false; 2];
     for mode in 0..if varies { 4 } else { 1 } {
-        let (source, positions) = cc_header_dialect_source(text, mode & 1 != 0);
-        let scan = cc_header_probe_scan_mode(&source, &positions, text, mode & 2 != 0, mode & 1 != 0, aliases)
-            .map_err(|at| positions.get(at).copied().unwrap_or(text.len()))?;
+        let (spelling, dollars) = (mode & 1, mode & 2 != 0);
+        let scan = if spelling >= spellings {
+            modes[mode - 1].clone()
+        } else if dollars && !dollars_matter[spelling] {
+            modes[spelling].clone()
+        } else {
+            let (source, positions) = &sources[spelling];
+            let (scan, matter) = cc_header_probe_scan_mode(source, positions, text, dollars, spelling == 1, aliases)
+                .map_err(|at| positions.get(at).copied().unwrap_or(text.len()))?;
+            dollars_matter[spelling] |= matter;
+            scan
+        };
         modes.push(scan);
     }
     Ok(CcHeaderProbeVariants { modes })
+}
+
+/// Whether a backslash stands before blanks that end a line, which a scan for
+/// trigraphs refuses in a comment.
+fn cc_blank_after_backslash(text: &[u8]) -> bool {
+    memchr::memchr_iter(b'\\', text).any(|at| cc_blanks_end_line(&text[at + 1..]))
+}
+
+fn cc_blanks_end_line(after: &[u8]) -> bool {
+    let blanks = after.iter().take_while(|b| matches!(b, b' ' | b'\t' | b'\x0b' | b'\x0c' | b'\r')).count();
+    blanks > 0 && after.get(blanks) == Some(&b'\n')
 }
 
 fn cc_trigraph(bytes: &[u8]) -> Option<u8> {
@@ -7699,35 +7724,35 @@ fn cc_trigraph(bytes: &[u8]) -> Option<u8> {
 }
 
 fn cc_header_dialect_source(text: &[u8], trigraphs: bool) -> (Vec<u8>, Vec<usize>) {
-    let mut replaced = Vec::with_capacity(text.len());
-    let mut offsets = Vec::with_capacity(text.len());
+    let mut replaced = Vec::new();
+    let mut offsets = Vec::new();
     let mut i = 0;
-    while i < text.len() {
-        if trigraphs && let Some(byte) = text.get(i..i + 3).and_then(cc_trigraph) {
-            replaced.push(byte);
-            offsets.push(i);
-            i += 3;
-        } else {
-            replaced.push(text[i]);
-            offsets.push(i);
-            i += 1;
-        }
+    while trigraphs && i < text.len() {
+        let trigraph = text.get(i..i + 3).and_then(cc_trigraph);
+        replaced.push(trigraph.unwrap_or(text[i]));
+        offsets.push(i);
+        i += if trigraph.is_some() { 3 } else { 1 };
     }
-    let mut source = Vec::with_capacity(replaced.len());
-    let mut positions = Vec::with_capacity(replaced.len());
-    let mut i = 0;
-    while i < replaced.len() {
-        let splice = if replaced[i..].starts_with(b"\\\n") { 2 }
-            else if replaced[i..].starts_with(b"\\\r\n") { 3 }
-            else { 0 };
-        if splice != 0 {
-            i += splice;
+    let whole = if trigraphs { &replaced } else { text };
+    let mut source = Vec::with_capacity(whole.len());
+    let mut positions = Vec::with_capacity(whole.len());
+    let mut copy = |from: std::ops::Range<usize>| {
+        source.extend_from_slice(&whole[from.clone()]);
+        if trigraphs {
+            positions.extend_from_slice(&offsets[from]);
         } else {
-            source.push(replaced[i]);
-            positions.push(offsets[i]);
-            i += 1;
+            positions.extend(from);
         }
+    };
+    let mut copied = 0;
+    for at in memchr::memchr_iter(b'\\', whole) {
+        let splice = if whole[at..].starts_with(b"\\\n") { 2 }
+            else if whole[at..].starts_with(b"\\\r\n") { 3 }
+            else { continue };
+        copy(copied..at);
+        copied = at + splice;
     }
+    copy(copied..whole.len());
     (source, positions)
 }
 
@@ -7751,6 +7776,8 @@ fn cc_header_pp_number_end(text: &[u8], start: usize, dollars: bool) -> Option<u
     Some(end)
 }
 
+/// The scan of one dialect, and whether one that takes `$` as a letter could
+/// read any token of `text` differently.
 fn cc_header_probe_scan_mode(
     text: &[u8],
     positions: &[usize],
@@ -7758,8 +7785,9 @@ fn cc_header_probe_scan_mode(
     dollars: bool,
     trigraphs: bool,
     aliases: Option<&FxHashSet<String>>,
-) -> std::result::Result<CcHeaderProbeScan, usize> {
+) -> std::result::Result<(CcHeaderProbeScan, bool), usize> {
     let mut scan = CcHeaderProbeScan::default();
+    let mut dollars_matter = false;
     let mut line: Vec<std::ops::Range<usize>> = Vec::new();
     let mut scanned_to = 0;
     let scan_line = |line: &[std::ops::Range<usize>], scan: &mut CcHeaderProbeScan| {
@@ -7786,12 +7814,8 @@ fn cc_header_probe_scan_mode(
             let end = cc_skip_comment(text, i);
             if trigraphs {
                 for at in i..end {
-                    if text[at] == b'\\' {
-                        let after = &text[at + 1..];
-                        let blanks = after.iter().take_while(|b| matches!(b, b' ' | b'\t' | b'\x0b' | b'\x0c' | b'\r')).count();
-                        if blanks > 0 && after.get(blanks) == Some(&b'\n') {
-                            return Err(at);
-                        }
+                    if text[at] == b'\\' && cc_blanks_end_line(&text[at + 1..]) {
+                        return Err(at);
                     }
                 }
             }
@@ -7835,12 +7859,14 @@ fn cc_header_probe_scan_mode(
         let end = if let Some(end) = raw_end {
             end
         } else if let Some(end) = cc_header_pp_number_end(text, i, dollars) {
+            dollars_matter |= text[end..].starts_with(b"'$");
             end
         } else if text[i..word_end].contains(&b'$') {
             word_end
         } else {
             cc_read_token(text, i, &mut CcStringLiterals::default(), &mut false).min(text.len())
         };
+        dollars_matter |= byte == b'$';
         line.push(i..end);
         if text.get(end.saturating_sub(1)) == Some(&b'\n') {
             scan_line(&line, &mut scan)?;
@@ -7849,7 +7875,7 @@ fn cc_header_probe_scan_mode(
         scanned_to = end;
     }
     scan_line(&line, &mut scan)?;
-    Ok(scan)
+    Ok((scan, dollars_matter))
 }
 
 /// How `tokens`, one line, can ask that a file be read once. `offset` is where
@@ -7888,6 +7914,15 @@ fn cc_scan_header_probe_line(
     scan: &mut CcHeaderProbeScan,
     dollars: bool,
 ) -> Option<()> {
+    // Most lines of a source are not directives and name nothing below.
+    let first = spans.first().map(|span| &text[span.clone()]);
+    if !matches!(first, Some(b"#" | b"%"))
+        && !spans.iter().any(|span| {
+            matches!(&text[span.clone()], b"_Pragma" | b"once" | b"\"once\"" | b"__has_include" | b"__has_include_next")
+        })
+    {
+        return Some(());
+    }
     let tokens = spans
         .iter()
         .map(|span| &text[span.clone()])

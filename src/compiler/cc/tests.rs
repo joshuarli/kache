@@ -11999,6 +11999,32 @@ fn header_probe_scanner_replaces_trigraphs_before_splicing() {
 }
 
 #[test]
+fn header_probe_scanner_copies_a_dialect_only_when_it_reads_the_same() {
+    for text in [
+        "case '$': return \"$\"; // $\n#if __has_include(\"a.h\")\n#endif\n",
+        "#define a$b __has_include\n",
+        "#define $ x\n",
+        "#if 1'$' + __has_include(<a.h>)\n#endif\n",
+        "#if 1$ + __has_include(<a.h>)\n#endif\n",
+        "#if R\"$(\" __has_include(<a.h>) )$\" // $\n#endif\n",
+        "/* $ \\ \n */\n#if __has_include(<a.h>)\n#endif\n",
+        "#define a \"??/\" __has_include(<a.h>) \"\n",
+        "x = '$'; _Pragma(\"once\") int once;\n",
+    ] {
+        let text = text.as_bytes();
+        let json = |scan: &CcHeaderProbeScan| deser_json::to_string(scan).unwrap();
+        let copied = cc_header_probe_scan_detail(text, None).map(|scans| scans.modes.iter().map(json).collect::<Vec<_>>());
+        let each = (0..4)
+            .map(|mode| {
+                let (source, positions) = cc_header_dialect_source(text, mode & 1 != 0);
+                cc_header_probe_scan_mode(&source, &positions, text, mode & 2 != 0, mode & 1 != 0, None).map(|(scan, _)| json(&scan))
+            })
+            .collect::<std::result::Result<Vec<_>, _>>();
+        assert_eq!(copied.ok(), each.ok(), "{}", String::from_utf8_lossy(text));
+    }
+}
+
+#[test]
 fn header_probe_scanner_chromium_non_probe_shapes() {
     let mut failures = Vec::new();
     for text in [
